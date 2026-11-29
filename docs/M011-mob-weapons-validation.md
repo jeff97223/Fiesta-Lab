@@ -1,0 +1,2 @@
+# M011 — Validation du catalogue MobWeapon
+29 novembre 2026. Run https://github.com/jeff97223/Fiesta-Lab/actions/runs/46319947125, job 141525497557, commit 10b1c9e0ba8472efa40b3da213445db0ea4cf88f. Logs lus directement: job success, 136 anciens contrôles et 18 nouveaux, 154/154. Total campagnes retenues 570 (154+19+369+28), sans répétitions ni échecs historiques. Le mode C# sur fichiers réels n'a pas été exécuté. Les données synthétiques valident l'import et la sélection d'index, pas la mécanique d'attaque du monstre. Avertissement de dépréciation Node non bloquant.

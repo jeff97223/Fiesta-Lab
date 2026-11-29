@@ -14,6 +14,7 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
 {
     public int TypeCode { get; init; }
     public int DetectCode { get; init; }
+    public MobTargetingProfile Targeting { get; init; }
     public PhysicalDefenseProfile Defense => new(Level, Constitution, Armour);
 }
 public sealed class MobCatalog
@@ -83,6 +84,8 @@ public sealed class MobCatalog
             // Upstream MobType values 0..5 are the six combat families. Conservative subset:
             // unknown, NPC, resource and object types are not spawned by this adapter.
             int detect = Number(sr, "EnemyDetectType");
+            int range = Number(sr, "DetectCha"), cut = Number(sr, "CutInterval"), timeout = Number(sr, "CutNonAT");
+            if (range < 0 || cut < 0 || timeout < 0) throw new InvalidDataException("Negative targeting parameter");
             // Preserve unfamiliar type codes, but don't enable their combat without evidence.
             // Zero-level/zero-HP NoBrain objects are noncombat, even inside a known family.
             bool inertObject = level == 0 && hp == 0 && detect == 2;
@@ -91,7 +94,7 @@ public sealed class MobCatalog
                 (fightable && (level == 0 || hp == 0)))
                 throw new InvalidDataException("Invalid mob fields");
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
-                { TypeCode = type, DetectCode = detect }))
+                { TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout) }))
                 throw new InvalidDataException("Duplicate mob name");
         }
         if (names.Count == 0 || seen.Count != serverById.Count) throw new InvalidDataException("Unmatched mob tables");
