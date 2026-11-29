@@ -20,6 +20,7 @@ public sealed class WorldDirectory
             throw new ArgumentException("Invalid or duplicate map", nameof(mapId));
     }
 
+    public bool IsRegistered(int mapId) => registered.Contains(mapId);
     public bool IsLoaded(int mapId) => loaded.ContainsKey(mapId);
     public bool IsActive(int mapId) => active.Contains(mapId);
     public int? MapOf(int playerId) => playerMaps.TryGetValue(playerId, out var id) ? id : null;
@@ -69,6 +70,34 @@ public sealed class WorldDirectory
         playerMaps[playerId] = destinationId;
         active.Add(destinationId);
         if (!source.Active) active.Remove(sourceId);
+        return Outcome.Ok;
+    }
+
+    internal CharacterSnapshot Capture(int playerId)
+    {
+        int mapId = playerMaps[playerId];
+        World map = GetLoaded(mapId);
+        var p = map.Player(playerId);
+        return new CharacterSnapshot
+        {
+            Version = 1, CharacterId = playerId, MapId = mapId,
+            X = p.Position.X, Y = p.Position.Y, Experience = p.Experience,
+            Items = p.Items, Cooldown = map.RemainingAttackCooldown(playerId)
+        };
+    }
+
+    internal Outcome Restore(CharacterSnapshot s)
+    {
+        s.Validate();
+        if (!registered.Contains(s.MapId) || playerMaps.ContainsKey(s.CharacterId)) return Outcome.Invalid;
+        bool exists = loaded.TryGetValue(s.MapId, out var map);
+        map ??= new World();
+        var result = map.AcceptTransfer(s.CharacterId, new PlayerState(new(s.X, s.Y), s.Experience, s.Items),
+            new(s.X, s.Y), s.Cooldown);
+        if (result != Outcome.Ok) return result;
+        if (!exists) loaded.Add(s.MapId, map);
+        playerMaps.Add(s.CharacterId, s.MapId);
+        active.Add(s.MapId);
         return Outcome.Ok;
     }
 

@@ -23,6 +23,9 @@ public sealed class World
     public int ActivePlayers => players.Count;
     public bool Active => players.Count != 0;
     private static bool Inside(Cell c) => c.X >= 0 && c.X < Size && c.Y >= 0 && c.Y < Size;
+    internal static bool ValidSnapshot(Cell position, long xp, int items, long cooldown) =>
+        Inside(position) && xp >= 0 && items >= 0 && items <= Capacity &&
+        cooldown >= 0 && cooldown <= AttackCooldown;
     public void Block(Cell c) { if (!Inside(c) || players.Values.Any(p => p.Position == c) || mobs.Values.Any(m => m.Hp > 0 && m.Position == c)) throw new ArgumentException("Invalid obstacle"); blocked.Add(c); }
     public void Join(int id, Cell position, int items = 0)
     {
