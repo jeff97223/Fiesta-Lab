@@ -14,6 +14,8 @@ public enum Outcome { Ok, Invalid, OutOfRange, Cooldown, Missing, NotOwner, Full
 public sealed class World
 {
     private const int Size = 32, Capacity = 10, AttackDamage = 10, AttackCooldown = 2, KillExperience = 5;
+    private readonly IAttackDamage? attackDamage;
+    public World(IAttackDamage? attackDamage = null) => this.attackDamage = attackDamage;
     private readonly Dictionary<int, PlayerState> players = new();
     private readonly Dictionary<int, long> nextAttack = new();
     private readonly Dictionary<int, MobState> mobs = new();
@@ -71,7 +73,9 @@ public sealed class World
         if (!players.TryGetValue(player, out var p) || !mobs.TryGetValue(mob, out var m) || m.Hp == 0) return Outcome.Missing;
         if (p.Position.Distance(m.Position) > 1) return Outcome.OutOfRange;
         if (nextAttack.TryGetValue(player, out var next) && Tick < next) return Outcome.Cooldown;
-        int hp = Math.Max(0, m.Hp - AttackDamage);
+        int damage = attackDamage?.Calculate(player, p, mob, m) ?? AttackDamage;
+        if (damage < 0) throw new InvalidOperationException("Negative damage from module");
+        int hp = Math.Max(0, m.Hp - damage);
         long nextTick = checked(Tick + AttackCooldown);
         long xp = hp == 0 ? checked(p.Experience + KillExperience) : p.Experience;
         nextAttack[player] = nextTick;

@@ -4,6 +4,9 @@ namespace FiestaLab.Core;
 // Registered maps are cheap; loaded maps remain in memory until a future persistence layer.
 public sealed class WorldDirectory
 {
+    private readonly Func<int, IAttackDamage>? damageFactory;
+    public WorldDirectory(Func<int, IAttackDamage>? damageFactory = null) => this.damageFactory = damageFactory;
+    private World CreateMap(int mapId) => new(damageFactory?.Invoke(mapId));
     private readonly HashSet<int> registered = new();
     private readonly Dictionary<int, World> loaded = new();
     private readonly Dictionary<int, int> playerMaps = new();
@@ -37,7 +40,7 @@ public sealed class WorldDirectory
         if (!registered.Contains(mapId)) throw new ArgumentException("Unknown map", nameof(mapId));
         if (playerMaps.ContainsKey(playerId)) throw new ArgumentException("Player already joined", nameof(playerId));
         bool existing = loaded.TryGetValue(mapId, out var map);
-        map ??= new World();
+        map ??= CreateMap(mapId);
         // Validate inside World before publishing a new map or route.
         map.Join(playerId, position, items);
         if (!existing) loaded.Add(mapId, map);
@@ -54,7 +57,7 @@ public sealed class WorldDirectory
 
         var source = GetLoaded(sourceId);
         bool exists = loaded.TryGetValue(destinationId, out var destination);
-        destination ??= new World();
+        destination ??= CreateMap(destinationId);
         var state = source.Player(playerId);
         long remaining = source.RemainingAttackCooldown(playerId);
         var result = destination.AcceptTransfer(playerId, state, arrival, remaining);
@@ -91,7 +94,7 @@ public sealed class WorldDirectory
         s.Validate();
         if (!registered.Contains(s.MapId) || playerMaps.ContainsKey(s.CharacterId)) return Outcome.Invalid;
         bool exists = loaded.TryGetValue(s.MapId, out var map);
-        map ??= new World();
+        map ??= CreateMap(s.MapId);
         var result = map.AcceptTransfer(s.CharacterId, new PlayerState(new(s.X, s.Y), s.Experience, s.Items),
             new(s.X, s.Y), s.Cooldown);
         if (result != Outcome.Ok) return result;

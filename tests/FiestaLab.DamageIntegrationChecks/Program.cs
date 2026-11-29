@@ -1,0 +1,57 @@
+using FiestaLab.Core;
+using FiestaLab.EmuZone;
+using Fiesta.Emu.Zone.Combat;
+using Fiesta.Emu.Zone.Parameter;
+
+int count = 0;
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception("FAIL: " + name);
+    Console.WriteLine("PASS: " + name); count++;
+}
+var attack = new PhysicalAttackProfile(60, 300, 400, 400);
+var weak = new PhysicalDefenseProfile(60, 150, 120);
+var strong = new PhysicalDefenseProfile(60, 300, 240);
+int Direct(PhysicalDefenseProfile p) => DamageCalculator.ResolveDamage(
+    Combatant.FromBaseStats(60, [new(Stat.Str, 300), new(Stat.WCmin, 400), new(Stat.WCmax, 400)]),
+    Combatant.FromBaseStats(p.Level, [new(Stat.Con, p.Constitution), new(Stat.AC, p.Armour)]),
+    new AttackModifiers { RollPermille = 500, ForceCritical = false });
+int weakDamage = Direct(weak), strongDamage = Direct(strong);
+Check(weakDamage > 0 && weakDamage < 10000, "nonzero bounded fixture damage");
+Check(strongDamage > 0 && strongDamage < weakDamage, "armour changes resolved damage");
+var adapter = new EmuZoneDamage(_ => attack, _ => weak, 500);
+var player = new PlayerState(new(0, 0), 0, 0);
+var mob = new MobState(new(1, 0), 10000, 10000);
+Check(adapter.Calculate(1, player, 9, mob) == weakDamage, "adapter matches direct upstream call");
+var world = new WorldDirectory(mapId => new EmuZoneDamage(_ => attack, _ => mapId == 1 ? weak : strong, 500));
+world.Register(1); world.Register(2); world.Register(3);
+world.Join(1, 1, new(0, 0)); world.Join(2, 2, new(0, 0));
+world.Spawn(1, 9, new(1, 0), 10000); world.Spawn(2, 9, new(1, 0), 10000);
+Check(world.Attack(1, 9) == Outcome.Ok && world.Mob(1, 9).Hp == 10000 - weakDamage, "real formula used by attack path");
+Check(world.Mob(2, 9).Hp == 10000, "other map unchanged");
+Check(world.Attack(2, 9) == Outcome.Ok && world.Mob(2, 9).Hp == 10000 - strongDamage, "per-map defence profile");
+Check(world.Attack(1, 9) == Outcome.Cooldown && world.Mob(1, 9).Hp == 10000 - weakDamage, "cooldown still enforced");
+world.AdvanceActive(); world.AdvanceActive();
+world.Spawn(1, 10, new(1, 0), weakDamage);
+Check(world.Attack(1, 10) == Outcome.Ok && world.Mob(1, 10).Hp == 0, "resolved damage kills target");
+Check(world.Player(1).Experience == 5 && world.Loot(1, 10) == Outcome.Ok && world.Player(1).Items == 1, "existing reward and loot path");
+Check(world.Transfer(1, 3, new(0, 0)) == Outcome.Ok, "transfer constructs destination with adapter");
+world.Spawn(3, 9, new(1, 0), 10000);
+world.AdvanceActive(); world.AdvanceActive();
+Check(world.Attack(1, 9) == Outcome.Ok && world.Mob(3, 9).Hp == 10000 - strongDamage, "new map retains integration");
+var negative = new World(new ConstantDamage(-1));
+negative.Join(1, new(0, 0)); negative.Spawn(1, new(1, 0), 10);
+bool rejected = false;
+try { negative.Attack(1, 1); } catch (InvalidOperationException) { rejected = true; }
+Check(rejected && negative.Mob(1).Hp == 10 && negative.Player(1).Experience == 0 && !negative.HasDrop(1), "negative module result rejected before mutation");
+var zero = new World(new ConstantDamage(0));
+zero.Join(1, new(0, 0)); zero.Spawn(1, new(1, 0), 10);
+Check(zero.Attack(1, 1) == Outcome.Ok && zero.Mob(1).Hp == 10 && zero.Attack(1, 1) == Outcome.Cooldown, "zero damage is not a kill and consumes cooldown");
+Console.WriteLine($"Fixture damage: weak={weakDamage}, strong={strongDamage}");
+Console.WriteLine($"{count} damage integration checks passed");
+if (count != 13) throw new Exception("Unexpected check count");
+
+sealed class ConstantDamage(int value) : IAttackDamage
+{
+    public int Calculate(int attackerId, PlayerState attacker, int defenderId, MobState defender) => value;
+}
