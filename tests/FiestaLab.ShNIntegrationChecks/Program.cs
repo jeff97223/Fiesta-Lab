@@ -1,0 +1,71 @@
+using FiestaLab.Core;
+using FiestaLab.EmuZone;
+using FiestaLab.Content;
+using Fiesta.Collab.Core.Models;
+using Fiesta.Collab.Shn;
+using Fiesta.Collab.Shn.Crypto;
+using Microsoft.Extensions.Logging.Abstractions;
+
+int count = 0;
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception("FAIL: " + name);
+    Console.WriteLine("PASS: " + name); count++;
+}
+bool Reject<T>(Action action) where T : Exception
+{
+    try { action(); return false; }
+    catch (Exception e) when (e is T) { return true; }
+}
+ColumnDefinition Text() => new() { Name = "InxName", Type = ColumnType.String, Length = 32, SourceTypeCode = 9 };
+ColumnDefinition Num(string n) => new() { Name = n, Type = ColumnType.UInt32, Length = 4, SourceTypeCode = 3 };
+TableEntry Make(string name, string[] fields, params Dictionary<string, object?>[] rows) => new()
+{
+    Schema = new TableSchema { TableName = name, SourceFormat = "shn",
+        Columns = [Text(), .. fields.Select(Num)],
+        Metadata = new() { ["cryptHeader"] = Convert.ToBase64String(new byte[32]), ["header"] = 1818316900u } },
+    Rows = rows
+};
+Dictionary<string, object?> Info(uint id, string name, uint hp, uint npc = 0, uint type = 3) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Level"] = 60u, ["MaxHP"] = hp, ["IsNPC"] = npc, ["Type"] = type };
+Dictionary<string, object?> Server(uint id, string name, uint con, uint ac) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = 17u };
+var a = Info(10, "FixtureWeak", 1000); var b = Info(20, "FixtureStrong", 1200); var n = Info(30, "FixtureNpc", 0, 1, 6);
+var x = Server(10, "FixtureWeak", 150, 120); var y = Server(20, "FixtureStrong", 300, 240); var z = Server(30, "FixtureNpc", 0, 0);
+string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP"];
+var root = Path.Combine(Path.GetTempPath(), "fiesta-mob-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+try
+{
+    var parser = new ShnDataProvider(new ShnCrypto(), NullLogger<ShnDataProvider>.Instance);
+    await parser.WriteAsync(Path.Combine(root, "MobInfo.shn"), [Make("MobInfo", ic, a, b, n)]);
+    await parser.WriteAsync(Path.Combine(root, "MobInfoServer.shn"), [Make("MobInfoServer", sc, y, z, x)]);
+    var catalog = await MobCatalog.LoadAsync(root);
+    Check(catalog.Count == 3, "two synthetic SHN tables imported");
+    Check(catalog.Get("fixtureweak").Id == 10 && catalog.Get("FixtureStrong").Armour == 240, "ID join independent of row order and case insensitive lookup");
+    Check(catalog.Get("FixtureWeak").Experience == 17 && catalog.Get("FixtureWeak").MaxHp == 1000, "HP and XP columns retained");
+    Check(!catalog.Get("FixtureNpc").Fightable, "NPC excluded from combat");
+    Check(Reject<KeyNotFoundException>(() => catalog.Get("Unknown")), "missing definition rejected");
+    var host = new CatalogWorld(catalog, _ => new PhysicalAttackProfile(60, 300, 400, 400), 500);
+    var w = host.World;
+    w.Register(1); w.Register(2); w.Join(1, 1, new(0, 0)); w.Join(2, 2, new(0, 0));
+    host.Spawn(1, 99, "FixtureWeak", new(1, 0)); host.Spawn(2, 99, "FixtureStrong", new(1, 0));
+    Check(w.Mob(1, 99).Hp == 1000 && w.Mob(2, 99).Hp == 1200, "spawn uses table HP per map");
+    Check(w.Attack(1, 99) == Outcome.Ok && w.Mob(1, 99).Hp == 842, "table defence reaches Emu Zone weak hit");
+    Check(w.Attack(2, 99) == Outcome.Ok && w.Mob(2, 99).Hp == 1121, "table defence reaches Emu Zone strong hit");
+    Check(ReferenceEquals(host.Definition(1, 99), catalog.Get("FixtureWeak")), "immutable definition shared");
+    Check(Reject<ArgumentException>(() => host.Spawn(1, 100, "FixtureNpc", new(1, 0))), "cannot spawn NPC as enemy");
+    Check(Reject<ArgumentException>(() => host.Spawn(1, 99, "FixtureStrong", new(1, 0))) && w.Mob(1, 99).Hp == 842, "duplicate handle rejected without mutation");
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, a), Make("MobInfoServer", sc, y))), "missing join rejected");
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, a), Make("MobInfoServer", sc, x, x))), "duplicate server ID rejected");
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, a, a), Make("MobInfoServer", sc, x))), "duplicate info ID rejected");
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, a), Make("MobInfoServer", sc, Server(10, "Wrong", 150, 120)))), "join name mismatch rejected");
+    var missing = new Dictionary<string, object?>(x); missing.Remove("AC");
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, a), Make("MobInfoServer", sc, missing))), "missing defence column rejected");
+    var bad = new Dictionary<string, object?>(x) { ["Con"] = uint.MaxValue };
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, a), Make("MobInfoServer", sc, bad))), "integer overflow rejected");
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, Info(10, "FixtureWeak", 0)), Make("MobInfoServer", sc, x))), "zero enemy HP rejected");
+}
+finally { Directory.Delete(root, true); }
+Console.WriteLine($"{count} SHN mob integration checks passed");
+if (count != 18) throw new Exception("Unexpected check count");

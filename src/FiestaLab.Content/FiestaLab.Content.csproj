@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FiestaLab.EmuZone/FiestaLab.EmuZone.csproj" />
+    <ProjectReference Include="../../.upstream/ik-fiesta-collab/src/Fiesta.Collab.Shn/Fiesta.Collab.Shn.csproj" />
+  </ItemGroup>
+</Project>

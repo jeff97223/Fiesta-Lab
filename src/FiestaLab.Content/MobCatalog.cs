@@ -1,0 +1,118 @@
+using FiestaLab.Core;
+using FiestaLab.EmuZone;
+using Fiesta.Collab.Core.Models;
+using Fiesta.Collab.Shn;
+using Fiesta.Collab.Shn.Crypto;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace FiestaLab.Content;
+
+// Original adapter to IkaronClaude's pinned Apache-2.0 libraries.
+// Only these selected NA2016-style column names are supported; no inference or silent defaults.
+public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
+    int Constitution, int Armour, int Experience, bool Fightable)
+{
+    public PhysicalDefenseProfile Defense => new(Level, Constitution, Armour);
+}
+public sealed class MobCatalog
+{
+    private readonly Dictionary<string, MobDefinition> byName;
+    private MobCatalog(Dictionary<string, MobDefinition> definitions) => byName = definitions;
+    public int Count => byName.Count;
+    public MobDefinition Get(string name) => byName.TryGetValue(name, out var value)
+        ? value : throw new KeyNotFoundException("Unknown mob definition: " + name);
+
+    // Trusted, reviewed files only. Upstream parser is not hardened against hostile input.
+    public static async Task<MobCatalog> LoadAsync(string folder)
+    {
+        var parser = new ShnDataProvider(new ShnCrypto(), NullLogger<ShnDataProvider>.Instance);
+        async Task<TableEntry> Read(string filename)
+        {
+            string path = Path.Combine(folder, filename);
+            var info = new FileInfo(path);
+            if (info.Length > 16 * 1024 * 1024 || !parser.CanHandle(path))
+                throw new InvalidDataException("Unexpected SHN envelope: " + filename);
+            var tables = await parser.ReadAsync(path);
+            if (tables.Count != 1) throw new InvalidDataException("Expected one table");
+            return tables[0];
+        }
+        var infoTable = await Read("MobInfo.shn");
+        var serverTable = await Read("MobInfoServer.shn");
+        return FromTables(infoTable, serverTable);
+    }
+    private static int Number(Dictionary<string, object?> row, string key)
+    {
+        if (!row.TryGetValue(key, out var v)) throw new InvalidDataException("Missing " + key);
+        return v switch
+        {
+            byte n => n, sbyte n => n, ushort n => n, short n => n, int n => n,
+            uint n when n <= int.MaxValue => (int)n,
+            long n when n is >= int.MinValue and <= int.MaxValue => (int)n,
+            ulong n when n <= int.MaxValue => (int)n,
+            _ => throw new InvalidDataException("Invalid integer " + key)
+        };
+    }
+    private static string Name(Dictionary<string, object?> row) =>
+        row.TryGetValue("InxName", out var v) && v is string s && !string.IsNullOrWhiteSpace(s)
+            ? s : throw new InvalidDataException("Missing InxName");
+    public static MobCatalog FromTables(TableEntry info, TableEntry server)
+    {
+        if (info.Schema.TableName != "MobInfo" || server.Schema.TableName != "MobInfoServer" ||
+            info.Schema.SourceFormat != "shn" || server.Schema.SourceFormat != "shn")
+            throw new InvalidDataException("Unexpected table identity");
+        var serverById = new Dictionary<int, Dictionary<string, object?>>();
+        foreach (var row in server.Rows)
+        {
+            int id = Number(row, "ID");
+            if (id <= 0 || !serverById.TryAdd(id, row)) throw new InvalidDataException("Duplicate or invalid server ID");
+        }
+        var names = new Dictionary<string, MobDefinition>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<int>();
+        foreach (var row in info.Rows)
+        {
+            int id = Number(row, "ID");
+            string name = Name(row);
+            if (id <= 0 || !seen.Add(id) || !serverById.TryGetValue(id, out var sr) ||
+                !string.Equals(name, Name(sr), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Mob table join mismatch");
+            int level = Number(row, "Level"), hp = Number(row, "MaxHP");
+            int npc = Number(row, "IsNPC"), type = Number(row, "Type");
+            int con = Number(sr, "Con"), ac = Number(sr, "AC"), xp = Number(sr, "MonEXP");
+            // Upstream MobType values 0..5 are the six combat families. Conservative subset:
+            // unknown, NPC, resource and object types are not spawned by this adapter.
+            bool fightable = npc == 0 && type is >= 0 and <= 5;
+            if (npc is < 0 or > 1 || type is < 0 or > 13 || level < 0 || hp < 0 || con < 0 || ac < 0 || xp < 0 ||
+                (fightable && (level == 0 || hp == 0)))
+                throw new InvalidDataException("Invalid mob fields");
+            if (!names.TryAdd(name, new(id, name, level, hp, con, ac, xp, fightable)))
+                throw new InvalidDataException("Duplicate mob name");
+        }
+        if (names.Count == 0 || seen.Count != serverById.Count) throw new InvalidDataException("Unmatched mob tables");
+        return new MobCatalog(names);
+    }
+}
+
+// Single-owner prototype. Each instance handle is local to a map; immutable definitions are shared.
+public sealed class CatalogWorld
+{
+    private readonly MobCatalog catalog;
+    private readonly Dictionary<(int Map, int Handle), MobDefinition> instances = new();
+    public WorldDirectory World { get; }
+    public CatalogWorld(MobCatalog catalog, Func<int, PhysicalAttackProfile> attack, int rollPermille)
+    {
+        this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        ArgumentNullException.ThrowIfNull(attack);
+        if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
+        World = new WorldDirectory(map => new EmuZoneDamage(attack,
+            handle => instances[(map, handle)].Defense, rollPermille));
+    }
+    public void Spawn(int map, int handle, string name, Cell position)
+    {
+        var definition = catalog.Get(name);
+        if (!definition.Fightable) throw new ArgumentException("Not a combat mob", nameof(name));
+        if (instances.ContainsKey((map, handle))) throw new ArgumentException("Duplicate mob handle", nameof(handle));
+        World.Spawn(map, handle, position, definition.MaxHp);
+        instances.Add((map, handle), definition);
+    }
+    public MobDefinition Definition(int map, int handle) => instances[(map, handle)];
+}
