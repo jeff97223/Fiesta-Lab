@@ -44,7 +44,35 @@ public sealed class WorldDirectory
         active.Add(mapId);
     }
 
-    // Disconnect loses synthetic character state, as in P0. No transfer operation yet.
+    // Trusted server-side command, not a client teleport API. No external I/O.
+    // Single owner: expected validation failures leave source, route and target unchanged.
+    public Outcome Transfer(int playerId, int destinationId, Cell arrival)
+    {
+        if (!playerMaps.TryGetValue(playerId, out var sourceId)) return Outcome.Missing;
+        if (!registered.Contains(destinationId) || destinationId == sourceId) return Outcome.Invalid;
+
+        var source = GetLoaded(sourceId);
+        bool exists = loaded.TryGetValue(destinationId, out var destination);
+        destination ??= new World();
+        var state = source.Player(playerId);
+        long remaining = source.RemainingAttackCooldown(playerId);
+        var result = destination.AcceptTransfer(playerId, state, arrival, remaining);
+        if (result != Outcome.Ok) return result;
+
+        // Source membership was already established; no concurrent mutation is allowed.
+        if (!source.Leave(playerId))
+        {
+            destination.Leave(playerId);
+            throw new InvalidOperationException("Routing invariant broken");
+        }
+        if (!exists) loaded.Add(destinationId, destination);
+        playerMaps[playerId] = destinationId;
+        active.Add(destinationId);
+        if (!source.Active) active.Remove(sourceId);
+        return Outcome.Ok;
+    }
+
+    // Disconnect loses synthetic character state, as in P0.
     public bool Leave(int playerId)
     {
         if (!playerMaps.TryGetValue(playerId, out var mapId)) return false;

@@ -1,0 +1,22 @@
+name: M010 - Map transfer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Original P0 regression
+        run: dotnet run --project tests/FiestaLab.Checks/FiestaLab.Checks.csproj -c Release
+      - name: Multi-map P1 checks
+        run: dotnet run --project tests/FiestaLab.MultiMapChecks/FiestaLab.MultiMapChecks.csproj -c Release
+      - name: Map transfer P2 checks
+        run: dotnet run --project tests/FiestaLab.TransferChecks/FiestaLab.TransferChecks.csproj -c Release

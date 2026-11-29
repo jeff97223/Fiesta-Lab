@@ -29,6 +29,22 @@ public sealed class World
         if (id <= 0 || !Inside(position) || blocked.Contains(position) || items < 0 || items > Capacity) throw new ArgumentException("Invalid player");
         players.Add(id, new(position, 0, items));
     }
+    // Internal, single-owner transfer contract. Remaining ticks are rebased on destination clock.
+    internal long RemainingAttackCooldown(int id) =>
+        nextAttack.TryGetValue(id, out var next) ? Math.Max(0, next - Tick) : 0;
+
+    internal Outcome AcceptTransfer(int id, PlayerState state, Cell arrival, long cooldown)
+    {
+        if (id <= 0 || players.ContainsKey(id) || state.Experience < 0 ||
+            state.Items < 0 || state.Items > Capacity || cooldown < 0)
+            return Outcome.Invalid;
+        if (!Inside(arrival) || blocked.Contains(arrival)) return Outcome.Blocked;
+        if (cooldown > long.MaxValue - Tick) return Outcome.Invalid;
+        players.Add(id, state with { Position = arrival });
+        if (cooldown != 0) nextAttack.Add(id, Tick + cooldown);
+        return Outcome.Ok;
+    }
+
     // Leave is destructive in this synthetic prototype. Persistence is a separate milestone.
     public bool Leave(int id) { nextAttack.Remove(id); return players.Remove(id); }
     public void Spawn(int id, Cell position, int hp)
