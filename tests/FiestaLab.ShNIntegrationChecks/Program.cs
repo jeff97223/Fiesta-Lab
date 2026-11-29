@@ -28,10 +28,10 @@ TableEntry Make(string name, string[] fields, params Dictionary<string, object?>
 };
 Dictionary<string, object?> Info(uint id, string name, uint hp, uint npc = 0, uint type = 3) =>
     new() { ["InxName"] = name, ["ID"] = id, ["Level"] = 60u, ["MaxHP"] = hp, ["IsNPC"] = npc, ["Type"] = type };
-Dictionary<string, object?> Server(uint id, string name, uint con, uint ac) =>
-    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = 17u };
+Dictionary<string, object?> Server(uint id, string name, uint con, uint ac, uint xp = 17) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = xp };
 var a = Info(10, "FixtureWeak", 1000); var b = Info(20, "FixtureStrong", 1200); var n = Info(30, "FixtureNpc", 0, 1, 6);
-var x = Server(10, "FixtureWeak", 150, 120); var y = Server(20, "FixtureStrong", 300, 240); var z = Server(30, "FixtureNpc", 0, 0);
+var x = Server(10, "FixtureWeak", 150, 120); var y = Server(20, "FixtureStrong", 300, 240, 31); var z = Server(30, "FixtureNpc", 0, 0);
 string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP"];
 var root = Path.Combine(Path.GetTempPath(), "fiesta-mob-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
@@ -65,7 +65,28 @@ try
     var bad = new Dictionary<string, object?>(x) { ["Con"] = uint.MaxValue };
     Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, a), Make("MobInfoServer", sc, bad))), "integer overflow rejected");
     Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, Info(10, "FixtureWeak", 0)), Make("MobInfoServer", sc, x))), "zero enemy HP rejected");
+    Check(w.Player(1).Experience == 0 && w.Player(2).Experience == 0, "nonlethal hits grant no XP");
+    Check(w.Mob(1, 99).ExperienceReward == 17 && w.Mob(2, 99).ExperienceReward == 31, "distinct SHN rewards reach map instances");
+    for (int i = 0; i < 6; i++)
+    {
+        w.AdvanceActive(); w.AdvanceActive();
+        if (w.Attack(1, 99) != Outcome.Ok) throw new Exception("Unexpected weak attack result");
+    }
+    Check(w.Mob(1, 99).Hp == 0 && w.Player(1).Experience == 17, "weak kill awards exactly its SHN XP");
+    Check(w.Player(2).Experience == 0 && w.Mob(2, 99).Hp == 1121, "other map reward unaffected");
+    Check(w.Attack(1, 99) == Outcome.Missing && w.Player(1).Experience == 17, "no repeated kill XP");
+    for (int i = 0; i < 15; i++)
+    {
+        w.AdvanceActive(); w.AdvanceActive();
+        if (w.Attack(2, 99) != Outcome.Ok) throw new Exception("Unexpected strong attack result");
+    }
+    Check(w.Mob(2, 99).Hp == 0 && w.Player(2).Experience == 31, "strong kill awards different SHN XP");
+    Check(w.Transfer(1, 2, new(0, 0)) == Outcome.Ok && w.Player(1).Experience == 17, "table reward survives map transfer");
+    var zero = new World();
+    zero.Join(1, new(0, 0)); zero.Spawn(1, new(1, 0), 10, 0);
+    Check(zero.Attack(1, 1) == Outcome.Ok && zero.Mob(1, 1).Hp == 0 && zero.Player(1).Experience == 0, "zero reward is valid");
+    Check(Reject<ArgumentException>(() => zero.Spawn(2, new(1, 0), 10, -1)) && Reject<KeyNotFoundException>(() => zero.Mob(2)), "negative reward rejected before spawn");
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine($"{count} SHN mob integration checks passed");
-if (count != 18) throw new Exception("Unexpected check count");
+if (count != 27) throw new Exception("Unexpected check count");

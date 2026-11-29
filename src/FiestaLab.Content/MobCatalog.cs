@@ -111,7 +111,7 @@ public sealed class CatalogWorld
         var definition = catalog.Get(name);
         if (!definition.Fightable) throw new ArgumentException("Not a combat mob", nameof(name));
         if (instances.ContainsKey((map, handle))) throw new ArgumentException("Duplicate mob handle", nameof(handle));
-        World.Spawn(map, handle, position, definition.MaxHp);
+        World.Spawn(map, handle, position, definition.MaxHp, definition.Experience);
         instances.Add((map, handle), definition);
     }
     public MobDefinition Definition(int map, int handle) => instances[(map, handle)];

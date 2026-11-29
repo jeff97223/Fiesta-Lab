@@ -115,7 +115,8 @@ public sealed class WorldDirectory
         return true;
     }
 
-    public void Spawn(int mapId, int mobId, Cell position, int hp) => GetLoaded(mapId).Spawn(mobId, position, hp);
+    public void Spawn(int mapId, int mobId, Cell position, int hp, int experienceReward = 5) =>
+        GetLoaded(mapId).Spawn(mobId, position, hp, experienceReward);
     public void Block(int mapId, Cell position) => GetLoaded(mapId).Block(position);
     public Outcome Move(int playerId, Cell target) =>
         playerMaps.TryGetValue(playerId, out var mapId) ? GetLoaded(mapId).Move(playerId, target) : Outcome.Missing;

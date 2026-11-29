@@ -7,13 +7,17 @@ public readonly record struct Cell(int X, int Y)
     public long Distance(Cell other) => Math.Abs((long)X - other.X) + Math.Abs((long)Y - other.Y);
 }
 public readonly record struct PlayerState(Cell Position, long Experience, int Items);
-public readonly record struct MobState(Cell Position, int Hp, int MaxHp);
+public readonly record struct MobState(Cell Position, int Hp, int MaxHp)
+{
+    // Base solo reward; no level-gap, party, rate or event modifiers yet.
+    public int ExperienceReward { get; init; } = 5;
+}
 public readonly record struct DropState(Cell Position, int Owner);
 public enum Outcome { Ok, Invalid, OutOfRange, Cooldown, Missing, NotOwner, Full, Blocked }
 
 public sealed class World
 {
-    private const int Size = 32, Capacity = 10, AttackDamage = 10, AttackCooldown = 2, KillExperience = 5;
+    private const int Size = 32, Capacity = 10, AttackDamage = 10, AttackCooldown = 2;
     private readonly IAttackDamage? attackDamage;
     public World(IAttackDamage? attackDamage = null) => this.attackDamage = attackDamage;
     private readonly Dictionary<int, PlayerState> players = new();
@@ -52,10 +56,10 @@ public sealed class World
 
     // Leave is destructive in this synthetic prototype. Persistence is a separate milestone.
     public bool Leave(int id) { nextAttack.Remove(id); return players.Remove(id); }
-    public void Spawn(int id, Cell position, int hp)
+    public void Spawn(int id, Cell position, int hp, int experienceReward = 5)
     {
-        if (id <= 0 || !Inside(position) || blocked.Contains(position) || hp <= 0 || drops.ContainsKey(id)) throw new ArgumentException("Invalid mob");
-        mobs.Add(id, new(position, hp, hp));
+        if (id <= 0 || !Inside(position) || blocked.Contains(position) || hp <= 0 || experienceReward < 0 || drops.ContainsKey(id)) throw new ArgumentException("Invalid mob");
+        mobs.Add(id, new MobState(position, hp, hp) { ExperienceReward = experienceReward });
     }
     public PlayerState Player(int id) => players[id];
     public MobState Mob(int id) => mobs[id];
@@ -77,7 +81,7 @@ public sealed class World
         if (damage < 0) throw new InvalidOperationException("Negative damage from module");
         int hp = Math.Max(0, m.Hp - damage);
         long nextTick = checked(Tick + AttackCooldown);
-        long xp = hp == 0 ? checked(p.Experience + KillExperience) : p.Experience;
+        long xp = hp == 0 ? checked(p.Experience + m.ExperienceReward) : p.Experience;
         nextAttack[player] = nextTick;
         mobs[mob] = m with { Hp = hp };
         if (hp == 0) { players[player] = p with { Experience = xp }; drops.Add(mob, new(m.Position, player)); }
