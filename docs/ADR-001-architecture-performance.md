@@ -1,0 +1,12 @@
+# ADR-001 — Architecture modulaire et performance
+Date : 29 novembre 2026. Décision de direction validée par le propriétaire du projet. C#/.NET 10 reste le point de départ, pas une contrainte définitive. Pas de réécriture ni d'introduction d'un runtime supplémentaire sans mesure.
+## Architecture
+- Domaine et simulation indépendants du protocole, des données importées et de la persistance. Contrats de modules et jeux de tests reproductibles ; dépendances dans un seul sens. Pas de couplage direct à des objets mémoire spécifiques à un langage.
+- Monolithe modulaire initial (Linux), propriété exclusive de l'état d'une carte par son ordonnanceur. Paralléliser entre cartes seulement quand les transferts et l'ordre des événements sont définis. Activation/désactivation et annulation explicites ; pas de boucle permanente par monstre.
+- Noyau C# de départ. Possibilité de remplacer un module par Rust/C++ via ABI C stable, buffers contigus, traitements par lots, ownership et codes d'erreur explicites. Pas d'appel natif par entité si le coût de frontière annule le gain. Go ou service séparé uniquement si son isolation, son débit ou son déploiement le justifient. Lua pour scripts bornés en temps/mémoire ; Python pour outils hors runtime.
+- Les implémentations alternatives doivent passer les mêmes tests fonctionnels, être compatibles avec la licence et conserver une voie de retour au code précédent. Aucun présupposé de supériorité d'un langage.
+## Boucle de décision
+Mesurer -> profiler -> optimiser l'algorithme et les allocations -> comparer une alternative si nécessaire -> conserver le meilleur compromis à comportement identique.
+Mesurer CPU, RSS/heap, allocations et pauses GC, p50/p95/p99 des ticks, débit, nombre d'entités actives, coût des transferts interlangages, stabilité et rétention mémoire après cycles de connexion/déconnexion. Tester 100/1 000/10 000/100 000 entités synthétiques et plusieurs niveaux de joueurs simulés ; séparer cartes actives et inactives. Cas et graine identiques, build Release, même machine, durée et échauffement, répéter. Pas de conclusion quantitative sur GitHub Actions partagé sans répétitions et réserve sur la variabilité. Seuils de latence et RAM à fixer selon scénario réel, pas arbitrairement. Comparaison par module, pas réécriture de quatre serveurs complets.
+## État
+Cette ADR documente une direction, elle ne prétend pas que les interfaces, le profiling ou les benchmarks sont déjà implémentés. Aucun changement au noyau validé M010-P0.
