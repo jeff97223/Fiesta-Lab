@@ -12,6 +12,8 @@ namespace FiestaLab.Content;
 public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     int Constitution, int Armour, int Experience, bool Fightable)
 {
+    public int TypeCode { get; init; }
+    public int DetectCode { get; init; }
     public PhysicalDefenseProfile Defense => new(Level, Constitution, Armour);
 }
 public sealed class MobCatalog
@@ -64,7 +66,7 @@ public sealed class MobCatalog
         foreach (var row in server.Rows)
         {
             int id = Number(row, "ID");
-            if (id <= 0 || !serverById.TryAdd(id, row)) throw new InvalidDataException("Duplicate or invalid server ID");
+            if (id < 0 || !serverById.TryAdd(id, row)) throw new InvalidDataException("Duplicate or invalid server ID");
         }
         var names = new Dictionary<string, MobDefinition>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<int>();
@@ -72,7 +74,7 @@ public sealed class MobCatalog
         {
             int id = Number(row, "ID");
             string name = Name(row);
-            if (id <= 0 || !seen.Add(id) || !serverById.TryGetValue(id, out var sr) ||
+            if (id < 0 || !seen.Add(id) || !serverById.TryGetValue(id, out var sr) ||
                 !string.Equals(name, Name(sr), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Mob table join mismatch");
             int level = Number(row, "Level"), hp = Number(row, "MaxHP");
@@ -80,11 +82,16 @@ public sealed class MobCatalog
             int con = Number(sr, "Con"), ac = Number(sr, "AC"), xp = Number(sr, "MonEXP");
             // Upstream MobType values 0..5 are the six combat families. Conservative subset:
             // unknown, NPC, resource and object types are not spawned by this adapter.
-            bool fightable = npc == 0 && type is >= 0 and <= 5;
-            if (npc is < 0 or > 1 || type is < 0 or > 13 || level < 0 || hp < 0 || con < 0 || ac < 0 || xp < 0 ||
+            int detect = Number(sr, "EnemyDetectType");
+            // Preserve unfamiliar type codes, but don't enable their combat without evidence.
+            // Zero-level/zero-HP NoBrain objects are noncombat, even inside a known family.
+            bool inertObject = level == 0 && hp == 0 && detect == 2;
+            bool fightable = npc == 0 && type is >= 0 and <= 5 && !inertObject;
+            if (npc is < 0 or > 1 || type < 0 || detect < 0 || level < 0 || hp < 0 || con < 0 || ac < 0 || xp < 0 ||
                 (fightable && (level == 0 || hp == 0)))
                 throw new InvalidDataException("Invalid mob fields");
-            if (!names.TryAdd(name, new(id, name, level, hp, con, ac, xp, fightable)))
+            if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
+                { TypeCode = type, DetectCode = detect }))
                 throw new InvalidDataException("Duplicate mob name");
         }
         if (names.Count == 0 || seen.Count != serverById.Count) throw new InvalidDataException("Unmatched mob tables");

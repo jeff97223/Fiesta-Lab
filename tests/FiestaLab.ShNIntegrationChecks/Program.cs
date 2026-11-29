@@ -28,11 +28,11 @@ TableEntry Make(string name, string[] fields, params Dictionary<string, object?>
 };
 Dictionary<string, object?> Info(uint id, string name, uint hp, uint npc = 0, uint type = 3) =>
     new() { ["InxName"] = name, ["ID"] = id, ["Level"] = 60u, ["MaxHP"] = hp, ["IsNPC"] = npc, ["Type"] = type };
-Dictionary<string, object?> Server(uint id, string name, uint con, uint ac, uint xp = 17) =>
-    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = xp };
+Dictionary<string, object?> Server(uint id, string name, uint con, uint ac, uint xp = 17, uint detect = 0) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = xp, ["EnemyDetectType"] = detect };
 var a = Info(10, "FixtureWeak", 1000); var b = Info(20, "FixtureStrong", 1200); var n = Info(30, "FixtureNpc", 0, 1, 6);
 var x = Server(10, "FixtureWeak", 150, 120); var y = Server(20, "FixtureStrong", 300, 240, 31); var z = Server(30, "FixtureNpc", 0, 0);
-string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP"];
+string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP", "EnemyDetectType"];
 var root = Path.Combine(Path.GetTempPath(), "fiesta-mob-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
@@ -86,7 +86,18 @@ try
     zero.Join(1, new(0, 0)); zero.Spawn(1, new(1, 0), 10, 0);
     Check(zero.Attack(1, 1) == Outcome.Ok && zero.Mob(1).Hp == 0 && zero.Player(1).Experience == 0, "zero reward is valid");
     Check(Reject<ArgumentException>(() => zero.Spawn(2, new(1, 0), 10, -1)) && Reject<KeyNotFoundException>(() => zero.Mob(2)), "negative reward rejected before spawn");
+    var idZero = MobCatalog.FromTables(Make("MobInfo", ic, Info(0, "FixtureZeroId", 26)), Make("MobInfoServer", sc, Server(0, "FixtureZeroId", 2, 3)));
+    Check(idZero.Get("FixtureZeroId").Id == 0 && idZero.Get("FixtureZeroId").Fightable, "zero definition ID valid");
+    var zh = new CatalogWorld(idZero, _ => new PhysicalAttackProfile(60, 300, 400, 400), 500);
+    zh.World.Register(1); zh.World.Join(1, 1, new(0, 0)); zh.Spawn(1, 1, "FixtureZeroId", new(1, 0));
+    Check(zh.World.Mob(1, 1).Hp == 26, "definition ID zero does not imply instance handle zero");
+    var unknown = MobCatalog.FromTables(Make("MobInfo", ic, Info(40, "FixtureUnknown", 100, 0, 32)), Make("MobInfoServer", sc, Server(40, "FixtureUnknown", 3, 4)));
+    Check(unknown.Get("FixtureUnknown").TypeCode == 32 && !unknown.Get("FixtureUnknown").Fightable, "unmapped type preserved but not enabled");
+    var inert = Info(50, "FixtureInert", 0, 0, 1); inert["Level"] = 0u;
+    var inertCatalog = MobCatalog.FromTables(Make("MobInfo", ic, inert), Make("MobInfoServer", sc, Server(50, "FixtureInert", 0, 0, 0, 2)));
+    Check(!inertCatalog.Get("FixtureInert").Fightable && inertCatalog.Get("FixtureInert").DetectCode == 2, "zero HP zero level NoBrain object retained");
+    Check(Reject<InvalidDataException>(() => MobCatalog.FromTables(Make("MobInfo", ic, inert), Make("MobInfoServer", sc, Server(50, "FixtureInert", 0, 0)))), "zero HP enemy still rejected");
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine($"{count} SHN mob integration checks passed");
-if (count != 27) throw new Exception("Unexpected check count");
+if (count != 32) throw new Exception("Unexpected check count");
