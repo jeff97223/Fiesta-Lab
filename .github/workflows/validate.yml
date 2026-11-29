@@ -1,0 +1,22 @@
+name: Fiesta Lab - validation du noyau
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: SDK
+        run: dotnet --info
+      - name: Build original core and checks
+        run: dotnet build tests/FiestaLab.Checks/FiestaLab.Checks.csproj -c Release
+      - name: Execute synthetic checks
+        run: dotnet run --project tests/FiestaLab.Checks/FiestaLab.Checks.csproj -c Release --no-build
