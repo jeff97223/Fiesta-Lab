@@ -10,6 +10,7 @@ public sealed class MapTargetIndex
     private readonly TargetCandidate[] players;
     private readonly Dictionary<(int X, int Y), List<int>> buckets = new();
     private readonly Dictionary<TargetIdentity, int> byId = new();
+    public int MapId => mapId;
     public int CandidateCount => players.Length;
     public int BucketCount => buckets.Count;
 
@@ -45,7 +46,7 @@ public sealed class MapTargetIndex
     }
 
     public TargetingFrame BuildFrame(int x, int y, int facing, bool alive,
-        MobTargetingProfile profile, int nowTenths, IReadOnlyList<AggroEntry> hate)
+        MobTargetingProfile profile, int nowTenths, IReadOnlyList<AggroEntry> hate, bool includeSight = true)
     {
         ArgumentNullException.ThrowIfNull(hate);
         if (!Valid(x, y) || profile.DetectRange is < 0 or > Limit)
@@ -56,7 +57,7 @@ public sealed class MapTargetIndex
         foreach (var h in hate)
             if (byId.TryGetValue(h.Id, out int i)) selected.Add(i);
 
-        if (alive && profile.DetectCode == 1 && profile.DetectRange > 0)
+        if (includeSight && alive && profile.DetectCode == 1 && profile.DetectRange > 0)
         {
             // Offset <= range; two times range plus rounding margin is conservative.
             int reach = 2 * profile.DetectRange + 2;
