@@ -1,0 +1,2 @@
+# M011 — Validation adaptations NA2016
+29 novembre 2026. Run https://github.com/jeff97223/Fiesta-Lab/actions/runs/46319599182, job 141524390667, commit d6f84387ba773b43df70c9610eeb158aeb998bb4. Journaux consultés directement : success, 104 contrôles P0-P4 + 32 SHN = 136/136, cinq nouveaux cas réussis. Total campagnes retenues 552 (136+19+369+28), sans répétitions ni échecs historiques. Les cinq tests reproduisent les anomalies avec fixtures synthétiques; aucun test C# des données réelles à ce stade. Avertissement infrastructure Node non bloquant.

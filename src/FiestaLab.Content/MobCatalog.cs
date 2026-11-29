@@ -42,7 +42,7 @@ public sealed class MobCatalog
         var serverTable = await Read("MobInfoServer.shn");
         return FromTables(infoTable, serverTable);
     }
-    private static int Number(Dictionary<string, object?> row, string key)
+    internal static int Number(Dictionary<string, object?> row, string key)
     {
         if (!row.TryGetValue(key, out var v)) throw new InvalidDataException("Missing " + key);
         return v switch
