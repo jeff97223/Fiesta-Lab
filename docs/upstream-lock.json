@@ -33,6 +33,15 @@
     "revision": "eb69c9e9ff21a86942a6622d4223ba8abfa28a8d",
     "archive_sha256": "7169a480228e2c1bf52038db1deac076fe594a3274c407474eeb684ff56fa2bd",
     "license": "Apache-2.0",
-    "status": "CRC valid; pinned revision checked; selected SHN/TXT baseline prepared; build not run"
+    "status": "CRC valid; selected synthetic SHN and ShineTable format tests 28/28 passed on Linux",
+    "validation": {
+      "run": 46312587545,
+      "job": 141502142644,
+      "shn_passed": 8,
+      "shine_passed": 20,
+      "failed": 0,
+      "not_executed": 0,
+      "scope": "selected synthetic format tests; real game fixtures, SQL, CLI and full integration excluded"
+    }
   }
 ]

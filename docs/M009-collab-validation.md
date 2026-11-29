@@ -1,0 +1,5 @@
+# M009 — Collab: validation des formats
+29 novembre 2026. [Run 46312587545](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46312587545), job 141502142644, commit Fiesta Lab e9d2a9912fc726dfd34308566cd77b9045879166. Révision amont eb69c9e9ff21a86942a6622d4223ba8abfa28a8d.
+Journaux et compteurs TRX consultés directement. SHN: 8/8, TXT/configuration: 20/20, aucun échec ni cas non exécuté dans la sélection. Les deux projets tests et leurs dépendances compilent et s'exécutent sous Linux .NET 10. Avertissement de dépréciation Node punycode dans l'infrastructure Actions, sans échec du job.
+Bilan des campagnes retenues: noyau 19/19, FiestaLib corrigé 19/19, Emu Zone 369/369, Collab 28/28 = 435/435. Les six échecs historiques FiestaLib sont conservés dans le rapport original; il ne s'agit pas d'un taux global de tous les runs.
+Les tests Collab emploient des fixtures synthétiques. Aucun résultat pour les fichiers réels, QuestData, SQL, CLI ou la chaîne complète d'importation. Aucun client réel ni binaire historique exécuté. Ne pas confondre validation de modules séparés et intégration. Les trois briques restent candidates.
