@@ -84,7 +84,7 @@ try
     Check(w.Transfer(1, 2, new(0, 0)) == Outcome.Ok && w.Player(1).Experience == 17, "table reward survives map transfer");
     var zero = new World();
     zero.Join(1, new(0, 0)); zero.Spawn(1, new(1, 0), 10, 0);
-    Check(zero.Attack(1, 1) == Outcome.Ok && zero.Mob(1, 1).Hp == 0 && zero.Player(1).Experience == 0, "zero reward is valid");
+    Check(zero.Attack(1, 1) == Outcome.Ok && zero.Mob(1).Hp == 0 && zero.Player(1).Experience == 0, "zero reward is valid");
     Check(Reject<ArgumentException>(() => zero.Spawn(2, new(1, 0), 10, -1)) && Reject<KeyNotFoundException>(() => zero.Mob(2)), "negative reward rejected before spawn");
 }
 finally { Directory.Delete(root, true); }
