@@ -45,8 +45,8 @@ Check(next.Mobs.All(x => x.Result.AppliedDamage == 0) && m.Roster.Hp(b) == 100, 
 Check(m.RemoveMob(10) && !m.RemoveMob(10) && m.MobCount == 1, "removed actor not scheduled");
 m.ObserveDamage(20, b, 10, 1000, 3);
 Check(Reject(() => m.Tick(2)), "tick cannot precede accepted input");
-Check(m.Tick(3).Mobs.Count == 1 && m.Roster.Hp(b) == 100, "remaining actor cooldown retained");
-Check(m.Tick(6).Mobs.Single().Result.AppliedDamage == 25 && m.Roster.Hp(b) == 75, "remaining actor resumes attack");
+Check(m.Tick(3).Mobs.Single().Result.AppliedDamage == 25 && m.Roster.Hp(b) == 75, "actor that never started a strike is ready for new target");
+Check(m.Tick(6).Mobs.Single().Result.AppliedDamage == 0 && m.Roster.Hp(b) == 75, "cooldown follows actual strike start");
 m.Roster.Remove(b);
 var empty = m.Tick(7);
 Check(empty.IndexBuilds == 1 && empty.IndexedPlayers == 0 && empty.Mobs.Count == 1, "empty player list still processes actor state");
