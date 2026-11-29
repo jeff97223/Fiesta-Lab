@@ -1,0 +1,34 @@
+name: M009 - Collab formats baseline
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  format-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Retrieve pinned public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/ik-fiesta-collab
+          git -C .upstream/ik-fiesta-collab init
+          git -C .upstream/ik-fiesta-collab fetch --depth=1 https://github.com/IkaronClaude/ik-fiesta-collab.git eb69c9e9ff21a86942a6622d4223ba8abfa28a8d
+          git -C .upstream/ik-fiesta-collab checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD)" = "eb69c9e9ff21a86942a6622d4223ba8abfa28a8d"
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
+      - name: SHN byte round-trip and encoding tests
+        run: dotnet test .upstream/ik-fiesta-collab/tests/Fiesta.Collab.Shn.Tests/Fiesta.Collab.Shn.Tests.csproj -c Release --filter 'FullyQualifiedName~ShnDataProviderRoundTripTests|FullyQualifiedName~LosslessEucKrTests' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=shn.trx' --results-directory "$RUNNER_TEMP/collab-results"
+      - name: ShineTable synthetic text format tests
+        if: success() || failure()
+        run: dotnet test .upstream/ik-fiesta-collab/tests/Fiesta.Collab.ShineTable.Tests/Fiesta.Collab.ShineTable.Tests.csproj -c Release --filter 'FullyQualifiedName~ConfigTableFormatRoundTripTests|FullyQualifiedName~DelimiterDirectiveTests|FullyQualifiedName~ShineTableFormatRoundTripTests' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=shine.trx' --results-directory "$RUNNER_TEMP/collab-results"
+      - name: Verify exact result counts
+        if: always()
+        run: python3 tools/check_collab_trx.py "$RUNNER_TEMP/collab-results/shn.trx" "$RUNNER_TEMP/collab-results/shine.trx"
