@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+*.exe
+*.dll
+*.pdb
+*.bak
+*.shn
+*.zip
+*.rar
+*.7z
+.env

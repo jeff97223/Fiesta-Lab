@@ -1,0 +1,23 @@
+[
+  {
+    "repo": "https://github.com/IkaronClaude/FiestaLib-Reloaded",
+    "revision": "06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca",
+    "archive_sha256": "dd4f9d62a85fd171d51525c6f7bad8d28d044cf0e7643ca75dade54996cd8455",
+    "license": "Apache-2.0",
+    "status": "CRC valid; build not run"
+  },
+  {
+    "repo": "https://github.com/IkaronClaude/ik-fiesta-emu-zone",
+    "revision": "283e8ec41aff0c90c57f55c6d017fb4da58adf35",
+    "archive_sha256": "11f5babb9bc8a9707b1b1d4fd1379f76329c96ddc63f4af9d2b7aa8799c04c14",
+    "license": "Apache-2.0",
+    "status": "CRC valid; build not run"
+  },
+  {
+    "repo": "https://github.com/IkaronClaude/ik-fiesta-collab",
+    "revision": "eb69c9e9ff21a86942a6622d4223ba8abfa28a8d",
+    "archive_sha256": "7169a480228e2c1bf52038db1deac076fe594a3274c407474eeb684ff56fa2bd",
+    "license": "Apache-2.0",
+    "status": "CRC valid; build not run"
+  }
+]
