@@ -1,0 +1,89 @@
+using FiestaLab.Core;
+using FiestaLab.EmuZone;
+using FiestaLab.Content;
+
+int count = 0;
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception("FAIL: " + name);
+    Console.WriteLine("PASS: " + name); count++;
+}
+bool Reject<T>(Action action) where T : Exception
+{
+    try { action(); return false; }
+    catch (Exception e) when (e is T) { return true; }
+}
+TargetIdentity a = new(1, 1), b = new(2, 1);
+var selector = new EmuZoneTargeting();
+var nav = new OpenNavigation();
+bool Visible(int map, PursuitPoint from, PursuitPoint to) => true;
+bool Hidden(int map, PursuitPoint from, PursuitPoint to) => false;
+MobActor Actor(int map = 1) => new(map, new(0, 0), new(0, 100, 500, 20000),
+    new(1500, 30, 0, 1), new(3, 10, 5), 10, 1);
+var mob = new MobDefinition(0, "FixtureMob", 60, 1000, 1, 2, 5, true);
+var weapon = new MobAttackDefinition(0, "FixtureMob", 0, "-", 0, 0, 0, 1000, 500, 0,
+    400, 400, 0, 0, 0, 0, 10, 0, 0, "", 0, 0, 0);
+var profile = MobPhysicalStrikeProfiles.Create(mob, weapon, 300);
+Check(profile == new PhysicalAttackProfile(60, 300, 400, 400), "weapon physical range reaches attack profile");
+Check(Reject<ArgumentException>(() => MobPhysicalStrikeProfiles.Create(mob, weapon with { HitType = 1 }, 300)), "magic not silently treated as physical");
+Check(Reject<ArgumentException>(() => MobPhysicalStrikeProfiles.Create(mob, weapon with { MinPhysical = 401 }, 300)), "inverted damage rejected");
+Check(Reject<ArgumentException>(() => MobPhysicalStrikeProfiles.Create(mob, weapon with { MobId = 3 }, 300)), "wrong mob rejected");
+Check(Reject<ArgumentException>(() => MobPhysicalStrikeProfiles.Create(mob, weapon with { Index = 1 }, 300)), "skill index not basic attack");
+var calc = new EmuZonePhysicalStrike(profile, id => id == a ? new(60, 150, 120) : new(60, 300, 240), 500);
+Check(calc.Calculate(a) == 158 && calc.Calculate(b) == 79, "upstream physical formula on player defence");
+
+var roster = new MapCombatRoster(1);
+roster.Add(a, 10, 200); roster.Add(b, 10, 200);
+Check(Reject<ArgumentException>(() => roster.Add(new(1, 2), 0, 0, 100)), "duplicate local handle rejected");
+var actor = Actor();
+actor.ObserveDamage(a, 100, 1000, 0);
+var strike = new MobStrikeActor(actor, new(2, 5), calc);
+MobStrikeTick T(int t, bool alive = true, bool visible = true) =>
+    strike.Tick(roster, roster.BuildIndex(64), selector, nav, visible ? Visible : Hidden, 0, t, alive);
+Check(T(0).Event == MobStrikeEvent.Started && roster.Hp(a) == 200, "windup does not apply damage");
+Check(T(1).Event == MobStrikeEvent.None && roster.Hp(a) == 200, "no early impact");
+Check(T(2).AppliedDamage == 158 && roster.Hp(a) == 42 && roster.Hp(b) == 200, "impact damages only chosen player");
+Check(T(3).Event == MobStrikeEvent.None && T(4).Event == MobStrikeEvent.None && roster.Hp(a) == 42, "cooldown enforced");
+Check(T(5).Event == MobStrikeEvent.Started, "next windup at period boundary");
+Check(T(7).AppliedDamage == 42 && roster.Hp(a) == 0 && roster.Find(a)?.Alive == false, "lethal hit clamps HP and marks death");
+Check(T(8).Event == MobStrikeEvent.None && actor.CurrentTarget is null, "dead victim removed from next targeting");
+actor.ObserveDamage(b, 100, 1000, 9);
+Check(T(9).Event == MobStrikeEvent.None, "new target cannot bypass cooldown");
+Check(T(10).Event == MobStrikeEvent.Started, "new target gets windup");
+roster.Move(b, 100, 0);
+Check(T(11).Event == MobStrikeEvent.Cancelled && roster.Hp(b) == 200, "target leaving range cancels pending strike");
+roster.Move(b, 10, 0);
+Check(T(12).Event == MobStrikeEvent.None, "cancelled strike still consumes period");
+Check(T(15, visible: false).Event == MobStrikeEvent.None, "visibility blocks start");
+Check(T(16).Event == MobStrikeEvent.Started && T(17, visible: false).Event == MobStrikeEvent.Cancelled, "visibility loss cancels windup");
+Check(T(21).Event == MobStrikeEvent.Started && T(22, alive: false).Event == MobStrikeEvent.Cancelled && roster.Hp(b) == 200, "mob death cancels windup");
+Check(Reject<ArgumentException>(() => T(22)), "duplicate tick rejected");
+
+var r2 = new MapCombatRoster(1); r2.Add(a, 10, 500); r2.Add(b, 10, 500);
+var m2 = Actor(); m2.ObserveDamage(a, 1, 1000, 0);
+var s2 = new MobStrikeActor(m2, new(2, 5), calc);
+MobStrikeTick U(int t) => s2.Tick(r2, r2.BuildIndex(64), selector, nav, Visible, 0, t);
+Check(U(0).Victim == a, "windup locks identity");
+m2.ObserveDamage(b, 100, 1000, 1);
+Check(U(1).Event == MobStrikeEvent.Cancelled && r2.Hp(a) == 500 && r2.Hp(b) == 500, "aggro switch does not redirect pending blow");
+Check(U(5).Victim == b && U(7).AppliedDamage == 79 && r2.Hp(b) == 421, "new windup attacks new target");
+Check(U(10).Event == MobStrikeEvent.Started, "subsequent strike begins");
+var stale = r2.BuildIndex(64); r2.Remove(b); r2.Add(new(2, 2), 10, 500);
+Check(s2.Tick(r2, stale, selector, nav, Visible, 0, 12).Event == MobStrikeEvent.Cancelled &&
+    r2.Hp(new(2, 2)) == 500, "stale snapshot cannot hit replacement session");
+
+var r3 = new MapCombatRoster(1); r3.Add(a, 10, 10);
+var shared = r3.BuildIndex(64);
+var m3 = Actor(); var m4 = Actor(); m3.ObserveDamage(a, 1, 1000, 0); m4.ObserveDamage(a, 1, 1000, 0);
+var s3 = new MobStrikeActor(m3, new(0, 5), calc); var s4 = new MobStrikeActor(m4, new(0, 5), calc);
+Check(s3.Tick(r3, shared, selector, nav, Visible, 0, 0).AppliedDamage == 10, "instant impact supported");
+Check(s4.Tick(r3, shared, selector, nav, Visible, 0, 0).Event == MobStrikeEvent.None && r3.Hp(a) == 0, "shared stale index cannot strike dead player");
+Check(Reject<ArgumentException>(() => s4.Tick(new MapCombatRoster(2), shared, selector, nav, Visible, 0, 1)), "cross-map roster rejected");
+Check(Reject<ArgumentException>(() => new MobStrikeActor(Actor(), new(5, 5), calc)), "invalid timing rejected");
+Console.WriteLine($"{count} mob strike checks passed");
+if (count != 31) throw new Exception("Unexpected check count");
+
+sealed class OpenNavigation : IMobNavigation
+{
+    public bool CanTraverse(int mapId, PursuitPoint from, PursuitPoint to) => true;
+}

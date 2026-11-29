@@ -1,0 +1,129 @@
+namespace FiestaLab.Core;
+
+// Separate prototype roster: not the legacy Cell-based World or persistent character state.
+// Single map owner; callers must not mutate during a tick.
+public sealed class MapCombatRoster
+{
+    private readonly Dictionary<TargetIdentity, (TargetCandidate Candidate, int Hp, int MaxHp)> players = new();
+    private readonly HashSet<ushort> handles = new();
+    public int MapId { get; }
+    public MapCombatRoster(int mapId)
+    {
+        if (mapId <= 0) throw new ArgumentOutOfRangeException(nameof(mapId));
+        MapId = mapId;
+    }
+    private static void ValidatePoint(int x, int y)
+    {
+        if (x is < -1_000_000 or > 1_000_000 || y is < -1_000_000 or > 1_000_000)
+            throw new ArgumentException("Invalid coordinate");
+    }
+    public void Add(TargetIdentity id, int x, int y, int maxHp)
+    {
+        ValidatePoint(x, y);
+        if (id.Handle == 0 || id.Session <= 0 || maxHp <= 0 || !handles.Add(id.Handle))
+            throw new ArgumentException("Invalid or duplicate combat player");
+        players.Add(id, (new(id, MapId, x, y, true, true), maxHp, maxHp));
+    }
+    public bool Remove(TargetIdentity id)
+    {
+        if (!players.Remove(id)) return false;
+        handles.Remove(id.Handle);
+        return true;
+    }
+    public void Move(TargetIdentity id, int x, int y)
+    {
+        ValidatePoint(x, y);
+        var p = players[id];
+        players[id] = (p.Candidate with { X = x, Y = y }, p.Hp, p.MaxHp);
+    }
+    public void SetEligible(TargetIdentity id, bool eligible)
+    {
+        var p = players[id];
+        players[id] = (p.Candidate with { Eligible = eligible }, p.Hp, p.MaxHp);
+    }
+    public int Hp(TargetIdentity id) => players[id].Hp;
+    public TargetCandidate? Find(TargetIdentity id) =>
+        players.TryGetValue(id, out var p) ? p.Candidate : null;
+    public MapTargetIndex BuildIndex(int bucketSize) => new(MapId, bucketSize, players.Values.Select(p => p.Candidate));
+    internal int ApplyDamage(TargetIdentity id, int damage)
+    {
+        if (damage < 0) throw new ArgumentOutOfRangeException(nameof(damage));
+        var p = players[id];
+        if (!p.Candidate.Alive || !p.Candidate.Eligible) throw new InvalidOperationException("Invalid victim");
+        int applied = Math.Min(damage, p.Hp), hp = p.Hp - applied;
+        players[id] = (p.Candidate with { Alive = hp > 0 }, hp, p.MaxHp);
+        return applied;
+    }
+}
+
+public interface IMobStrikeDamage
+{
+    int Calculate(TargetIdentity victim);
+}
+public readonly record struct MobStrikeTiming(int WindupTenths, int PeriodTenths);
+public enum MobStrikeEvent { None, Started, Impact, Cancelled }
+public readonly record struct MobStrikeTick(MobActorTick Motion, MobStrikeEvent Event, TargetIdentity? Victim, int AppliedDamage);
+
+// One basic physical strike at a time, on the exact identity captured at windup.
+// A shared spatial snapshot may be stale after another mob kills a player: always check live roster before impact.
+// Timing and visibility are provisional host-supplied policy, not reconstructed NA2016 rules.
+public sealed class MobStrikeActor
+{
+    private readonly MobActor actor;
+    private readonly MobStrikeTiming timing;
+    private readonly IMobStrikeDamage damage;
+    private TargetIdentity? pending;
+    private long due, nextStart;
+    public MobStrikeActor(MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage)
+    {
+        this.actor = actor ?? throw new ArgumentNullException(nameof(actor));
+        this.damage = damage ?? throw new ArgumentNullException(nameof(damage));
+        if (timing.WindupTenths < 0 || timing.PeriodTenths <= timing.WindupTenths)
+            throw new ArgumentException("Invalid strike timing");
+        this.timing = timing;
+    }
+
+    public MobStrikeTick Tick(MapCombatRoster roster, MapTargetIndex index, IMobTargeting selector,
+        IMobNavigation navigation, Func<int, PursuitPoint, PursuitPoint, bool> visible,
+        int facing, int nowTenths, bool alive = true)
+    {
+        ArgumentNullException.ThrowIfNull(roster);
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(visible);
+        if (roster.MapId != actor.MapId || index.MapId != actor.MapId || nowTenths < 0)
+            throw new ArgumentException("Invalid strike frame");
+        var motion = actor.Tick(index, selector, navigation, facing, nowTenths, alive);
+        bool CanHit(TargetIdentity id)
+        {
+            if (!alive || motion.Decision.Action != PursuitAction.AttackInRange || motion.Decision.Target != id ||
+                roster.Find(id) is not TargetCandidate c || !c.Alive || !c.Eligible) return false;
+            long dx = (long)c.X - motion.Position.X, dy = (long)c.Y - motion.Position.Y;
+            return dx * dx + dy * dy <= (long)actor.AttackRange * actor.AttackRange &&
+                visible(roster.MapId, motion.Position, new(c.X, c.Y));
+        }
+        MobStrikeTick Impact(TargetIdentity id)
+        {
+            // Consume the attempt before calling the trusted calculator. No automatic retry on exception.
+            pending = null;
+            int value = damage.Calculate(id);
+            if (value < 0) throw new InvalidOperationException("Negative strike damage");
+            int applied = roster.ApplyDamage(id, value);
+            return new(motion, MobStrikeEvent.Impact, id, applied);
+        }
+        if (pending is TargetIdentity victim)
+        {
+            if (!CanHit(victim))
+            {
+                pending = null;
+                return new(motion, MobStrikeEvent.Cancelled, victim, 0);
+            }
+            return nowTenths >= due ? Impact(victim) : new(motion, MobStrikeEvent.None, victim, 0);
+        }
+        if (nowTenths < nextStart || motion.Decision.Target is not TargetIdentity id || !CanHit(id))
+            return new(motion, MobStrikeEvent.None, null, 0);
+        pending = id;
+        due = (long)nowTenths + timing.WindupTenths;
+        nextStart = (long)nowTenths + timing.PeriodTenths;
+        return timing.WindupTenths == 0 ? Impact(id) : new(motion, MobStrikeEvent.Started, id, 0);
+    }
+}

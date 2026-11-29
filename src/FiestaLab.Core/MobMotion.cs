@@ -70,6 +70,8 @@ public sealed class MobActor
     private readonly MobMotion motion;
     private readonly int attackRange;
     private int lastTick = -1;
+    public int MapId => mapId;
+    public int AttackRange => attackRange;
     public PursuitPoint Position { get; private set; }
     public TargetIdentity? CurrentTarget => aggro.CurrentTarget;
     public bool LastSightQueried => aggro.LastSightQueried;

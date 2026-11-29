@@ -1,0 +1,2 @@
+# M011 — Validation déplacement des monstres
+29 novembre 2026. [Run 46324347609](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46324347609), job 141539563067, commit 7aa00178103a2486b70cea886715a84da30b0b4c. Journaux consultés directement: succès, 242 régressions et 26 nouveaux contrôles, 268/268. Déplacement, limites, blocage par segment synthétique, changement de cible et retour validés. Total retenu 684 (268+369+19+28), sans répétitions ni échecs historiques. Avertissement Node non bloquant. Aucun benchmark, géométrie réelle ou intégration au serveur multicarte.
