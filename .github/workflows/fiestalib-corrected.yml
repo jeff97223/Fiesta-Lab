@@ -1,0 +1,34 @@
+name: M009 - FiestaLib corrected
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Retrieve pinned public source (no game binaries)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/FiestaLib-Reloaded
+          git -C .upstream/FiestaLib-Reloaded init
+          git -C .upstream/FiestaLib-Reloaded fetch --depth=1 https://github.com/IkaronClaude/FiestaLib-Reloaded.git 06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca
+          git -C .upstream/FiestaLib-Reloaded checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/FiestaLib-Reloaded rev-parse HEAD)" = "06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca"
+      - name: Apply minimal framing fix
+        run: python3 tools/patch_fiestalib_framing.py
+      - name: Compile three upstream libraries
+        run: |
+          dotnet build .upstream/FiestaLib-Reloaded/src/FiestaLibReloaded.Networking/FiestaLibReloaded.Networking.csproj -c Release
+          dotnet build .upstream/FiestaLib-Reloaded/src/FiestaLibReloaded.Config/FiestaLibReloaded.Config.csproj -c Release
+          dotnet build .upstream/FiestaLib-Reloaded/src/FiestaLibReloaded.Shn/FiestaLibReloaded.Shn.csproj -c Release
+      - name: Framing regression (all 19 checks must pass)
+        run: dotnet run --project tests/FramingChecks/FramingChecks.csproj -c Release
