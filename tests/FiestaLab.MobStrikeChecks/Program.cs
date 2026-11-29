@@ -33,7 +33,7 @@ var calc = new EmuZonePhysicalStrike(profile, id => id == a ? new(60, 150, 120) 
 Check(calc.Calculate(a) == 158 && calc.Calculate(b) == 79, "upstream physical formula on player defence");
 
 var roster = new MapCombatRoster(1);
-roster.Add(a, 10, 200); roster.Add(b, 10, 200);
+roster.Add(a, 10, 0, 200); roster.Add(b, 10, 0, 200);
 Check(Reject<ArgumentException>(() => roster.Add(new(1, 2), 0, 0, 100)), "duplicate local handle rejected");
 var actor = Actor();
 actor.ObserveDamage(a, 100, 1000, 0);
@@ -59,7 +59,7 @@ Check(T(16).Event == MobStrikeEvent.Started && T(17, visible: false).Event == Mo
 Check(T(21).Event == MobStrikeEvent.Started && T(22, alive: false).Event == MobStrikeEvent.Cancelled && roster.Hp(b) == 200, "mob death cancels windup");
 Check(Reject<ArgumentException>(() => T(22)), "duplicate tick rejected");
 
-var r2 = new MapCombatRoster(1); r2.Add(a, 10, 500); r2.Add(b, 10, 500);
+var r2 = new MapCombatRoster(1); r2.Add(a, 10, 0, 500); r2.Add(b, 10, 0, 500);
 var m2 = Actor(); m2.ObserveDamage(a, 1, 1000, 0);
 var s2 = new MobStrikeActor(m2, new(2, 5), calc);
 MobStrikeTick U(int t) => s2.Tick(r2, r2.BuildIndex(64), selector, nav, Visible, 0, t);
@@ -68,11 +68,11 @@ m2.ObserveDamage(b, 100, 1000, 1);
 Check(U(1).Event == MobStrikeEvent.Cancelled && r2.Hp(a) == 500 && r2.Hp(b) == 500, "aggro switch does not redirect pending blow");
 Check(U(5).Victim == b && U(7).AppliedDamage == 79 && r2.Hp(b) == 421, "new windup attacks new target");
 Check(U(10).Event == MobStrikeEvent.Started, "subsequent strike begins");
-var stale = r2.BuildIndex(64); r2.Remove(b); r2.Add(new(2, 2), 10, 500);
+var stale = r2.BuildIndex(64); r2.Remove(b); r2.Add(new(2, 2), 10, 0, 500);
 Check(s2.Tick(r2, stale, selector, nav, Visible, 0, 12).Event == MobStrikeEvent.Cancelled &&
     r2.Hp(new(2, 2)) == 500, "stale snapshot cannot hit replacement session");
 
-var r3 = new MapCombatRoster(1); r3.Add(a, 10, 10);
+var r3 = new MapCombatRoster(1); r3.Add(a, 10, 0, 10);
 var shared = r3.BuildIndex(64);
 var m3 = Actor(); var m4 = Actor(); m3.ObserveDamage(a, 1, 1000, 0); m4.ObserveDamage(a, 1, 1000, 0);
 var s3 = new MobStrikeActor(m3, new(0, 5), calc); var s4 = new MobStrikeActor(m4, new(0, 5), calc);
