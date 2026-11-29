@@ -1,0 +1,2 @@
+# M011 — Validation des décisions de poursuite
+29 novembre 2026. [Run 46324111643](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46324111643), job 141538809488, commit 375adafd1d518c6f19e15e48f04fc91b32eeccd4. Journaux consultés directement: succès de toutes les étapes, 23 contrôles poursuite et 1 contrôle supplémentaire SHN, 242/242 moteur. Total retenu 658 (242+369+19+28), sans répétitions ni échecs historiques. Pas de mouvement physique ni de benchmark à cette révision. Avertissement Node non bloquant.
