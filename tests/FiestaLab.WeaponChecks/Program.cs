@@ -58,7 +58,7 @@ Dictionary<string, object?> Mob(uint id, string name) => new()
 };
 Dictionary<string, object?> Server(uint id, string name) => new()
 {
-    ["ID"] = id, ["InxName"] = name, ["Con"] = 1u, ["AC"] = 2u, ["MonEXP"] = 5u, ["EnemyDetectType"] = 1u, ["DetectCha"] = 100u, ["CutInterval"] = 500u, ["CutNonAT"] = 20000u
+    ["ID"] = id, ["InxName"] = name, ["Con"] = 1u, ["AC"] = 2u, ["MonEXP"] = 5u, ["EnemyDetectType"] = 1u, ["DetectCha"] = 100u, ["CutInterval"] = 500u, ["CutNonAT"] = 20000u, ["FollowCha"] = 1500u, ["WalkChase"] = 80u, ["ResetInterval"] = 0u, ["Return2Regen"] = 1u
 };
 var mobs = MobCatalog.FromTables(Table("MobInfo", [], Mob(0, "FixtureA"), Mob(2, "FixtureB"), Mob(3, "FixtureC")),
     Table("MobInfoServer", [], Server(0, "FixtureA"), Server(2, "FixtureB"), Server(3, "FixtureC")));

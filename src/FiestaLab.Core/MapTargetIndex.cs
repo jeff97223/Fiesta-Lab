@@ -14,6 +14,8 @@ public sealed class MapTargetIndex
     public int CandidateCount => players.Length;
     public int BucketCount => buckets.Count;
 
+    public TargetCandidate? Find(TargetIdentity id) => byId.TryGetValue(id, out int i) ? players[i] : null;
+
     private static bool Valid(int x, int y) => x is >= -Limit and <= Limit && y is >= -Limit and <= Limit;
     private int CellOf(int value)
     {

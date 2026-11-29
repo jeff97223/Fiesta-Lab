@@ -29,10 +29,10 @@ TableEntry Make(string name, string[] fields, params Dictionary<string, object?>
 Dictionary<string, object?> Info(uint id, string name, uint hp, uint npc = 0, uint type = 3) =>
     new() { ["InxName"] = name, ["ID"] = id, ["Level"] = 60u, ["MaxHP"] = hp, ["IsNPC"] = npc, ["Type"] = type };
 Dictionary<string, object?> Server(uint id, string name, uint con, uint ac, uint xp = 17, uint detect = 0) =>
-    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = xp, ["EnemyDetectType"] = detect, ["DetectCha"] = 100u, ["CutInterval"] = 500u, ["CutNonAT"] = 20000u };
+    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = xp, ["EnemyDetectType"] = detect, ["DetectCha"] = 100u, ["CutInterval"] = 500u, ["CutNonAT"] = 20000u, ["FollowCha"] = 1500u, ["WalkChase"] = 80u, ["ResetInterval"] = 0u, ["Return2Regen"] = 1u };
 var a = Info(10, "FixtureWeak", 1000); var b = Info(20, "FixtureStrong", 1200); var n = Info(30, "FixtureNpc", 0, 1, 6);
 var x = Server(10, "FixtureWeak", 150, 120); var y = Server(20, "FixtureStrong", 300, 240, 31); var z = Server(30, "FixtureNpc", 0, 0);
-string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP", "EnemyDetectType", "DetectCha", "CutInterval", "CutNonAT"];
+string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP", "EnemyDetectType", "DetectCha", "CutInterval", "CutNonAT", "FollowCha", "WalkChase", "ResetInterval", "Return2Regen"];
 var root = Path.Combine(Path.GetTempPath(), "fiesta-mob-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
@@ -43,6 +43,7 @@ try
     var catalog = await MobCatalog.LoadAsync(root);
     Check(catalog.Count == 3, "two synthetic SHN tables imported");
     Check(catalog.Get("FixtureWeak").Targeting == new MobTargetingProfile(0, 100, 500, 20000), "targeting parameters imported from SHN");
+    Check(catalog.Get("FixtureWeak").Pursuit == new MobPursuitProfile(1500, 80, 0, 1), "pursuit parameters imported from SHN");
     Check(catalog.Get("fixtureweak").Id == 10 && catalog.Get("FixtureStrong").Armour == 240, "ID join independent of row order and case insensitive lookup");
     Check(catalog.Get("FixtureWeak").Experience == 17 && catalog.Get("FixtureWeak").MaxHp == 1000, "HP and XP columns retained");
     Check(!catalog.Get("FixtureNpc").Fightable, "NPC excluded from combat");
@@ -101,4 +102,4 @@ try
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine($"{count} SHN mob integration checks passed");
-if (count != 33) throw new Exception("Unexpected check count");
+if (count != 34) throw new Exception("Unexpected check count");
