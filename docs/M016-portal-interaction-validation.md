@@ -1,0 +1,2 @@
+# M016 — Validation interaction portail
+[Run 46346052787](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46346052787), job 141608481479, commit 73be4afbec14f0518c986f77dbbe4509adb2ea26. Succès vérifié sur étapes et logs : 591 régressions + 26 = 617/617; cumul 1033 (617+369+19+28). Tests synthétiques de confirmation, restrictions hôte, validité de session et destination. Ces restrictions ne sont pas démontrées pour NA2016; voir audit suivant. 
