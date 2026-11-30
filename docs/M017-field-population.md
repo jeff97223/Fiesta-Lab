@@ -1,0 +1,14 @@
+# M017 — Raccordement des populations aux cartes ordinaires
+Sources réelles récupérées sur Drive /MobRegen : 88 fichiers TXT directs, 9 Instant et 29 KingdomQuest (ces sous-dossiers hors périmètre). Six fichiers ouverts et décodés CP949, contrôlés indépendamment en Python : 
+| Fichier | CRC32 | Zones | Lignes | Entités déclarées | Candidats physiques | Non-combat | Attaque non supportée |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Rou.txt |49ce02a8|22|17|48|42|6|0|
+| RouN.txt |8cd27d9f|0|0|0|0|0|0|
+| RouCos01.txt |3dd497b2|236|290|760|660|100|0|
+| Eld.txt |2ab3f878|0|0|0|0|0|0|
+| Urg.txt |a8a98804|44|104|233|166|67|0|
+| UrgDark01.txt |bd9ea257|373|409|776|616|42|118|
+| Total | |675|820|1817|1484|215|118|
+
+Les six noms correspondent à des définitions ordinaires Field.txt. Les trois SHN MobInfo/MobInfoServer/MobWeapon relus et décodés par algorithme Collab indépendant Python, jointure par InxName : aucune référence inconnue dans cet échantillon. Candidats déterminés par les filtres actuellement codés de MobRegenPlan et NormalAgainstPlayer, pas preuve de spawn C# ni validation de géométrie. 215 objets, ressources, PNJ ou types non combat (ex. FLOWER1, WOOD1); 118 attaquants sans attaque normale physique supportée (dont Baridon et FireTaitan). Aucun groupe actif IsFamily=Y dans cet échantillon. Tous les délais standard sont dans leurs bornes et aucune ligne orpheline; entêtes à 7 et 16 colonnes (dernier RegDelta4 sans RegSec4). Les lignes commentées ne sont pas actives. Pas de copie des fichiers. MobRegenData.cs et ShineTable.cs relus dans archive Emu Zone; réutilisation de MobRegenPlan déjà validé, pas de réécriture du parseur. Les règles adaptatives Delta/Sec demeurent non confirmées. 
+FieldPopulationSource associe seulement les définitions ordinaires à un fichier racine de même nom, insensible à la casse, .txt uniquement. Ambiguïté de noms refusée. Inventaire sans chargement du contenu; fichiers absents et fichiers non associés restent signalés, pas assimilés à des populations vides. CreateWorld enregistre uniquement les cartes avec fichier explicite, filtre les portails vers celles sans fichier, conserve les exclusions existantes. Factory hôte doit livrer une carte vide de même ID; analyse puis peuplement à la première demande, rejet avant publication en cas de fichier invalide ou erreur de spawn, réutilisation de l'objet chargé. Semence par ID déterministe, plafond population conservé. Ne traite pas les instances, les zones bloquées originales, les vitesses/forces/timings réels ni les monstres magiques; aucune garantie de jeu complet. Aucun téléchargement de binaire serveur. 20 nouveaux contrôles synthétiques; non exécutés au commit. CLI facultative sur données originales : dotnet run --project tests/FiestaLab.FieldPopulationChecks/FiestaLab.FieldPopulationChecks.csproj -c Release -- "<Shine>" (dépendances épinglées .upstream). Rapport GitHub, pas de nouvelle copie Drive.

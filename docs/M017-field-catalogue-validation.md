@@ -1,0 +1,2 @@
+# M017 — Validation catalogue des cartes
+[Run 46351497957](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46351497957), job 141625861981, commit abd82ffb3b14c8ba117ddc24d698eb63c9dba3ce. Les journaux confirment 638 régressions + 18 nouveaux tests = 656/656, cumul 1072 (656+369+19+28). Les quatre tables et espacements, distinction IDs, variantes, jointure, portails et rejets sont testés sur données synthétiques. Import réel C# non exécuté à ce stade.
