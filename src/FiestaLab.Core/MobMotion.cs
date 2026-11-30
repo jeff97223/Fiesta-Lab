@@ -12,6 +12,15 @@ public interface IMobPathNavigation : IMobNavigation
 {
     IReadOnlyList<PursuitPoint>? FindPath(int mapId, PursuitPoint from, PursuitPoint destination);
 }
+public enum MobPathStatus { Found, InvalidEndpoint, NoRoute, SearchBudgetExhausted, MapBudgetDeferred }
+public readonly record struct MobPathSearch(MobPathStatus Status, IReadOnlyList<PursuitPoint>? Path, int Expanded);
+public readonly record struct MobPathFrameStats(int Requests, int Searches, int Expanded, int Deferred);
+public interface IMobBudgetNavigation : IMobPathNavigation
+{
+    void BeginFrame(int mapId);
+    MobPathFrameStats EndFrame(int mapId);
+    MobPathSearch Search(int mapId, PursuitPoint from, PursuitPoint destination);
+}
 public readonly record struct MobMotionResult(PursuitPoint Position, bool Blocked);
 public sealed class MobMotion
 {
@@ -82,8 +91,15 @@ public sealed class MobMotion
         }
         var direct = Move(mapId, from, dest, speed, stop, navigation);
         if (!direct.Blocked || retry > 0) return direct;
+        if (planner is IMobBudgetNavigation bounded)
+        {
+            var result = bounded.Search(mapId, from, dest);
+            // Admission deferred: try on the next eligible tick, rather than treating it as a failed route.
+            if (result.Status == MobPathStatus.MapBudgetDeferred) return direct;
+            route = result.Path;
+        }
+        else route = planner.FindPath(mapId, from, dest);
         retry = RetrySteps;
-        route = planner.FindPath(mapId, from, dest);
         waypoint = 0;
         if (route is null || route.Count == 0 || route[route.Count - 1] != dest)
         { route = null; return direct; }
