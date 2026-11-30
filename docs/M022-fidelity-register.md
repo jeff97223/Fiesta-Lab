@@ -1,0 +1,43 @@
+# M022 — Registre cumulatif de fidélité
+Date : 30 novembre 2026. Base validée M021 (run 46424419259). Ce registre ne certifie pas la fidélité au retail : il sépare provenance, preuve d'exécution et divergence observable. Identifiants FID stables; ajouter les lignes et tracer les révisions, ne pas effacer l'historique. Aucun changement de gameplay dans M022.
+
+Légende : D = donnée originale NA2016 auditée (Python, sauf mention); E = module amont épinglé, port/reconstitution et non oracle indépendant; L = choix local Fiesta Lab; A = absent/non raccordé. Risque F/M/H = faible/moyen/élevé, appréciation qualitative de divergence, non score de fidélité. Tous les contrôles C# moteur actuels sont synthétiques sauf preuve explicitement consignée. Les révisions exactes sont dans upstream-lock.json.
+
+| ID | Mécanisme | Origine | Risque | État, divergence, validation à obtenir | Preuve / référence interne |
+|---|---|---|---|---|---|
+| FID-001 | Données MobInfo/MobInfoServer/MobWeapon | D+E | F | 2878/2878/5815 lignes originales auditées; jointures vérifiées Python; import C# complet réel non démontré. | M011-NA2016-audit; M010-P5 |
+| FID-002 | Dégâts physiques | E+L | H | Calcul physique amont, coup supposé touché, profils/roll hôte; valider profils, miss/critique, angle, plafonds, défense. | M010-P4; M011-mob-strikes |
+| FID-003 | Détection / sélection cible | E+L | M | Codes 0/1/2; 3/4/5 exclus; filtrage sessions et ordre des égalités à comparer. | M011-mob-targeting |
+| FID-004 | Aggro / menace | E+L | M | Saturation, points initiaux, timestamps et soins incomplets; taunt/famille non intégrés. | M011-aggro-lifecycle |
+| FID-005 | Poursuite / retour | E+L | H | Champs FollowCha, WalkChase, ResetInterval, Return2Regen; ordre des états, interruption du retour et perte de cible incomplets. | M011-mob-pursuit |
+| FID-006 | Vitesse / mouvement mobs | L | H | Budgets entiers par tick, pas de conversion WalkSpeed/RunSpeed; un waypoint par tick. | M011-mob-movement; M019 |
+| FID-007 | Cadence attaques mobs | L+E | H | Windup/période hôte, annulation locale; AtkSpd/AtkDly/HitTime/SwingTime non convertis; consulter MobAttackTiming et NormalAttackDamageDelay. | M011-mob-strikes |
+| FID-008 | Attaque joueur | E+L | H | Impact immédiat, roll déterministe et portées/délais hôte, pas de jet complet. | M012-player-attacks |
+| FID-009 | XP / attribution | D+L | H | MonEXP de base; dernier coup, groupe/contribution/bonus/courbe non reproduits. | M010-P6; M012-map-rewards |
+| FID-010 | Butin / inventaire | L+A | H | Jetons synthétiques, capacité 10; vraies tables et objets absents. | M012-map-rewards |
+| FID-011 | Population / respawn | D+E+L | H | MobRegen, sampler upstream; RegStandard seul, RegMin/Max/Delta non appliqués, famille/attaques non supportées exclues. Six fichiers audités : 1817 déclarés, 1484 candidats physiques, 215 non-combat, 118 attaques non supportées. | M014-regen-population; M017-field-population |
+| FID-012 | Collision statique | D+E+L | M | Point-test port amont, 6.25 unités/tuile, LSB; DDA segment local conservateur. Trois .shbd réels analysés Python; parité C# synthétique. Attaque .shab séparée, fallback inconnu. | M018-block-navigation |
+| FID-013 | Placement navigable | L+E | H | 32 essais défaut; slot omis si épuisé; politique retail inconnue, pas de raccordement automatique à CreateWorld. | M018-navigable-population |
+| FID-014 | Pathfinding | L | H | A* 4 voisins; pas de NavMesh ni preuve du comportement original; cible à portée mais derrière obstacle non gérée. | M019 |
+| FID-015 | Budget / équité navigation | L | H | 512 expansions par recherche, 8 recherches et 2048 expansions/tick par carte par défaut; FIFO; retards observables. 300 mobs/75 ticks validés sur fixture à 4 places garanties. | M020; M021-validation |
+| FID-016 | Index spatial / fast-path | L+E | F | Parité synthétique comparée, maintenir oracle non optimisé et tests différentiels. | M013-performance-baseline-validation; M013-targeting-fast-path |
+| FID-017 | Veille cartes | L | M | Cartes vides quiescentes seulement; respawn traite échéances; pas de déchargement RAM, futurs scripts/timers à vérifier. | M013-map-sleep; M014 |
+| FID-018 | Cartes / instances | D+L | H | 153 FieldList, 87 ordinaires résolues, variantes et KQ non instanciées; ID runtime Serial+1 non réseau. | M017-field-catalogue |
+| FID-019 | Portails | D+L+comparaison | M | NPC Gate et confirmation observés Estrella/Zepheus, Shine transfert; rayon/délai/revalidation et groupe hôte locaux. | M016-portal-interaction |
+| FID-020 | Mouvement joueur | L | H | Un pas/tick, budget hôte, pas de protocole/interpolation/effets. | M016-player-movement |
+| FID-021 | Persistance / sessions | L | H | JSON v2, transfert avec génération, sauvegarde locale; pas de SQL historique ni transactions globales. | M015-combat-persistence; M015-catalogue-world |
+| FID-022 | Réseau / client | E+A | H | FiestaLib corrigée 19/19 framing synthétique; non raccordé à serveur jouable; aucune compatibilité client démontrée. | M009-fiestaLib-results; upstream-lock |
+| FID-023 | Skills / buffs / debuffs / magie | A+E candidat | H | Emu Zone contient SkillCatalog, SkillDataBox, ActiveSkillInfo, MultiHit, SkillBlastCascade, AbstateEffect, DotDamage, MobAttackTiming. Inventaire de noms ne prouve pas complétude, relire avant intégration. | arbre amont épinglé; M017 réception NA2016 |
+| FID-024 | Quêtes / KQ / scripts / économie | A | H | Ressources LuaScript et tables NA2016 repérées; pas de système jouable intégré. | M017-NA2016-server-reception |
+
+## Comparaison des projets : preuve et limites
+Les rapports historiques de M016/M017 documentent les handlers portail et carte d'Estrella HEAD 5657ab2bd69c4bb6150e60f5b8f195f2ed4abe0f, Zepheus HEAD 127f9d37a435718d6b8c6a734918a58cc4632e22 et Shine Engine 525a05cc333f. Pas de nouvelle réouverture des archives dans cette étape; ne pas généraliser à tout le gameplay. DragonFiesta et Shine Core : pas d'audit nouveau de leurs sources, pas de classement global défendable. Emu Zone : révision 283e8ec41aff0c90c57f55c6d017fb4da58adf35, 369 contrôles sélectionnés validés M009; le harness NavMesh bot n'est pas le déplacement retail. Collab : 28 tests format sélectionnés. FiestaLib : 19 tests framing corrigés. Les suites sont différentes, donc aucun classement quantitatif des émulateurs ni comparaison CPU directe.
+
+## Direction M023 proposée
+1. Examiner et intégrer d'abord les données et le timing des attaques normales (FID-007), comparer aux ports existants; ne pas inventer de conversion.
+2. Préparer une chaîne de validation sur fixtures NA2016 autorisées et privées, notamment cartes et mobs (FID-001/011/012). Ne pas publier les fichiers originaux.
+3. Définir version client cible et intégrer le framing/protocole dans un premier parcours authentifié local/test (FID-022); pas de revendication compatibilité actuelle.
+4. Mettre les règles locales derrière politiques explicites lorsque nécessaire; conserver un chemin de référence pour les optimisations. Tester le retard de poursuite, cible mobile et visibilité (FID-014/015). Ne pas multiplier les optimisations avant preuves.
+5. Pour chaque future mission, indiquer IDs affectés, preuves nouvelles, différences conservées et test de parité manquant. Toute règle retail inconnue reste inconnue.
+
+Audit fondé sur rapports GitHub M009–M021 rouverts et arbre amont, non sur exécution du serveur officiel. Aucun fichier original nouvellement lu ou publié. Aucun résultat de performance comparatif nouveau.
