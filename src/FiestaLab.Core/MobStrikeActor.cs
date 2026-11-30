@@ -2,9 +2,13 @@ namespace FiestaLab.Core;
 
 // Separate prototype roster: not the legacy Cell-based World or persistent character state.
 // Single map owner; callers must not mutate during a tick.
+public readonly record struct MapPlayerProgress(long Experience, int Items);
+
 public sealed class MapCombatRoster
 {
-    private readonly Dictionary<TargetIdentity, (TargetCandidate Candidate, int Hp, int MaxHp)> players = new();
+    private const int ItemCapacity = 10; // Synthetic inventory capacity, not Fiesta's real inventory.
+    private readonly record struct Entry(TargetCandidate Candidate, int Hp, int MaxHp, MapPlayerProgress Progress);
+    private readonly Dictionary<TargetIdentity, Entry> players = new();
     private readonly HashSet<ushort> handles = new();
     public int MapId { get; }
     public MapCombatRoster(int mapId)
@@ -17,12 +21,13 @@ public sealed class MapCombatRoster
         if (x is < -1_000_000 or > 1_000_000 || y is < -1_000_000 or > 1_000_000)
             throw new ArgumentException("Invalid coordinate");
     }
-    public void Add(TargetIdentity id, int x, int y, int maxHp)
+    public void Add(TargetIdentity id, int x, int y, int maxHp, long initialExperience = 0, int initialItems = 0)
     {
         ValidatePoint(x, y);
-        if (id.Handle == 0 || id.Session <= 0 || maxHp <= 0 || !handles.Add(id.Handle))
+        if (id.Handle == 0 || id.Session <= 0 || maxHp <= 0 || initialExperience < 0 ||
+            initialItems is < 0 or > ItemCapacity || !handles.Add(id.Handle))
             throw new ArgumentException("Invalid or duplicate combat player");
-        players.Add(id, (new(id, MapId, x, y, true, true), maxHp, maxHp));
+        players.Add(id, new(new(id, MapId, x, y, true, true), maxHp, maxHp, new(initialExperience, initialItems)));
     }
     public bool Remove(TargetIdentity id)
     {
@@ -34,14 +39,27 @@ public sealed class MapCombatRoster
     {
         ValidatePoint(x, y);
         var p = players[id];
-        players[id] = (p.Candidate with { X = x, Y = y }, p.Hp, p.MaxHp);
+        players[id] = p with { Candidate = p.Candidate with { X = x, Y = y } };
     }
     public void SetEligible(TargetIdentity id, bool eligible)
     {
         var p = players[id];
-        players[id] = (p.Candidate with { Eligible = eligible }, p.Hp, p.MaxHp);
+        players[id] = p with { Candidate = p.Candidate with { Eligible = eligible } };
     }
     public int Hp(TargetIdentity id) => players[id].Hp;
+    public MapPlayerProgress Progress(TargetIdentity id) => players[id].Progress;
+    internal void SetExperience(TargetIdentity id, long value)
+    {
+        var p = players[id];
+        players[id] = p with { Progress = p.Progress with { Experience = value } };
+    }
+    internal bool CollectToken(TargetIdentity id)
+    {
+        var p = players[id];
+        if (p.Progress.Items >= ItemCapacity) return false;
+        players[id] = p with { Progress = p.Progress with { Items = p.Progress.Items + 1 } };
+        return true;
+    }
     public TargetCandidate? Find(TargetIdentity id) =>
         players.TryGetValue(id, out var p) ? p.Candidate : null;
     public MapTargetIndex BuildIndex(int bucketSize) => new(MapId, bucketSize, players.Values.Select(p => p.Candidate));
@@ -51,7 +69,7 @@ public sealed class MapCombatRoster
         var p = players[id];
         if (!p.Candidate.Alive || !p.Candidate.Eligible) throw new InvalidOperationException("Invalid victim");
         int applied = Math.Min(damage, p.Hp), hp = p.Hp - applied;
-        players[id] = (p.Candidate with { Alive = hp > 0 }, hp, p.MaxHp);
+        players[id] = p with { Candidate = p.Candidate with { Alive = hp > 0 }, Hp = hp };
         return applied;
     }
 }

@@ -4,7 +4,14 @@ public readonly record struct MapMobHealth(int Hp, int MaxHp)
 {
     public bool Alive => Hp > 0;
 }
-public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth Health, bool Killed);
+// Base solo XP and an optional synthetic loot token. No retail drop table or party policy.
+public readonly record struct MapMobReward(int Experience, bool DropToken);
+public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Owner, PursuitPoint Position);
+public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth Health, bool Killed)
+{
+    public int ExperienceAwarded { get; init; }
+    public long? DropId { get; init; }
+}
 public readonly record struct MapMobTick(int MobId, MobStrikeTick Result);
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
     IReadOnlyList<MapMobTick> Mobs);
@@ -14,8 +21,10 @@ public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, i
 // Not wired to the persistent WorldDirectory or a network service.
 public sealed class MapCombatSimulation
 {
-    private readonly SortedDictionary<int, (MobActor Actor, MobStrikeActor Strike, int Facing, MapMobHealth Health)> mobs = new();
+    private readonly SortedDictionary<int, (MobActor Actor, MobStrikeActor Strike, int Facing, MapMobHealth Health, MapMobReward Reward)> mobs = new();
     private readonly HashSet<MobActor> owned = new();
+    private readonly Dictionary<long, MapLootDrop> drops = new();
+    private long lastDropId;
     private readonly IMobTargeting selector;
     private readonly IMobNavigation navigation;
     private readonly Func<int, PursuitPoint, PursuitPoint, bool> visible;
@@ -24,6 +33,7 @@ public sealed class MapCombatSimulation
     private bool running;
     public MapCombatRoster Roster { get; }
     public int MobCount => mobs.Count;
+    public int DropCount => drops.Count;
     public int MapId => Roster.MapId;
 
     public MapCombatSimulation(int mapId, int bucketSize, IMobTargeting selector,
@@ -44,15 +54,15 @@ public sealed class MapCombatSimulation
     {
         if (facing is < 0 or >= 180) throw new ArgumentOutOfRangeException(nameof(facing));
     }
-    public void AddMob(int id, MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, int facing = 0, int maxHp = 100)
+    public void AddMob(int id, MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, int facing = 0, int maxHp = 100, MapMobReward reward = default)
     {
         OutsideTick();
         ArgumentNullException.ThrowIfNull(actor);
         Facing(facing);
-        if (id <= 0 || maxHp <= 0 || actor.MapId != MapId || mobs.ContainsKey(id) || owned.Contains(actor))
+        if (id <= 0 || maxHp <= 0 || reward.Experience < 0 || actor.MapId != MapId || mobs.ContainsKey(id) || owned.Contains(actor))
             throw new ArgumentException("Invalid or duplicate actor");
         var strike = new MobStrikeActor(actor, timing, damage);
-        mobs.Add(id, (actor, strike, facing, new(maxHp, maxHp)));
+        mobs.Add(id, (actor, strike, facing, new(maxHp, maxHp), reward));
         owned.Add(actor);
     }
     // Removal cancels future processing. A respawn must supply a fresh actor.
@@ -67,7 +77,7 @@ public sealed class MapCombatSimulation
     {
         OutsideTick(); Facing(facing);
         var entry = mobs[id];
-        mobs[id] = (entry.Actor, entry.Strike, facing, entry.Health);
+        mobs[id] = (entry.Actor, entry.Strike, facing, entry.Health, entry.Reward);
     }
     // This registers a trusted incoming threat event, not damage to mob HP.
     public void ObserveDamage(int mobId, TargetIdentity attacker, int damage, int ratePermille, int nowTenths)
@@ -97,10 +107,46 @@ public sealed class MapCombatSimulation
         if (!entry.Health.Alive) throw new ArgumentException("Dead mob cannot receive hits");
         int applied = Math.Min(resolvedDamage, entry.Health.Hp);
         var health = entry.Health with { Hp = entry.Health.Hp - applied };
+        // Check reward arithmetic before mutating HP or threat.
+        int xp = health.Alive ? 0 : entry.Reward.Experience;
+        long nextXp = checked(Roster.Progress(attacker).Experience + xp);
+        long? dropId = !health.Alive && entry.Reward.DropToken ? checked(lastDropId + 1) : null;
         entry.Actor.ObserveDamage(attacker, applied, ratePermille, nowTenths);
-        mobs[mobId] = (entry.Actor, entry.Strike, entry.Facing, health);
+        mobs[mobId] = (entry.Actor, entry.Strike, entry.Facing, health, entry.Reward);
+        if (xp > 0) Roster.SetExperience(attacker, nextXp);
+        if (dropId is long id)
+        {
+            drops.Add(id, new(id, mobId, attacker, entry.Actor.Position));
+            lastDropId = id;
+        }
         lastEvent = nowTenths;
-        return new(applied, health, !health.Alive);
+        return new(applied, health, !health.Alive) { ExperienceAwarded = xp, DropId = dropId };
+    }
+
+    public MapLootDrop? FindDrop(long id) => drops.TryGetValue(id, out var d) ? d : null;
+
+    // Range is supplied by the trusted host; there is no client-facing endpoint yet.
+    public Outcome TryLoot(long dropId, TargetIdentity collector, int range)
+    {
+        OutsideTick();
+        if (range is < 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(range));
+        if (!drops.TryGetValue(dropId, out var drop) ||
+            Roster.Find(collector) is not TargetCandidate c || !c.Alive || !c.Eligible)
+            return Outcome.Missing;
+        if (drop.Owner != collector) return Outcome.NotOwner;
+        long dx = (long)c.X - drop.Position.X, dy = (long)c.Y - drop.Position.Y;
+        if (dx * dx + dy * dy > (long)range * range) return Outcome.OutOfRange;
+        if (!visible(MapId, new(c.X, c.Y), drop.Position)) return Outcome.Blocked;
+        if (!Roster.CollectToken(collector)) return Outcome.Full;
+        drops.Remove(dropId);
+        return Outcome.Ok;
+    }
+
+    // Explicit host cleanup; no automatic expiry timer in this prototype.
+    public bool ExpireDrop(long dropId)
+    {
+        OutsideTick();
+        return drops.Remove(dropId);
     }
 
     public MapCombatTick Tick(int nowTenths)
