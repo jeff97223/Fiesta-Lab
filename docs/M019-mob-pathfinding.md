@@ -1,0 +1,9 @@
+# M019 — Pathfinding des monstres (prototype)
+Base M018 validée : run 46354142989. Réutilise EmuZoneBlockNavigation, fichiers .shbd et test de segment existants. Pas de nouvelle source externe ni de bitmap décompressé.
+
+- EmuZonePathNavigation : adaptateur optionnel IMobPathNavigation, A* à quatre voisins, Manhattan, ordre déterministe, 512 expansions maximum par recherche (configurable 1..4096), structures temporaires proportionnelles au budget.
+- MobMotion : déplacement direct prioritaire, recherche seulement quand le pas direct est bloqué, cache individuel des waypoints, contrôle de chaque déplacement par CanTraverse, budget de vitesse existant. Nouvelle tentative au plus tous les cinq pas de mouvement continu, invalidation si la destination, le type de poursuite ou la cible change. Le retour au point d'origine utilise aussi ce mécanisme.
+- Activation explicite : passer new EmuZonePathNavigation(terrain) comme IMobNavigation à CatalogCombatMap/MapCombatSimulation. Le mode M018 seul reste identique. AttackLine garde sa sémantique nullable et indépendante des collisions.
+- 17 contrôles synthétiques préparés, plus reprise des suites historiques. Aucun résultat d'exécution au moment de rédaction.
+
+Limites : aucune preuve du pathfinding retail exact. Pas de collision dynamique ni de pathfinding lorsque l'état de poursuite considère déjà la cible à portée d'attaque mais que la visibilité est bloquée. Recalcul si cible mobile change de coordonnées; un seul waypoint par tick (vitesse maximale respectée, vitesse effective potentiellement inférieure). Aucun budget global par carte ni benchmark de charge; limite par recherche et temporisation ne garantissent pas un coût CPU global. Aucun raccordement automatique à FieldPopulationSource.CreateWorld, aucun test client réel. Un échec sous budget ne démontre pas une impossibilité topologique.
