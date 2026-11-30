@@ -7,11 +7,24 @@ public interface IMobNavigation
     // Must validate the entire segment, including its end. False means no movement this tick.
     bool CanTraverse(int mapId, PursuitPoint from, PursuitPoint to);
 }
+// Optional capability: return ordered, traversable waypoints ending at destination, or null.
+public interface IMobPathNavigation : IMobNavigation
+{
+    IReadOnlyList<PursuitPoint>? FindPath(int mapId, PursuitPoint from, PursuitPoint destination);
+}
 public readonly record struct MobMotionResult(PursuitPoint Position, bool Blocked);
 public sealed class MobMotion
 {
     private const int Limit = 1_000_000;
     private readonly MobStepBudget budget;
+    private IMobPathNavigation? routeNavigation;
+    private int routeMap;
+    private PursuitPoint routeGoal;
+    private PursuitAction routeAction;
+    private TargetIdentity? routeTarget;
+    private IReadOnlyList<PursuitPoint>? route;
+    private int waypoint, retry;
+    private const int RetrySteps = 5;
     public MobMotion(MobStepBudget budget)
     {
         if (budget.Walk is < 1 or > Limit || budget.Run < budget.Walk || budget.Run > Limit ||
@@ -36,12 +49,57 @@ public sealed class MobMotion
             PursuitAction.ReturnHome => budget.Return,
             _ => 0
         };
-        if (speed == 0) return new(from, false);
+        if (speed == 0) { route = null; retry = 0; return new(from, false); }
         var dest = decision.Destination ?? throw new ArgumentException("Movement requires a destination");
+        Validate(dest);
+        int stop = decision.Action == PursuitAction.ReturnHome ? 0 : attackRange;
+        if (navigation is not IMobPathNavigation planner)
+        {
+            route = null; routeNavigation = null; retry = 0;
+            return Move(mapId, from, dest, speed, stop, navigation);
+        }
+        if (!ReferenceEquals(routeNavigation, planner) || routeMap != mapId)
+        {
+            route = null; retry = 0; routeNavigation = planner; routeMap = mapId;
+        }
+        if (routeGoal != dest || routeAction != decision.Action || routeTarget != decision.Target)
+            route = null;
+        routeGoal = dest; routeAction = decision.Action; routeTarget = decision.Target;
+        if (retry > 0) retry--;
+        long gx = (long)dest.X - from.X, gy = (long)dest.Y - from.Y;
+        if (gx * gx + gy * gy <= (long)stop * stop)
+        { route = null; return new(from, false); }
+        if (route is not null)
+        {
+            while (waypoint < route.Count && from == route[waypoint]) waypoint++;
+            if (waypoint < route.Count)
+            {
+                var step = Move(mapId, from, route[waypoint], speed,
+                    waypoint == route.Count - 1 ? stop : 0, navigation);
+                if (!step.Blocked) return step;
+            }
+            route = null;
+        }
+        var direct = Move(mapId, from, dest, speed, stop, navigation);
+        if (!direct.Blocked || retry > 0) return direct;
+        retry = RetrySteps;
+        route = planner.FindPath(mapId, from, dest);
+        waypoint = 0;
+        if (route is null || route.Count == 0 || route[route.Count - 1] != dest)
+        { route = null; return direct; }
+        while (waypoint < route.Count && from == route[waypoint]) waypoint++;
+        if (waypoint == route.Count) { route = null; return direct; }
+        var detour = Move(mapId, from, route[waypoint], speed,
+            waypoint == route.Count - 1 ? stop : 0, navigation);
+        if (detour.Blocked) route = null;
+        return detour;
+    }
+    private static MobMotionResult Move(int mapId, PursuitPoint from, PursuitPoint dest,
+        int speed, int stop, IMobNavigation navigation)
+    {
         Validate(dest);
         long dx = (long)dest.X - from.X, dy = (long)dest.Y - from.Y;
         double distance = Math.Sqrt(dx * dx + dy * dy);
-        int stop = decision.Action == PursuitAction.ReturnHome ? 0 : attackRange;
         if (distance <= stop) return new(from, false);
         // Ceiling avoids stalling just outside an integer radius. Never step past destination.
         double length = Math.Min(Math.Min(speed, distance), Math.Ceiling(distance - stop));
@@ -60,7 +118,7 @@ public sealed class MobMotion
 public readonly record struct MobActorTick(PursuitDecision Decision, PursuitPoint Position, bool Blocked);
 
 // First integrated, single-owner actor slice. Each call is one simulation tick.
-// No clock-to-speed conversion, player damage, pathfinding, or WorldDirectory wiring yet.
+// No clock-to-speed conversion, player damage or WorldDirectory wiring here.
 public sealed class MobActor
 {
     private readonly int mapId;
