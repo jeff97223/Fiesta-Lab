@@ -1,0 +1,158 @@
+using FiestaLab.Core;
+using FiestaLab.EmuZone;
+using FiestaLab.Content;
+using Fiesta.Collab.Core.Models;
+using Fiesta.Collab.Shn;
+using Fiesta.Collab.Shn.Crypto;
+using Microsoft.Extensions.Logging.Abstractions;
+
+int count = 0;
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception("FAIL: " + name);
+    Console.WriteLine("PASS: " + name); count++;
+}
+bool Reject<T>(Action action) where T : Exception
+{
+    try { action(); return false; }
+    catch (Exception e) when (e is T) { return true; }
+}
+ColumnDefinition Text() => new() { Name = "InxName", Type = ColumnType.String, Length = 32, SourceTypeCode = 9 };
+ColumnDefinition Num(string n) => new() { Name = n, Type = ColumnType.UInt32, Length = 4, SourceTypeCode = 3 };
+TableEntry Make(string name, string[] fields, params Dictionary<string, object?>[] rows) => new()
+{
+    Schema = new TableSchema { TableName = name, SourceFormat = "shn",
+        Columns = [Text(), .. fields.Select(Num)],
+        Metadata = new() { ["cryptHeader"] = Convert.ToBase64String(new byte[32]), ["header"] = 1818316900u } },
+    Rows = rows
+};
+Dictionary<string, object?> Info(uint id, string name, uint hp, uint npc = 0, uint type = 3) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Level"] = 60u, ["MaxHP"] = hp, ["IsNPC"] = npc, ["Type"] = type };
+Dictionary<string, object?> Server(uint id, string name, uint con, uint ac, uint xp = 17, uint detect = 0) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = xp, ["EnemyDetectType"] = detect, ["DetectCha"] = 100u, ["CutInterval"] = 500u, ["CutNonAT"] = 20000u, ["FollowCha"] = 1500u, ["WalkChase"] = 80u, ["ResetInterval"] = 0u, ["Return2Regen"] = 1u };
+ColumnDefinition Col(string name, int type, int length) => new()
+{
+    Name = name, SourceTypeCode = type, Length = length,
+    Type = type == 9 ? ColumnType.String : length == 2 ? ColumnType.UInt16 : ColumnType.UInt32
+};
+TableEntry Table(string name, IReadOnlyList<ColumnDefinition> cols, params Dictionary<string, object?>[] rows) => new()
+{
+    Schema = new TableSchema { TableName = name, SourceFormat = "shn", Columns = cols,
+        Metadata = new() { ["cryptHeader"] = Convert.ToBase64String(new byte[32]), ["header"] = 1818316900u } },
+    Rows = rows
+};
+ColumnDefinition[] cols = [
+    Col("ID", 3, 4), Col("InxName", 9, 33), Col("Skill", 9, 32), Col("AtkSpd", 2, 2),
+    Col("BlastRate", 2, 2), Col("AtkDly", 2, 2), Col("SwingTime", 2, 2), Col("HitTime", 2, 2),
+    Col("AtkType", 11, 4), Col("MinWC", 3, 4), Col("MaxWC", 3, 4), Col("TH", 2, 2),
+    Col("MinMA", 3, 4), Col("MaxMA", 3, 4), Col("MH", 2, 2), Col("Range", 2, 2),
+    Col("MopAttackTarget", 11, 4), Col("HitType", 11, 4), Col("StaName", 9, 33),
+    Col("StaStrength", 2, 2), Col("StaRate", 2, 2), Col("AggroInitialize", 2, 2)
+];
+Dictionary<string, object?> Attack(uint id, string name, string skill = "-", uint hit = 0)
+{
+    var r = cols.ToDictionary(c => c.Name, c => c.Type == ColumnType.String ? (object?)"" :
+        c.Type == ColumnType.UInt16 ? (object)(ushort)0 : 0u);
+    r["ID"] = id; r["InxName"] = name; r["Skill"] = skill; r["HitType"] = hit;
+    r["MinWC"] = 10u; r["MaxWC"] = 20u; r["MinMA"] = 30u; r["MaxMA"] = 40u;
+    r["SwingTime"] = (ushort)1000; r["HitTime"] = (ushort)500; r["Range"] = (ushort)35;
+    return r;
+}
+
+var info = Info(0, "RespawnFixture", 200);
+var server = Server(0, "RespawnFixture", 150, 120, 17);
+var weapon = Attack(0, "RespawnFixture");
+weapon["MinWC"] = 400u; weapon["MaxWC"] = 400u; weapon["Range"] = (ushort)10;
+string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP", "EnemyDetectType", "DetectCha", "CutInterval", "CutNonAT", "FollowCha", "WalkChase", "ResetInterval", "Return2Regen"];
+var mobs = MobCatalog.FromTables(Make("MobInfo", ic, info), Make("MobInfoServer", sc, server));
+var weapons = MobWeaponCatalog.FromTable(Table("MobWeapon", cols, weapon), mobs);
+var nav = new ToggleNavigation();
+int created = 0;
+CatalogCombatMap Map(int id)
+{
+    created++;
+    var map = new CatalogCombatMap(id,64,mobs,weapons,nav,(_,_,_) => true,
+        _ => new PlayerAttackRules(50,5,1000), _ => new(60,300,400,400),
+        _ => new(60,150,120), (_,w) => new(300,w.Range,new(3,10,5),new(2,5),1,true,10),500);
+    map.Spawn(1,"RespawnFixture",new(0,0));
+    return map;
+}
+CatalogCombatWorld World()
+{
+    var w=new CatalogCombatWorld(Map);
+    w.Register(1); w.Register(2);
+    return w;
+}
+var root=Path.Combine(Path.GetTempPath(),"fiesta-combat-save-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+try
+{
+    var store=new JsonCombatCharacterStore(root);
+    var world=World();
+    var sessions=new CombatCharacterSessions(world,store);
+    File.WriteAllText(Path.Combine(root,"1.json"),"legacy untouched");
+    Check(sessions.Create(1,1,new(10,0),1000)==Outcome.Ok && world.LoadedCount==0, "create without loading map");
+    Check(File.ReadAllText(Path.Combine(root,"1.json"))=="legacy untouched", "separate legacy storage");
+    Check(sessions.Create(1,1,new(10,0),1000)==Outcome.Invalid && sessions.Create(2,99,new(0,0),100)==Outcome.Invalid, "duplicate and unknown map rejected");
+    Check(sessions.Create(2,1,new(1000001,0),100)==Outcome.Invalid && sessions.Create(2,1,new(0,0),0)==Outcome.Invalid, "invalid creation fields");
+    Check(sessions.Connect(99,1)==Outcome.Missing && sessions.Connect(1,0)==Outcome.Invalid, "absent character and invalid handle");
+    Check(sessions.Connect(1,1)==Outcome.Ok && world.LoadedCount==1, "connect restores and loads map");
+    var r=world.RouteOf(1)!.Value;
+    Check(sessions.Connect(1,2)==Outcome.Invalid && world.PlayerCount==1, "duplicate connection refused");
+    world.Attack(r,1,0);
+    world.Tick(0); world.Tick(2);
+    var kill=world.Attack(r,1,5).Hit ?? throw new Exception("Missing kill");
+    Check(kill.Killed && world.Loot(r,kill.DropId!.Value,10)==Outcome.Ok && world.Capture(r).State.Hp==842, "combat produces persistent state");
+    Check(world.Transfer(r,2,1,new(10,0))==Outcome.Ok, "transfer before save");
+    var r2=world.RouteOf(1)!.Value;
+    Check(sessions.Checkpoint(r)==Outcome.Missing && sessions.Disconnect(r)==Outcome.Missing && world.PlayerCount==1, "stale route cannot save or disconnect");
+    Check(sessions.Checkpoint(r2)==Outcome.Ok && world.PlayerCount==1, "checkpoint retains session");
+    var saved=store.Load(1) ?? throw new Exception("Missing save");
+    Check(saved.MapId==2 && saved.X==10 && saved.Hp==842 && saved.MaxHp==1000 && saved.Experience==17 && saved.Items==1 && saved.RemainingCooldown==5, "all scalar fields saved at world time");
+    Check(sessions.Disconnect(r2)==Outcome.Ok && world.PlayerCount==0, "save before disconnect");
+    Check(sessions.Connect(1,1)==Outcome.Ok, "reconnect same process");
+    var r3=world.RouteOf(1)!.Value;
+    Check(r3.Identity.Session>r2.Identity.Session && world.Capture(r3).State.NextAttack==10, "new generation and remaining delay restored");
+    var failure=new CombatCharacterSessions(world,new FailingStore(store));
+    Check(Reject<IOException>(()=>failure.Disconnect(r3)) && world.RouteOf(1)==r3 && world.Capture(r3).State.Hp==842, "failed save retains live character");
+    Check(sessions.Disconnect(r3)==Outcome.Ok, "retry with healthy store");
+    var restarted=World(); restarted.Tick(1000);
+    var resumed=new CombatCharacterSessions(restarted,new JsonCombatCharacterStore(root));
+    Check(resumed.Connect(1,7)==Outcome.Ok && restarted.LoadedCount==1, "restart restores only saved map");
+    var rr=restarted.RouteOf(1)!.Value;
+    var state=restarted.Capture(rr).State;
+    Check(rr.MapId==2 && state.Hp==842 && state.Progress==new MapPlayerProgress(17,1) && state.NextAttack==1005, "restart rebases deadline not old absolute clock");
+    Check(restarted.Attack(rr,1,1004).Outcome==Outcome.Cooldown && restarted.Attack(rr,1,1005).Hit?.AppliedDamage==158, "restart cannot bypass saved cooldown");
+    Check(resumed.Checkpoint(rr)==Outcome.Ok && store.Load(1)!.RemainingCooldown==5, "checkpoint after new attack");
+    var dead=World(); var ds=new CombatCharacterSessions(dead,store);
+    Check(ds.Create(3,1,new(10,0),10)==Outcome.Ok && ds.Connect(3,3)==Outcome.Ok, "second character");
+    var dr=dead.RouteOf(3)!.Value;
+    dead.Attack(dr,1,0); dead.Tick(0); dead.Tick(2);
+    Check(dead.Capture(dr).State.Hp==0 && ds.Disconnect(dr)==Outcome.Ok && ds.Connect(3,3)==Outcome.Ok, "dead player saved and restored");
+    Check(dead.Attack(dead.RouteOf(3)!.Value,1,5).Outcome==Outcome.Missing, "dead state stays dead");
+    Check(Reject<InvalidDataException>(()=>store.Create(saved with {CharacterId=4,Hp=1001})), "invalid HP rejected");
+    Check(Reject<InvalidDataException>(()=>store.Create(saved with {CharacterId=4,Version=1})), "legacy schema rejected");
+    Check(Reject<FileNotFoundException>(()=>store.Save(saved with {CharacterId=99})), "save cannot silently create");
+    var dir=Path.Combine(root,"combat-v2");
+    File.WriteAllText(Path.Combine(dir,"4.json"),"{bad json");
+    Check(Reject<InvalidDataException>(()=>store.Load(4)), "corrupt JSON rejected");
+    File.Copy(Path.Combine(dir,"1.json"),Path.Combine(dir,"5.json"));
+    Check(Reject<InvalidDataException>(()=>store.Load(5)), "mismatched character ID rejected");
+    File.WriteAllText(Path.Combine(dir,"6.json"),new string('x',17000));
+    Check(Reject<InvalidDataException>(()=>store.Load(6)), "oversized file rejected");
+    Check(!Directory.EnumerateFiles(dir,"*.tmp").Any(), "no temporary files after writes");
+}
+finally { Directory.Delete(root,true); }
+Console.WriteLine($"{count} combat persistence checks passed");
+if(count!=31) throw new Exception("Unexpected check count");
+
+sealed class ToggleNavigation : IMobNavigation
+{
+    public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;
+}
+sealed class FailingStore(ICombatCharacterStore inner) : ICombatCharacterStore
+{
+    public CombatCharacterSnapshot? Load(int id)=>inner.Load(id);
+    public bool Create(CombatCharacterSnapshot s)=>inner.Create(s);
+    public void Save(CombatCharacterSnapshot s)=>throw new IOException("Synthetic disk failure");
+}

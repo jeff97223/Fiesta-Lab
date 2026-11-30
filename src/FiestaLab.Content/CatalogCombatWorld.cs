@@ -22,6 +22,8 @@ public sealed class CatalogCombatWorld
     public int PlayerCount => routes.Count;
     public int ActiveMapCount => loaded.Values.Count(m => m.Roster.Count != 0);
     public bool IsLoaded(int id) => loaded.ContainsKey(id);
+    public bool IsRegistered(int id) => registered.Contains(id);
+    internal int NowTenths => Math.Max(0, Math.Max(lastTick, lastEvent));
     public CombatRoute? RouteOf(int characterId) => routes.TryGetValue(characterId, out var route) ? route : null;
     private void OutsideTick()
     {
@@ -67,6 +69,38 @@ public sealed class CatalogCombatWorld
         var p = roster.Find(route.Identity) ?? throw new InvalidOperationException("Route invariant broken");
         return new(route, new(p.X,p.Y), roster.Capture(route.Identity));
     }
+    internal CombatCharacterSnapshot CaptureSnapshot(CombatRoute route)
+    {
+        var p = Capture(route);
+        return new CombatCharacterSnapshot
+        {
+            Version = 2, CharacterId = route.CharacterId, MapId = route.MapId,
+            X = p.Position.X, Y = p.Position.Y, Hp = p.State.Hp, MaxHp = p.State.MaxHp,
+            Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
+            Eligible = p.State.Eligible,
+            RemainingCooldown = Math.Max(0, p.State.NextAttack - NowTenths)
+        };
+    }
+
+    internal Outcome RestoreSnapshot(CombatCharacterSnapshot snapshot, ushort handle)
+    {
+        OutsideTick();
+        snapshot.Validate();
+        if (handle == 0 || !registered.Contains(snapshot.MapId) ||
+            routes.ContainsKey(snapshot.CharacterId)) return Outcome.Invalid;
+        var identity = new TargetIdentity(handle, checked(generation + 1));
+        var map = Prepare(snapshot.MapId, out bool exists);
+        var state = new MapPlayerState(snapshot.Hp, snapshot.MaxHp,
+            new(snapshot.Experience, snapshot.Items), snapshot.Eligible,
+            checked(NowTenths + snapshot.RemainingCooldown));
+        var result = map.AcceptPlayer(identity, new(snapshot.X, snapshot.Y), state);
+        if (result != Outcome.Ok) return result;
+        if (!exists) loaded.Add(snapshot.MapId, map);
+        routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
+        generation = identity.Session;
+        return Outcome.Ok;
+    }
+
     public Outcome Transfer(CombatRoute route, int destinationId, ushort handle, PursuitPoint arrival)
     {
         OutsideTick();
