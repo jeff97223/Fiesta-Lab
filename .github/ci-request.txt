@@ -1,0 +1,1 @@
+M022 | smoke | 2026-11-30 | verify connector push trigger only
