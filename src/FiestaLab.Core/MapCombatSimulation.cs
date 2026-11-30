@@ -26,6 +26,7 @@ public sealed class MapCombatSimulation
     private readonly Dictionary<long, MapLootDrop> drops = new();
     private long lastDropId;
     private readonly IMobTargeting selector;
+    private readonly IMapPlayerAttackResolver? playerAttacks;
     private readonly IMobNavigation navigation;
     private readonly Func<int, PursuitPoint, PursuitPoint, bool> visible;
     private readonly int bucketSize;
@@ -37,7 +38,8 @@ public sealed class MapCombatSimulation
     public int MapId => Roster.MapId;
 
     public MapCombatSimulation(int mapId, int bucketSize, IMobTargeting selector,
-        IMobNavigation navigation, Func<int, PursuitPoint, PursuitPoint, bool> visible)
+        IMobNavigation navigation, Func<int, PursuitPoint, PursuitPoint, bool> visible,
+        IMapPlayerAttackResolver? playerAttacks = null)
     {
         if (bucketSize is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(bucketSize));
         Roster = new(mapId);
@@ -45,6 +47,7 @@ public sealed class MapCombatSimulation
         this.selector = selector ?? throw new ArgumentNullException(nameof(selector));
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
         this.visible = visible ?? throw new ArgumentNullException(nameof(visible));
+        this.playerAttacks = playerAttacks;
     }
     private void OutsideTick()
     {
@@ -92,6 +95,36 @@ public sealed class MapCombatSimulation
         lastEvent = nowTenths;
     }
     public MapMobHealth Health(int mobId) => mobs[mobId].Health;
+
+    // Synchronous basic attack intent, on the owning map. Clock and identity must come
+    // from the trusted host, not from client-supplied values.
+    public PlayerAttackAttempt TryPlayerAttack(TargetIdentity attacker, int mobId, int nowTenths)
+    {
+        OutsideTick();
+        if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent)
+            return new(Outcome.Invalid, null);
+        if (Roster.Find(attacker) is not TargetCandidate c || !c.Alive || !c.Eligible ||
+            !mobs.TryGetValue(mobId, out var entry) || !entry.Health.Alive)
+            return new(Outcome.Missing, null);
+        if (playerAttacks is null || playerAttacks.Rules(attacker) is not PlayerAttackRules rules)
+            return new(Outcome.Invalid, null);
+        if (rules.Range is < 0 or > 1_000_000 || rules.CooldownTenths <= 0 || rules.ThreatRatePermille < 0)
+            throw new InvalidOperationException("Invalid server attack rules");
+        var position = entry.Actor.Position;
+        long dx = (long)c.X - position.X, dy = (long)c.Y - position.Y;
+        if (dx * dx + dy * dy > (long)rules.Range * rules.Range)
+            return new(Outcome.OutOfRange, null);
+        if (nowTenths < Roster.NextAttack(attacker))
+            return new(Outcome.Cooldown, null);
+        if (!visible(MapId, new(c.X, c.Y), position))
+            return new(Outcome.Blocked, null);
+        int damage = playerAttacks.Calculate(attacker, mobId);
+        if (damage < 0) throw new InvalidOperationException("Negative resolver damage");
+        long next = (long)nowTenths + rules.CooldownTenths;
+        var hit = ApplyPlayerHit(mobId, attacker, damage, rules.ThreatRatePermille, nowTenths);
+        Roster.SetNextAttack(attacker, next);
+        return new(Outcome.Ok, hit);
+    }
 
     // Trusted resolver only: the hit has already been validated and calculated.
     // Not a client command: range, visibility, cooldown and hit roll belong to the resolver.

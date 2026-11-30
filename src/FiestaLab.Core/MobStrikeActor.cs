@@ -7,7 +7,10 @@ public readonly record struct MapPlayerProgress(long Experience, int Items);
 public sealed class MapCombatRoster
 {
     private const int ItemCapacity = 10; // Synthetic inventory capacity, not Fiesta's real inventory.
-    private readonly record struct Entry(TargetCandidate Candidate, int Hp, int MaxHp, MapPlayerProgress Progress);
+    private readonly record struct Entry(TargetCandidate Candidate, int Hp, int MaxHp, MapPlayerProgress Progress)
+    {
+        public long NextAttack { get; init; }
+    }
     private readonly Dictionary<TargetIdentity, Entry> players = new();
     private readonly HashSet<ushort> handles = new();
     public int MapId { get; }
@@ -48,6 +51,11 @@ public sealed class MapCombatRoster
     }
     public int Hp(TargetIdentity id) => players[id].Hp;
     public MapPlayerProgress Progress(TargetIdentity id) => players[id].Progress;
+    internal long NextAttack(TargetIdentity id) => players[id].NextAttack;
+    internal void SetNextAttack(TargetIdentity id, long time)
+    {
+        players[id] = players[id] with { NextAttack = time };
+    }
     internal void SetExperience(TargetIdentity id, long value)
     {
         var p = players[id];
