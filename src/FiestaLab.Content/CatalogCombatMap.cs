@@ -104,6 +104,14 @@ public sealed class CatalogCombatMap
         }
     }
 
+    // Authorized arrival, not a client teleport command.
+    public Outcome AcceptPlayer(TargetIdentity id, PursuitPoint arrival, MapPlayerState state)
+    {
+        if (arrival.X is < -1_000_000 or > 1_000_000 || arrival.Y is < -1_000_000 or > 1_000_000 ||
+            !navigation.CanTraverse(MapId, arrival, arrival)) return Outcome.Blocked;
+        return Roster.AcceptTransfer(id, arrival, state);
+    }
+
     public string? GroupIndex(int id) => instances[id].GroupIndex;
     public MobDefinition Definition(int id) => instances[id].Definition;
     public MobAttackDefinition Weapon(int id) => instances[id].Weapon;

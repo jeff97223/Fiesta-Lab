@@ -3,6 +3,8 @@ namespace FiestaLab.Core;
 // Separate prototype roster: not the legacy Cell-based World or persistent character state.
 // Single map owner; callers must not mutate during a tick.
 public readonly record struct MapPlayerProgress(long Experience, int Items);
+public readonly record struct MapPlayerState(int Hp, int MaxHp, MapPlayerProgress Progress,
+    bool Eligible, long NextAttack);
 
 public sealed class MapCombatRoster
 {
@@ -33,6 +35,28 @@ public sealed class MapCombatRoster
             throw new ArgumentException("Invalid or duplicate combat player");
         players.Add(id, new(new(id, MapId, x, y, true, true), maxHp, maxHp, new(initialExperience, initialItems)));
     }
+    public MapPlayerState Capture(TargetIdentity id)
+    {
+        var p = players[id];
+        return new(p.Hp, p.MaxHp, p.Progress, p.Candidate.Eligible, p.NextAttack);
+    }
+
+    // Trusted owner only; deadline is absolute in the shared world clock.
+    public Outcome AcceptTransfer(TargetIdentity id, PursuitPoint arrival, MapPlayerState state)
+    {
+        if (id.Handle == 0 || id.Session <= 0 || state.MaxHp <= 0 ||
+            state.Hp < 0 || state.Hp > state.MaxHp || state.Progress.Experience < 0 ||
+            state.Progress.Items is < 0 or > ItemCapacity || state.NextAttack < 0 ||
+            handles.Contains(id.Handle))
+            return Outcome.Invalid;
+        if (arrival.X is < -1_000_000 or > 1_000_000 || arrival.Y is < -1_000_000 or > 1_000_000)
+            return Outcome.Blocked;
+        players.Add(id, new(new(id, MapId, arrival.X, arrival.Y, state.Hp > 0, state.Eligible),
+            state.Hp, state.MaxHp, state.Progress) { NextAttack = state.NextAttack });
+        handles.Add(id.Handle);
+        return Outcome.Ok;
+    }
+
     public bool Remove(TargetIdentity id)
     {
         if (!players.Remove(id)) return false;
