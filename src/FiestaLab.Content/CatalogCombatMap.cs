@@ -16,6 +16,7 @@ public sealed class CatalogCombatMap
     private readonly Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime;
     private readonly Func<TargetIdentity, PhysicalDefenseProfile> playerDefense;
     private readonly IMobNavigation navigation;
+    private readonly Func<TargetIdentity, int?>? playerStepBudget;
     private readonly int roll;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
@@ -35,11 +36,13 @@ public sealed class CatalogCombatMap
         Func<TargetIdentity, PhysicalAttackProfile> playerAttack,
         Func<TargetIdentity, PhysicalDefenseProfile> playerDefense,
         Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille,
-        bool sleepEmptyMaps = true, bool fastEmptyFrames = true)
+        bool sleepEmptyMaps = true, bool fastEmptyFrames = true,
+        Func<TargetIdentity, int?>? playerStepBudget = null)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
+        this.playerStepBudget = playerStepBudget;
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         this.playerDefense = playerDefense ?? throw new ArgumentNullException(nameof(playerDefense));
         ArgumentNullException.ThrowIfNull(playerRules);
@@ -110,6 +113,23 @@ public sealed class CatalogCombatMap
         if (arrival.X is < -1_000_000 or > 1_000_000 || arrival.Y is < -1_000_000 or > 1_000_000 ||
             !navigation.CanTraverse(MapId, arrival, arrival)) return Outcome.Blocked;
         return Roster.AcceptTransfer(id, arrival, state);
+    }
+
+    // A single authoritative step. The world owner controls cadence and the clock.
+    internal Outcome TryMove(TargetIdentity id, PursuitPoint target)
+    {
+        if (Roster.Find(id) is not TargetCandidate p || !p.Alive || !p.Eligible)
+            return Outcome.Missing;
+        if (target.X is < -1_000_000 or > 1_000_000 || target.Y is < -1_000_000 or > 1_000_000)
+            return Outcome.Blocked;
+        if (playerStepBudget?.Invoke(id) is not int budget) return Outcome.Invalid;
+        if (budget is <= 0 or > 1_000_000) throw new InvalidOperationException("Invalid server movement budget");
+        long dx = (long)target.X - p.X, dy = (long)target.Y - p.Y;
+        if (dx == 0 && dy == 0) return Outcome.Invalid;
+        if (dx * dx + dy * dy > (long)budget * budget) return Outcome.OutOfRange;
+        if (!navigation.CanTraverse(MapId, new(p.X,p.Y), target)) return Outcome.Blocked;
+        Roster.Move(id,target.X,target.Y);
+        return Outcome.Ok;
     }
 
     public string? GroupIndex(int id) => instances[id].GroupIndex;

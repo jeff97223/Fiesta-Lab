@@ -11,6 +11,7 @@ public sealed class CatalogCombatWorld
     private readonly HashSet<int> registered = new();
     private readonly SortedDictionary<int, CatalogCombatMap> loaded = new();
     private readonly Dictionary<int, CombatRoute> routes = new();
+    private readonly Dictionary<int, int> lastMove = new();
     private long generation;
     private int lastTick = -1, lastEvent = -1;
     private bool ticking;
@@ -135,8 +136,27 @@ public sealed class CatalogCombatWorld
         if (!loaded[route.MapId].Roster.Remove(route.Identity))
             throw new InvalidOperationException("Route invariant broken");
         routes.Remove(route.CharacterId);
+        lastMove.Remove(route.CharacterId);
         return true;
     }
+    // Host invokes on the current simulation cycle. No accumulation of unused steps.
+    // One successful step per character per tick, including after a map transfer.
+    public Outcome Move(CombatRoute route, PursuitPoint target)
+    {
+        OutsideTick();
+        if (!Current(route)) return Outcome.Missing;
+        if (lastTick < 0 || lastEvent > lastTick) return Outcome.Invalid;
+        if (lastMove.TryGetValue(route.CharacterId, out int previous) && previous == lastTick)
+            return Outcome.Cooldown;
+        var result = loaded[route.MapId].TryMove(route.Identity, target);
+        if (result == Outcome.Ok)
+        {
+            lastMove[route.CharacterId] = lastTick;
+            lastEvent = lastTick;
+        }
+        return result;
+    }
+
     public PlayerAttackAttempt Attack(CombatRoute route, int mobId, int nowTenths)
     {
         OutsideTick();
