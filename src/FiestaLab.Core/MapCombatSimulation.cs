@@ -17,6 +17,7 @@ public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, i
     IReadOnlyList<MapMobTick> Mobs)
 {
     public bool Sleeping { get; init; }
+    public IReadOnlyList<int> RespawnedMobIds { get; init; } = Array.Empty<int>();
 }
 
 // Single-owner simulation for one map. Callers own the clock and input ordering.
@@ -71,6 +72,22 @@ public sealed class MapCombatSimulation
             throw new ArgumentException("Invalid or duplicate actor");
         var strike = new MobStrikeActor(actor, timing, damage);
         mobs.Add(id, (actor, strike, facing, new(maxHp, maxHp), reward));
+        owned.Add(actor);
+        settledEmpty = false;
+    }
+    // Trusted owner: replace a dead actor with fresh runtime state, preserving reward and max HP.
+    // Old drops are independent of the runtime handle and remain in the map.
+    public void ReplaceDeadMob(int id, MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, int facing = 0)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(actor);
+        Facing(facing);
+        var old = mobs[id];
+        if (old.Health.Alive || actor.MapId != MapId || owned.Contains(actor))
+            throw new ArgumentException("Replacement requires a dead mob and a fresh local actor");
+        var strike = new MobStrikeActor(actor, timing, damage);
+        mobs[id] = (actor, strike, facing, new(old.Health.MaxHp, old.Health.MaxHp), old.Reward);
+        owned.Remove(old.Actor);
         owned.Add(actor);
         settledEmpty = false;
     }

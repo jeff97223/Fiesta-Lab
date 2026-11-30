@@ -5,7 +5,7 @@ namespace FiestaLab.Content;
 
 // Explicit host conversion policy. No silent guess about NA2016 units or strength.
 public readonly record struct MobRuntimeRules(int Strength, int AttackRange, MobStepBudget Steps,
-    MobStrikeTiming Timing, int InitialThreat, bool DropSyntheticToken = false);
+    MobStrikeTiming Timing, int InitialThreat, bool DropSyntheticToken = false, int RespawnDelayTenths = 0);
 
 // Single-owner composition of the immutable SHN catalogues and the newer map combat simulation.
 // Keep definitions shared; create independent runtime state for each spawn.
@@ -18,7 +18,12 @@ public sealed class CatalogCombatMap
     private readonly IMobNavigation navigation;
     private readonly int roll;
     private readonly MapCombatSimulation map;
-    private readonly Dictionary<int, (MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor)> instances = new();
+    private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
+        PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules);
+    private readonly Dictionary<int, Slot> instances = new();
+    private readonly SortedSet<(long Due, int Id)> respawns = new();
+    private readonly Dictionary<int, long> dueById = new();
+    public int PendingRespawns => dueById.Count;
     public int MapId => map.MapId;
     public int MobCount => map.MobCount;
     public int DropCount => map.DropCount;
@@ -29,7 +34,8 @@ public sealed class CatalogCombatMap
         Func<TargetIdentity, PlayerAttackRules?> playerRules,
         Func<TargetIdentity, PhysicalAttackProfile> playerAttack,
         Func<TargetIdentity, PhysicalDefenseProfile> playerDefense,
-        Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille)
+        Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille,
+        bool sleepEmptyMaps = true, bool fastEmptyFrames = true)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -42,7 +48,7 @@ public sealed class CatalogCombatMap
         roll = rollPermille;
         var attacks = new EmuZonePlayerAttackResolver(playerRules, playerAttack,
             id => instances[id].Definition.Defense, roll);
-        map = new MapCombatSimulation(mapId, bucketSize, new EmuZoneTargeting(), navigation, visible, attacks);
+        map = new MapCombatSimulation(mapId, bucketSize, new EmuZoneTargeting(fastEmptyFrames), navigation, visible, attacks, sleepEmptyMaps);
     }
 
     public void Spawn(int id, string name, PursuitPoint position, int facing = 0)
@@ -56,6 +62,7 @@ public sealed class CatalogCombatMap
         if (weapon is null || weapon.HitType != 0)
             throw new ArgumentException("No supported normal physical attack");
         var rules = runtime(mob, weapon);
+        if (rules.RespawnDelayTenths < 0) throw new ArgumentException("Negative respawn delay");
         var profile = MobPhysicalStrikeProfiles.Create(mob, weapon, rules.Strength);
         var actor = new MobActor(MapId, position, mob.Targeting, mob.Pursuit,
             rules.Steps, rules.AttackRange, rules.InitialThreat);
@@ -64,16 +71,58 @@ public sealed class CatalogCombatMap
         var strike = new EmuZonePhysicalStrike(profile, playerDefense, roll);
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
             new MapMobReward(mob.Experience, rules.DropSyntheticToken));
-        instances.Add(id, (mob, weapon, actor));
+        instances.Add(id, new(mob, weapon, actor, position, facing, rules));
     }
 
     public MobDefinition Definition(int id) => instances[id].Definition;
     public MobAttackDefinition Weapon(int id) => instances[id].Weapon;
     public PursuitPoint Position(int id) => instances[id].Actor.Position;
     public MapMobHealth Health(int id) => map.Health(id);
-    public MapCombatTick Tick(int nowTenths) => map.Tick(nowTenths);
-    public PlayerAttackAttempt Attack(TargetIdentity attacker, int id, int nowTenths) =>
-        map.TryPlayerAttack(attacker, id, nowTenths);
+    // Advance combat first (including sleep clock), then process only due spawn timers.
+    // Newly spawned actors become eligible for their first AI tick on the next cycle.
+    public MapCombatTick Tick(int nowTenths)
+    {
+        var result = map.Tick(nowTenths);
+        if (respawns.Count == 0 || respawns.Min.Due > nowTenths) return result;
+        var spawned = new List<int>();
+        while (respawns.Count != 0 && respawns.Min.Due <= nowTenths)
+        {
+            var key = respawns.Min;
+            var slot = instances[key.Id];
+            if (!navigation.CanTraverse(MapId, slot.SpawnPoint, slot.SpawnPoint))
+            {
+                // Retry at next clock tick; do not spin if a spawn stays obstructed.
+                respawns.Remove(key);
+                long retry = (long)nowTenths + 1;
+                respawns.Add((retry, key.Id));
+                dueById[key.Id] = retry;
+                continue;
+            }
+            var rules = slot.Rules;
+            var actor = new MobActor(MapId, slot.SpawnPoint, slot.Definition.Targeting,
+                slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
+            var profile = MobPhysicalStrikeProfiles.Create(slot.Definition, slot.Weapon, rules.Strength);
+            var damage = new EmuZonePhysicalStrike(profile, playerDefense, roll);
+            map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing);
+            instances[key.Id] = slot with { Actor = actor };
+            respawns.Remove(key);
+            dueById.Remove(key.Id);
+            spawned.Add(key.Id);
+        }
+        return spawned.Count == 0 ? result : result with { RespawnedMobIds = spawned.AsReadOnly() };
+    }
+
+    public PlayerAttackAttempt Attack(TargetIdentity attacker, int id, int nowTenths)
+    {
+        var result = map.TryPlayerAttack(attacker, id, nowTenths);
+        if (result.Hit?.Killed == true && instances[id].Rules.RespawnDelayTenths > 0)
+        {
+            long due = (long)nowTenths + instances[id].Rules.RespawnDelayTenths;
+            dueById.Add(id, due);
+            respawns.Add((due, id));
+        }
+        return result;
+    }
     public MapLootDrop? FindDrop(long id) => map.FindDrop(id);
     public Outcome TryLoot(long id, TargetIdentity collector, int range) => map.TryLoot(id, collector, range);
     public bool ExpireDrop(long id) => map.ExpireDrop(id);
@@ -81,6 +130,7 @@ public sealed class CatalogCombatMap
     {
         if (!map.RemoveMob(id)) return false;
         if (!instances.Remove(id)) throw new InvalidOperationException("Catalogue map invariant broken");
+        if (dueById.Remove(id, out long due)) respawns.Remove((due, id));
         return true;
     }
 }
