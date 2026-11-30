@@ -9,6 +9,9 @@ public readonly record struct MobRuntimeRules(int Strength, int AttackRange, Mob
 
 // Single-owner composition of the immutable SHN catalogues and the newer map combat simulation.
 // Keep definitions shared; create independent runtime state for each spawn.
+public sealed record MobSpawnFailure(int Id,string GroupIndex,string MobName,int Attempts);
+public sealed record NavigablePopulationResult(int Spawned,IReadOnlyList<MobSpawnFailure> Failures);
+
 public sealed class CatalogCombatMap
 {
     private readonly MobCatalog mobs;
@@ -105,6 +108,46 @@ public sealed class CatalogCombatMap
         catch
         {
             foreach (int id in added) RemoveMob(id);
+            throw;
+        }
+    }
+
+    // Opt-in bounded rejection sampling for static terrain. Keep legacy strict Populate unchanged.
+    // Failed initial slots are reported, not spawned elsewhere or silently counted as alive.
+    public NavigablePopulationResult PopulateNavigable(MobRegenPlan plan,int maxAttempts=32)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if(maxAttempts is <1 or >256)throw new ArgumentOutOfRangeException(nameof(maxAttempts));
+        if(plan.Slots.Any(s=>instances.ContainsKey(s.Id)))
+            throw new ArgumentException("Spawn handle collision");
+        var added=new List<int>();
+        var failures=new List<MobSpawnFailure>();
+        try
+        {
+            foreach(var slot in plan.Slots)
+            {
+                var sample=slot.RespawnSampler();
+                var point=slot.Position;
+                bool found=false;
+                for(int attempt=0;attempt<maxAttempts;attempt++)
+                {
+                    if(attempt!=0)point=sample();
+                    if(navigation.CanTraverse(MapId,point,point)){found=true;break;}
+                }
+                if(!found)
+                {
+                    failures.Add(new(slot.Id,slot.Group.GroupIndex,slot.MobName,maxAttempts));
+                    continue;
+                }
+                // The same sampler continues after the accepted draw on subsequent respawns.
+                SpawnCore(slot.Id,slot.MobName,point,0,slot.DelayTenths,slot.Group.GroupIndex,sample);
+                added.Add(slot.Id);
+            }
+            return new(added.Count,failures.AsReadOnly());
+        }
+        catch
+        {
+            foreach(int id in added)RemoveMob(id);
             throw;
         }
     }

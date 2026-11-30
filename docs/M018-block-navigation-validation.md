@@ -1,0 +1,2 @@
+# M018 — Validation collision statique
+[Run 46352906392](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46352906392), job 141630260710, commit f14b43c138678766fd27eac067fbab3c87954a72. Succès confirmé par journal et état final. 676 régressions + 27 = 703/703, cumul 1119 (703+369+19+28). Parité de points avec Emu Zone sur grille synthétique, segments, bitmaps distincts et rejets vérifiés. Aucun test C# sur fichier original ni pathfinding. Run 46353846892 du même commit était encore en cours lors du contrôle; aucun double comptage.
