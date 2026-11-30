@@ -75,6 +75,7 @@ public sealed class MobActor
     public PursuitPoint Position { get; private set; }
     public TargetIdentity? CurrentTarget => aggro.CurrentTarget;
     public bool LastSightQueried => aggro.LastSightQueried;
+    internal bool IsQuiescent => aggro.Count == 0 && aggro.CurrentTarget is null && !pursuit.Returning;
     public IReadOnlyList<AggroEntry> Hate => aggro.Snapshot();
 
     public MobActor(int mapId, PursuitPoint spawn, MobTargetingProfile targeting,

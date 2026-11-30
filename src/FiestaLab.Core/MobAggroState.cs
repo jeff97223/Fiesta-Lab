@@ -9,6 +9,7 @@ public sealed class MobAggroState
     private int lastTime;
     public TargetIdentity? CurrentTarget { get; private set; }
     public bool LastSightQueried { get; private set; }
+    internal int Count => hate.Count;
     public IReadOnlyList<AggroEntry> Snapshot() => Array.AsReadOnly(hate.ToArray());
 
     public MobAggroState(int mapId, int acquisitionPoints)

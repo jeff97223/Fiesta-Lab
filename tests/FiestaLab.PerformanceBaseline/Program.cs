@@ -11,7 +11,7 @@ var nav = new OpenNavigation();
 Console.WriteLine($"ENV os={RuntimeInformation.OSDescription}; runtime={RuntimeInformation.FrameworkDescription}; logicalCpu={Environment.ProcessorCount}; gcServer={System.Runtime.GCSettings.IsServerGC}");
 Console.WriteLine("Synthetic workloads, sequential map owner, Release, no latency simulation or production capacity claim.");
 
-void Measure(string name, Func<int, long> step)
+long Measure(string name, Func<int, long> step)
 {
     for (int i = 0; i < warm; i++) step(i);
     GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
@@ -39,6 +39,7 @@ void Measure(string name, Func<int, long> step)
     double p50 = durations[(int)Math.Ceiling(samples * 0.50) - 1];
     double p95 = durations[(int)Math.Ceiling(samples * 0.95) - 1];
     Console.WriteLine($"BENCH {name} samples={samples} wall_ms={wall.Elapsed.TotalMilliseconds:F3} cpu_ms={cpuMs:F3} p50_ms={p50:F3} p95_ms={p95:F3} max_ms={durations[^1]:F3} allocated_bytes_per_step={allocated / samples} heap_before_bytes={heapBefore} heap_after_bytes={heapAfter} rss_end_bytes={proc.WorkingSet64} gc0={GC.CollectionCount(0)-g0} gc1={GC.CollectionCount(1)-g1} gc2={GC.CollectionCount(2)-g2} checksum={checksum}");
+    return checksum;
 }
 
 void Targeting(string name, int extent)
@@ -84,14 +85,14 @@ void Targeting(string name, int extent)
     Measure(name + "_indexed", t => Scan(t, true));
 }
 
-void Maps(string name, int mapCount, int activeMaps, int mobsPerMap, int playersPerActive)
+long Maps(string name, int mapCount, int activeMaps, int mobsPerMap, int playersPerActive, bool sleep = false)
 {
     var maps = new MapCombatSimulation[mapCount];
     var strike = new EmuZonePhysicalStrike(new(60, 300, 400, 400), _ => new(60, 150, 120), 500);
     var random = new Random(90210);
     for (int m = 0; m < mapCount; m++)
     {
-        var map = new MapCombatSimulation(m+1, 64, selector, nav, (_, _, _) => true);
+        var map = new MapCombatSimulation(m+1, 64, selector, nav, (_, _, _) => true, sleepEmptyMaps: sleep);
         maps[m] = map;
         for (int j = 1; j <= (m < activeMaps ? playersPerActive : 0); j++)
             map.Roster.Add(new((ushort)j, 1), random.Next(-500, 501), random.Next(-500, 501), 1_000_000_000);
@@ -104,18 +105,21 @@ void Maps(string name, int mapCount, int activeMaps, int mobsPerMap, int players
     }
     int expected = mapCount * mobsPerMap;
     Console.WriteLine($"LOAD {name} maps={mapCount} active_maps={activeMaps} mobs={expected} players={activeMaps*playersPerActive}");
-    Measure(name, t =>
+    return Measure(name, t =>
     {
-        int processed = 0, builds = 0;
+        int processed = 0, builds = 0, sleeping = 0;
         long applied = 0;
         foreach (var map in maps)
         {
             var result = map.Tick(t);
             processed += result.Mobs.Count;
             builds += result.IndexBuilds;
+            if (result.Sleeping) sleeping++;
             foreach (var mob in result.Mobs) applied += mob.Result.AppliedDamage;
         }
-        if (processed != expected || builds != mapCount) throw new Exception("Unexpected work count");
+        int skipped = sleep && t > 0 ? mapCount - activeMaps : 0;
+        if (processed != expected - skipped * mobsPerMap || builds != mapCount - skipped || sleeping != skipped)
+            throw new Exception("Unexpected work count");
         return applied;
     });
 }
@@ -123,9 +127,14 @@ Targeting("sparse_sight", 10000);
 Targeting("dense_sight", 300);
 Maps("one_map", 1, 1, 100, 20);
 Maps("eight_maps", 8, 8, 100, 20);
-Maps("seventy_maps_empty", 70, 0, 100, 20);
-Maps("seventy_maps_eight_active", 70, 8, 100, 20);
-Maps("seventy_maps_all_active", 70, 70, 100, 20);
+long empty = Maps("seventy_maps_empty", 70, 0, 100, 20);
+long mixed = Maps("seventy_maps_eight_active", 70, 8, 100, 20);
+long busy = Maps("seventy_maps_all_active", 70, 70, 100, 20);
+if (Maps("seventy_maps_empty_sleep", 70, 0, 100, 20, true) != empty ||
+    Maps("seventy_maps_eight_active_sleep", 70, 8, 100, 20, true) != mixed ||
+    Maps("seventy_maps_all_active_sleep", 70, 70, 100, 20, true) != busy)
+    throw new Exception("Sleep benchmark damage parity failed");
+Console.WriteLine("SLEEP PARITY all three workloads preserve damage checksum; exact per-tick work counts checked.");
 Maps("dense_single_map", 1, 1, 1000, 200);
 Console.WriteLine("BENCHMARK COMPLETE (no hardware-independent performance threshold).");
 

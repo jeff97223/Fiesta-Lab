@@ -14,7 +14,10 @@ public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth He
 }
 public readonly record struct MapMobTick(int MobId, MobStrikeTick Result);
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
-    IReadOnlyList<MapMobTick> Mobs);
+    IReadOnlyList<MapMobTick> Mobs)
+{
+    public bool Sleeping { get; init; }
+}
 
 // Single-owner simulation for one map. Callers own the clock and input ordering.
 // A single immutable index is shared by all actors; impact checks use the live roster.
@@ -31,7 +34,8 @@ public sealed class MapCombatSimulation
     private readonly Func<int, PursuitPoint, PursuitPoint, bool> visible;
     private readonly int bucketSize;
     private int lastTick = -1, lastEvent = -1;
-    private bool running;
+    private bool running, settledEmpty;
+    private readonly bool sleepEmptyMaps;
     public MapCombatRoster Roster { get; }
     public int MobCount => mobs.Count;
     public int DropCount => drops.Count;
@@ -39,7 +43,7 @@ public sealed class MapCombatSimulation
 
     public MapCombatSimulation(int mapId, int bucketSize, IMobTargeting selector,
         IMobNavigation navigation, Func<int, PursuitPoint, PursuitPoint, bool> visible,
-        IMapPlayerAttackResolver? playerAttacks = null)
+        IMapPlayerAttackResolver? playerAttacks = null, bool sleepEmptyMaps = false)
     {
         if (bucketSize is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(bucketSize));
         Roster = new(mapId);
@@ -48,6 +52,7 @@ public sealed class MapCombatSimulation
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
         this.visible = visible ?? throw new ArgumentNullException(nameof(visible));
         this.playerAttacks = playerAttacks;
+        this.sleepEmptyMaps = sleepEmptyMaps;
     }
     private void OutsideTick()
     {
@@ -67,6 +72,7 @@ public sealed class MapCombatSimulation
         var strike = new MobStrikeActor(actor, timing, damage);
         mobs.Add(id, (actor, strike, facing, new(maxHp, maxHp), reward));
         owned.Add(actor);
+        settledEmpty = false;
     }
     // Removal cancels future processing. A respawn must supply a fresh actor.
     public bool RemoveMob(int id)
@@ -74,6 +80,7 @@ public sealed class MapCombatSimulation
         OutsideTick();
         if (!mobs.Remove(id, out var entry)) return false;
         owned.Remove(entry.Actor);
+        settledEmpty = false;
         return true;
     }
     public void SetFacing(int id, int facing)
@@ -81,6 +88,7 @@ public sealed class MapCombatSimulation
         OutsideTick(); Facing(facing);
         var entry = mobs[id];
         mobs[id] = (entry.Actor, entry.Strike, facing, entry.Health, entry.Reward);
+        settledEmpty = false;
     }
     // This registers a trusted incoming threat event, not damage to mob HP.
     public void ObserveDamage(int mobId, TargetIdentity attacker, int damage, int ratePermille, int nowTenths)
@@ -92,6 +100,7 @@ public sealed class MapCombatSimulation
         var entry = mobs[mobId];
         if (!entry.Health.Alive) throw new ArgumentException("Dead mob cannot receive threat");
         entry.Actor.ObserveDamage(attacker, damage, ratePermille, nowTenths);
+        settledEmpty = false;
         lastEvent = nowTenths;
     }
     public MapMobHealth Health(int mobId) => mobs[mobId].Health;
@@ -152,6 +161,7 @@ public sealed class MapCombatSimulation
             drops.Add(id, new(id, mobId, attacker, entry.Actor.Position));
             lastDropId = id;
         }
+        settledEmpty = false;
         lastEvent = nowTenths;
         return new(applied, health, !health.Alive) { ExperienceAwarded = xp, DropId = dropId };
     }
@@ -190,15 +200,25 @@ public sealed class MapCombatSimulation
         lastTick = nowTenths;
         if (mobs.Count == 0)
             return new(MapId, nowTenths, 0, 0, Array.Empty<MapMobTick>());
+        // A previous real tick must have drained all combat state. A connected player
+        // (even dead/ineligible) prevents sleeping. Global map time still advances.
+        if (sleepEmptyMaps && settledEmpty && Roster.Count == 0)
+            return new(MapId, nowTenths, 0, 0, Array.Empty<MapMobTick>()) { Sleeping = true };
+        settledEmpty = false;
         running = true;
         try
         {
             var index = Roster.BuildIndex(bucketSize);
             var results = new MapMobTick[mobs.Count];
             int i = 0;
+            bool canSleep = sleepEmptyMaps && Roster.Count == 0;
             foreach (var (id, entry) in mobs)
+            {
                 results[i++] = new(id, entry.Strike.Tick(Roster, index, selector, navigation,
                     visible, entry.Facing, nowTenths, entry.Health.Alive));
+                if (canSleep && !entry.Strike.IsQuiescent) canSleep = false;
+            }
+            settledEmpty = canSleep;
             return new(MapId, nowTenths, 1, index.CandidateCount, Array.AsReadOnly(results));
         }
         finally { running = false; }

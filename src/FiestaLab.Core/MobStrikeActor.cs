@@ -14,6 +14,7 @@ public sealed class MapCombatRoster
     private readonly Dictionary<TargetIdentity, Entry> players = new();
     private readonly HashSet<ushort> handles = new();
     public int MapId { get; }
+    public int Count => players.Count;
     public MapCombatRoster(int mapId)
     {
         if (mapId <= 0) throw new ArgumentOutOfRangeException(nameof(mapId));
@@ -100,6 +101,7 @@ public sealed class MobStrikeActor
     private readonly IMobStrikeDamage damage;
     private TargetIdentity? pending;
     private long due, nextStart;
+    internal bool IsQuiescent => pending is null && actor.IsQuiescent;
     public MobStrikeActor(MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage)
     {
         this.actor = actor ?? throw new ArgumentNullException(nameof(actor));
