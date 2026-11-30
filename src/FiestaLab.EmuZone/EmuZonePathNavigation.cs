@@ -4,7 +4,7 @@ namespace FiestaLab.EmuZone;
 
 // Opt-in A* on M018's packed static movement grid. No full-map node allocation.
 // Four-connected tile graph, deterministic tie breaks, no diagonal corner shortcuts.
-public sealed class EmuZonePathNavigation : IMobBudgetNavigation
+public sealed class EmuZonePathNavigation : IMobFairBudgetNavigation
 {
     private readonly EmuZoneBlockNavigation terrain;
     public int MaxExpanded { get; }
@@ -12,16 +12,40 @@ public sealed class EmuZonePathNavigation : IMobBudgetNavigation
     public int MaxFrameExpanded { get; }
     private bool frame;
     private MobPathFrameStats stats;
+    // FIFO of actors denied in the preceding active frame. Reservations affect
+    // path admission only; combat stays in the map owner's original order.
+    private readonly List<int> waiting = new();
+    private readonly HashSet<int> reserved = new();
+    private readonly List<int> deferredOrder = new();
+    private readonly HashSet<int> deferredActors = new();
+    private int actorId, extraAdmitted;
+    public int GuaranteedFrameSearches => Math.Min(MaxFrameSearches, MaxFrameExpanded / MaxExpanded);
+    public void SetActor(int mapId, int mobId)
+    {
+        if (!frame || mapId != terrain.MapId || mobId <= 0)
+            throw new InvalidOperationException("Invalid path actor context");
+        actorId = mobId;
+    }
     public void BeginFrame(int mapId)
     {
         if (mapId != terrain.MapId || frame) throw new InvalidOperationException("Invalid path frame");
         frame = true;
         stats = default;
+        actorId = extraAdmitted = 0;
+        reserved.Clear(); deferredOrder.Clear(); deferredActors.Clear();
+        for (int i = 0; i < Math.Min(waiting.Count, GuaranteedFrameSearches); i++)
+            reserved.Add(waiting[i]);
     }
     public MobPathFrameStats EndFrame(int mapId)
     {
         if (mapId != terrain.MapId || !frame) throw new InvalidOperationException("Invalid path frame");
         frame = false;
+        // Retain order of still-waiting actors. Drop those that no longer request,
+        // including removed/dead actors, then append newly deferred actors.
+        waiting.RemoveAll(id => !deferredActors.Contains(id));
+        foreach (int id in waiting) deferredActors.Remove(id);
+        foreach (int id in deferredOrder)
+            if (deferredActors.Remove(id)) waiting.Add(id);
         return stats;
     }
     public EmuZonePathNavigation(EmuZoneBlockNavigation terrain, int maxExpanded = 512,
@@ -58,11 +82,18 @@ public sealed class EmuZonePathNavigation : IMobBudgetNavigation
         {
             stats = stats with { Requests = stats.Requests + 1 };
             // Reserve a whole per-search allowance, then charge only actual expansions.
-            if (stats.Searches >= MaxFrameSearches || MaxFrameExpanded - stats.Expanded < MaxExpanded)
+            bool priority = reserved.Contains(actorId);
+            // Reserve enough budget for the oldest waiting IDs, even if they
+            // are visited late in the unchanged combat order.
+            bool fairDenied = actorId != 0 && reserved.Count != 0 && !priority &&
+                extraAdmitted >= GuaranteedFrameSearches - reserved.Count;
+            if (fairDenied || stats.Searches >= MaxFrameSearches || MaxFrameExpanded - stats.Expanded < MaxExpanded)
             {
                 stats = stats with { Deferred = stats.Deferred + 1 };
+                if (actorId != 0 && deferredActors.Add(actorId)) deferredOrder.Add(actorId);
                 return new(MobPathStatus.MapBudgetDeferred, null, 0);
             }
+            if (actorId != 0 && !priority) extraAdmitted++;
         }
         var result = SearchCore(mapId, from, destination);
         if (frame) stats = stats with { Searches = stats.Searches + 1, Expanded = stats.Expanded + result.Expanded };
