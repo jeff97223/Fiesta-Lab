@@ -1,0 +1,86 @@
+name: M015 - Combat autosave
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Original P0 regression
+        run: dotnet run --project tests/FiestaLab.Checks/FiestaLab.Checks.csproj -c Release
+      - name: Multi-map P1 checks
+        run: dotnet run --project tests/FiestaLab.MultiMapChecks/FiestaLab.MultiMapChecks.csproj -c Release
+      - name: Map transfer P2 checks
+        run: dotnet run --project tests/FiestaLab.TransferChecks/FiestaLab.TransferChecks.csproj -c Release
+      - name: Character persistence P3 checks
+        run: dotnet run --project tests/FiestaLab.PersistenceChecks/FiestaLab.PersistenceChecks.csproj -c Release
+      - name: Retrieve pinned Emu Zone source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/ik-fiesta-emu-zone
+          git -C .upstream/ik-fiesta-emu-zone init
+          git -C .upstream/ik-fiesta-emu-zone fetch --depth=1 https://github.com/IkaronClaude/ik-fiesta-emu-zone.git 283e8ec41aff0c90c57f55c6d017fb4da58adf35
+          git -C .upstream/ik-fiesta-emu-zone checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD)" = "283e8ec41aff0c90c57f55c6d017fb4da58adf35"
+          test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
+      - name: Emu Zone integration checks
+        run: dotnet run --project tests/FiestaLab.DamageIntegrationChecks/FiestaLab.DamageIntegrationChecks.csproj -c Release
+      - name: Retrieve pinned Collab source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/ik-fiesta-collab
+          git -C .upstream/ik-fiesta-collab init
+          git -C .upstream/ik-fiesta-collab fetch --depth=1 https://github.com/IkaronClaude/ik-fiesta-collab.git eb69c9e9ff21a86942a6622d4223ba8abfa28a8d
+          git -C .upstream/ik-fiesta-collab checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD)" = "eb69c9e9ff21a86942a6622d4223ba8abfa28a8d"
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
+      - name: SHN mob and XP integration checks
+        run: dotnet run --project tests/FiestaLab.ShNIntegrationChecks/FiestaLab.ShNIntegrationChecks.csproj -c Release
+      - name: Weapon catalogue checks
+        run: dotnet run --project tests/FiestaLab.WeaponChecks/FiestaLab.WeaponChecks.csproj -c Release
+      - name: Mob targeting checks
+        run: dotnet run --project tests/FiestaLab.TargetingChecks/FiestaLab.TargetingChecks.csproj -c Release
+      - name: Spatial targeting checks
+        run: dotnet run --project tests/FiestaLab.SpatialChecks/FiestaLab.SpatialChecks.csproj -c Release
+      - name: Aggro lifecycle checks
+        run: dotnet run --project tests/FiestaLab.AggroChecks/FiestaLab.AggroChecks.csproj -c Release
+      - name: Mob pursuit checks
+        run: dotnet run --project tests/FiestaLab.PursuitChecks/FiestaLab.PursuitChecks.csproj -c Release
+      - name: Mob movement checks
+        run: dotnet run --project tests/FiestaLab.MovementChecks/FiestaLab.MovementChecks.csproj -c Release
+      - name: Mob physical strike checks
+        run: dotnet run --project tests/FiestaLab.MobStrikeChecks/FiestaLab.MobStrikeChecks.csproj -c Release
+      - name: Map combat simulation checks
+        run: dotnet run --project tests/FiestaLab.MapCombatChecks/FiestaLab.MapCombatChecks.csproj -c Release
+      - name: Bidirectional combat checks
+        run: dotnet run --project tests/FiestaLab.BidirectionalChecks/FiestaLab.BidirectionalChecks.csproj -c Release
+      - name: Map reward checks
+        run: dotnet run --project tests/FiestaLab.RewardChecks/FiestaLab.RewardChecks.csproj -c Release
+      - name: Player attack checks
+        run: dotnet run --project tests/FiestaLab.PlayerAttackChecks/FiestaLab.PlayerAttackChecks.csproj -c Release
+      - name: Catalogue combat checks
+        run: dotnet run --project tests/FiestaLab.CatalogCombatChecks/FiestaLab.CatalogCombatChecks.csproj -c Release
+      - name: Empty map sleep checks
+        run: dotnet run --project tests/FiestaLab.MapSleepChecks/FiestaLab.MapSleepChecks.csproj -c Release
+      - name: Empty targeting fast-path checks
+        run: dotnet run --project tests/FiestaLab.TargetingFastChecks/FiestaLab.TargetingFastChecks.csproj -c Release
+      - name: Catalogue respawn checks
+        run: dotnet run --project tests/FiestaLab.RespawnChecks/FiestaLab.RespawnChecks.csproj -c Release
+      - name: Regen population checks
+        run: dotnet run --project tests/FiestaLab.RegenPopulationChecks/FiestaLab.RegenPopulationChecks.csproj -c Release
+      - name: Catalogue world checks
+        run: dotnet run --project tests/FiestaLab.CatalogWorldChecks/FiestaLab.CatalogWorldChecks.csproj -c Release
+      - name: Combat persistence checks
+        run: dotnet run --project tests/FiestaLab.CombatPersistenceChecks/FiestaLab.CombatPersistenceChecks.csproj -c Release
+      - name: Combat autosave checks
+        run: dotnet run --project tests/FiestaLab.AutosaveChecks/FiestaLab.AutosaveChecks.csproj -c Release

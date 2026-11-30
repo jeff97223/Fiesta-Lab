@@ -24,6 +24,11 @@ public sealed class CatalogCombatWorld
     public bool IsLoaded(int id) => loaded.ContainsKey(id);
     public bool IsRegistered(int id) => registered.Contains(id);
     internal int NowTenths => Math.Max(0, Math.Max(lastTick, lastEvent));
+    internal int[] ConnectedCharacterIds()
+    {
+        OutsideTick();
+        return routes.Keys.OrderBy(id => id).ToArray();
+    }
     public CombatRoute? RouteOf(int characterId) => routes.TryGetValue(characterId, out var route) ? route : null;
     private void OutsideTick()
     {
