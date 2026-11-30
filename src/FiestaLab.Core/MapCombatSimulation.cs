@@ -38,6 +38,7 @@ public sealed class MapCombatSimulation
     private bool running, settledEmpty;
     private readonly bool sleepEmptyMaps;
     public MapCombatRoster Roster { get; }
+    public MobPathFrameStats LastPathFrame { get; private set; }
     public int MobCount => mobs.Count;
     public int DropCount => drops.Count;
     public int MapId => Roster.MapId;
@@ -215,6 +216,7 @@ public sealed class MapCombatSimulation
         if (nowTenths < 0 || nowTenths <= lastTick || nowTenths < lastEvent)
             throw new ArgumentException("Invalid map tick");
         lastTick = nowTenths;
+        LastPathFrame = default;
         if (mobs.Count == 0)
             return new(MapId, nowTenths, 0, 0, Array.Empty<MapMobTick>());
         // A previous real tick must have drained all combat state. A connected player
@@ -223,8 +225,11 @@ public sealed class MapCombatSimulation
             return new(MapId, nowTenths, 0, 0, Array.Empty<MapMobTick>()) { Sleeping = true };
         settledEmpty = false;
         running = true;
+        var bounded = navigation as IMobBudgetNavigation;
+        bool frameStarted = false;
         try
         {
+            if (bounded is not null) { bounded.BeginFrame(MapId); frameStarted = true; }
             var index = Roster.BuildIndex(bucketSize);
             var results = new MapMobTick[mobs.Count];
             int i = 0;
@@ -238,6 +243,10 @@ public sealed class MapCombatSimulation
             settledEmpty = canSleep;
             return new(MapId, nowTenths, 1, index.CandidateCount, Array.AsReadOnly(results));
         }
-        finally { running = false; }
+        finally
+        {
+            try { if (frameStarted) LastPathFrame = bounded!.EndFrame(MapId); }
+            finally { running = false; }
+        }
     }
 }
