@@ -12,14 +12,14 @@ permissions:
   contents: read
 jobs:
   smoke:
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'CI: smoke')
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'CI-smoke')
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Confirm connector trigger
         run: echo 'Controlled CI marker trigger received'
   core:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'CI: full')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'CI-full')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
