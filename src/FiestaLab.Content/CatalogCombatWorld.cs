@@ -12,6 +12,9 @@ public sealed class CatalogCombatWorld
     private readonly SortedDictionary<int, CatalogCombatMap> loaded = new();
     private readonly Dictionary<int, CombatRoute> routes = new();
     private readonly Dictionary<int, int> lastMove = new();
+    private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
+    private readonly Dictionary<int, PortalPrompt> prompts = new();
+    private long promptSequence;
     private long generation;
     private int lastTick = -1, lastEvent = -1;
     private bool ticking;
@@ -126,6 +129,7 @@ public sealed class CatalogCombatWorld
         }
         if (!exists) loaded.Add(destinationId, destination);
         routes[route.CharacterId] = new(route.CharacterId, destinationId, identity);
+        prompts.Remove(route.CharacterId);
         generation = identity.Session;
         return Outcome.Ok;
     }
@@ -137,6 +141,7 @@ public sealed class CatalogCombatWorld
             throw new InvalidOperationException("Route invariant broken");
         routes.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);
+        prompts.Remove(route.CharacterId);
         return true;
     }
     // Host invokes on the current simulation cycle. No accumulation of unused steps.
@@ -155,6 +160,66 @@ public sealed class CatalogCombatWorld
             lastEvent = lastTick;
         }
         return result;
+    }
+
+    // Trusted catalogue registration. Map IDs are resolved by the host, not the client.
+    public void RegisterPortal(CombatPortal portal)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(portal);
+        portal.Validate();
+        if (!registered.Contains(portal.SourceMapId) || !registered.Contains(portal.DestinationMapId) ||
+            !portals.TryAdd((portal.SourceMapId,portal.Id),portal))
+            throw new ArgumentException("Unknown map or duplicate portal");
+    }
+    private Outcome CheckPortal(CombatRoute route, CombatPortal portal,
+        Func<int, PortalAccessProfile?> access)
+    {
+        var character = Capture(route);
+        if (character.State.Hp == 0 || !character.State.Eligible) return Outcome.Missing;
+        long dx = (long)character.Position.X - portal.Source.X;
+        long dy = (long)character.Position.Y - portal.Source.Y;
+        if (dx * dx + dy * dy > (long)portal.Radius * portal.Radius) return Outcome.OutOfRange;
+        if (!loaded[route.MapId].PortalVisible(character.Position, portal.Source)) return Outcome.Blocked;
+        if (portal.FromLevel > 0 || portal.PartyRequired)
+        {
+            var profile = access(route.CharacterId);
+            if (profile is null || profile.Value.Level < portal.FromLevel ||
+                (portal.PartyRequired && !profile.Value.InParty)) return Outcome.Invalid;
+        }
+        return Outcome.Ok;
+    }
+    public PortalRequest BeginPortal(CombatRoute route, int portalId,
+        Func<int, PortalAccessProfile?> access)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(access);
+        if (!Current(route)) return new(Outcome.Missing,null);
+        if (lastTick < 0 || lastEvent > lastTick) return new(Outcome.Invalid,null);
+        if (!portals.TryGetValue((route.MapId,portalId),out var portal))
+            return new(Outcome.Missing,null);
+        var result = CheckPortal(route,portal,access);
+        if (result != Outcome.Ok) return new(result,null);
+        var prompt = new PortalPrompt(checked(++promptSequence),route,portal.Id,(long)NowTenths+portal.ConfirmWindowTenths);
+        prompts[route.CharacterId] = prompt;
+        return new(Outcome.Ok,prompt);
+    }
+    public Outcome ConfirmPortal(CombatRoute route, long promptId, bool accept,
+        Func<int, PortalAccessProfile?> access)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(access);
+        if (!Current(route) || !prompts.TryGetValue(route.CharacterId,out var prompt) ||
+            prompt.Route != route || prompt.Id != promptId) return Outcome.Missing;
+        // Consume a matching reply before any further validation, even on refusal.
+        prompts.Remove(route.CharacterId);
+        if (!accept) return Outcome.Ok;
+        if (lastTick < 0 || lastEvent > lastTick || NowTenths >= prompt.ExpiresAt) return Outcome.Invalid;
+        var portal = portals[(route.MapId,prompt.PortalId)];
+        var result = CheckPortal(route,portal,access);
+        return result == Outcome.Ok
+            ? Transfer(route,portal.DestinationMapId,route.Identity.Handle,portal.Arrival)
+            : result;
     }
 
     public PlayerAttackAttempt Attack(CombatRoute route, int mobId, int nowTenths)

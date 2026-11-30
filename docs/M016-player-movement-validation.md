@@ -1,0 +1,2 @@
+# M016 — Validation déplacement
+29 novembre 2026 Martinique (30 novembre UTC), [run 46343763195](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46343763195), job 141601206065, commit 48c8c127e1e935e13fa2213424f2b1bba6f45083. Journaux lus directement : 567 régressions + 24 = 591/591, cumul 1007 (591+369+19+28). Distance, cadence, obstacle synthétique, transfert, décès et prise en compte dans la simulation validés. Pas de données originales de géométrie ou vitesse, ni protocole.

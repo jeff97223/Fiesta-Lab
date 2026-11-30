@@ -16,6 +16,7 @@ public sealed class CatalogCombatMap
     private readonly Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime;
     private readonly Func<TargetIdentity, PhysicalDefenseProfile> playerDefense;
     private readonly IMobNavigation navigation;
+    private readonly Func<int,PursuitPoint,PursuitPoint,bool> portalVisibility;
     private readonly Func<TargetIdentity, int?>? playerStepBudget;
     private readonly int roll;
     private readonly MapCombatSimulation map;
@@ -42,6 +43,7 @@ public sealed class CatalogCombatMap
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
+        portalVisibility = visible ?? throw new ArgumentNullException(nameof(visible));
         this.playerStepBudget = playerStepBudget;
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         this.playerDefense = playerDefense ?? throw new ArgumentNullException(nameof(playerDefense));
@@ -116,6 +118,8 @@ public sealed class CatalogCombatMap
     }
 
     // A single authoritative step. The world owner controls cadence and the clock.
+    internal bool PortalVisible(PursuitPoint from, PursuitPoint to) => portalVisibility(MapId,from,to);
+
     internal Outcome TryMove(TargetIdentity id, PursuitPoint target)
     {
         if (Roster.Find(id) is not TargetCandidate p || !p.Alive || !p.Eligible)
