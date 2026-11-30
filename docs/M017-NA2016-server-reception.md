@@ -1,0 +1,19 @@
+# M017 — Réception du dossier serveur NA2016
+Le propriétaire a transféré un nouveau dossier complet, libellé NA2016-main sur Drive (et non NA2026).
+Racine : https://drive.google.com/drive/folders/1_wEbTeiYOWXp1_Q9MIhQs1t55y5_CdKp
+Server : https://drive.google.com/drive/folders/1xzqdezAYwxjrU29LaXXUBuUXtihYi3Gb
+Client : https://drive.google.com/drive/folders/1JLMHFaGoDDyNzCzq_UzbBUEM41yJO7Pn (présence dossier seulement, contenu non vérifié).
+9Data/Shine : https://drive.google.com/drive/folders/1aiguQH22RTfQkuHIuRcfBF0MxHq_1VER
+Liste paginée : 211 entrées directes, 197 fichiers, 14 dossiers. World 47 fichiers; MobRegen 88 fichiers directs et deux dossiers Instant/KingdomQuest; BlockInfo 256 entrées directes; LuaScript 7 entrées directes, sous-dossiers dont AIScript, ID, KQ, Promote, Tutorial. MobAttackSequence : liste vide au moment du contrôle (ne pas déduire absence définitive). Server : Zone00 à Zone04, Login, WorldManager, Character, Account, AccountLog, GameLog, GamigoZR, Databases, scripts PowerShell et configs. Métadonnées seulement; pas d'exécution, téléchargement d'exécutables ou restauration DB.
+World : https://drive.google.com/drive/folders/1J7V7mBh2U82aAYS0XEIrpcDveKBdluHc
+MobRegen : https://drive.google.com/drive/folders/1_IeA1yuCcOt5mkKjwARTdxNniuAgq305
+BlockInfo : https://drive.google.com/drive/folders/1K_KGWu6vmZJulgSqS7QdJcOa4u71AkRN
+LuaScript : https://drive.google.com/drive/folders/1ILEm9ke7yvOXPjjHpQxIjh9jp1fM7siQ
+ServerInfo : https://drive.google.com/drive/folders/1DbiXrbXki6rqXHJ9c7NfYebbo6LtQbTm
+Données repérées : ActiveSkillInfoServer.shn, ActiveSkillGroup.shn, AbState.shn, SubAbState.shn, PassiveSkill.shn, ItemInfoServer.shn, DefaultCharacterData.txt, MapLinkPoint.shn, MapWayPoint.shn, MobInfo/MobInfoServer/MobWeapon, World/ChrCommon.txt, Param*Server.txt, DamageByAngle.txt, DamageBySoul.txt, ExpRecalculation.txt, ItemDropGroup.txt, RecallCoord.txt. Ne pas assimiler noms à comportements implémentés.
+## Correction de la demande précédente
+Shine Engine archivé internal/pkg/data/map.go lit MapAttributes.txt et NormalMaps/DungeonMaps/KingdomQuestMaps/GuildTournamentMaps.txt. Aucun de ces cinq noms dans la liste complète World NA2016. Ne pas demander de les fournir à nouveau. Field.txt existe dans cette version et contient des tables différentes.
+NPC.txt nouveau fichier https://drive.google.com/file/d/1Ina0PCngfuLSpqoEob6rWpUPar4NLWnQ/view : 91194 octets, CRC e171b5e6, SHA256 e4184463f4e5754da02e985d9da3de47659d2dfd66c9578a28f0cf09bfcc1ba0 (identique au fichier précédemment audité). Relecture CP949 et reproduction Python du séparateur épinglé : 530 ShineNPC (8 champs), 233 LinkTable (7), en-têtes alignés. Pas une exécution C#.
+Field.txt https://drive.google.com/file/d/1ONtaVzBzkUHS5MXTl6KCs_LdKjSXk8pD/view : 47304 octets, CRC 4c61d525, SHA256 ab274d0c5c565699e048f9b9d551969e023e38db37a64448e6360c69c953d2ab. Lecture CP949, comptage selon le séparateur amont (tabulations) : FieldList 153 lignes/50 colonnes, GuildTournamentMap 3/34, InstanceDungeon 17/16, TutorialMap 1/3. 174 lignes au total. En-têtes FieldList comprennent MapIDClient, SubFrom, SubTo, Serial, MapName, KQ, xsize, ysize, RegenCity/coordonnées, LinkIN/LinkOut, CanRestart, CanTrade, CanItem, CanSkill, CanRide, CanParty, pertes XP. Interprétation à comparer aux autres sources; ne pas traiter 153 lignes comme 153 cartes uniques. Aucun importeur C# Field encore écrit.
+## Priorités
+Corriger/valider NPC, étudier Field et MapLinkPoint, puis BlockInfo/SHBD et MobRegen réels; paramètres classes/skills/drops et Lua après. Utiliser fichiers originaux en lecture seule, ne pas copier sur GitHub. Préférer lots de validations cohérents et éviter demandes manuelles de fichiers déjà présents. Inventaire ciblé, non récursif exhaustif, intégrité du dossier complet non vérifiée. Rapport GitHub, données Drive; aucune copie supplémentaire sur Drive.

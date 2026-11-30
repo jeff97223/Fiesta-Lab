@@ -29,7 +29,7 @@ try
     var parser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
     await parser.WriteAsync(mp,[mt]);
     string fixture=string.Join("\n",new[]{
-        "#delimiter \\x20","#exchange # \\x20",
+        "#exchange\t#\t\\x20","#delimiter\t\\x20",
         "#Table ShineNPC","#ColumnName MobName Map Coord-X Coord-Y Direct NPCMenu Role RoleArg0",
         "#Table LinkTable","#ColumnName argument MapServer MapClient Coord-X Coord-Y Direct Party",
         "#recordin ShineNPC TestGate A 10 0 -62 0 Gate GoB",
