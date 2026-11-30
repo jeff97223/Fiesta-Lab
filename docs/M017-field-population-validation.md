@@ -1,0 +1,2 @@
+# M017 — Validation population des cartes
+[Run 46352195778](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46352195778), job 141628039781, commit e03ab69c7d27d33ab01304676bf0028df814f263. Succès vérifié par état final et journal : 656 régressions + 20 nouveaux contrôles = 676/676, cumul 1092 (676+369+19+28). Raccordement fichier, chargement différé, exclusions et portails vérifiés sur fixtures; données originales non exécutées dans C#.
