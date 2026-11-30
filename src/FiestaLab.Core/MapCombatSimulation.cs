@@ -236,6 +236,7 @@ public sealed class MapCombatSimulation
             bool canSleep = sleepEmptyMaps && Roster.Count == 0;
             foreach (var (id, entry) in mobs)
             {
+                if (bounded is IMobFairBudgetNavigation fair) fair.SetActor(MapId, id);
                 results[i++] = new(id, entry.Strike.Tick(Roster, index, selector, navigation,
                     visible, entry.Facing, nowTenths, entry.Health.Alive));
                 if (canSleep && !entry.Strike.IsQuiescent) canSleep = false;
