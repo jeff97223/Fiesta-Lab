@@ -21,6 +21,11 @@ public interface IMobBudgetNavigation : IMobPathNavigation
     MobPathFrameStats EndFrame(int mapId);
     MobPathSearch Search(int mapId, PursuitPoint from, PursuitPoint destination);
 }
+// Optional map-owner identity context; does not alter combat iteration order.
+public interface IMobFairBudgetNavigation : IMobBudgetNavigation
+{
+    void SetActor(int mapId, int mobId);
+}
 public readonly record struct MobMotionResult(PursuitPoint Position, bool Blocked);
 public sealed class MobMotion
 {
