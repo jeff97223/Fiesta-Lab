@@ -1,0 +1,152 @@
+using System.Globalization;
+using Fiesta.Emu.Zone.Data;
+using Fiesta.Emu.Zone.Mob;
+using FiestaLab.Core;
+
+namespace FiestaLab.Content;
+
+public sealed record MobRegenSlot(int Id, MobRegenGroup Group, string MobName,
+    int DelayTenths, uint Seed, PursuitPoint Position)
+{
+    internal static PursuitPoint Sample(MobRegenGroup group, CrtRandom rng)
+    {
+        var (x, y) = MobRegenLoc.Sample(group, rng);
+        return new(x, y);
+    }
+    internal Func<PursuitPoint> RespawnSampler()
+    {
+        var rng = new CrtRandom(Seed);
+        _ = Sample(Group, rng); // Initial position already used the first draw.
+        return () => Sample(Group, rng);
+    }
+}
+public sealed record MobRegenExclusion(string Group, string MobName, int Count, string Reason);
+
+// Strict adapter over the pinned ShineTable reader. Original inputs remain read-only.
+public sealed class MobRegenPlan
+{
+    public string MapName { get; }
+    public IReadOnlyList<MobRegenGroup> Groups { get; }
+    public IReadOnlyList<MobRegenEntry> Entries { get; }
+    public IReadOnlyList<MobRegenSlot> Slots { get; }
+    public IReadOnlyList<MobRegenExclusion> Exclusions { get; }
+    public int DeclaredPopulation { get; }
+
+    private MobRegenPlan(MobRegenData data, List<MobRegenSlot> slots,
+        List<MobRegenExclusion> excluded, int total)
+    {
+        MapName = data.MapName;
+        Groups = Array.AsReadOnly(data.Groups.ToArray());
+        Entries = Array.AsReadOnly(data.Entries.Select(e => e with
+        { Schedule = Array.AsReadOnly(e.Schedule.ToArray()) }).ToArray());
+        Slots = slots.AsReadOnly(); Exclusions = excluded.AsReadOnly(); DeclaredPopulation = total;
+    }
+
+    // Reviewed local TXT only. ShineTable itself is not a hostile-file parser.
+    public static MobRegenPlan Load(string path, MobCatalog mobs, MobWeaponCatalog weapons,
+        uint seed = 1, int firstId = 1, int maxPopulation = 10000)
+    {
+        if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("Regen file too large");
+        var tables = ShineTable.ParseFile(path);
+        ShineTable T(string name) => tables.SingleOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException("Missing table: " + name);
+        var gt = T("MobRegenGroup"); var et = T("MobRegen");
+        string S(ShineTable t, IReadOnlyList<string> row, string column)
+        {
+            string s = t.Get(row, column);
+            return !string.IsNullOrWhiteSpace(s) ? s : throw new InvalidDataException("Missing " + column);
+        }
+        int N(ShineTable t, IReadOnlyList<string> row, string column) =>
+            int.TryParse(S(t, row, column), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)
+                ? n : throw new InvalidDataException("Invalid integer " + column);
+        foreach (var t in new[]{gt, et})
+        {
+            if (t.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != t.Columns.Count ||
+                t.Rows.Any(r => r.Count != t.Columns.Count))
+                throw new InvalidDataException("Invalid row or duplicate column");
+        }
+        var groups = gt.Rows.Select(r => new MobRegenGroup(S(gt,r,"GroupIndex"),
+            S(gt,r,"IsFamily").ToUpperInvariant() switch
+            { "Y" => true, "N" => false, _ => throw new InvalidDataException("Unsupported IsFamily value") },
+            N(gt,r,"CenterX"), N(gt,r,"CenterY"), N(gt,r,"Width"), N(gt,r,"Height"), N(gt,r,"RangeDegree"))).ToArray();
+        var entries = et.Rows.Select(r =>
+        {
+            var schedule = new List<(int Delta, int Sec)>();
+            for (int i = 0; et.Columns.Contains("RegDelta" + i, StringComparer.OrdinalIgnoreCase); i++)
+                schedule.Add((N(et,r,"RegDelta"+i), et.Columns.Contains("RegSec"+i, StringComparer.OrdinalIgnoreCase)
+                    ? N(et,r,"RegSec"+i) : 0));
+            return new MobRegenEntry(S(et,r,"RegenIndex"), S(et,r,"MobIndex"), N(et,r,"MobNum"),
+                N(et,r,"KillNum"), N(et,r,"RegStandard"), N(et,r,"RegMin"), N(et,r,"RegMax"), schedule.AsReadOnly());
+        }).ToArray();
+        return Build(new MobRegenData { MapName = Path.GetFileNameWithoutExtension(path),
+            Groups = groups, Entries = entries }, mobs, weapons, seed, firstId, maxPopulation);
+    }
+
+    public static MobRegenPlan Build(MobRegenData data, MobCatalog mobs, MobWeaponCatalog weapons,
+        uint seed = 1, int firstId = 1, int maxPopulation = 10000)
+    {
+        ArgumentNullException.ThrowIfNull(data); ArgumentNullException.ThrowIfNull(mobs);
+        ArgumentNullException.ThrowIfNull(weapons);
+        if (string.IsNullOrWhiteSpace(data.MapName) || firstId <= 0 || maxPopulation is < 1 or > 100000 ||
+            data.Groups.Count > MobRegenData.MaxSpawnGroups)
+            throw new ArgumentException("Invalid map population limits");
+        var groups = new Dictionary<string,MobRegenGroup>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in data.Groups)
+        {
+            long reach = g.IsCircular ? (long)g.Radius + 1 : (long)g.Width + g.Height + 1;
+            if (string.IsNullOrWhiteSpace(g.GroupIndex) || g.Width is < 0 or > 16384 ||
+                g.Height is < 0 or > 16384 || (g.IsCircular && g.Radius < 0) ||
+                Math.Abs((long)g.CenterX) + reach > 1_000_000 ||
+                Math.Abs((long)g.CenterY) + reach > 1_000_000 || !groups.TryAdd(g.GroupIndex,g))
+                throw new InvalidDataException("Invalid or duplicate regen area");
+        }
+        long total = 0;
+        foreach (var e in data.Entries)
+        {
+            if (!groups.ContainsKey(e.RegenIndex) || string.IsNullOrWhiteSpace(e.MobIndex) ||
+                e.MobNum < 0 || e.KillNum < 0 || e.RegMin < 0 || e.RegMax < e.RegStandard ||
+                e.RegStandard < e.RegMin || e.RegStandard > int.MaxValue / 10)
+                throw new InvalidDataException("Invalid regen row or missing area");
+            total += e.MobNum;
+            if (total > maxPopulation || (long)firstId + total - 1 > int.MaxValue)
+                throw new InvalidDataException("Population limit exceeded");
+        }
+        var random = new CrtRandom(seed);
+        var slots = new List<MobRegenSlot>();
+        var excluded = new List<MobRegenExclusion>();
+        foreach (var e in data.Entries)
+        {
+            var g = groups[e.RegenIndex];
+            string? reason = null;
+            if (g.IsFamily) reason = "Family behavior unresolved";
+            else
+            {
+                MobDefinition? mob = null;
+                try { mob = mobs.Get(e.MobIndex); }
+                catch (KeyNotFoundException) { reason = "Unknown mob"; }
+                if (mob is not null)
+                {
+                    if (!mob.Fightable || mob.Targeting.DetectCode is < 0 or > 2 ||
+                        mob.Targeting.DetectRange > 1_000_000 || mob.Targeting.CutDistance > 1_000_000 ||
+                        mob.Pursuit.ResetCode is < 0 or > 1 || mob.Pursuit.ReturnCode is < 0 or > 1 ||
+                        mob.Pursuit.FollowDistance > 1_000_000 || mob.Pursuit.WalkChaseDistance > 1_000_000)
+                        reason = "Unsupported combat definition";
+                    else if (weapons.NormalAgainstPlayer(mob.Name) is not { HitType: 0 })
+                        reason = "No supported physical weapon";
+                }
+            }
+            if (reason is not null)
+            {
+                excluded.Add(new(g.GroupIndex,e.MobIndex,e.MobNum,reason));
+                continue;
+            }
+            for (int i = 0; i < e.MobNum; i++)
+            {
+                uint slotSeed = ((uint)random.rand() << 15) | (uint)random.rand();
+                slots.Add(new(checked(firstId + slots.Count),g,e.MobIndex,
+                    checked(e.RegStandard * 10),slotSeed,MobRegenSlot.Sample(g,new CrtRandom(slotSeed))));
+            }
+        }
+        return new(data, slots, excluded, (int)total);
+    }
+}

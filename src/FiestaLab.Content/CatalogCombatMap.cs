@@ -19,7 +19,7 @@ public sealed class CatalogCombatMap
     private readonly int roll;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
-        PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules);
+        PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
     private readonly Dictionary<int, Slot> instances = new();
     private readonly SortedSet<(long Due, int Id)> respawns = new();
     private readonly Dictionary<int, long> dueById = new();
@@ -51,7 +51,11 @@ public sealed class CatalogCombatMap
         map = new MapCombatSimulation(mapId, bucketSize, new EmuZoneTargeting(fastEmptyFrames), navigation, visible, attacks, sleepEmptyMaps);
     }
 
-    public void Spawn(int id, string name, PursuitPoint position, int facing = 0)
+    public void Spawn(int id, string name, PursuitPoint position, int facing = 0) =>
+        SpawnCore(id, name, position, facing, null, null, null);
+
+    private void SpawnCore(int id, string name, PursuitPoint position, int facing,
+        int? delay, string? groupIndex, Func<PursuitPoint>? resample)
     {
         if (id <= 0 || instances.ContainsKey(id)) throw new ArgumentException("Invalid or duplicate mob handle");
         var mob = mobs.Get(name);
@@ -62,6 +66,7 @@ public sealed class CatalogCombatMap
         if (weapon is null || weapon.HitType != 0)
             throw new ArgumentException("No supported normal physical attack");
         var rules = runtime(mob, weapon);
+        if (delay is int value) rules = rules with { RespawnDelayTenths = value };
         if (rules.RespawnDelayTenths < 0) throw new ArgumentException("Negative respawn delay");
         var profile = MobPhysicalStrikeProfiles.Create(mob, weapon, rules.Strength);
         var actor = new MobActor(MapId, position, mob.Targeting, mob.Pursuit,
@@ -71,9 +76,35 @@ public sealed class CatalogCombatMap
         var strike = new EmuZonePhysicalStrike(profile, playerDefense, roll);
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
             new MapMobReward(mob.Experience, rules.DropSyntheticToken));
-        instances.Add(id, new(mob, weapon, actor, position, facing, rules));
+        instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
     }
 
+    // The trusted host binds the source map name to this numeric map.
+    // Roll back newly created slots on ordinary validation failures.
+    public int Populate(MobRegenPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if (plan.Slots.Any(s => instances.ContainsKey(s.Id)))
+            throw new ArgumentException("Spawn handle collision");
+        var added = new List<int>();
+        try
+        {
+            foreach (var slot in plan.Slots)
+            {
+                SpawnCore(slot.Id, slot.MobName, slot.Position, 0, slot.DelayTenths,
+                    slot.Group.GroupIndex, slot.RespawnSampler());
+                added.Add(slot.Id);
+            }
+            return added.Count;
+        }
+        catch
+        {
+            foreach (int id in added) RemoveMob(id);
+            throw;
+        }
+    }
+
+    public string? GroupIndex(int id) => instances[id].GroupIndex;
     public MobDefinition Definition(int id) => instances[id].Definition;
     public MobAttackDefinition Weapon(int id) => instances[id].Weapon;
     public PursuitPoint Position(int id) => instances[id].Actor.Position;
@@ -89,7 +120,8 @@ public sealed class CatalogCombatMap
         {
             var key = respawns.Min;
             var slot = instances[key.Id];
-            if (!navigation.CanTraverse(MapId, slot.SpawnPoint, slot.SpawnPoint))
+            var spawnPoint = slot.Resample?.Invoke() ?? slot.SpawnPoint;
+            if (!navigation.CanTraverse(MapId, spawnPoint, spawnPoint))
             {
                 // Retry at next clock tick; do not spin if a spawn stays obstructed.
                 respawns.Remove(key);
@@ -99,7 +131,7 @@ public sealed class CatalogCombatMap
                 continue;
             }
             var rules = slot.Rules;
-            var actor = new MobActor(MapId, slot.SpawnPoint, slot.Definition.Targeting,
+            var actor = new MobActor(MapId, spawnPoint, slot.Definition.Targeting,
                 slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
             var profile = MobPhysicalStrikeProfiles.Create(slot.Definition, slot.Weapon, rules.Strength);
             var damage = new EmuZonePhysicalStrike(profile, playerDefense, roll);
