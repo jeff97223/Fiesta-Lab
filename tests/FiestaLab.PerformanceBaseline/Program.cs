@@ -85,14 +85,15 @@ void Targeting(string name, int extent)
     Measure(name + "_indexed", t => Scan(t, true));
 }
 
-long Maps(string name, int mapCount, int activeMaps, int mobsPerMap, int playersPerActive, bool sleep = false)
+long Maps(string name, int mapCount, int activeMaps, int mobsPerMap, int playersPerActive, bool sleep = false, bool fast = false)
 {
     var maps = new MapCombatSimulation[mapCount];
+    var mapSelector = new EmuZoneTargeting(fast);
     var strike = new EmuZonePhysicalStrike(new(60, 300, 400, 400), _ => new(60, 150, 120), 500);
     var random = new Random(90210);
     for (int m = 0; m < mapCount; m++)
     {
-        var map = new MapCombatSimulation(m+1, 64, selector, nav, (_, _, _) => true, sleepEmptyMaps: sleep);
+        var map = new MapCombatSimulation(m+1, 64, mapSelector, nav, (_, _, _) => true, sleepEmptyMaps: sleep);
         maps[m] = map;
         for (int j = 1; j <= (m < activeMaps ? playersPerActive : 0); j++)
             map.Roster.Add(new((ushort)j, 1), random.Next(-500, 501), random.Next(-500, 501), 1_000_000_000);
@@ -135,6 +136,10 @@ if (Maps("seventy_maps_empty_sleep", 70, 0, 100, 20, true) != empty ||
     Maps("seventy_maps_all_active_sleep", 70, 70, 100, 20, true) != busy)
     throw new Exception("Sleep benchmark damage parity failed");
 Console.WriteLine("SLEEP PARITY all three workloads preserve damage checksum; exact per-tick work counts checked.");
+if (Maps("seventy_maps_eight_active_sleep_fast", 70, 8, 100, 20, true, true) != mixed ||
+    Maps("seventy_maps_all_active_sleep_fast", 70, 70, 100, 20, true, true) != busy)
+    throw new Exception("Fast path benchmark damage parity failed");
+Console.WriteLine("FAST PARITY both active workloads preserve damage checksum; exact work counts checked.");
 Maps("dense_single_map", 1, 1, 1000, 200);
 Console.WriteLine("BENCHMARK COMPLETE (no hardware-independent performance threshold).");
 

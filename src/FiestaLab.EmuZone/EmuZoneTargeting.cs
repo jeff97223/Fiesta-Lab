@@ -8,6 +8,12 @@ namespace FiestaLab.EmuZone;
 public sealed class EmuZoneTargeting : IMobTargeting
 {
     private const int Limit = 1_000_000;
+    private readonly bool fastEmptyFrames;
+    private static readonly TargetingDecision EmptySupported = new(true, null, Array.Empty<AggroEntry>());
+    private static readonly TargetingDecision EmptyUnsupported = new(false, null, Array.Empty<AggroEntry>());
+
+    // Opt-in until paired benchmarks and regression checks validate the shortcut.
+    public EmuZoneTargeting(bool fastEmptyFrames = false) => this.fastEmptyFrames = fastEmptyFrames;
     private sealed class ObjectView(ushort handle, int x, int y) : IShineObject
     {
         public ushort Handle => handle;
@@ -29,6 +35,12 @@ public sealed class EmuZoneTargeting : IMobTargeting
             p.CutDistance is < 0 or > Limit || timeout < 0 ||
             f.NowTenths < 0 || f.NowTenths > int.MaxValue - timeout)
             throw new ArgumentException("Invalid targeting frame");
+
+        // After frame validation, there is nothing to validate in the two empty lists.
+        // Pinned selector starts with no hate, and cannot select an absent candidate.
+        // Preserve unsupported-policy precedence, including for a dead mob.
+        if (fastEmptyFrames && f.Candidates.Count == 0 && f.Hate.Count == 0)
+            return p.DetectCode > 2 ? EmptyUnsupported : EmptySupported;
 
         var byId = new Dictionary<TargetIdentity, ObjectView>();
         var byObject = new Dictionary<IShineObject, TargetIdentity>();
