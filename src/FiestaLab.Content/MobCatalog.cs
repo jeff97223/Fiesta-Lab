@@ -12,6 +12,10 @@ namespace FiestaLab.Content;
 public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     int Constitution, int Armour, int Experience, bool Fightable)
 {
+    // Raw optional source columns; old synthetic fixtures may omit them. No speed conversion yet.
+    public int? WalkSpeed { get; init; }
+    public int? RunSpeed { get; init; }
+    public int? TurnSpeed { get; init; }
     public int TypeCode { get; init; }
     public int DetectCode { get; init; }
     public MobTargetingProfile Targeting { get; init; }
@@ -56,6 +60,13 @@ public sealed class MobCatalog
             _ => throw new InvalidDataException("Invalid integer " + key)
         };
     }
+    private static int? OptionalSpeed(Dictionary<string, object?> row, string key)
+    {
+        if (!row.ContainsKey(key)) return null;
+        int n = Number(row, key);
+        if (n < 0) throw new InvalidDataException("Negative " + key);
+        return n;
+    }
     private static string Name(Dictionary<string, object?> row) =>
         row.TryGetValue("InxName", out var v) && v is string s && !string.IsNullOrWhiteSpace(s)
             ? s : throw new InvalidDataException("Missing InxName");
@@ -99,7 +110,9 @@ public sealed class MobCatalog
                 (fightable && (level == 0 || hp == 0)))
                 throw new InvalidDataException("Invalid mob fields");
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
-                { TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back) }))
+                { TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
+                  WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
+                  TurnSpeed = OptionalSpeed(sr, "TurnSpeed") }))
                 throw new InvalidDataException("Duplicate mob name");
         }
         if (names.Count == 0 || seen.Count != serverById.Count) throw new InvalidDataException("Unmatched mob tables");
