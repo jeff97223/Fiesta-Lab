@@ -119,3 +119,5 @@ jobs:
         run: dotnet run --project tests/FiestaLab.PathBudgetChecks/FiestaLab.PathBudgetChecks.csproj -c Release
       - name: Path fairness checks
         run: dotnet run --project tests/FiestaLab.PathFairnessChecks/FiestaLab.PathFairnessChecks.csproj -c Release
+      - name: Mob timing checks
+        run: dotnet run --project tests/FiestaLab.MobTimingChecks/FiestaLab.MobTimingChecks.csproj -c Release
