@@ -22,6 +22,7 @@ public sealed class CatalogCombatMap
     private readonly Func<int,PursuitPoint,PursuitPoint,bool> portalVisibility;
     private readonly Func<TargetIdentity, int?>? playerStepBudget;
     private readonly int roll;
+    private readonly bool useDataAttackTiming;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
@@ -41,7 +42,7 @@ public sealed class CatalogCombatMap
         Func<TargetIdentity, PhysicalDefenseProfile> playerDefense,
         Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille,
         bool sleepEmptyMaps = true, bool fastEmptyFrames = true,
-        Func<TargetIdentity, int?>? playerStepBudget = null)
+        Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -54,6 +55,7 @@ public sealed class CatalogCombatMap
         ArgumentNullException.ThrowIfNull(playerAttack);
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
         roll = rollPermille;
+        this.useDataAttackTiming = useDataAttackTiming;
         var attacks = new EmuZonePlayerAttackResolver(playerRules, playerAttack,
             id => instances[id].Definition.Defense, roll);
         map = new MapCombatSimulation(mapId, bucketSize, new EmuZoneTargeting(fastEmptyFrames), navigation, visible, attacks, sleepEmptyMaps);
@@ -74,6 +76,7 @@ public sealed class CatalogCombatMap
         if (weapon is null || weapon.HitType != 0)
             throw new ArgumentException("No supported normal physical attack");
         var rules = runtime(mob, weapon);
+        if (useDataAttackTiming) rules = rules with { Timing = MobTimingProfiles.Create(weapon) };
         if (delay is int value) rules = rules with { RespawnDelayTenths = value };
         if (rules.RespawnDelayTenths < 0) throw new ArgumentException("Negative respawn delay");
         var profile = MobPhysicalStrikeProfiles.Create(mob, weapon, rules.Strength);
