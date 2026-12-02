@@ -64,21 +64,21 @@ public sealed class MapCombatSimulation
     {
         if (facing is < 0 or >= 180) throw new ArgumentOutOfRangeException(nameof(facing));
     }
-    public void AddMob(int id, MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, int facing = 0, int maxHp = 100, MapMobReward reward = default)
+    public void AddMob(int id, MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, int facing = 0, int maxHp = 100, MapMobReward reward = default, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
     {
         OutsideTick();
         ArgumentNullException.ThrowIfNull(actor);
         Facing(facing);
         if (id <= 0 || maxHp <= 0 || reward.Experience < 0 || actor.MapId != MapId || mobs.ContainsKey(id) || owned.Contains(actor))
             throw new ArgumentException("Invalid or duplicate actor");
-        var strike = new MobStrikeActor(actor, timing, damage);
+        var strike = new MobStrikeActor(actor, timing, damage, impactPolicy);
         mobs.Add(id, (actor, strike, facing, new(maxHp, maxHp), reward));
         owned.Add(actor);
         settledEmpty = false;
     }
     // Trusted owner: replace a dead actor with fresh runtime state, preserving reward and max HP.
     // Old drops are independent of the runtime handle and remain in the map.
-    public void ReplaceDeadMob(int id, MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, int facing = 0)
+    public void ReplaceDeadMob(int id, MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, int facing = 0, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
     {
         OutsideTick();
         ArgumentNullException.ThrowIfNull(actor);
@@ -86,7 +86,7 @@ public sealed class MapCombatSimulation
         var old = mobs[id];
         if (old.Health.Alive || actor.MapId != MapId || owned.Contains(actor))
             throw new ArgumentException("Replacement requires a dead mob and a fresh local actor");
-        var strike = new MobStrikeActor(actor, timing, damage);
+        var strike = new MobStrikeActor(actor, timing, damage, impactPolicy);
         mobs[id] = (actor, strike, facing, new(old.Health.MaxHp, old.Health.MaxHp), old.Reward);
         owned.Remove(old.Actor);
         owned.Add(actor);
