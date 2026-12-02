@@ -25,13 +25,15 @@ public static class MobTimingProfiles
         return MobAttackTimingCalculator.Compute(upstream, attackSpeedRate, castTimeMs: 0);
     }
 
-    // The local actor permits only one pending strike, with impact strictly before
-    // the next start. Do not silently clamp or substitute a synthetic period.
-    public static MobStrikeTiming Create(MobAttackDefinition weapon, int attackSpeedRate = 1000)
+    // Legacy policies require strictly separated swings; queued mode supports overlap.
+    // Do not silently clamp or substitute a synthetic period.
+    public static MobStrikeTiming Create(MobAttackDefinition weapon, int attackSpeedRate = 1000, bool allowOverlappingImpacts = false)
     {
         var t = ComputeNormalPhysical(weapon, attackSpeedRate);
-        if (t.HitTenths < 0 || t.IntervalTenths <= t.HitTenths)
-            throw new ArgumentException("Normal timing cannot be represented by the single-pending strike actor");
-        return new(t.HitTenths, t.IntervalTenths);
+        var timing = new MobStrikeTiming(t.HitTenths, t.IntervalTenths);
+        if (allowOverlappingImpacts ? !timing.SupportsQueuedImpacts :
+            t.HitTenths < 0 || t.IntervalTenths <= t.HitTenths)
+            throw new ArgumentException("Normal timing cannot be represented by the selected strike policy");
+        return timing;
     }
 }
