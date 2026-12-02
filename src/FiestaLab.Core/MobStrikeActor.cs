@@ -12,9 +12,11 @@ public sealed class MapCombatRoster
     private readonly record struct Entry(TargetCandidate Candidate, int Hp, int MaxHp, MapPlayerProgress Progress)
     {
         public long NextAttack { get; init; }
+        public long Admission { get; init; }
     }
     private readonly Dictionary<TargetIdentity, Entry> players = new();
     private readonly HashSet<ushort> handles = new();
+    private long nextAdmission;
     public int MapId { get; }
     public int Count => players.Count;
     public MapCombatRoster(int mapId)
@@ -33,7 +35,7 @@ public sealed class MapCombatRoster
         if (id.Handle == 0 || id.Session <= 0 || maxHp <= 0 || initialExperience < 0 ||
             initialItems is < 0 or > ItemCapacity || !handles.Add(id.Handle))
             throw new ArgumentException("Invalid or duplicate combat player");
-        players.Add(id, new(new(id, MapId, x, y, true, true), maxHp, maxHp, new(initialExperience, initialItems)));
+        players.Add(id, new(new(id, MapId, x, y, true, true), maxHp, maxHp, new(initialExperience, initialItems)) { Admission = checked(++nextAdmission) });
     }
     public MapPlayerState Capture(TargetIdentity id)
     {
@@ -52,7 +54,7 @@ public sealed class MapCombatRoster
         if (arrival.X is < -1_000_000 or > 1_000_000 || arrival.Y is < -1_000_000 or > 1_000_000)
             return Outcome.Blocked;
         players.Add(id, new(new(id, MapId, arrival.X, arrival.Y, state.Hp > 0, state.Eligible),
-            state.Hp, state.MaxHp, state.Progress) { NextAttack = state.NextAttack });
+            state.Hp, state.MaxHp, state.Progress) { NextAttack = state.NextAttack, Admission = checked(++nextAdmission) });
         handles.Add(id.Handle);
         return Outcome.Ok;
     }
@@ -74,6 +76,7 @@ public sealed class MapCombatRoster
         var p = players[id];
         players[id] = p with { Candidate = p.Candidate with { Eligible = eligible } };
     }
+    internal long Admission(TargetIdentity id) => players[id].Admission;
     public int Hp(TargetIdentity id) => players[id].Hp;
     public MapPlayerProgress Progress(TargetIdentity id) => players[id].Progress;
     internal long NextAttack(TargetIdentity id) => players[id].NextAttack;
@@ -112,6 +115,7 @@ public interface IMobStrikeDamage
     int Calculate(TargetIdentity victim);
 }
 public readonly record struct MobStrikeTiming(int WindupTenths, int PeriodTenths);
+public enum MobImpactPolicy { Revalidate, Committed }
 public enum MobStrikeEvent { None, Started, Impact, Cancelled }
 public readonly record struct MobStrikeTick(MobActorTick Motion, MobStrikeEvent Event, TargetIdentity? Victim, int AppliedDamage);
 
@@ -124,15 +128,19 @@ public sealed class MobStrikeActor
     private readonly MobStrikeTiming timing;
     private readonly IMobStrikeDamage damage;
     private TargetIdentity? pending;
-    private long due, nextStart;
+    private long due, nextStart, pendingAdmission;
+    private int pendingDamage;
+    private readonly MobImpactPolicy impactPolicy;
     internal bool IsQuiescent => pending is null && actor.IsQuiescent;
-    public MobStrikeActor(MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage)
+    public MobStrikeActor(MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
     {
         this.actor = actor ?? throw new ArgumentNullException(nameof(actor));
         this.damage = damage ?? throw new ArgumentNullException(nameof(damage));
         if (timing.WindupTenths < 0 || timing.PeriodTenths <= timing.WindupTenths)
             throw new ArgumentException("Invalid strike timing");
+        if (!Enum.IsDefined(impactPolicy)) throw new ArgumentOutOfRangeException(nameof(impactPolicy));
         this.timing = timing;
+        this.impactPolicy = impactPolicy;
     }
 
     public MobStrikeTick Tick(MapCombatRoster roster, MapTargetIndex index, IMobTargeting selector,
@@ -157,14 +165,19 @@ public sealed class MobStrikeActor
         {
             // Consume the attempt before calling the trusted calculator. No automatic retry on exception.
             pending = null;
-            int value = damage.Calculate(id);
+            int value = impactPolicy == MobImpactPolicy.Committed ? pendingDamage : damage.Calculate(id);
             if (value < 0) throw new InvalidOperationException("Negative strike damage");
             int applied = roster.ApplyDamage(id, value);
             return new(motion, MobStrikeEvent.Impact, id, applied);
         }
         if (pending is TargetIdentity victim)
         {
-            if (!CanHit(victim))
+            // A committed swing retains its original victim and resolved damage. Do not
+            // hit an entity that left/re-entered this map, even with the same session ID.
+            bool valid = impactPolicy == MobImpactPolicy.Committed
+                ? alive && roster.Find(victim) is TargetCandidate current && current.Alive && current.Eligible && roster.Admission(victim) == pendingAdmission
+                : CanHit(victim);
+            if (!valid)
             {
                 pending = null;
                 return new(motion, MobStrikeEvent.Cancelled, victim, 0);
@@ -173,6 +186,13 @@ public sealed class MobStrikeActor
         }
         if (nowTenths < nextStart || motion.Decision.Target is not TargetIdentity id || !CanHit(id))
             return new(motion, MobStrikeEvent.None, null, 0);
+        if (impactPolicy == MobImpactPolicy.Committed)
+        {
+            int value = damage.Calculate(id);
+            if (value < 0) throw new InvalidOperationException("Negative strike damage");
+            pendingDamage = value;
+            pendingAdmission = roster.Admission(id);
+        }
         pending = id;
         due = (long)nowTenths + timing.WindupTenths;
         nextStart = (long)nowTenths + timing.PeriodTenths;
