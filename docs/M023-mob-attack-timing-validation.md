@@ -1,0 +1,2 @@
+# M023 — Validation
+Run [46567150329](https://github.com/jeff97223/Fiesta-Lab/actions/runs/46567150329), commit 407d0b017d4607e82c75c7529242d01dfca6e90f, job 142368870277 : 44/44 étapes réussies, 18 mob timing checks passed. Job smoke skipped volontairement. Première campagne complète déclenchée par le marqueur CI-full confirmée. Validation synthétique C# de l'adaptateur et de la cadence, pas de test client ni C# sur les SHN privés. Voir M023-mob-attack-timing.md pour limites.
