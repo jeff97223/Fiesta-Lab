@@ -78,7 +78,7 @@ public sealed class CatalogCombatMap
         if (weapon is null || weapon.HitType != 0)
             throw new ArgumentException("No supported normal physical attack");
         var rules = runtime(mob, weapon);
-        if (useDataAttackTiming) rules = rules with { Timing = MobTimingProfiles.Create(weapon) };
+        if (useDataAttackTiming) rules = rules with { Timing = MobTimingProfiles.Create(weapon, allowOverlappingImpacts: impactPolicy == MobImpactPolicy.QueuedCommitted) };
         if (delay is int value) rules = rules with { RespawnDelayTenths = value };
         if (rules.RespawnDelayTenths < 0) throw new ArgumentException("Negative respawn delay");
         var profile = MobPhysicalStrikeProfiles.Create(mob, weapon, rules.Strength);
