@@ -114,12 +114,25 @@ public interface IMobStrikeDamage
 {
     int Calculate(TargetIdentity victim);
 }
-public readonly record struct MobStrikeTiming(int WindupTenths, int PeriodTenths);
-public enum MobImpactPolicy { Revalidate, Committed }
+public readonly record struct MobStrikeTiming(int WindupTenths, int PeriodTenths)
+{
+    // Fixed windup and positive cadence imply at most ceil(windup/period)
+    // outstanding attacks when due impacts are drained before new launches.
+    public const int MaxQueuedImpacts = 64;
+    public bool SupportsQueuedImpacts => WindupTenths >= 0 && PeriodTenths > 0 &&
+        (long)WindupTenths <= (long)PeriodTenths * MaxQueuedImpacts;
+}
+public enum MobImpactPolicy { Revalidate, Committed, QueuedCommitted }
 public enum MobStrikeEvent { None, Started, Impact, Cancelled }
-public readonly record struct MobStrikeTick(MobActorTick Motion, MobStrikeEvent Event, TargetIdentity? Victim, int AppliedDamage);
+public readonly record struct MobStrikeOutcome(MobStrikeEvent Event, TargetIdentity Victim, int AppliedDamage);
+public readonly record struct MobStrikeTick(MobActorTick Motion, MobStrikeEvent Event, TargetIdentity? Victim, int AppliedDamage)
+{
+    // In queued mode the legacy scalar fields describe the first event only.
+    // Consumers of queued mode must read all ordered outcomes, not sum both representations.
+    public IReadOnlyList<MobStrikeOutcome> Events { get; init; } = Array.Empty<MobStrikeOutcome>();
+}
 
-// One basic physical strike at a time, on the exact identity captured at windup.
+// Legacy policies use one pending strike; queued mode supports overlapping committed swings.
 // A shared spatial snapshot may be stale after another mob kills a player: always check live roster before impact.
 // Timing and visibility are provisional host-supplied policy, not reconstructed NA2016 rules.
 public sealed class MobStrikeActor
@@ -131,14 +144,19 @@ public sealed class MobStrikeActor
     private long due, nextStart, pendingAdmission;
     private int pendingDamage;
     private readonly MobImpactPolicy impactPolicy;
-    internal bool IsQuiescent => pending is null && actor.IsQuiescent;
+    private readonly record struct QueuedHit(TargetIdentity Victim, long Admission, long Due, int Damage);
+    private Queue<QueuedHit>? queued;
+    public int PendingCount => impactPolicy == MobImpactPolicy.QueuedCommitted ? queued?.Count ?? 0 : pending is null ? 0 : 1;
+    internal bool IsQuiescent => PendingCount == 0 && actor.IsQuiescent;
     public MobStrikeActor(MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
     {
         this.actor = actor ?? throw new ArgumentNullException(nameof(actor));
         this.damage = damage ?? throw new ArgumentNullException(nameof(damage));
-        if (timing.WindupTenths < 0 || timing.PeriodTenths <= timing.WindupTenths)
-            throw new ArgumentException("Invalid strike timing");
         if (!Enum.IsDefined(impactPolicy)) throw new ArgumentOutOfRangeException(nameof(impactPolicy));
+        if (impactPolicy == MobImpactPolicy.QueuedCommitted
+            ? !timing.SupportsQueuedImpacts
+            : timing.WindupTenths < 0 || timing.PeriodTenths <= timing.WindupTenths)
+            throw new ArgumentException("Invalid strike timing");
         this.timing = timing;
         this.impactPolicy = impactPolicy;
     }
@@ -161,6 +179,9 @@ public sealed class MobStrikeActor
             return dx * dx + dy * dy <= (long)actor.AttackRange * actor.AttackRange &&
                 visible(roster.MapId, motion.Position, new(c.X, c.Y));
         }
+        if (impactPolicy == MobImpactPolicy.QueuedCommitted)
+            return TickQueued(roster, motion, CanHit, nowTenths, alive);
+
         MobStrikeTick Impact(TargetIdentity id)
         {
             // Consume the attempt before calling the trusted calculator. No automatic retry on exception.
@@ -198,4 +219,44 @@ public sealed class MobStrikeActor
         nextStart = (long)nowTenths + timing.PeriodTenths;
         return timing.WindupTenths == 0 ? Impact(id) : new(motion, MobStrikeEvent.Started, id, 0);
     }
+    private MobStrikeTick TickQueued(MapCombatRoster roster, MobActorTick motion,
+        Func<TargetIdentity,bool> canLaunch, int nowTenths, bool alive)
+    {
+        List<MobStrikeOutcome>? events = null;
+        void Record(MobStrikeEvent kind, TargetIdentity id, int value = 0)
+            => (events ??= new()).Add(new(kind,id,value));
+        // FIFO order is guaranteed by fixed windup and strictly increasing launch times.
+        // On death discard even not-yet-due hits (local conservative policy).
+        // Other victim validity is evaluated at impact, including the map admission token.
+        while (queued is not null && queued.TryPeek(out var hit) && (!alive || hit.Due <= nowTenths))
+        {
+            queued.Dequeue();
+            if (!alive || roster.Find(hit.Victim) is not TargetCandidate current ||
+                !current.Alive || !current.Eligible || roster.Admission(hit.Victim) != hit.Admission)
+                Record(MobStrikeEvent.Cancelled, hit.Victim);
+            else
+                Record(MobStrikeEvent.Impact, hit.Victim, roster.ApplyDamage(hit.Victim,hit.Damage));
+        }
+        // At most one new swing per tick: never synthesize missed launches after a clock gap.
+        // Due impacts precede the new launch, which rechecks the live roster after lethal hits.
+        if (alive && nowTenths >= nextStart && motion.Decision.Target is TargetIdentity id && canLaunch(id))
+        {
+            if (timing.WindupTenths != 0 && (queued?.Count ?? 0) >= MobStrikeTiming.MaxQueuedImpacts)
+                throw new InvalidOperationException("Queued strike capacity invariant");
+            int value = damage.Calculate(id);
+            if (value < 0) throw new InvalidOperationException("Negative strike damage");
+            nextStart = (long)nowTenths + timing.PeriodTenths;
+            if (timing.WindupTenths == 0)
+                Record(MobStrikeEvent.Impact,id,roster.ApplyDamage(id,value));
+            else
+            {
+                (queued ??= new()).Enqueue(new(id,roster.Admission(id),(long)nowTenths+timing.WindupTenths,value));
+                Record(MobStrikeEvent.Started,id);
+            }
+        }
+        if (events is null) return new(motion,MobStrikeEvent.None,null,0);
+        var first = events[0];
+        return new(motion,first.Event,first.Victim,first.AppliedDamage) { Events = events.AsReadOnly() };
+    }
+
 }
