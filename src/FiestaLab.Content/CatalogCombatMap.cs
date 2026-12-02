@@ -23,6 +23,7 @@ public sealed class CatalogCombatMap
     private readonly Func<TargetIdentity, int?>? playerStepBudget;
     private readonly int roll;
     private readonly bool useDataAttackTiming;
+    private readonly MobImpactPolicy impactPolicy;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
@@ -42,7 +43,7 @@ public sealed class CatalogCombatMap
         Func<TargetIdentity, PhysicalDefenseProfile> playerDefense,
         Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille,
         bool sleepEmptyMaps = true, bool fastEmptyFrames = true,
-        Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false)
+        Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -56,6 +57,7 @@ public sealed class CatalogCombatMap
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
         roll = rollPermille;
         this.useDataAttackTiming = useDataAttackTiming;
+        this.impactPolicy = impactPolicy;
         var attacks = new EmuZonePlayerAttackResolver(playerRules, playerAttack,
             id => instances[id].Definition.Defense, roll);
         map = new MapCombatSimulation(mapId, bucketSize, new EmuZoneTargeting(fastEmptyFrames), navigation, visible, attacks, sleepEmptyMaps);
@@ -86,7 +88,7 @@ public sealed class CatalogCombatMap
             throw new ArgumentException("Blocked spawn position");
         var strike = new EmuZonePhysicalStrike(profile, playerDefense, roll);
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
-            new MapMobReward(mob.Experience, rules.DropSyntheticToken));
+            new MapMobReward(mob.Experience, rules.DropSyntheticToken), impactPolicy);
         instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
     }
 
@@ -213,7 +215,7 @@ public sealed class CatalogCombatMap
                 slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
             var profile = MobPhysicalStrikeProfiles.Create(slot.Definition, slot.Weapon, rules.Strength);
             var damage = new EmuZonePhysicalStrike(profile, playerDefense, roll);
-            map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing);
+            map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing, impactPolicy);
             instances[key.Id] = slot with { Actor = actor };
             respawns.Remove(key);
             dueById.Remove(key.Id);
