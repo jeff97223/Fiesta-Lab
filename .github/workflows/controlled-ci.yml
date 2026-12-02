@@ -121,3 +121,5 @@ jobs:
         run: dotnet run --project tests/FiestaLab.PathFairnessChecks/FiestaLab.PathFairnessChecks.csproj -c Release
       - name: Mob timing checks
         run: dotnet run --project tests/FiestaLab.MobTimingChecks/FiestaLab.MobTimingChecks.csproj -c Release
+      - name: Committed impact checks
+        run: dotnet run --project tests/FiestaLab.CommittedImpactChecks/FiestaLab.CommittedImpactChecks.csproj -c Release
