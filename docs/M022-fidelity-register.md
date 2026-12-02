@@ -41,3 +41,8 @@ Les rapports historiques de M016/M017 documentent les handlers portail et carte 
 5. Pour chaque future mission, indiquer IDs affectés, preuves nouvelles, différences conservées et test de parité manquant. Toute règle retail inconnue reste inconnue.
 
 Audit fondé sur rapports GitHub M009–M021 rouverts et arbre amont, non sur exécution du serveur officiel. Aucun fichier original nouvellement lu ou publié. Aucun résultat de performance comparatif nouveau.
+
+## Révisions cumulatives — M023 à M025
+- FID-006 : M023 expose les trois vitesses SHN brutes; conversion temporelle non validée (risque H inchangé).
+- FID-007 : M023 cadence normale issue du calcul amont, 18 tests validés (44/44 étapes); M024 impact engagé optionnel, 13 tests validés (45/45 étapes); M025 file bornée optionnelle et quatre profils réaudités Python, 19 nouveaux contrôles en attente de CI. Modes historiques préservés, pas de parité retail démontrée (risque H inchangé). Voir rapports M023/M024/M025 et leurs validations.
+- FID-008 : attaque joueur inchangée.
