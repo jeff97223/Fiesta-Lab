@@ -1,0 +1,33 @@
+# Fiesta Lab — Feuille de route stratégique (ROADMAP-001)
+Adoptée le 3 décembre 2026. Phase active : P1 — JOUABILITÉ. Référentiel de pilotage commun à l'émulateur, à la rétro-ingénierie PDB et à la décompilation Ghidra. Ce document fixe les priorités, pas une certification technique. Il ne supprime ni les travaux antérieurs ni les registres de fidélité (FID).
+
+## P1 — Jouabilité réelle (ACTIVE)
+Objectif : une tranche verticale jouable avec un client Fiesta légalement disponible, de version précise, sur notre serveur de test autorisé. Les algorithmes provisoires sont acceptés si fonctionnels, sûrs et remplaçables. Pas de perfectionnement de fidélité ni d'optimisation avancée sans nécessité démontrée.
+Priorité immédiate : identifier le client de référence (version/région/empreinte, données et protocole correspondants), établir le transport et les échanges nécessaires Login → World → Zone, puis obtenir un test réel avec le client. Ne pas supposer que la réussite des tests synthétiques prouve la compatibilité.
+Critères de sortie P1 (preuves de tests réels client/serveur à consigner, pas seulement code ou CI) :
+- J01 : lancer le client, s'authentifier avec un compte de test, sélectionner un monde, créer/sélectionner un personnage.
+- J02 : entrer en jeu sur une carte, voir son personnage, les entités pertinentes et se déplacer ; changement de carte/portail simple.
+- J03 : voir un monstre, le cibler, l'attaquer, recevoir des dégâts, le tuer ; cycle élémentaire de mort/réapparition.
+- J04 : recevoir XP et butin, ramasser un objet, équiper un objet et utiliser au moins une compétence de base.
+- J05 : se déconnecter et se reconnecter ; vérifier que la progression et l'inventaire sont conservés sans duplication et que les transitions essentielles fonctionnent.
+- J06 : rejouer ce parcours de manière reproductible, consigner version/commit, scénario, résultat et limites ; pas de blocage critique de sécurité, d'intégrité ou de stabilité dans ce périmètre.
+P1 ne signifie pas que toutes les classes, quêtes, KQ, guildes, cartes et systèmes économiques sont complets. La liste est un seuil proposé de jouabilité minimale, à confirmer/adapter explicitement avec le propriétaire.
+Chantiers PDB et Ghidra : STANDBY. Exception uniquement si un blocage P1 précis ne peut raisonnablement être levé avec les sources, données et résultats déjà disponibles. Documenter le blocage observable, la question exacte, le binaire/version et la fonction ou famille visée si connus, le résultat attendu et le critère d'arrêt. Autoriser seulement l'intervention minimale nécessaire ; retourner en standby dès résolution ou constat d'impasse. Pas de décompilation exhaustive ni d'amélioration générale de l'outil au titre de P1.
+
+## P2 — Fidélité gameplay (EN ATTENTE)
+Entrée : critères P1 satisfaits et décision explicite du propriétaire. Réactiver PDB/Ghidra selon les besoins et exploiter l'ensemble du corpus déjà récupéré. Remplacer progressivement les règles provisoires par des règles vérifiées du jeu de référence : dégâts, compétences, résistances, aggro, IA, déplacements, timings, récompenses, économie, quêtes/KQ et autres comportements observables. Étendre le périmètre fonctionnel du jeu selon un registre de couverture. Comparer les résultats à une référence autorisée de la même version ; séparer code déduit, preuve statique et preuve d'exécution. Le pseudo-code décompilé n'est pas le code source original et ne certifie pas la parité.
+Le 1:1 concerne les règles et comportements ayant un impact sur le gameplay, y compris les effets observables des timings. Il n'impose ni les services Windows originaux, ni leur topologie, ni leur consommation RAM/CPU, ni leurs fuites mémoire. Ne pas annoncer 100 % de fidélité sans référentiel et validation ; inventorier écarts, inconnues et choix acceptés.
+Sortie : couverture du périmètre gameplay défini, tests de référence et divergences restantes documentées, décision explicite du propriétaire.
+
+## P3 — Enhanced (EN ATTENTE)
+Entrée : décision explicite après P2. Concevoir et tester les améliorations volontaires (IA, nouvelles mécaniques, contenu, performances). Conserver une référence Original ; préférer des stratégies/profils séparés et testables lorsque pertinent, sans dupliquer tout le moteur. Toute divergence volontaire est traçable.
+
+## Règles transversales
+1. Avant toute mission, lire cette feuille de route et les derniers résultats pertinents. Identifier la phase active, le critère J/FID concerné, le blocage concret ou la valeur directe, le livrable/test et la condition d'arrêt. Si aucun lien direct avec la phase active, reporter au backlog. Ne pas confondre quantité de travail et progression vers l'objectif.
+2. En P1, réutiliser les fonctionnalités et connaissances acquises (dont M025) ; ne pas recommencer ni perfectionner combat/aggro/pathfinding/temporisations déjà suffisants sauf blocage de jouabilité, stabilité ou sécurité démontré. Garder les interfaces domaine/protocole/persistance séparées et les politiques de gameplay remplaçables, sans surarchitecture prématurée.
+3. Distinguer provenance : règle locale provisoire / inspirée d'un émulateur / issue d'une analyse originale / validée contre le jeu de référence. Maintenir les identifiants FID et les anciennes preuves.
+4. Après chaque mission, mettre à jour le journal ou document de mission : résultat, preuve, limites, critère franchi, prochain blocage. Pas de changement silencieux de phase ni de redéfinition des objectifs. Chat normal par défaut ; Work uniquement si obstacle technique avéré. Aucune dépense sans autorisation ; ressources autorisées, environnement de test isolé.
+5. Les conversations sont séparées : ce fichier est la référence commune versionnée. Ajouter une instruction de projet demandant sa consultation. Si inaccessible, déclarer la limite et ne pas inventer son contenu. Les exceptions et changements de phase nécessitent un accord explicite du propriétaire ; les tâches de correction directement nécessaires à P1 peuvent être menées dans le périmètre convenu.
+
+## Situation de départ
+Le dernier workflow M025 vérifié a réussi le 2 décembre (https://github.com/jeff97223/Fiesta-Lab/actions/runs/46871289951) ; il valide des contrôles du prototype, pas une session avec le vrai client. Aucun critère J01–J06 n'est déclaré validé de bout en bout à cette date dans ce document. Prochaine action P1 : audit du chemin critique réseau/client et des ressources existantes, puis spécification et implémentation du minimum nécessaire au premier échange réel, avec test reproductible. Les trois chantiers conservent leurs acquis ; aucun travail n'est effacé.
