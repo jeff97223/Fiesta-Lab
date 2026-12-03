@@ -1,1 +1,1 @@
-M025 | full | 2026-12-02 | queued impacts and full regressions
+M026 | network | 2026-12-03 | patched framing and TCP loopback
