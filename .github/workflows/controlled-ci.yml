@@ -125,3 +125,29 @@ jobs:
         run: dotnet run --project tests/FiestaLab.CommittedImpactChecks/FiestaLab.CommittedImpactChecks.csproj -c Release
       - name: Queued impact checks
         run: dotnet run --project tests/FiestaLab.QueuedImpactChecks/FiestaLab.QueuedImpactChecks.csproj -c Release
+  network:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'CI-network') || startsWith(github.event.head_commit.message, 'CI-full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Retrieve pinned FiestaLib source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/FiestaLib-Reloaded
+          git -C .upstream/FiestaLib-Reloaded init
+          git -C .upstream/FiestaLib-Reloaded fetch --depth=1 https://github.com/IkaronClaude/FiestaLib-Reloaded.git 06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca
+          git -C .upstream/FiestaLib-Reloaded checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/FiestaLib-Reloaded rev-parse HEAD)" = "06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca"
+      - name: Apply previously validated framing fix
+        run: python3 tools/patch_fiestalib_framing.py
+      - name: Framing regression
+        run: dotnet run --project tests/FramingChecks/FramingChecks.csproj -c Release
+      - name: TCP loopback exchange
+        run: dotnet run --project tests/FiestaLab.TransportChecks/FiestaLab.TransportChecks.csproj -c Release
