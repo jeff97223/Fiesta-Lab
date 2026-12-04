@@ -169,8 +169,34 @@ async Task<bool> ExerciseSession(ILoginSecuritySession? provider, FiestaPacket l
 Check(await ExerciseSession(null, correct, security, LoginSessionResult.SecurityUnavailable), "assembled session fails closed without security");
 Check(await ExerciseSession(new FixtureSecurity(), correct, security, LoginSessionResult.AccountVerified), "assembled synthetic login decision");
 Check(await ExerciseSession(new FixtureSecurity(), badPassword, security, LoginSessionResult.AccountRejected), "assembled session rejects wrong credentials");
-Console.WriteLine($"{count} transport, version, account and session checks passed");
-if (count != 25) throw new InvalidOperationException("Unexpected check count");
+// Candidate NA2016 world-list encoding and server-internal handoff reservations.
+var worldList = LoginWorldList.Encode(new LoginWorld[] { new(1, "Enid", 6), new(2, "E bijou", 0) });
+var expectedWorlds = new byte[37];
+expectedWorlds[0] = 2;
+expectedWorlds[1] = 1;
+System.Text.Encoding.ASCII.GetBytes("Enid").CopyTo(expectedWorlds, 2);
+expectedWorlds[18] = 6;
+expectedWorlds[19] = 2;
+System.Text.Encoding.ASCII.GetBytes("E bijou").CopyTo(expectedWorlds, 20);
+Check(Equal(worldList, new FiestaPacket(0x0C0A, expectedWorlds)), "world list encodes count, fixed names and status");
+Check(Equal(LoginWorldList.Encode(Array.Empty<LoginWorld>(), true), new FiestaPacket(0x0C1C, new byte[] {0})), "empty world status refresh");
+var ticketClock = new TransferTestClock();
+var transfers = new WorldTransferStore(ticketClock);
+var identity = new WorldTransferIdentity(1, "fixture", 1);
+var ticket = transfers.Issue(identity);
+Check(ticket.Length == WorldTransferStore.TicketSize && !transfers.TryRedeem(ticket, "other", 1, out _) &&
+    !transfers.TryRedeem(ticket, "fixture", 2, out _), "ticket bound to account and world");
+Check(transfers.TryRedeem(ticket, "fixture", 1, out var redeemed) && redeemed == identity &&
+    !transfers.TryRedeem(ticket, "fixture", 1, out _), "ticket consumed once");
+var expired = transfers.Issue(identity);
+ticketClock.Advance(TimeSpan.FromSeconds(30));
+Check(!transfers.TryRedeem(expired, "fixture", 1, out _), "expired ticket rejected");
+var superseded = transfers.Issue(identity);
+var replacement = transfers.Issue(identity);
+Check(!transfers.TryRedeem(superseded, "fixture", 1, out _) &&
+    transfers.TryRedeem(replacement, "fixture", 1, out _), "new ticket invalidates previous reservation");
+Console.WriteLine($"{count} transport, version, account, session and world handoff checks passed");
+if (count != 31) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
@@ -186,4 +212,12 @@ sealed class FixtureSecurity : ILoginSecuritySession
         ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] {0xA1,0xB2});
     public bool VerifyResponse(ReadOnlyMemory<byte> response) =>
         response.Span.SequenceEqual(new byte[] {0xA1,0xB2});
+}
+
+sealed class TransferTestClock : TimeProvider
+{
+    private long timestamp;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => timestamp;
+    public void Advance(TimeSpan interval) => timestamp += interval.Ticks;
 }
