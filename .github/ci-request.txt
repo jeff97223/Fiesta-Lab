@@ -1,3 +1,4 @@
 M026 | network | 2026-12-03 | patched framing and TCP loopback
 M026 | network | 2026-12-03 | independent RX TX transforms, eight checks
 M026 | network | 2026-12-03 | login version gate, fourteen transport/version checks
+M026 | network | local account verifier and security decision tests
