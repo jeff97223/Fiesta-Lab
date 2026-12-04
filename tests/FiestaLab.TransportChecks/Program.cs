@@ -137,8 +137,40 @@ Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security,
 // Synthetic provider verifies fixture bytes only; not an XTrap implementation.
 Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, _ => false) == AccountGateResult.SecurityRejected, "negative security decision denies session");
 Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, x => x.Span.SequenceEqual(new byte[] {0xA1,0xB2})) == AccountGateResult.Accepted, "synthetic combined decision");
-Console.WriteLine($"{count} transport, version and account checks passed");
-if (count != 22) throw new InvalidOperationException("Unexpected check count");
+// Assembled session: exercise the observed sequence on synthetic local sockets.
+var assembled = new LoginSession(gate, accountGate);
+async Task<bool> ExerciseSession(ILoginSecuritySession? provider, FiestaPacket login,
+    FiestaPacket request, LoginSessionResult expected)
+{
+    var acceptor = new TcpListener(IPAddress.Loopback, 0);
+    acceptor.Start(1);
+    try
+    {
+        using var remote = new TcpClient(AddressFamily.InterNetwork);
+        await remote.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)acceptor.LocalEndpoint).Port, ct);
+        using var local = await acceptor.AcceptTcpClientAsync(ct);
+        using var session = new FiestaConnection(local.GetStream(), NullCipher.Instance);
+        using var peer = new FiestaConnection(remote.GetStream(), NullCipher.Instance);
+        var pending = assembled.RunAsync(session, 1, provider, ct).AsTask();
+        if (!Equal(await peer.ReadPacketAsync(ct), LoginVersionGate.Seed(1))) return false;
+        await peer.WritePacketAsync(valid, ct);
+        if (provider != null)
+        {
+            if (!Equal(await peer.ReadPacketAsync(ct), new FiestaPacket(0x0C67, new byte[] {2,0xA1,0xB2}))) return false;
+            await peer.WritePacketAsync(login, ct);
+            await peer.WritePacketAsync(request, ct);
+        }
+        if (await pending != expected) return false;
+        session.Dispose();
+        return await remote.GetStream().ReadAsync(new byte[1].AsMemory(), ct) == 0;
+    }
+    finally { acceptor.Stop(); }
+}
+Check(await ExerciseSession(null, correct, security, LoginSessionResult.SecurityUnavailable), "assembled session fails closed without security");
+Check(await ExerciseSession(new FixtureSecurity(), correct, security, LoginSessionResult.AccountVerified), "assembled synthetic login decision");
+Check(await ExerciseSession(new FixtureSecurity(), badPassword, security, LoginSessionResult.AccountRejected), "assembled session rejects wrong credentials");
+Console.WriteLine($"{count} transport, version, account and session checks passed");
+if (count != 25) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
@@ -146,4 +178,12 @@ sealed class DiagnosticCipher : IFiestaStreamCipher
     {
         for (int i = 0; i < data.Length; i++) data[i] ^= 0x55;
     }
+}
+
+sealed class FixtureSecurity : ILoginSecuritySession
+{
+    public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
+        ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] {0xA1,0xB2});
+    public bool VerifyResponse(ReadOnlyMemory<byte> response) =>
+        response.Span.SequenceEqual(new byte[] {0xA1,0xB2});
 }
