@@ -3,3 +3,5 @@ M026 | network | 2026-12-03 | independent RX TX transforms, eight checks
 M026 | network | 2026-12-03 | login version gate, fourteen transport/version checks
 M026 | network | local account verifier and security decision tests
 M026 | network | executable login host and session integration
+
+M026 | network | world list and transfer reservations
