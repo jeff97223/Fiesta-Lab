@@ -1,0 +1,81 @@
+using System.Security.Cryptography;
+using System.Text;
+using FiestaLibReloaded.Networking;
+
+namespace FiestaLab.Login;
+
+/// <summary>One explicitly provisioned, in-memory laboratory account. Not a public account service.</summary>
+public sealed class LocalTestAccount
+{
+    private readonly byte[] _name;
+    private readonly byte[] _salt;
+    private readonly byte[] _verifier;
+    private const int Iterations = 600_000;
+
+    public LocalTestAccount(string name, ReadOnlySpan<byte> testPassword)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (name.Length is < 1 or > 260 || name.Any(c => c < 0x21 || c > 0x7e))
+            throw new ArgumentException("Expected a printable ASCII test account name.", nameof(name));
+        if (testPassword.Length is < 1 or > 36 || testPassword.Contains((byte)0))
+            throw new ArgumentException("Invalid laboratory password length or encoding.", nameof(testPassword));
+        _name = Encoding.ASCII.GetBytes(name);
+        _salt = RandomNumberGenerator.GetBytes(16);
+        _verifier = Rfc2898DeriveBytes.Pbkdf2(testPassword, _salt, Iterations, HashAlgorithmName.SHA256, 32);
+    }
+
+    private static ReadOnlySpan<byte> UntilNull(ReadOnlySpan<byte> bytes)
+    {
+        int end = bytes.IndexOf((byte)0);
+        return end < 0 ? bytes : bytes[..end];
+    }
+
+    /// <summary>Checks only a decoded local fixture; no password or payload logging.</summary>
+    public bool Matches(FiestaPacket request)
+    {
+        if (request.Opcode != 0x0C5A || request.Payload.Length != 316) return false;
+        // FiestaLib User.cs: name[260], password[36], trailing application field[20].
+        // NUL-terminated password field interpretation is provisional for the real client.
+        var body = request.Payload.Span;
+        var name = UntilNull(body[..260]);
+        var password = UntilNull(body.Slice(260, 36));
+        if (password.IsEmpty || name.IsEmpty) return false;
+        var candidate = Rfc2898DeriveBytes.Pbkdf2(password, _salt, Iterations, HashAlgorithmName.SHA256, 32);
+        try
+        {
+            bool correctPassword = CryptographicOperations.FixedTimeEquals(candidate, _verifier);
+            return name.SequenceEqual(_name) && correctPassword;
+        }
+        finally { CryptographicOperations.ZeroMemory(candidate); }
+    }
+}
+
+public enum AccountGateResult
+{
+    Rejected,
+    SecurityUnavailable,
+    SecurityRejected,
+    Accepted
+}
+
+/// <summary>Session decision only. Does not emit success packets or establish a session.</summary>
+public sealed class LoginAccountGate(LocalTestAccount account)
+{
+    public AccountGateResult Evaluate(VersionGateResult version, FiestaPacket login,
+        FiestaPacket securityRequest, Func<ReadOnlyMemory<byte>, bool>? verifySecurity)
+    {
+        if (version != VersionGateResult.VersionAccepted)
+            return AccountGateResult.Rejected;
+        if (securityRequest.Opcode != 0x0C04 || securityRequest.Payload.Length < 2)
+            return AccountGateResult.Rejected;
+        int declared = securityRequest.Payload.Span[0];
+        if (declared != securityRequest.Payload.Length - 1)
+            return AccountGateResult.Rejected;
+        if (!account.Matches(login)) return AccountGateResult.Rejected;
+        // A genuine session-bound security provider is mandatory in a live host.
+        // No provider and no default approval are shipped with this module.
+        if (verifySecurity is null) return AccountGateResult.SecurityUnavailable;
+        return verifySecurity(securityRequest.Payload[1..])
+            ? AccountGateResult.Accepted : AccountGateResult.SecurityRejected;
+    }
+}
