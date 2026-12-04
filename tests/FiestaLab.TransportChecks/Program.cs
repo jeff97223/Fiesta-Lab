@@ -1,3 +1,4 @@
+using FiestaLab.Login;
 using System.Net;
 using System.Net.Sockets;
 using FiestaLibReloaded.Networking;
@@ -67,8 +68,53 @@ using (var connection = new FiestaConnection(wire, new DiagnosticCipher(), NullC
     await connection.WritePacketAsync(new FiestaPacket(0x12AB, new byte[] {0x42}), ct);
     Check(wire.ToArray().SequenceEqual(new byte[] {3,0xAB,0x12,0x42}), "outbound remains independent");
 }
-Console.WriteLine($"{count} transport checks passed");
-if (count != 8) throw new InvalidOperationException("Unexpected check count");
+// Synthetic fixture only; the live XTrap provider remains unavailable.
+var gate = new LoginVersionGate("10022024000000");
+byte[] versionBody = new byte[64];
+System.Text.Encoding.ASCII.GetBytes("10022024000000").CopyTo(versionBody, 0);
+var valid = new FiestaPacket(0x0C65, versionBody);
+var wrong = new FiestaPacket(0x0C65, new byte[64]);
+var truncated = new FiestaPacket(0x0C65, new byte[63]);
+var wrongOpcode = new FiestaPacket(0x0C64, versionBody);
+async Task<bool> ExerciseGate(FiestaPacket input, VersionGateResult expected,
+    Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>?>>? provider,
+    byte[]? expectedAck = null)
+{
+    var acceptor = new TcpListener(IPAddress.Loopback, 0);
+    acceptor.Start(1);
+    try
+    {
+        using var remote = new TcpClient(AddressFamily.InterNetwork);
+        await remote.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)acceptor.LocalEndpoint).Port, ct);
+        using var local = await acceptor.AcceptTcpClientAsync(ct);
+        using var session = new FiestaConnection(local.GetStream(), NullCipher.Instance);
+        using var peer = new FiestaConnection(remote.GetStream(), NullCipher.Instance);
+        var pending = gate.ExchangeAsync(session, 1, provider, ct).AsTask();
+        var seed = await peer.ReadPacketAsync(ct);
+        if (!Equal(seed, new FiestaPacket(0x0807, new byte[] {1,0}))) return false;
+        await peer.WritePacketAsync(input, ct);
+        if (await pending != expected) return false;
+        if (expectedAck != null)
+            return Equal(await peer.ReadPacketAsync(ct), new FiestaPacket(0x0C67, expectedAck));
+        session.Dispose();
+        return await remote.GetStream().ReadAsync(new byte[1].AsMemory(), ct) == 0;
+    }
+    finally { acceptor.Stop(); }
+}
+var calls = 0;
+ValueTask<ReadOnlyMemory<byte>?> SyntheticChallenge(CancellationToken _)
+{
+    calls++;
+    return ValueTask.FromResult<ReadOnlyMemory<byte>?>(new ReadOnlyMemory<byte>(new byte[] {0xA1,0xB2}));
+}
+Check(await ExerciseGate(wrong, VersionGateResult.Rejected, SyntheticChallenge) && calls == 0, "wrong version rejected before security provider");
+Check(await ExerciseGate(truncated, VersionGateResult.Rejected, SyntheticChallenge) && calls == 0, "invalid version body rejected");
+Check(await ExerciseGate(wrongOpcode, VersionGateResult.Rejected, SyntheticChallenge) && calls == 0, "unexpected version opcode rejected");
+Check(await ExerciseGate(valid, VersionGateResult.SecurityUnavailable, null), "missing security provider fails closed");
+Check(await ExerciseGate(valid, VersionGateResult.SecurityUnavailable, _ => ValueTask.FromResult<ReadOnlyMemory<byte>?>(ReadOnlyMemory<byte>.Empty)), "empty security material rejected");
+Check(await ExerciseGate(valid, VersionGateResult.VersionAccepted, SyntheticChallenge, new byte[] {2,0xA1,0xB2}) && calls == 1, "version acceptance frame with synthetic challenge");
+Console.WriteLine($"{count} transport and version checks passed");
+if (count != 14) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
