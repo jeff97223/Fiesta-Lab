@@ -195,8 +195,29 @@ var superseded = transfers.Issue(identity);
 var replacement = transfers.Issue(identity);
 Check(!transfers.TryRedeem(superseded, "fixture", 1, out _) &&
     transfers.TryRedeem(replacement, "fixture", 1, out _), "new ticket invalidates previous reservation");
-Console.WriteLine($"{count} transport, version, account, session and world handoff checks passed");
-if (count != 31) throw new InvalidOperationException("Unexpected check count");
+// Independent fixture table: exercise rollover and state across multiple frames.
+var rollingTable = Enumerable.Range(0, FiestaRollingCipher.TableSize).Select(i => (byte)(i % 251)).ToArray();
+var rolling = new FiestaRollingCipher(rollingTable, 498);
+byte[] firstPart = { 0x11, 0x22 };
+byte[] secondPart = { 0x33, 0x44 };
+rolling.Transform(firstPart);
+rolling.Transform(secondPart);
+Check(firstPart.SequenceEqual(new byte[] { (byte)(0x11 ^ rollingTable[498]), 0x22 }) &&
+      secondPart.SequenceEqual(new byte[] { (byte)(0x33 ^ rollingTable[1]), (byte)(0x44 ^ rollingTable[2]) }),
+    "rolling transport continues across frame boundaries and wraps");
+var inverse = new FiestaRollingCipher(rollingTable, 498);
+inverse.Transform(firstPart);
+inverse.Transform(secondPart);
+Check(firstPart.SequenceEqual(new byte[] { 0x11, 0x22 }) &&
+      secondPart.SequenceEqual(new byte[] { 0x33, 0x44 }), "rolling transform reverses with matching initial state");
+var isolated = new FiestaRollingCipher(rollingTable, 498);
+byte initial = rollingTable[498];
+rollingTable[498] ^= 0xFF;
+byte[] isolatedByte = { 0 };
+isolated.Transform(isolatedByte);
+Check(isolatedByte[0] == initial, "connection owns its protocol table and state");
+Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
+if (count != 34) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
