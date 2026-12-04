@@ -54,5 +54,26 @@ try
     Check(rejected, "truncated TCP frame fails closed");
 }
 finally { listener.Stop(); }
-Console.WriteLine($"{count} TCP loopback checks passed");
-if (count != 6) throw new InvalidOperationException("Unexpected check count");
+// M026: synthetic directional transform, independent of any game cipher.
+using (var wire = new MemoryStream(new byte[] {3,0xAB ^ 0x55,0x12 ^ 0x55,0x42 ^ 0x55}, writable: false))
+using (var connection = new FiestaConnection(wire, new DiagnosticCipher(), NullCipher.Instance))
+{
+    var packet = await connection.ReadPacketAsync(ct);
+    Check(packet.Opcode == 0x12AB && packet.Payload.Span.SequenceEqual(new byte[] {0x42}), "inbound transform");
+}
+using (var wire = new MemoryStream())
+using (var connection = new FiestaConnection(wire, new DiagnosticCipher(), NullCipher.Instance))
+{
+    await connection.WritePacketAsync(new FiestaPacket(0x12AB, new byte[] {0x42}), ct);
+    Check(wire.ToArray().SequenceEqual(new byte[] {3,0xAB,0x12,0x42}), "outbound remains independent");
+}
+Console.WriteLine($"{count} transport checks passed");
+if (count != 8) throw new InvalidOperationException("Unexpected check count");
+
+sealed class DiagnosticCipher : IFiestaStreamCipher
+{
+    public void Transform(Span<byte> data)
+    {
+        for (int i = 0; i < data.Length; i++) data[i] ^= 0x55;
+    }
+}
