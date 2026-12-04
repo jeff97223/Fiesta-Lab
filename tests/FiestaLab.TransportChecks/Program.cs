@@ -113,8 +113,32 @@ Check(await ExerciseGate(wrongOpcode, VersionGateResult.Rejected, SyntheticChall
 Check(await ExerciseGate(valid, VersionGateResult.SecurityUnavailable, null), "missing security provider fails closed");
 Check(await ExerciseGate(valid, VersionGateResult.SecurityUnavailable, _ => ValueTask.FromResult<ReadOnlyMemory<byte>?>(ReadOnlyMemory<byte>.Empty)), "empty security material rejected");
 Check(await ExerciseGate(valid, VersionGateResult.VersionAccepted, SyntheticChallenge, new byte[] {2,0xA1,0xB2}) && calls == 1, "version acceptance frame with synthetic challenge");
-Console.WriteLine($"{count} transport and version checks passed");
-if (count != 14) throw new InvalidOperationException("Unexpected check count");
+// M026: in-memory account fixtures only; never use real account data here.
+var testAccount = new LocalTestAccount("fixture", "fixture-password"u8);
+var accountGate = new LoginAccountGate(testAccount);
+FiestaPacket AccountRequest(string name, string password)
+{
+    byte[] body = new byte[316];
+    System.Text.Encoding.ASCII.GetBytes(name).CopyTo(body, 0);
+    System.Text.Encoding.ASCII.GetBytes(password).CopyTo(body, 260);
+    return new FiestaPacket(0x0C5A, body);
+}
+var correct = AccountRequest("fixture", "fixture-password");
+var badPassword = AccountRequest("fixture", "not-correct");
+var badName = AccountRequest("other", "fixture-password");
+var security = new FiestaPacket(0x0C04, new byte[] {2,0xA1,0xB2});
+var badSecurity = new FiestaPacket(0x0C04, new byte[] {3,0xA1,0xB2});
+Check(testAccount.Matches(correct), "local fixture account matches");
+Check(!testAccount.Matches(badPassword) && !testAccount.Matches(badName), "wrong local credentials rejected");
+Check(!testAccount.Matches(new FiestaPacket(0x0C5A, new byte[315])), "malformed login rejected");
+Check(accountGate.Evaluate(VersionGateResult.Rejected, correct, security, null) == AccountGateResult.Rejected, "version gate required");
+Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, badSecurity, null) == AccountGateResult.Rejected, "malformed security request rejected");
+Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, null) == AccountGateResult.SecurityUnavailable, "valid account cannot bypass missing security provider");
+// Synthetic provider verifies fixture bytes only; not an XTrap implementation.
+Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, _ => false) == AccountGateResult.SecurityRejected, "negative security decision denies session");
+Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, x => x.Span.SequenceEqual(new byte[] {0xA1,0xB2})) == AccountGateResult.Accepted, "synthetic combined decision");
+Console.WriteLine($"{count} transport, version and account checks passed");
+if (count != 22) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
