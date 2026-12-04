@@ -1,16 +1,29 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using FiestaLab.Login;
 using FiestaLibReloaded.Networking;
 
-// M026: deliberately bounded to the version exchange already observed on NA2016.
+// The diagnostic uses the archived protocol configuration as data, without executing Shine.
 // No live XTrap provider exists yet; never admit a client or issue a world ticket.
-if (args.Length != 1 || args[0] != "--version-diagnostic")
+if (args.Length != 2 || args[0] != "--version-diagnostic")
 {
     Console.WriteLine("Fiesta Lab LoginHost: live authentication unavailable.");
-    Console.WriteLine("Explicit local diagnostic: --version-diagnostic");
+    Console.WriteLine("Explicit local diagnostic: --version-diagnostic <Shine-engine-archive.zip>");
+    return 2;
+}
+
+byte[] protocolTable;
+try
+{
+    protocolTable = ReadProtocolTable(args[1]);
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidDataException)
+{
+    Console.Error.WriteLine("Protocol configuration refused: " + ex.GetType().Name);
     return 2;
 }
 
@@ -30,30 +43,43 @@ try
     using var client = await listener.AcceptTcpClientAsync(stop.Token);
     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
     deadline.CancelAfter(TimeSpan.FromSeconds(10));
-    using var connection = new FiestaConnection(client.GetStream(), new VersionOnlyCipher(), NullCipher.Instance);
-    var result = await session.RunAsync(connection, 1, null, deadline.Token);
+    const ushort seed = 1;
+    using var connection = new FiestaConnection(client.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance);
+    var result = await session.RunAsync(connection, seed, null, deadline.Token);
     Console.WriteLine("Login diagnostic result: " + result);
     return result == LoginSessionResult.SecurityUnavailable ? 0 : 1;
 }
-catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
+catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or InvalidDataException)
 {
     Console.Error.WriteLine("Diagnostic stopped: " + ex.GetType().Name);
     return 1;
 }
 finally { listener.Stop(); }
 
-// Only the 66-byte prefix verified by the earlier M026 diagnostic is supported.
-// This is not a full Fiesta cipher; deliberately rejects any other exchange.
-sealed class VersionOnlyCipher : IFiestaStreamCipher
+static byte[] ReadProtocolTable(string archivePath)
 {
-    private bool used;
-    private static readonly byte[] Prefix =
-        Convert.FromHexString("59694A941194858C8805CBA09ECD583A365B1A6A16FEBDDF9402F82196C8E99EF7BFBD CFCDB27A009F4022FC11F90C2E12FBA7740A7D78401E2CA02D06CBA8B97EEF".Replace(" ", ""));
-    public void Transform(Span<byte> data)
-    {
-        if (used || data.Length != Prefix.Length)
-            throw new InvalidDataException("Only the initial version frame is supported.");
-        used = true;
-        for (int i = 0; i < data.Length; i++) data[i] ^= Prefix[i];
-    }
+    const string entryName = "github.com/shine-o/shine.engine.emulator@v0.0.0-20211101191415-525a05cc333f/configs/login.yml";
+    const string tableSha256 = "619CA7372ECEA39F2F168A2CC516FC89A71F7DC95F0CCE87FFE908EC842D76DF";
+    if (new FileInfo(archivePath).Length > 8 * 1024 * 1024)
+        throw new InvalidDataException("Archive exceeds diagnostic limit.");
+    using var zip = ZipFile.OpenRead(archivePath);
+    var entries = zip.Entries.Where(e => e.FullName == entryName).ToArray();
+    if (entries.Length != 1 || entries[0].Length > 65536)
+        throw new InvalidDataException("Missing or invalid protocol configuration.");
+    using var stream = entries[0].Open();
+    using var reader = new StreamReader(stream);
+    // Bound the read independently of archive metadata.
+    var buffer = new char[65537];
+    int count = reader.ReadBlock(buffer, 0, buffer.Length);
+    if (count == buffer.Length) throw new InvalidDataException("Configuration exceeds limit.");
+    string config = new(buffer, 0, count);
+    var match = Regex.Match(config, @"(?m)^\s*xorKey:\s*""([0-9a-fA-F]+)""\s*$");
+    var limit = Regex.Match(config, @"(?m)^\s*xorLimit:\s*499\s*$");
+    if (!match.Success || !limit.Success)
+        throw new InvalidDataException("Missing protocol table or wrong cycle length.");
+    var table = Convert.FromHexString(match.Groups[1].Value);
+    if (table.Length != FiestaRollingCipher.TableSize ||
+        !string.Equals(Convert.ToHexString(SHA256.HashData(table)), tableSha256, StringComparison.Ordinal))
+        throw new InvalidDataException("Protocol table fingerprint mismatch.");
+    return table;
 }
