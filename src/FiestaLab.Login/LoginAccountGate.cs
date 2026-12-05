@@ -24,6 +24,8 @@ public sealed class LocalTestAccount
         _verifier = Rfc2898DeriveBytes.Pbkdf2(testPassword, _salt, Iterations, HashAlgorithmName.SHA256, 32);
     }
 
+    internal string AccountName => Encoding.ASCII.GetString(_name);
+
     private static ReadOnlySpan<byte> UntilNull(ReadOnlySpan<byte> bytes)
     {
         int end = bytes.IndexOf((byte)0);
@@ -61,6 +63,8 @@ public enum AccountGateResult
 /// <summary>Session decision only. Does not emit success packets or establish a session.</summary>
 public sealed class LoginAccountGate(LocalTestAccount account)
 {
+    internal string AccountName => account.AccountName;
+
     public AccountGateResult Evaluate(VersionGateResult version, FiestaPacket login,
         FiestaPacket securityRequest, Func<ReadOnlyMemory<byte>, bool>? verifySecurity)
     {
