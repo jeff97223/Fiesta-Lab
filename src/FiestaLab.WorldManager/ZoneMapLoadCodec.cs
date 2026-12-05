@@ -37,6 +37,33 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(0x1802, body);
     }
 
+    // Fresh character appearance only. Mutable equipment must eventually replace the starter kit.
+    public static IReadOnlyList<FiestaPacket> EncodeInitialEquipment(OwnedCharacter character,
+        CombatCharacterState state)
+    {
+        _ = EncodeAck(character, state);
+        var kit = character.StarterKit!;
+        ushort handle = state.Route.Identity.Handle;
+        var packets = new List<FiestaPacket>(30);
+        // Original client refresh clears each equipment slot before showing the worn items.
+        for (byte slot = 1; slot <= 29; slot++)
+        {
+            var body = new byte[3];
+            BinaryPrimitives.WriteUInt16LittleEndian(body, handle);
+            body[2] = slot;
+            packets.Add(new FiestaPacket(0x1C04, body));
+        }
+        var weapon = new byte[9];
+        BinaryPrimitives.WriteUInt16LittleEndian(weapon, handle);
+        BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(2), kit.WeaponId);
+        // Initial unenhanced weapon, no active weapon title.
+        weapon[5] = kit.WeaponSlot;
+        BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(6), ushort.MaxValue);
+        // No active licence: kill level zero (documented original fallback).
+        packets.Add(new FiestaPacket(0x1C05, weapon));
+        return packets.AsReadOnly();
+    }
+
     // Final parameter refresh after the client confirms its initial map load.
     // These are P1 values only; unimplemented parameters remain provisional.
     public static IReadOnlyList<FiestaPacket> EncodeInitialRefresh(OwnedCharacter character,
