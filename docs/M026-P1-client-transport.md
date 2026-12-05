@@ -442,3 +442,6 @@ Le propriétaire communique Get-FileHash SHA256 B01F455CF566FAB9E889E51B6FA8B81E
 
 ## AccountLog : démarrage désactivé — 5 décembre 2026
 Le propriétaire confirme ChangeServiceConfig réussite(s) pour start= disabled et sc.exe qc : START_TYPE 4 DISABLED, SERVICE_START_NAME LocalSystem. Tentative précédente de rétablissement de l'identité virtuelle avec mot de passe vide refusée par Windows (1057), cause non établie. Le démarrage par SCM est désormais désactivé ; cela ne garantit pas la sécurité du fichier ni n'empêche son exécution directe. Aucun démarrage rapporté. Conserver la désactivation, retirer l'exclusion globale Defender et vérifier l'état de protection du poste. Incident non clos, P1/J01 non validé.
+
+## AccountLog : suppression de l'enregistrement SCM — 5 décembre 2026
+Le propriétaire confirme DeleteService réussite(s) et query erreur 1060 : ancien service absent. Recréation proposée uniquement en mode DISABLED avec identité virtuelle initiale, sans démarrage, pour corriger l'écart LocalSystem et limiter les privilèges. Recréation non confirmée. Bases SQL et fichier non supprimés par sc.exe delete ; permissions SQL à vérifier si nécessaire. Incident Defender non clos, aucune nouvelle exécution autorisée dans ce diagnostic. P1/J01 non validé.
