@@ -17,3 +17,5 @@ M026 | world | NA2016 avatar list encoding
 M026 | world | persistent character appearance
 
 M026 | world | original character defaults
+
+M026 | world | original starter kits and ItemInfo
