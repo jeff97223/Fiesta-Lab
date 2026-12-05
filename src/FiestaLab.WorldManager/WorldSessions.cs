@@ -148,6 +148,20 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return RedeemZoneEntry(reservation, destinationMapId, out route);
         }
 
+        // Server-controlled map name resolver; no client-supplied state.
+        public IReadOnlyList<FiestaLibReloaded.Networking.FiestaPacket> BuildInitialZonePackets(
+            Func<int, string?> resolveMap)
+        {
+            if (!owner.IsActive(this) || selected is not CombatRoute route)
+                throw new InvalidOperationException("Zone character is not selected");
+            var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            string? mapName = resolveMap(route.MapId);
+            if (character is null || state is null || mapName is null)
+                throw new InvalidDataException("Missing authoritative Zone character state");
+            return ZoneCharacterCodec.EncodeInitial(character, state.Value, mapName);
+        }
+
         // Trusted Zone map transfer after its portal/admission policy succeeds.
         // Update the session route only on success so subsequent save uses the new map.
         public Outcome TransferZone(int destinationMapId, PursuitPoint arrival, out CombatRoute? route)
