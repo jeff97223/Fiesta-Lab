@@ -569,16 +569,36 @@ try
           initialSession.TryHandleNormalAttackCommand(startAttack,10000),
           "new map requires fresh target selection");
     var beforeHit=world.Health(2,1);
-    var actualHit=initialSession.TickNormalAttack(10000,0);
+    var actualHit=initialSession.TickNormalAttack(10000,0,500,out var attackReply);
     Check(actualHit.Outcome==Outcome.Ok && actualHit.Hit is { } hit &&
           hit.AppliedDamage>0 && hit.Health.Hp==beforeHit.Hp-hit.AppliedDamage &&
           world.Health(2,1)==hit.Health,"attack reaches existing combat resolver and changes authoritative HP");
+    var swing=attackReply.First().Payload.ToArray();
+    var impact=attackReply.Single(p=>p.Opcode==0x2448).Payload.ToArray();
+    Check(attackReply[0].Opcode==0x2447 && swing.Length==9 && impact.Length==16 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(swing)==initialSession.Handle &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(swing.AsSpan(2))==nearMob &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(swing.AsSpan(5))==500 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(impact.AsSpan(6))==actualHit.Hit!.Value.AppliedDamage &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(impact.AsSpan(8))==actualHit.Hit!.Value.Health.Hp &&
+          swing[7]==impact[14] && swing[8]==impact[15],
+          "wire swing and damage reflect one committed engine hit");
+    var killPackets=ZoneNormalAttackCodec.EncodeHit(8000,1,new PlayerHitResult(20,new(0,200),true){ExperienceAwarded=17},500,3,1,1);
+    Check(killPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2447,0x240B,0x2448,0x244A,0x243D}) &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(killPackets[1].Payload.Span)==17 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(killPackets[2].Payload.Span[8..])==0 &&
+          killPackets[3].Payload.Span.SequenceEqual(new byte[]{1,0,64,31}),
+          "synthetic killing blow projects XP zero HP death and stop in order");
     var afterHit=world.Health(2,1);
-    var repeatHit=initialSession.TickNormalAttack(10000,0);
+    var repeatHit=initialSession.TickNormalAttack(10000,0,500,out var repeatReply);
+    Check(repeatReply.Count==0,"failed or cooldown tick emits no damage packets");
     Check(repeatHit.Outcome==(afterHit.Alive?Outcome.Cooldown:Outcome.Missing) &&
           world.Health(2,1)==afterHit,"repeat cannot bypass cooldown or death");
-    Check(initialSession.TryHandleNormalAttackCommand(stopAttack,10000) &&
-          initialSession.TickNormalAttack(10000,100).Outcome==Outcome.Missing &&
+    Check(initialSession.TryHandleNormalAttackCommand(stopAttack,10000,out var stopReply) &&
+          stopReply.Count==1 && stopReply[0].Opcode==0x243D &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(stopReply[0].Payload.Span)==initialSession.Handle,
+          "stop request returns own cease-fire packet");
+    Check(initialSession.TickNormalAttack(10000,100).Outcome==Outcome.Missing &&
           initialSession.Close()==Outcome.Ok && world.PlayerCount==0,
           "stop and disconnect preserve authoritative state");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
@@ -595,7 +615,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=110) throw new Exception("Unexpected check count");
+if(count!=114) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
