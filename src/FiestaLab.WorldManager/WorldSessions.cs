@@ -43,6 +43,14 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public IReadOnlyList<OwnedCharacter> ListCharacters() =>
             owner.IsActive(this) ? owner.Roster.List(AccountId, WorldNumber) : Array.Empty<OwnedCharacter>();
 
+        public FiestaLibReloaded.Networking.FiestaPacket BuildCharacterList(
+            Func<OwnedCharacter, AvatarPresentation?> resolve)
+        {
+            if (!owner.IsActive(this) || selected.HasValue)
+                throw new InvalidOperationException("Character list requires an active selection session.");
+            return CharacterListCodec.Encode(Handle, ListCharacters(), resolve);
+        }
+
         public Outcome Select(byte slot, out CombatRoute? route)
         {
             route = null;
