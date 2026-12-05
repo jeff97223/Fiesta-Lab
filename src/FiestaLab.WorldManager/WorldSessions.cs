@@ -72,6 +72,24 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 mapId, position, maxHp, appearance);
         }
 
+        // P1 supports ordinary level-one creation; advanced starting levels/XP
+        // require an explicit eligibility policy and a richer initial snapshot.
+        // Appearance must already have been validated against trusted game data.
+        public Outcome CreateBasicCharacter(byte slot, int characterId, string name,
+            CharacterAppearance appearance, CharacterCreationCatalog defaults,
+            Func<string, int?> resolveMap)
+        {
+            if (!owner.IsActive(this) || selected.HasValue || appearance is null || !appearance.IsValid())
+                return Outcome.Invalid;
+            var start = defaults.Find(appearance.Class);
+            if (start is null || start.Level != 1 || start.Experience != 0)
+                return Outcome.Invalid;
+            var mapId = resolveMap(start.Map);
+            if (mapId is null) return Outcome.Invalid;
+            return CreateCharacter(slot, characterId, name, mapId.Value,
+                new PursuitPoint(start.X, start.Y), start.Hp, appearance);
+        }
+
         public Outcome Select(byte slot, out CombatRoute? route)
         {
             route = null;
