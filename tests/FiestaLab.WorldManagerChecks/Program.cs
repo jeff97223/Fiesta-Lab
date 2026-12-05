@@ -1,0 +1,120 @@
+using FiestaLab.Core;
+using FiestaLab.Login;
+using FiestaLab.WorldManager;
+using FiestaLab.EmuZone;
+using FiestaLab.Content;
+using Fiesta.Collab.Core.Models;
+using Fiesta.Collab.Shn;
+using Fiesta.Collab.Shn.Crypto;
+using Microsoft.Extensions.Logging.Abstractions;
+
+int count = 0;
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception("FAIL: " + name);
+    Console.WriteLine("PASS: " + name); count++;
+}
+ColumnDefinition Text() => new() { Name = "InxName", Type = ColumnType.String, Length = 32, SourceTypeCode = 9 };
+ColumnDefinition Num(string n) => new() { Name = n, Type = ColumnType.UInt32, Length = 4, SourceTypeCode = 3 };
+TableEntry Make(string name, string[] fields, params Dictionary<string, object?>[] rows) => new()
+{
+    Schema = new TableSchema { TableName = name, SourceFormat = "shn",
+        Columns = [Text(), .. fields.Select(Num)],
+        Metadata = new() { ["cryptHeader"] = Convert.ToBase64String(new byte[32]), ["header"] = 1818316900u } },
+    Rows = rows
+};
+Dictionary<string, object?> Info(uint id, string name, uint hp, uint npc = 0, uint type = 3) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Level"] = 60u, ["MaxHP"] = hp, ["IsNPC"] = npc, ["Type"] = type };
+Dictionary<string, object?> Server(uint id, string name, uint con, uint ac, uint xp = 17, uint detect = 0) =>
+    new() { ["InxName"] = name, ["ID"] = id, ["Con"] = con, ["AC"] = ac, ["MonEXP"] = xp, ["EnemyDetectType"] = detect, ["DetectCha"] = 100u, ["CutInterval"] = 500u, ["CutNonAT"] = 20000u, ["FollowCha"] = 1500u, ["WalkChase"] = 80u, ["ResetInterval"] = 0u, ["Return2Regen"] = 1u };
+ColumnDefinition Col(string name, int type, int length) => new()
+{
+    Name = name, SourceTypeCode = type, Length = length,
+    Type = type == 9 ? ColumnType.String : length == 2 ? ColumnType.UInt16 : ColumnType.UInt32
+};
+TableEntry Table(string name, IReadOnlyList<ColumnDefinition> cols, params Dictionary<string, object?>[] rows) => new()
+{
+    Schema = new TableSchema { TableName = name, SourceFormat = "shn", Columns = cols,
+        Metadata = new() { ["cryptHeader"] = Convert.ToBase64String(new byte[32]), ["header"] = 1818316900u } },
+    Rows = rows
+};
+ColumnDefinition[] cols = [
+    Col("ID", 3, 4), Col("InxName", 9, 33), Col("Skill", 9, 32), Col("AtkSpd", 2, 2),
+    Col("BlastRate", 2, 2), Col("AtkDly", 2, 2), Col("SwingTime", 2, 2), Col("HitTime", 2, 2),
+    Col("AtkType", 11, 4), Col("MinWC", 3, 4), Col("MaxWC", 3, 4), Col("TH", 2, 2),
+    Col("MinMA", 3, 4), Col("MaxMA", 3, 4), Col("MH", 2, 2), Col("Range", 2, 2),
+    Col("MopAttackTarget", 11, 4), Col("HitType", 11, 4), Col("StaName", 9, 33),
+    Col("StaStrength", 2, 2), Col("StaRate", 2, 2), Col("AggroInitialize", 2, 2)
+];
+Dictionary<string, object?> Attack(uint id, string name, string skill = "-", uint hit = 0)
+{
+    var r = cols.ToDictionary(c => c.Name, c => c.Type == ColumnType.String ? (object?)"" :
+        c.Type == ColumnType.UInt16 ? (object)(ushort)0 : 0u);
+    r["ID"] = id; r["InxName"] = name; r["Skill"] = skill; r["HitType"] = hit;
+    r["MinWC"] = 10u; r["MaxWC"] = 20u; r["MinMA"] = 30u; r["MaxMA"] = 40u;
+    r["SwingTime"] = (ushort)1000; r["HitTime"] = (ushort)500; r["Range"] = (ushort)35;
+    return r;
+}
+
+var info = Info(0, "RespawnFixture", 200);
+var server = Server(0, "RespawnFixture", 150, 120, 17);
+var weapon = Attack(0, "RespawnFixture");
+weapon["MinWC"] = 400u; weapon["MaxWC"] = 400u; weapon["Range"] = (ushort)10;
+string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP", "EnemyDetectType", "DetectCha", "CutInterval", "CutNonAT", "FollowCha", "WalkChase", "ResetInterval", "Return2Regen"];
+var mobs = MobCatalog.FromTables(Make("MobInfo", ic, info), Make("MobInfoServer", sc, server));
+var weapons = MobWeaponCatalog.FromTable(Table("MobWeapon", cols, weapon), mobs);
+var nav = new ToggleNavigation();
+int created = 0;
+CatalogCombatMap Map(int id)
+{
+    created++;
+    var map = new CatalogCombatMap(id,64,mobs,weapons,nav,(_,_,_) => true,
+        _ => new PlayerAttackRules(50,5,1000), _ => new(60,300,400,400),
+        _ => new(60,150,120), (_,w) => new(300,w.Range,new(3,10,5),new(2,5),1,true,10),500);
+    map.Spawn(1,"RespawnFixture",new(0,0));
+    return map;
+}
+CatalogCombatWorld World()
+{
+    var w=new CatalogCombatWorld(Map);
+    w.Register(1); w.Register(2);
+    return w;
+}
+var root=Path.Combine(Path.GetTempPath(),"fiesta-world-session-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+try
+{
+    var world=World();
+    var roster=new AccountCharacterRoster(root,world,new JsonCombatCharacterStore(root));
+    Check(roster.Create(101,1,0,10,"First",1,new(10,0),1000)==Outcome.Ok &&
+          roster.Create(202,1,1,11,"Second",1,new(10,0),1000)==Outcome.Ok,"fixture characters");
+    var transfers=new WorldTransferStore();
+    var manager=new WorldSessions(transfers,roster,1);
+    var ticket=transfers.Issue(new WorldTransferIdentity(101,"first",1));
+    Check(manager.Open(ticket,"second")==null,"wrong account name refused");
+    Check(new WorldSessions(transfers,roster,2).Open(ticket,"first")==null,"wrong world refused");
+    var session=manager.Open(ticket,"first") ?? throw new Exception("Missing session");
+    Check(session.AccountId==101 && session.WorldNumber==1 && session.Handle!=0 &&
+          manager.Open(ticket,"first")==null,"valid ticket redeemed exactly once");
+    Check(session.ListCharacters().Single().CharacterId==10,"ticket identity determines roster");
+    Check(manager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first")==null,"duplicate active account refused");
+    Check(session.Select(1,out _)==Outcome.Missing && world.PlayerCount==0,"other account slot inaccessible");
+    Check(session.Select(0,out var route)==Outcome.Ok && route.HasValue &&
+          route.Value.CharacterId==10 && world.PlayerCount==1,"owned character enters existing engine");
+    Check(session.Select(0,out _)==Outcome.Invalid && world.PlayerCount==1,"repeat selection refused");
+    Check(session.Close()==Outcome.Ok && world.PlayerCount==0,"save and close");
+    Check(session.ListCharacters().Count==0 && session.Select(0,out _)==Outcome.Invalid &&
+          session.Close()==Outcome.Missing,"closed session cannot be reused");
+    var reopened=manager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
+        throw new Exception("Missing reopened session");
+    Check(reopened.Select(0,out var resumed)==Outcome.Ok && resumed.HasValue && resumed.Value.CharacterId==10 &&
+          reopened.Close()==Outcome.Ok,"new authenticated handoff restores character");
+}
+finally { Directory.Delete(root,true); }
+Console.WriteLine($"{count} world-session integration checks passed");
+if(count!=12) throw new Exception("Unexpected check count");
+
+sealed class ToggleNavigation : IMobNavigation
+{
+    public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;
+}
