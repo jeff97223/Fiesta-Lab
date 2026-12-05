@@ -184,6 +184,40 @@ try
     Check(started is { X:6888,Y:7045,Hp:52,MaxHp:52,Experience:0 } &&
           starter.ListCharacters().Single().Appearance==basicAppearance && starter.Close()==Outcome.Ok,
           "original starting position and HP persisted");
+
+    var clock=new ManualZoneClock();
+    var zoneManager=new WorldSessions(transfers,roster,1,clock);
+    var zoneSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
+        throw new Exception("Missing zone session");
+    Check(zoneSession.PrepareZoneEntry(1) is null && world.PlayerCount==0,
+          "zone reservation cannot select another account's slot");
+    var reservation=zoneSession.PrepareZoneEntry(0) ?? throw new Exception("Missing zone reservation");
+    Check(reservation.CharacterId==10 && reservation.MapId==1 && reservation.WorldHandle==zoneSession.Handle &&
+          world.PlayerCount==0,"selection reserves saved map without entering it");
+    Check(zoneSession.RedeemZoneEntry(reservation with {},1,out _)==Outcome.Invalid &&
+          zoneSession.RedeemZoneEntry(reservation,2,out _)==Outcome.Invalid &&
+          zoneSession.Select(0,out _)==Outcome.Invalid && world.PlayerCount==0,
+          "forged reservation, wrong map and parallel selection refused");
+    clock.Advance(TimeSpan.FromSeconds(31));
+    Check(zoneSession.RedeemZoneEntry(reservation,1,out _)==Outcome.Invalid &&
+          world.PlayerCount==0,"expired zone reservation refused");
+    reservation=zoneSession.PrepareZoneEntry(0) ?? throw new Exception("Missing renewed reservation");
+    Check(zoneSession.RedeemZoneEntry(reservation,1,out var entered)==Outcome.Ok &&
+          entered.HasValue && entered.Value.CharacterId==10 && world.PlayerCount==1 &&
+          zoneSession.RedeemZoneEntry(reservation,1,out _)==Outcome.Invalid,"zone entry restores character once");
+    Check(zoneSession.TransferZone(99,new(10,0),out _)==Outcome.Invalid &&
+          world.RouteOf(10)==entered,"invalid transfer keeps current route");
+    Check(zoneSession.TransferZone(2,new(10,0),out var moved)==Outcome.Ok && moved.HasValue &&
+          moved.Value.MapId==2 && moved.Value.Identity.Handle==zoneSession.Handle &&
+          moved.Value!=entered!.Value && world.PlayerCount==1,"trusted zone transfer updates route without duplicate player");
+    Check(zoneSession.Close()==Outcome.Ok && world.PlayerCount==0 &&
+          new JsonCombatCharacterStore(root).Load(10) is {MapId:2,X:10,Y:0},"disconnect saves destination map");
+    var returnSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
+        throw new Exception("Missing returning zone session");
+    var returning=returnSession.PrepareZoneEntry(0) ?? throw new Exception("Missing saved destination reservation");
+    Check(returning.MapId==2 && returnSession.Close()==Outcome.Ok &&
+          returnSession.RedeemZoneEntry(returning,2,out _)==Outcome.Invalid && world.PlayerCount==0,
+          "reconnection targets saved map and closed reservation is invalid");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
     var savedKit=restartedRoster.List(404,1).Single().StarterKit;
     Check(savedKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7 } &&
@@ -198,9 +232,17 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=30) throw new Exception("Unexpected check count");
+if(count!=39) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;
+}
+
+sealed class ManualZoneClock : TimeProvider
+{
+    private long timestamp;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => timestamp;
+    public void Advance(TimeSpan elapsed) => timestamp += elapsed.Ticks;
 }
