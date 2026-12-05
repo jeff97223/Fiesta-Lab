@@ -364,3 +364,13 @@ Fichier modifié transmis par le propriétaire, lecture directe des octets : 528
 
 ## Validation des six connexions ODBC sans DSN — 5 décembre 2026
 Capture PowerShell du propriétaire : six connexions via DRIVER={SQL Server};SERVER=(local);Trusted_Connection=Yes;DATABASE=<base>, SELECT DB_NAME() retourne le nom attendu pour Account, AccountLog, World00_Character, World00_GameLog, StatisticsData et OperatorTool. 6/6 réussies, sous identité Windows courante. L'architecture effective du processus n'est pas affichée dans la capture, bien que l'invocation x86 ait été demandée. Aucun mode mixte ni compte sa nécessaire pour ce test. Prochaine action : inventaire statique SHA256/signatures Authenticode des EXE/DLL serveur locaux, comparaison aux références et contrôle antivirus sans exécution ; prévoir identité dédiée à droits minimaux avant lancement autorisé. Les signatures/empreintes seules ne certifient pas la sécurité. Aucun binaire tiers exécuté, aucun nouveau test client réel ; J01 inchangé.
+
+## Inventaire des binaires locaux avant exécution — 5 décembre 2026
+CSV NA2016_Binaries.csv fourni par le propriétaire, lu effectivement : 13 entrées (12 EXE, 1 DLL), toutes NotSigned ; 9 SHA256 distincts, cinq Zone.exe identiques. Les 13 chemins et tailles concordent avec l'arbre FiestaHeroes/NA2016 e796e73a3821905f8a3a76889c1c1cc134631441. Les SHA256 Login, WorldManager et XTrap4Server correspondent aux empreintes antérieurement vérifiées. Les six autres empreintes distinctes sont enregistrées ci-dessous d'après le rapport local, non comparées aux octets amont dans cette étape :
+- Account.exe : 0d421d1a338d9f23886b97f2313489aea2723a636b9e8ffeb143fc3c59e9aaa9
+- AccountLog.exe : b01f455cf566fab9e889e51b6fa8b81ee78440db95b4aac54e4b2ff139f278d0
+- Character.exe : 2889640536a271468ef17cc6c74bd6f8799222e3bd95b81d53ea59d41c5a9e1c
+- GameLog.exe : 6e855b2330577065935f0cc2326d14a0b126c4d3de4880a0aed6c03db8eeb7c6
+- GamigoZR.exe : 3ac69237ed27553f1e910652907d4206fc259497609cfbf5be1d122fb8c774f6
+- Zone00 à Zone04 : db1cb42912556a4ea5cde5c18f15f2495b81465c70ca9c18ad5bc7e36611aff5
+Aucune signature Authenticode valide observée ; concordance de tailles et empreintes ne certifie ni provenance éditoriale ni innocuité. Prochaine action : analyse antivirus locale du dossier serveur, consulter le résultat et l'historique de protection ; aucune exclusion ni désactivation des protections. Exécution de binaires non vérifiés sur le PC principal déconseillée. Aucun lancement, modification moteur ou nouveau test client réel ; J01 inchangé.
