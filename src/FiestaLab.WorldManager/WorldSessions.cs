@@ -315,6 +315,20 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return ZoneSightCodec.EncodeMobs(mobs, route.Identity.Handle, resolveHandle);
         }
 
+        // Host supplies the authoritative runtime map-name binding and both handle namespaces.
+        public IReadOnlyList<FiestaPacket> BuildInitialSight(int radius, Func<int,string?> resolveMap,
+            NpcPortalCatalog catalog, MobCatalog definitions,
+            Func<int,ushort?> resolveMobHandle, Func<int,ushort?> resolveNpcHandle)
+        {
+            if (!IsZoneLoaded || selected is not CombatRoute route)
+                throw new InvalidOperationException("Zone load is not complete");
+            string mapName = resolveMap(route.MapId) ?? throw new InvalidDataException("Missing map binding");
+            var mobs = owner.Roster.CaptureOwnedVisibleMobs(AccountId, WorldNumber, route, radius)
+                ?? throw new InvalidDataException("Missing owned map state");
+            return ZoneSightCodec.Encode(mobs, route.Identity.Handle, resolveMobHandle,
+                mapName, catalog, definitions, resolveNpcHandle);
+        }
+
         private void ResetZoneLoad()
         {
             preparedLoad = null;
