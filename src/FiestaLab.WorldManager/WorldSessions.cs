@@ -274,7 +274,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         // Separate batches: equipment before sight exchange, parameters at the end.
         public bool CompleteZoneLoad(FiestaPacket packet, out IReadOnlyList<FiestaPacket> equipment,
             out IReadOnlyList<FiestaPacket> refresh)
+            => CompleteZoneLoad(packet, out equipment, out _, out refresh);
+
+        // Movement speed follows sight exchange and precedes the final parameter refresh.
+        public bool CompleteZoneLoad(FiestaPacket packet, out IReadOnlyList<FiestaPacket> equipment,
+            out IReadOnlyList<FiestaPacket> movement, out IReadOnlyList<FiestaPacket> refresh)
         {
+            movement = Array.Empty<FiestaPacket>();
             equipment = Array.Empty<FiestaPacket>();
             refresh = Array.Empty<FiestaPacket>();
             if (!owner.IsActive(this) || !loadSent || loadCompleted ||
@@ -288,7 +294,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             {
                 var initialEquipment = ZoneMapLoadCodec.EncodeInitialEquipment(character, state.Value);
                 var initialRefresh = ZoneMapLoadCodec.EncodeInitialRefresh(character, state.Value);
+                var initialMovement = Array.AsReadOnly(new[] { ZoneMapLoadCodec.EncodeInitialMovementSpeed(character, state.Value) });
                 equipment = initialEquipment;
+                movement = initialMovement;
                 refresh = initialRefresh;
             }
             catch (InvalidDataException) { return false; }
