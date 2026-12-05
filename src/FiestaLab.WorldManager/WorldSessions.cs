@@ -164,6 +164,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return ZoneCharacterCodec.EncodeInitial(character, state.Value, mapName);
         }
 
+        public IReadOnlyList<FiestaLibReloaded.Networking.FiestaPacket> BuildInitialSkillPackets(
+            StarterSkillCatalog catalog)
+        {
+            if (!owner.IsActive(this) || selected is not CombatRoute route || preparedLoad.HasValue)
+                throw new InvalidOperationException("Initial skill projection requires the loading character");
+            var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            if (character is null || state is null)
+                throw new InvalidDataException("Missing authoritative skill state");
+            return ZoneStarterSkillsCodec.Encode(character, state.Value, catalog);
+        }
+
         public bool IsZoneLoaded => owner.IsActive(this) && loadCompleted &&
             selected.HasValue && preparedLoad == selected &&
             owner.Roster.CaptureOwned(AccountId, WorldNumber, selected.Value) is not null;
