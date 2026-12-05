@@ -245,7 +245,39 @@ try
         throw new Exception("Missing zone session");
     Check(zoneSession.PrepareZoneEntry(1) is null && world.PlayerCount==0,
           "zone reservation cannot select another account's slot");
-    var reservation=zoneSession.PrepareZoneEntry(0) ?? throw new Exception("Missing zone reservation");
+    async Task<(ZoneReservation? Reservation, IReadOnlyList<FiestaLibReloaded.Networking.FiestaPacket> Replies)> SelectWire(
+        byte requestedSlot, Func<OwnedCharacter,AvatarPresentation?> profile, Func<int,ushort?> port)
+    {
+        using var wire=new MemoryStream();
+        using var connection=new FiestaLibReloaded.Networking.FiestaConnection(wire);
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var pendingSelection=await WorldSelectionTransport.HandleAsync(connection,zoneSession,
+            new FiestaLibReloaded.Networking.FiestaPacket(0x1001,new byte[]{requestedSlot}),profile,port,limit.Token);
+        wire.Position=0;
+        var replies=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+        while(wire.Position<wire.Length) replies.Add(await connection.ReadPacketAsync(limit.Token));
+        return (pendingSelection,replies);
+    }
+    var invalidWireSlot=await SelectWire(6,_=>presentation,_=>9011);
+    var emptyWireSlot=await SelectWire(1,_=>presentation,_=>9011);
+    Check(invalidWireSlot.Reservation is null && invalidWireSlot.Replies.Single().Opcode==0x1002 &&
+          invalidWireSlot.Replies.Single().Payload.Span.SequenceEqual(new byte[]{0x43,1}) &&
+          emptyWireSlot.Reservation is null && emptyWireSlot.Replies.Single().Payload.Span.SequenceEqual(new byte[]{0xEB,0x31}),
+          "World selection refuses invalid and unowned slots");
+    var unfinishedTutorial=await SelectWire(0,_=>presentation with {TutorialState=0},_=>9011);
+    Check(unfinishedTutorial.Reservation is null && unfinishedTutorial.Replies.Single().Opcode==0x1002 &&
+          unfinishedTutorial.Replies.Single().Payload.Span.SequenceEqual(new byte[]{0x45,1}),
+          "P1 wire selection requires completed tutorial profile");
+    var noZonePort=await SelectWire(0,_=>presentation,_=>null);
+    Check(noZonePort.Reservation is null && noZonePort.Replies.Single().Payload.Span.SequenceEqual(new byte[]{0x45,1}) &&
+          world.PlayerCount==0,"missing Zone route refuses selection");
+    var wireSelection=await SelectWire(0,_=>presentation,map=>map==1?(ushort)9011:null);
+    Check(wireSelection.Reservation is not null &&
+          wireSelection.Replies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7032,0x7033,0x7034}) &&
+          wireSelection.Replies[0].Payload.Span.SequenceEqual(ZoneEntryCodec.SelectionAck(System.Net.IPAddress.Loopback,9011).Payload.Span) &&
+          wireSelection.Replies.Skip(1).All(p=>p.Payload.Span.SequenceEqual(new byte[2])) &&
+          world.PlayerCount==0,"World selection sends endpoint and three empty option lists without entering map");
+    var reservation=wireSelection.Reservation ?? throw new Exception("Missing zone reservation");
     Check(reservation.CharacterId==10 && reservation.MapId==1 && reservation.WorldHandle==zoneSession.Handle &&
           world.PlayerCount==0,"selection reserves saved map without entering it");
     Check(zoneSession.RedeemZoneEntry(reservation with {},1,out _)==Outcome.Invalid &&
@@ -752,7 +784,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=125) throw new Exception("Unexpected check count");
+if(count!=129) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
