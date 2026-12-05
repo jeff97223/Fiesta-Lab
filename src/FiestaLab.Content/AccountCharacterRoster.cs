@@ -1,0 +1,129 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using FiestaLab.Core;
+
+namespace FiestaLab.Content;
+
+public sealed record OwnedCharacter(long AccountId, byte WorldNumber, byte Slot, int CharacterId, string Name);
+
+/// <summary>Single-owner, local P1 character roster. Account and world are supplied by trusted
+/// authenticated server code, never by an untrusted character-selection packet.</summary>
+public sealed class AccountCharacterRoster
+{
+    private readonly CatalogCombatWorld world;
+    private readonly CombatCharacterSessions sessions;
+    private readonly string filename;
+    private readonly List<OwnedCharacter> entries;
+    private const int MaxBytes = 1024 * 1024;
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        MaxDepth = 8
+    };
+
+    public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store)
+    {
+        this.world = world;
+        sessions = new CombatCharacterSessions(world, store);
+        string root = Path.GetFullPath(directory);
+        Directory.CreateDirectory(root);
+        filename = Path.Combine(root, "character-roster-v1.json");
+        entries = Read();
+    }
+
+    private static bool Valid(OwnedCharacter? entry) =>
+        entry is not null && entry.AccountId > 0 && entry.CharacterId > 0 &&
+        entry.Slot <= 5 && entry.Name is { Length: >= 1 and <= 16 } &&
+        entry.Name.All(c => char.IsAsciiLetterOrDigit(c));
+
+    private static bool Conflicts(OwnedCharacter a, OwnedCharacter b) =>
+        a.CharacterId == b.CharacterId ||
+        (a.WorldNumber == b.WorldNumber &&
+         ((a.AccountId == b.AccountId && a.Slot == b.Slot) ||
+          string.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)));
+
+    public IReadOnlyList<OwnedCharacter> List(long accountId, byte worldNumber) =>
+        entries.Where(c => c.AccountId == accountId && c.WorldNumber == worldNumber)
+               .OrderBy(c => c.Slot).ToArray();
+
+    // Character ID, initial map, position and HP are chosen by trusted server code.
+    public Outcome Create(long accountId, byte worldNumber, byte slot, int characterId,
+        string name, int mapId, PursuitPoint position, int maxHp)
+    {
+        var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name);
+        if (!Valid(entry) || entries.Any(c => Conflicts(c, entry))) return Outcome.Invalid;
+        var next = entries.Append(entry).ToList();
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);
+        if (bytes.Length > MaxBytes) return Outcome.Invalid;
+        var result = sessions.Create(characterId, mapId, position, maxHp);
+        if (result != Outcome.Ok) return result;
+        // A failed roster write leaves an unowned snapshot, not an accessible character.
+        // Never reassign an existing snapshot; recovery of orphans is a trusted maintenance task.
+        Write(bytes);
+        entries.Add(entry);
+        return Outcome.Ok;
+    }
+
+    public Outcome Connect(long accountId, byte worldNumber, byte slot, ushort handle, out CombatRoute? route)
+    {
+        route = null;
+        if (accountId <= 0 || slot > 5 || handle == 0) return Outcome.Invalid;
+        var entry = entries.SingleOrDefault(c => c.AccountId == accountId &&
+            c.WorldNumber == worldNumber && c.Slot == slot);
+        if (entry is null) return Outcome.Missing;
+        if (entries.Any(c => c.AccountId == accountId && world.RouteOf(c.CharacterId) is not null))
+            return Outcome.Invalid;
+        var result = sessions.Connect(entry.CharacterId, handle);
+        if (result == Outcome.Ok)
+            route = world.RouteOf(entry.CharacterId) ?? throw new InvalidOperationException("Missing route after connect");
+        return result;
+    }
+
+    public Outcome Disconnect(long accountId, byte worldNumber, CombatRoute route)
+    {
+        if (!entries.Any(c => c.AccountId == accountId && c.WorldNumber == worldNumber &&
+            c.CharacterId == route.CharacterId))
+            return Outcome.Missing;
+        return sessions.Disconnect(route);
+    }
+
+    private List<OwnedCharacter> Read()
+    {
+        try
+        {
+            using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length > MaxBytes) throw new InvalidDataException("Character roster too large");
+            var list = JsonSerializer.Deserialize<List<OwnedCharacter>>(stream, Options)
+                ?? throw new InvalidDataException("Empty character roster");
+            var ids = new HashSet<int>();
+            var slots = new HashSet<(long, byte, byte)>();
+            var names = new HashSet<(byte, string)>();
+            foreach (var c in list)
+            {
+                if (!Valid(c) || !ids.Add(c.CharacterId) ||
+                    !slots.Add((c.AccountId, c.WorldNumber, c.Slot)) ||
+                    !names.Add((c.WorldNumber, c.Name.ToUpperInvariant())))
+                    throw new InvalidDataException("Invalid or duplicate character ownership");
+            }
+            return list;
+        }
+        catch (FileNotFoundException) { return new(); }
+        catch (JsonException e) { throw new InvalidDataException("Invalid character roster JSON", e); }
+    }
+
+    private void Write(byte[] bytes)
+    {
+        string tmp = filename + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, filename, overwrite: true);
+        }
+        finally { File.Delete(tmp); }
+    }
+}
