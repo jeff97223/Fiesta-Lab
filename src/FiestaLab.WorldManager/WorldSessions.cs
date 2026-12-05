@@ -5,10 +5,15 @@ using FiestaLab.Login;
 namespace FiestaLab.WorldManager;
 
 // One trusted, serial owner. No network listener and no authentication fallback.
-public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacterRoster roster, byte worldNumber)
+public sealed record ZoneReservation(int CharacterId, string CharacterName, int MapId, ushort WorldHandle, byte Slot);
+
+public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacterRoster roster, byte worldNumber,
+    TimeProvider? timeProvider = null)
 {
     private readonly Dictionary<long, Session> active = new();
     private ushort nextHandle;
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private static readonly TimeSpan ZoneReservationLifetime = TimeSpan.FromSeconds(30);
 
     public Session? Open(ReadOnlySpan<byte> ticket, string accountName)
     {
@@ -29,6 +34,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     {
         private readonly WorldSessions owner;
         private CombatRoute? selected;
+        private ZoneReservation? pending;
+        private long preparedAt;
         internal Session(WorldSessions owner, WorldTransferIdentity identity, ushort handle)
         {
             this.owner = owner;
@@ -91,10 +98,56 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 new PursuitPoint(start.X, start.Y), start.Hp, appearance, kit);
         }
 
+        // In-process reservation, not the client's wire credential. The network adapter
+        // must independently establish the Zone peer and verify the actual client data checks.
+        public ZoneReservation? PrepareZoneEntry(byte slot)
+        {
+            if (!owner.IsActive(this) || selected.HasValue || slot > 5) return null;
+            pending = null;
+            var character = ListCharacters().SingleOrDefault(c => c.Slot == slot);
+            var snapshot = owner.Roster.SavedCharacter(AccountId, WorldNumber, slot);
+            if (character is null || snapshot is null || snapshot.CharacterId != character.CharacterId)
+                return null;
+            preparedAt = owner.clock.GetTimestamp();
+            pending = new ZoneReservation(character.CharacterId, character.Name, snapshot.MapId, Handle, slot);
+            return pending;
+        }
+
+        // Trusted server boundary only: call after successful network-level admission.
+        // Object identity, not client-supplied fields, establishes this internal reservation.
+        public Outcome RedeemZoneEntry(ZoneReservation reservation, int destinationMapId, out CombatRoute? route)
+        {
+            route = null;
+            if (!owner.IsActive(this) || selected.HasValue || pending is null ||
+                !ReferenceEquals(pending, reservation) || pending.MapId != destinationMapId)
+                return Outcome.Invalid;
+            var entry = pending;
+            pending = null;
+            if (owner.clock.GetElapsedTime(preparedAt) >= ZoneReservationLifetime)
+                return Outcome.Invalid;
+            var snapshot = owner.Roster.SavedCharacter(AccountId, WorldNumber, entry.Slot);
+            if (snapshot is null || snapshot.CharacterId != entry.CharacterId || snapshot.MapId != entry.MapId)
+                return Outcome.Invalid;
+            return Select(entry.Slot, out route);
+        }
+
+        // Trusted Zone map transfer after its portal/admission policy succeeds.
+        // Update the session route only on success so subsequent save uses the new map.
+        public Outcome TransferZone(int destinationMapId, PursuitPoint arrival, out CombatRoute? route)
+        {
+            route = null;
+            if (!owner.IsActive(this) || selected is not CombatRoute current)
+                return Outcome.Missing;
+            var result = owner.Roster.Transfer(AccountId, WorldNumber, current, destinationMapId, arrival, out route);
+            if (result == Outcome.Ok) selected = route;
+            return result;
+        }
+
+        // Existing internal test/maintenance path; not a network admission method.
         public Outcome Select(byte slot, out CombatRoute? route)
         {
             route = null;
-            if (!owner.IsActive(this) || selected.HasValue) return Outcome.Invalid;
+            if (!owner.IsActive(this) || selected.HasValue || pending is not null) return Outcome.Invalid;
             var result = owner.Roster.Connect(AccountId, WorldNumber, slot, Handle, out route);
             if (result == Outcome.Ok) selected = route;
             return result;
@@ -111,6 +164,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 if (result != Outcome.Ok) return result;
                 selected = null;
             }
+            pending = null;
             owner.active.Remove(AccountId);
             return Outcome.Ok;
         }
