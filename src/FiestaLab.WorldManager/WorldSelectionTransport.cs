@@ -1,0 +1,49 @@
+using System.Buffers.Binary;
+using System.Net;
+using FiestaLab.Content;
+using FiestaLibReloaded.Networking;
+
+namespace FiestaLab.WorldManager;
+
+// Dispatch only on an authenticated World connection, owned by the serial host.
+// Returning a reservation does not authenticate a subsequent Zone connection.
+public static class WorldSelectionTransport
+{
+    public static async ValueTask<ZoneReservation?> HandleAsync(FiestaConnection connection,
+        WorldSessions.Session session, FiestaPacket request,
+        Func<OwnedCharacter, AvatarPresentation?> resolveProfile,
+        Func<int, ushort?> resolveLocalZonePort, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(session);
+        if (request.Opcode != 0x1001 || request.Payload.Length != 1)
+            throw new InvalidDataException("Invalid character selection frame");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        ZoneReservation? reservation = null;
+        bool sent = false;
+        try
+        {
+            reservation = session.PrepareWireZoneEntry(request.Payload.Span[0], resolveProfile, out ushort error);
+            ushort? port = reservation is null ? null : resolveLocalZonePort(reservation.MapId);
+            if (reservation is null || port is null or 0)
+            {
+                var body = new byte[2];
+                BinaryPrimitives.WriteUInt16LittleEndian(body, error);
+                await connection.WritePacketAsync(new FiestaPacket(0x1002,body),token);
+                return null;
+            }
+            await connection.WritePacketAsync(ZoneEntryCodec.SelectionAck(IPAddress.Loopback,port.Value),token);
+            // Empty option lists are an explicit P1 profile: no stored custom options.
+            foreach (ushort opcode in new ushort[] {0x7032,0x7033,0x7034})
+                await connection.WritePacketAsync(new FiestaPacket(opcode,new byte[2]),token);
+            sent = true;
+            return reservation;
+        }
+        finally
+        {
+            if (!sent && reservation is not null) session.CancelZoneEntry(reservation);
+        }
+    }
+}
