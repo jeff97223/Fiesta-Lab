@@ -4,7 +4,18 @@ using FiestaLab.Core;
 
 namespace FiestaLab.Content;
 
-public sealed record OwnedCharacter(long AccountId, byte WorldNumber, byte Slot, int CharacterId, string Name);
+// Immutable, server-approved appearance. Bit-width checks are not game-data eligibility checks.
+public sealed record CharacterAppearance(byte Gender, byte Class, byte Race, byte Hair, byte HairColor, byte Face)
+{
+    public bool IsValid() => Gender <= 1 && Class is >= 1 and <= 31 && Race <= 3;
+}
+
+public sealed record OwnedCharacter(long AccountId, byte WorldNumber, byte Slot, int CharacterId, string Name)
+{
+    // Legacy roster entries deliberately retain null instead of fabricated appearance.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CharacterAppearance? Appearance { get; init; }
+}
 
 /// <summary>Single-owner, local P1 character roster. Account and world are supplied by trusted
 /// authenticated server code, never by an untrusted character-selection packet.</summary>
@@ -35,7 +46,8 @@ public sealed class AccountCharacterRoster
     private static bool Valid(OwnedCharacter? entry) =>
         entry is not null && entry.AccountId > 0 && entry.CharacterId > 0 &&
         entry.Slot <= 5 && entry.Name is { Length: >= 1 and <= 16 } &&
-        entry.Name.All(c => char.IsAsciiLetterOrDigit(c));
+        entry.Name.All(c => char.IsAsciiLetterOrDigit(c)) &&
+        (entry.Appearance is null || entry.Appearance.IsValid());
 
     private static bool Conflicts(OwnedCharacter a, OwnedCharacter b) =>
         a.CharacterId == b.CharacterId ||
@@ -49,9 +61,9 @@ public sealed class AccountCharacterRoster
 
     // Character ID, initial map, position and HP are chosen by trusted server code.
     public Outcome Create(long accountId, byte worldNumber, byte slot, int characterId,
-        string name, int mapId, PursuitPoint position, int maxHp)
+        string name, int mapId, PursuitPoint position, int maxHp, CharacterAppearance? appearance = null)
     {
-        var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name);
+        var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name) { Appearance = appearance };
         if (!Valid(entry) || entries.Any(c => Conflicts(c, entry))) return Outcome.Invalid;
         var next = entries.Append(entry).ToList();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);
