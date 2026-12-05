@@ -201,6 +201,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return ZoneStarterInventoryCodec.Encode(character, state.Value, attributes);
         }
 
+        internal bool CanBeginInitialLoad(CombatRoute route) =>
+            owner.IsActive(this) && selected == route && !preparedLoad.HasValue &&
+            owner.Roster.CaptureOwned(AccountId, WorldNumber, route) is not null;
+
         // Assemble the initial level-one entry burst before notifying the host.
         // No packets are sent here; attribute providers must be trusted and validated.
         public IReadOnlyList<FiestaPacket> PrepareInitialZoneBurst(
