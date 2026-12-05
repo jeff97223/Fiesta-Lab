@@ -338,6 +338,10 @@ try
     try { initialSession.BuildInitialInventoryPackets(_=>null); }
     catch(InvalidDataException) { missingAttributes=true; }
     Check(missingAttributes,"missing item attributes refused instead of clearing inventory");
+    bool badWeaponLength=false;
+    try { initialSession.BuildInitialInventoryPackets(c=>c.Box==8?new byte[64]:new byte[]{(byte)c.Lot}); }
+    catch(InvalidDataException) { badWeaponLength=true; }
+    Check(badWeaponLength,"equipped starter weapon rejects incorrect NA2016 attribute length");
     // Synthetic attribute data only: this tests the variable-length envelope, not the item-specific format.
     var itemPackets=initialSession.BuildInitialInventoryPackets(c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot});
     Check(itemPackets.Count==4 && itemPackets.All(p=>p.Opcode==0x1047) &&
@@ -395,7 +399,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=70) throw new Exception("Unexpected check count");
+if(count!=71) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
