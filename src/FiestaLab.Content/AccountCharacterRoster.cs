@@ -25,6 +25,7 @@ public sealed class AccountCharacterRoster
 {
     private readonly CatalogCombatWorld world;
     private readonly CombatCharacterSessions sessions;
+    private readonly ICombatCharacterStore store;
     private readonly string filename;
     private readonly List<OwnedCharacter> entries;
     private const int MaxBytes = 1024 * 1024;
@@ -38,6 +39,7 @@ public sealed class AccountCharacterRoster
     public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store)
     {
         this.world = world;
+        this.store = store;
         sessions = new CombatCharacterSessions(world, store);
         string root = Path.GetFullPath(directory);
         Directory.CreateDirectory(root);
@@ -80,6 +82,28 @@ public sealed class AccountCharacterRoster
         Write(bytes);
         entries.Add(entry);
         return Outcome.Ok;
+    }
+
+    // Trusted WorldManager may inspect only a snapshot belonging to its account/world.
+    public CombatCharacterSnapshot? SavedCharacter(long accountId, byte worldNumber, byte slot)
+    {
+        var entry = entries.SingleOrDefault(c => c.AccountId == accountId &&
+            c.WorldNumber == worldNumber && c.Slot == slot);
+        if (entry is null || world.RouteOf(entry.CharacterId) is not null) return null;
+        return store.Load(entry.CharacterId);
+    }
+
+    // Server-owned route operations; never expose arbitrary route selection to a client.
+    public Outcome Transfer(long accountId, byte worldNumber, CombatRoute route, int destinationId,
+        PursuitPoint arrival, out CombatRoute? next)
+    {
+        next = null;
+        if (!entries.Any(c => c.AccountId == accountId && c.WorldNumber == worldNumber &&
+            c.CharacterId == route.CharacterId)) return Outcome.Missing;
+        var result = world.Transfer(route, destinationId, route.Identity.Handle, arrival);
+        if (result == Outcome.Ok)
+            next = world.RouteOf(route.CharacterId) ?? throw new InvalidOperationException("Missing transferred route");
+        return result;
     }
 
     public Outcome Connect(long accountId, byte worldNumber, byte slot, ushort handle, out CombatRoute? route)
