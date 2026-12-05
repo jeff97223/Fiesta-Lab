@@ -61,3 +61,5 @@ M026 | world | admitted Zone initial transport
 M026 | world | retry Zone transport after CS0136 fix
 
 M026 | world | fail closed after partial Zone load
+
+M026 | world | World ticket TCP admission and character list
