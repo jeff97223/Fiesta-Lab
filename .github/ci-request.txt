@@ -69,3 +69,5 @@ M026 | network | authenticated Login to World selection
 M026 | world | character selection and required option packets
 
 M026 | world | creation policy and avatar creation wire
+
+M026 | world | tutorial skip and persisted selection
