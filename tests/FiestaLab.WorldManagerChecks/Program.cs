@@ -394,10 +394,13 @@ try
           !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1803,new byte[]{0})) &&
           !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1802,Array.Empty<byte>())),
           "only exact completion after trusted send notification accepted");
-    Check(initialSession.CompleteZoneLoad(mapComplete,out var equipment,out var refresh) && initialSession.IsZoneLoaded &&
-          !initialSession.CompleteZoneLoad(mapComplete,out var duplicateEquipment,out var duplicateRefresh) &&
-          duplicateEquipment.Count==0 && duplicateRefresh.Count==0,
+    Check(initialSession.CompleteZoneLoad(mapComplete,out var equipment,out var movement,out var refresh) && initialSession.IsZoneLoaded &&
+          !initialSession.CompleteZoneLoad(mapComplete,out var duplicateEquipment,out var duplicateMovement,out var duplicateRefresh) &&
+          duplicateEquipment.Count==0 && duplicateMovement.Count==0 && duplicateRefresh.Count==0,
           "map completion accepted exactly once");
+    Check(movement.Count==1 && movement[0].Opcode==0x203E &&
+          movement[0].Payload.Span.SequenceEqual(new byte[]{33,0,127,0}),
+          "post-load NA2016 walk and run speed payload");
     Check(equipment.Count==30 && equipment.Take(29).All(p=>p.Opcode==0x1C04 && p.Payload.Length==3) &&
           equipment.Take(29).Select(p=>(int)p.Payload.Span[2]).SequenceEqual(Enumerable.Range(1,29)) &&
           equipment.Take(29).All(p=>System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==initialRoute!.Value.Identity.Handle),
@@ -444,7 +447,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=80) throw new Exception("Unexpected check count");
+if(count!=81) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
