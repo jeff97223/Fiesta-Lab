@@ -33,3 +33,5 @@ M026 | world | starter skills classification and projection
 M026 | world | isolate duplicate original skill ID
 
 M026 | world | starter inventory envelope
+
+M026 | world | reject malformed starter weapon attributes
