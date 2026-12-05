@@ -47,6 +47,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
         private bool normalAttackActive;
+        private byte attackSequence, damageIndex;
         private ushort targetHpOrder;
         private ZoneReservation? pending;
         private long preparedAt;
@@ -407,6 +408,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 return true;
             }
             if (packet.Opcode != 0x242B || ResolveSelectedMob(radius) is null) return false;
+            if (!normalAttackActive)
+            {
+                attackSequence = unchecked((byte)(attackSequence + 1));
+                damageIndex = 0;
+            }
             normalAttackActive = true;
             return true;
         }
@@ -427,6 +433,34 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return result;
         }
 
+        // Wire-facing overload: only a successful server tick yields damage packets.
+        // Animation duration is a trusted host profile, not a client input or cooldown override.
+        public PlayerAttackAttempt TickNormalAttack(int radius, int nowTenths, ushort attackSpeedMs,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (attackSpeedMs == 0) return new(Outcome.Invalid, null);
+            ushort? target = selectedTarget;
+            var result = TickNormalAttack(radius, nowTenths);
+            if (result.Outcome != Outcome.Ok || result.Hit is not PlayerHitResult hit || target is not ushort defender)
+                return result;
+            targetHpOrder = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
+            damageIndex = unchecked((byte)(damageIndex + 1));
+            reply = ZoneNormalAttackCodec.EncodeHit(Handle, defender, hit, attackSpeedMs,
+                targetHpOrder, damageIndex, attackSequence);
+            return result;
+        }
+
+        public bool TryHandleNormalAttackCommand(FiestaPacket packet, int radius,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (!TryHandleNormalAttackCommand(packet, radius)) return false;
+            if (packet.Opcode == 0x2432)
+                reply = Array.AsReadOnly(new[] { ZoneNormalAttackCodec.EncodeStop(Handle) });
+            return true;
+        }
+
         private void ResetZoneLoad()
         {
             preparedLoad = null;
@@ -434,6 +468,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             loadCompleted = false;
             selectedTarget = null;
             targetHpOrder = 0;
+            attackSequence = damageIndex = 0;
             normalAttackActive = false;
         }
 
