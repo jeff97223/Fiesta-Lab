@@ -195,6 +195,64 @@ var superseded = transfers.Issue(identity);
 var replacement = transfers.Issue(identity);
 Check(!transfers.TryRedeem(superseded, "fixture", 1, out _) &&
     transfers.TryRedeem(replacement, "fixture", 1, out _), "new ticket invalidates previous reservation");
+// Login to World handoff: synthetic provider and local account, never a retail client.
+async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaPacket login,
+    FiestaPacket request, bool expectSuccess)
+{
+    using var selectionDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    var token = selectionDeadline.Token;
+    var handoffs = new WorldTransferStore();
+    var acceptor = new TcpListener(IPAddress.Loopback, 0);
+    acceptor.Start(1);
+    try
+    {
+        using var remote = new TcpClient(AddressFamily.InterNetwork);
+        await remote.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)acceptor.LocalEndpoint).Port, token);
+        using var local = await acceptor.AcceptTcpClientAsync(token);
+        using var session = new FiestaConnection(local.GetStream(), NullCipher.Instance);
+        using var peer = new FiestaConnection(remote.GetStream(), NullCipher.Instance);
+        var pending = assembled.RunWorldSelectionAsync(session, 1, provider, 42,
+            new LoginWorld(1,"Lab",6), 9110, handoffs, token).AsTask();
+        if (!Equal(await peer.ReadPacketAsync(token), LoginVersionGate.Seed(1))) return false;
+        await peer.WritePacketAsync(valid, token);
+        if (provider is not null)
+        {
+            if (!Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C67,new byte[]{2,0xA1,0xB2}))) return false;
+            await peer.WritePacketAsync(login, token);
+            await peer.WritePacketAsync(request, token);
+        }
+        if (!expectSuccess)
+            return !await pending && await remote.GetStream().ReadAsync(new byte[1].AsMemory(),token)==0;
+
+        if (!Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C05,new byte[]{1})) ||
+            !Equal(await peer.ReadPacketAsync(token), LoginWorldList.Encode(new LoginWorld[]{new(1,"Lab",6)}))) return false;
+        await peer.WritePacketAsync(new FiestaPacket(0x0C1B,Array.Empty<byte>()),token);
+        if (!Equal(await peer.ReadPacketAsync(token),LoginWorldList.Encode(new LoginWorld[]{new(1,"Lab",6)},true))) return false;
+        await peer.WritePacketAsync(new FiestaPacket(0x0C0B,new byte[]{99}),token);
+        if (!Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C0C,new byte[83]))) return false;
+        await peer.WritePacketAsync(new FiestaPacket(0x0C0B,new byte[]{1}),token);
+        var selected=await peer.ReadPacketAsync(token);
+        var body=selected.Payload.ToArray();
+        if (selected.Opcode!=0x0C0C || body.Length!=83 || body[0]!=6 ||
+            System.Text.Encoding.ASCII.GetString(body,1,9)!="127.0.0.1" ||
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(17))!=9110 ||
+            !await pending) return false;
+        var issued=body[19..];
+        return !handoffs.TryRedeem(issued,"other",1,out _) &&
+            !handoffs.TryRedeem(issued,"fixture",2,out _) &&
+            handoffs.TryRedeem(issued,"fixture",1,out var verified) &&
+            verified==new WorldTransferIdentity(42,"fixture",1) &&
+            !handoffs.TryRedeem(issued,"fixture",1,out _) &&
+            await remote.GetStream().ReadAsync(new byte[1].AsMemory(),token)==0;
+    }
+    finally { acceptor.Stop(); }
+}
+Check(await ExerciseWorldSelection(null,correct,security,false),"no world list or ticket without security provider");
+Check(await ExerciseWorldSelection(new FixtureSecurity(),badPassword,security,false),"no world handoff after incorrect credentials");
+Check(await ExerciseWorldSelection(new FixtureSecurity(),correct,new FiestaPacket(0x0C04,new byte[]{2,0xA1,0x00}),false),
+    "no world handoff after negative security decision");
+Check(await ExerciseWorldSelection(new FixtureSecurity(),correct,security,true),
+    "verified local Login sends world list, refresh and one-use account-bound ticket");
 // Independent fixture table: exercise rollover and state across multiple frames.
 var rollingTable = Enumerable.Range(0, FiestaRollingCipher.TableSize).Select(i => (byte)(i % 251)).ToArray();
 var rolling = new FiestaRollingCipher(rollingTable, 498);
@@ -217,7 +275,7 @@ byte[] isolatedByte = { 0 };
 isolated.Transform(isolatedByte);
 Check(isolatedByte[0] == initial, "connection owns its protocol table and state");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 34) throw new InvalidOperationException("Unexpected check count");
+if (count != 38) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
