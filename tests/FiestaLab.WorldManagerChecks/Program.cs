@@ -878,8 +878,8 @@ try
         new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root)).List(606,1).Single().TutorialState==2,
         "skip cannot replay and state survives restart");
     // End-to-end synthetic client: all three TCP transports share one account,
-    // the real reservation store and persistent roster. Test security and item
-    // attribute fixtures are NOT a compatible retail-client security provider.
+    // the real reservation store and persistent roster. Security fixture is test-only;
+    // inventory uses a narrowly scoped observed warrior starter profile.
     using (var pipelineLimit=new CancellationTokenSource(TimeSpan.FromSeconds(30)))
     {
         var pipelineToken=pipelineLimit.Token;
@@ -972,11 +972,22 @@ try
             var zoneLoginFrame=await pipelineZoneServer.ReadPacketAsync(pipelineToken);
             Check(lobby.Session.AdmitZoneEntry(lobby.Reservation,zoneLoginFrame,integrity,1,out var pipelineRoute)==Outcome.Ok &&
                 pipelineRoute.HasValue && world.PlayerCount==1,"pipeline Zone validates exact reservation and all 49 reference checksums");
+            var pipelineKit=lobby.Session.ListCharacters().Single().StarterKit!;
+            Check(Na2016CapturedStarterAttributes.Supports(pipelineKit) &&
+                !Na2016CapturedStarterAttributes.Supports(starterCatalog.Find(6)!) &&
+                Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(8,12,750,1)) is null &&
+                Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(9,0,46003,2)) is null,
+                "observed starter attributes limited to exact supported warrior kit");
             var pipelineLoad=ZoneInitialTransport.ExchangeAsync(pipelineZoneServer,lobby.Session,pipelineRoute!.Value,
-                _=>"RouN",starterSkills,c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot},
+                _=>"RouN",starterSkills,Na2016CapturedStarterAttributes.Resolve,
                 npcCatalog,mobs,10000,pipelineToken).AsTask();
             var initialBurst=new List<FiestaLibReloaded.Networking.FiestaPacket>();
             for(int i=0;i<18;i++)initialBurst.Add(await pipelineZonePeer.ReadPacketAsync(pipelineToken));
+            var capturedBoxes=initialBurst.Where(p=>p.Opcode==0x1047).ToArray();
+            Check(capturedBoxes.Length==4 &&
+                capturedBoxes[0].Payload.Span.SequenceEqual(Convert.FromHexString("0109010c0024b3b30000000000000000")) &&
+                capturedBoxes[1].Payload.Span.SequenceEqual(Convert.FromHexString("010801450c20fa0000000000000000ffff00000000ffff00000000ffff00000000ffff000000000000000000000000000000000000000000ffffffffffffffffff0000000000000000")),
+                "pipeline inventory carries observed starter item attributes exactly");
             await pipelineZonePeer.WritePacketAsync(mapComplete,pipelineToken);
             var finalBurst=new List<FiestaLibReloaded.Networking.FiestaPacket>();
             for(int i=0;i<36;i++)finalBurst.Add(await pipelineZonePeer.ReadPacketAsync(pipelineToken));
@@ -1001,7 +1012,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=147) throw new Exception("Unexpected check count");
+if(count!=149) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
