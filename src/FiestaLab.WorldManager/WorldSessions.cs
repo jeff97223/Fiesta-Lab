@@ -205,6 +205,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             owner.IsActive(this) && selected == route && !preparedLoad.HasValue &&
             owner.Roster.CaptureOwned(AccountId, WorldNumber, route) is not null;
 
+        // A failed wire exchange must never leave gameplay enabled.
+        // Retain the prepared route to prevent retry on the same admission.
+        internal void InvalidateInitialLoad(CombatRoute route)
+        {
+            if (!owner.IsActive(this) || selected != route || preparedLoad != route) return;
+            loadSent = false;
+            loadCompleted = false;
+            selectedTarget = null;
+            normalAttackActive = false;
+        }
+
         // Assemble the initial level-one entry burst before notifying the host.
         // No packets are sent here; attribute providers must be trusted and validated.
         public IReadOnlyList<FiestaPacket> PrepareInitialZoneBurst(
