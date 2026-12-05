@@ -45,6 +45,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private CombatRoute? selected;
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;
+        private ushort? selectedTarget;
+        private ushort targetHpOrder;
         private ZoneReservation? pending;
         private long preparedAt;
         internal Session(WorldSessions owner, WorldTransferIdentity identity, ushort handle)
@@ -357,11 +359,48 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return mobs is not null && mobs.Any(m => m.RuntimeId == id.Value) ? id : null;
         }
 
+        // Host dispatch for an authenticated, loaded P1 Zone session.
+        // Radius is server configuration, never a client-provided parameter.
+        public bool TryHandleTargetRequest(FiestaPacket packet, int radius,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (!IsZoneLoaded || selected is not CombatRoute route ||
+                !ZoneTargetCodec.TryReadRequest(packet, out ushort handle))
+                return false;
+            if (handle == ushort.MaxValue)
+            {
+                selectedTarget = null;
+                reply = Array.AsReadOnly(new[] { ZoneTargetCodec.EncodeClear() });
+                return true;
+            }
+            int? id = owner.HandlesFor(route.MapId).ResolveMob(handle);
+            if (id is null) return false;
+            var mobs = owner.Roster.CaptureOwnedVisibleMobs(AccountId, WorldNumber, route, radius);
+            if (mobs is null) return false;
+            var mob = mobs.FirstOrDefault(m => m.RuntimeId == id.Value);
+            if (mob.RuntimeId == 0) return false;
+            ushort order = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
+            FiestaPacket response;
+            try { response = ZoneTargetCodec.EncodeMob(handle, mob, order); }
+            catch (InvalidDataException) { return false; }
+            selectedTarget = handle;
+            targetHpOrder = order;
+            reply = Array.AsReadOnly(new[] { response });
+            return true;
+        }
+
+        // Recheck the selection at use time; a saved handle is not attack authorization.
+        public int? ResolveSelectedMob(int radius) => selectedTarget is ushort handle
+            ? ResolveVisibleMob(handle, radius) : null;
+
         private void ResetZoneLoad()
         {
             preparedLoad = null;
             loadSent = false;
             loadCompleted = false;
+            selectedTarget = null;
+            targetHpOrder = 0;
         }
 
         // Trusted Zone map transfer after its portal/admission policy succeeds.
