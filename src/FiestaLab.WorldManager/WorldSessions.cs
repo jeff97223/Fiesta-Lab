@@ -78,7 +78,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 return presentation with
                 {
                     Gender = appearance.Gender, Class = appearance.Class, Race = appearance.Race,
-                    Hair = appearance.Hair, HairColor = appearance.HairColor, Face = appearance.Face
+                    Hair = appearance.Hair, HairColor = appearance.HairColor, Face = appearance.Face,
+                    TutorialState = character.TutorialState ?? presentation.TutorialState,
+                    TutorialStep = character.TutorialState.HasValue ? (byte)0 : presentation.TutorialStep,
+                    LoginMap = character.TutorialState == 0 ? "RouT" : presentation.LoginMap
                 };
             });
         }
@@ -110,7 +113,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var mapId = resolveMap(start.Map);
             if (mapId is null) return Outcome.Invalid;
             return owner.Roster.Create(AccountId, WorldNumber, slot, characterId, name, mapId.Value,
-                new PursuitPoint(start.X, start.Y), start.Hp, appearance, kit);
+                new PursuitPoint(start.X, start.Y), start.Hp, appearance, kit, tutorialState: 0);
         }
 
         // In-process reservation, not the client's wire credential. The network adapter
@@ -144,7 +147,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             pending = null;
             var character = ListCharacters().SingleOrDefault(c => c.Slot == slot);
             if (character is null) { error = 0x31EB; return null; }
-            if (resolve(character)?.TutorialState != 2) return null;
+            if ((character.TutorialState ?? resolve(character)?.TutorialState) != 2) return null;
             return PrepareZoneEntry(slot);
         }
 
