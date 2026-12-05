@@ -58,6 +58,14 @@ public static class CharacterListCodec
         return new FiestaPacket(0x0C14, payload);
     }
 
+    public static FiestaPacket EncodeCreated(OwnedCharacter character, AvatarPresentation presentation)
+    {
+        var list = Encode(1, new[] { character }, _ => presentation);
+        var body = list.Payload.Span[2..].ToArray();
+        body[1+120] = 0; // creation ACK differs from character list marker
+        return new FiestaPacket(0x1406,body);
+    }
+
     private static void EncodeAvatar(Span<byte> b, OwnedCharacter c, AvatarPresentation p)
     {
         if (p.Level == 0 || p.Gender > 1 || p.Class > 31 || p.Race > 3 ||
