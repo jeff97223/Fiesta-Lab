@@ -67,3 +67,5 @@ M026 | world | World ticket TCP admission and character list
 M026 | network | authenticated Login to World selection
 
 M026 | world | character selection and required option packets
+
+M026 | world | creation policy and avatar creation wire
