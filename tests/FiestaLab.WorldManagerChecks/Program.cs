@@ -377,6 +377,10 @@ try
     try { initialSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,_=>null); }
     catch(InvalidOperationException) { repeatedBurst=true; }
     Check(repeatedBurst,"prepared burst cannot be replaced");
+    bool earlySight=false;
+    try { initialSession.BuildInitialMobSight(10000,_=>300); }
+    catch(InvalidOperationException) { earlySight=true; }
+    Check(earlySight,"mob sight refused before completed map load");
     var loadAck=burst[^1];
     var loadBody=loadAck.Payload.ToArray();
     Check(loadAck.Opcode==0x1802 && loadBody.Length==242 &&
@@ -424,6 +428,26 @@ try
           refresh[2].Payload.Span.SequenceEqual(new byte[]{10,0,0,0}) &&
           refresh[3].Payload.Span.SequenceEqual(new byte[4]),
           "post-load HP SP LP exact payload sizes and values");
+    Check(initialSession.BuildInitialMobSight(1,_=>300).Count==0,
+          "initial mob sight excludes out-of-range mobs");
+    var sight=initialSession.BuildInitialMobSight(10000,_=>300);
+    Check(sight.Count==1 && sight[0].Opcode==0x1C09 && sight[0].Payload.Length==150 &&
+          sight[0].Payload.Span[0]==1 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sight[0].Payload.Span[1..])==300 &&
+          sight[0].Payload.Span[3]==2 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sight[0].Payload.Span[4..])==0 &&
+          sight[0].Payload.Span[148]==2,
+          "visible live mob uses mapped handle and valid zero definition ID");
+    var many=Enumerable.Range(1,29).Select(i=>new VisibleMob(i,0,new(10,20))).ToArray();
+    var batches=ZoneSightCodec.EncodeMobs(many,100,i=>(ushort)(200+i));
+    Check(batches.Count==2 && batches[0].Payload.Length==1+28*149 &&
+          batches[1].Payload.Length==150 && batches[0].Payload.Span[0]==28 &&
+          batches[1].Payload.Span[0]==1,"mob sight batches at most 28");
+    bool collision=false;
+    try { ZoneSightCodec.EncodeMobs(many,100,_=>300); }
+    catch(InvalidDataException) { collision=true; }
+    Check(collision && roster.CaptureOwnedVisibleMobs(999,1,initialRoute!.Value,10000) is null,
+          "duplicate mapped mob handles and unowned routes refused");
     Check(initialSession.TransferZone(2,new(10,0),out var nextLoadRoute)==Outcome.Ok &&
           nextLoadRoute.HasValue && !initialSession.IsZoneLoaded &&
           !initialSession.CompleteZoneLoad(mapComplete) && !initialSession.MarkZoneLoadSent(initialRoute!.Value),
@@ -447,7 +471,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=81) throw new Exception("Unexpected check count");
+if(count!=86) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
