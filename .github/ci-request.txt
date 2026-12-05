@@ -65,3 +65,5 @@ M026 | world | fail closed after partial Zone load
 M026 | world | World ticket TCP admission and character list
 
 M026 | network | authenticated Login to World selection
+
+M026 | world | character selection and required option packets
