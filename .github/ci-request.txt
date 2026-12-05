@@ -13,3 +13,5 @@ M026 | full | account character ownership integration
 M026 | world | integration of ticket and character session
 
 M026 | world | NA2016 avatar list encoding
+
+M026 | world | persistent character appearance
