@@ -154,6 +154,27 @@ try
     Check(creation.Close()==Outcome.Ok &&
           creation.CreateCharacter(1,13,"Fourth",1,new(10,0),1000,appearance)==Outcome.Invalid,
           "closed session cannot create character");
+
+    if (args.Length != 1) throw new Exception("Expected reviewed NA2016 DefaultCharacterData.txt path");
+    var defaults = CharacterCreationCatalog.Parse(File.ReadAllText(args[0]));
+    Check(defaults.Starts.Count==6 && defaults.Items.Count==22 && defaults.Skills.Count==476 &&
+          defaults.Shapes.Count==6 && defaults.Shortcuts.Count==25,"parse all reviewed NA2016 creation rows");
+    var fighter=defaults.Find(1);
+    Check(fighter is { Map:"RouN", X:6888, Y:7045, Hp:52, Sp:10, Level:1, Experience:0 } &&
+          defaults.Items.Any(i=>i.Class==1 && i.ItemId==250 && i.Lot==1) &&
+          defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
+    var starter=manager.Open(transfers.Issue(new WorldTransferIdentity(404,"starter",1)),"starter") ??
+        throw new Exception("Missing starter session");
+    var basicAppearance=new CharacterAppearance(0,1,1,7,8,9);
+    Check(starter.CreateBasicCharacter(0,14,"Starter",basicAppearance,defaults,_=>null)==Outcome.Invalid &&
+          starter.CreateBasicCharacter(0,14,"Starter",basicAppearance with {Class=26},defaults,_=>1)==Outcome.Invalid,
+          "unmapped starting map and advanced starting level refused");
+    Check(starter.CreateBasicCharacter(0,14,"Starter",basicAppearance,defaults,
+          map=>map=="RouN"?1:null)==Outcome.Ok,"basic creation uses trusted map resolution");
+    var started=new JsonCombatCharacterStore(root).Load(14);
+    Check(started is { X:6888,Y:7045,Hp:52,MaxHp:52,Experience:0 } &&
+          starter.ListCharacters().Single().Appearance==basicAppearance && starter.Close()==Outcome.Ok,
+          "original starting position and HP persisted");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
     Check(restartedRoster.List(303,1).Single().Appearance==appearance &&
           restartedRoster.List(101,1).Single().Appearance is null,
@@ -162,7 +183,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=22) throw new Exception("Unexpected check count");
+if(count!=27) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
