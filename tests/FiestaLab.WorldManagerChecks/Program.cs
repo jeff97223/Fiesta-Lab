@@ -275,6 +275,38 @@ try
     try { ZoneDataIntegrity.Load(root); }
     catch(FileNotFoundException) { missingData=true; }
     Check(missingData,"missing reference data fails closed");
+
+    var initialSession=manager.Open(transfers.Issue(new WorldTransferIdentity(404,"starter",1)),"starter") ??
+        throw new Exception("Missing starter projection session");
+    bool earlyRejected=false;
+    try { initialSession.BuildInitialZonePackets(_=>"RouN"); }
+    catch(InvalidOperationException) { earlyRejected=true; }
+    Check(earlyRejected,"Zone projection requires selected character");
+    var initialReservation=initialSession.PrepareZoneEntry(0) ?? throw new Exception("Missing initial reservation");
+    Check(initialSession.RedeemZoneEntry(initialReservation,1,out var initialRoute)==Outcome.Ok &&
+          initialRoute.HasValue && world.PlayerCount==1,"restore starter character for Zone projection");
+    var initialPackets=initialSession.BuildInitialZonePackets(id=>id==1?"RouN":null);
+    var initialBody=initialPackets[0].Payload.ToArray();
+    Check(initialPackets.Count==2 && initialPackets[0].Opcode==0x1038 &&
+          initialPackets[1].Opcode==0x1039 && initialBody.Length==105 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBody)==14 &&
+          System.Text.Encoding.ASCII.GetString(initialBody,4,7)=="Starter" && initialBody[25]==1,
+          "initial Zone base packet identity and exact size");
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(initialBody.AsSpan(38))==15 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(initialBody.AsSpan(40))==7 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBody.AsSpan(42))==52 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBody.AsSpan(46))==10 &&
+          System.Text.Encoding.ASCII.GetString(initialBody,66,4)=="RouN" &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBody.AsSpan(78))==6888 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBody.AsSpan(82))==7045,
+          "Zone base uses original resources and current engine coordinates");
+    Check(initialPackets[1].Payload.Span.SequenceEqual(new byte[]{5,7,8,9}),
+          "Zone shape uses persisted appearance");
+    bool unmapped=false;
+    try { initialSession.BuildInitialZonePackets(_=>null); }
+    catch(InvalidDataException) { unmapped=true; }
+    Check(unmapped && initialSession.Close()==Outcome.Ok && world.PlayerCount==0,
+          "missing map name refuses projection and disconnect preserves state");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
     var savedKit=restartedRoster.List(404,1).Single().StarterKit;
     Check(savedKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7 } &&
@@ -289,7 +321,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=47) throw new Exception("Unexpected check count");
+if(count!=53) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
