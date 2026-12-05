@@ -1,0 +1,43 @@
+using System.Buffers.Binary;
+using FiestaLab.Content;
+using FiestaLibReloaded.Networking;
+
+namespace FiestaLab.WorldManager;
+
+// Initial P1 projection, not a skill execution engine. The nonempty passive
+// list is a candidate layout inferred from the related FiestaLib passive packet.
+public static class ZoneStarterSkillsCodec
+{
+    public static IReadOnlyList<FiestaPacket> Encode(OwnedCharacter character,
+        CombatCharacterState state, StarterSkillCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(character);
+        ArgumentNullException.ThrowIfNull(catalog);
+        var kit = character.StarterKit;
+        if (kit is null || character.Appearance is null || !character.Appearance.IsValid() ||
+            kit.Class != character.Appearance.Class || character.CharacterId <= 0 ||
+            character.CharacterId != state.Route.CharacterId ||
+            state.State.Progress.Experience != 0 || state.State.Progress.Items != 0)
+            throw new InvalidDataException("Unsupported initial skill projection");
+
+        var skills = catalog.Classify(kit);
+        // FiestaLib: 10-byte header, 12-byte skill record.
+        var active = new byte[10 + skills.Active.Count * 12];
+        active[1] = 3; // one part: start and end
+        BinaryPrimitives.WriteUInt16LittleEndian(active.AsSpan(2), (ushort)skills.Active.Count);
+        BinaryPrimitives.WriteUInt32LittleEndian(active.AsSpan(4), (uint)character.CharacterId);
+        BinaryPrimitives.WriteUInt16LittleEndian(active.AsSpan(8), (ushort)skills.Active.Count);
+        for (int i = 0; i < skills.Active.Count; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(active.AsSpan(10 + i * 12), skills.Active[i]);
+        // Initial cooldown, empowerment and mastery: zero, not a mutable runtime.
+        var passive = new byte[2 + skills.Passive.Count * 2];
+        BinaryPrimitives.WriteUInt16LittleEndian(passive, (ushort)skills.Passive.Count);
+        for (int i = 0; i < skills.Passive.Count; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(passive.AsSpan(2 + i * 2), skills.Passive[i]);
+        return Array.AsReadOnly(new[]
+        {
+            new FiestaPacket(0x103D, active),
+            new FiestaPacket(0x103E, passive)
+        });
+    }
+}
