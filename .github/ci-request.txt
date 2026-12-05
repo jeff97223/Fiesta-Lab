@@ -43,3 +43,5 @@ M026 | world | post-load parameter refresh
 M026 | world | post-load equipment appearance
 
 M026 | world | post-load movement speed
+
+M026 | world | initial monster visibility
