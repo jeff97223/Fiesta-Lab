@@ -17,6 +17,8 @@ public sealed record OwnedCharacter(long AccountId, byte WorldNumber, byte Slot,
     public CharacterAppearance? Appearance { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CharacterStarterKit? StarterKit { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? TutorialState { get; init; }
 }
 
 /// <summary>Single-owner, local P1 character roster. Account and world are supplied by trusted
@@ -52,6 +54,7 @@ public sealed class AccountCharacterRoster
         entry.Slot <= 5 && entry.Name is { Length: >= 1 and <= 16 } &&
         entry.Name.All(c => char.IsAsciiLetterOrDigit(c)) &&
         (entry.Appearance is null || entry.Appearance.IsValid()) &&
+        (entry.TutorialState is null or 0 or 2) &&
         (entry.StarterKit is null || (entry.Appearance is not null &&
             entry.StarterKit.Class == entry.Appearance.Class && entry.StarterKit.IsValid()));
 
@@ -68,9 +71,9 @@ public sealed class AccountCharacterRoster
     // Character ID, initial map, position and HP are chosen by trusted server code.
     public Outcome Create(long accountId, byte worldNumber, byte slot, int characterId,
         string name, int mapId, PursuitPoint position, int maxHp, CharacterAppearance? appearance = null,
-        CharacterStarterKit? starterKit = null)
+        CharacterStarterKit? starterKit = null, uint? tutorialState = null)
     {
-        var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name) { Appearance = appearance, StarterKit = starterKit };
+        var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name) { Appearance = appearance, StarterKit = starterKit, TutorialState = tutorialState };
         if (!Valid(entry) || entries.Any(c => Conflicts(c, entry))) return Outcome.Invalid;
         var next = entries.Append(entry).ToList();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);
