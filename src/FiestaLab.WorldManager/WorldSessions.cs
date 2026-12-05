@@ -264,13 +264,22 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
-        public bool CompleteZoneLoad(FiestaLibReloaded.Networking.FiestaPacket packet)
+        // Legacy internal caller; the future transport must use the overload and send
+        // the refresh at the end of the post-load sequence.
+        public bool CompleteZoneLoad(FiestaPacket packet) => CompleteZoneLoad(packet, out _);
+
+        public bool CompleteZoneLoad(FiestaPacket packet, out IReadOnlyList<FiestaPacket> refresh)
         {
+            refresh = Array.Empty<FiestaPacket>();
             if (!owner.IsActive(this) || !loadSent || loadCompleted ||
                 selected is not CombatRoute route || preparedLoad != route ||
-                !ZoneMapLoadCodec.IsLoadComplete(packet) ||
-                owner.Roster.CaptureOwned(AccountId, WorldNumber, route) is null)
+                !ZoneMapLoadCodec.IsLoadComplete(packet))
                 return false;
+            var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            if (character is null || state is null) return false;
+            try { refresh = ZoneMapLoadCodec.EncodeInitialRefresh(character, state.Value); }
+            catch (InvalidDataException) { return false; }
             loadCompleted = true;
             return true;
         }
