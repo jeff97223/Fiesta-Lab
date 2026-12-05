@@ -46,6 +46,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
+        private bool normalAttackActive;
         private ushort targetHpOrder;
         private ZoneReservation? pending;
         private long preparedAt;
@@ -371,6 +372,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (handle == ushort.MaxValue)
             {
                 selectedTarget = null;
+                normalAttackActive = false;
                 reply = Array.AsReadOnly(new[] { ZoneTargetCodec.EncodeClear() });
                 return true;
             }
@@ -384,6 +386,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             FiestaPacket response;
             try { response = ZoneTargetCodec.EncodeMob(handle, mob, order); }
             catch (InvalidDataException) { return false; }
+            if (selectedTarget != handle) normalAttackActive = false;
             selectedTarget = handle;
             targetHpOrder = order;
             reply = Array.AsReadOnly(new[] { response });
@@ -394,6 +397,36 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public int? ResolveSelectedMob(int radius) => selectedTarget is ushort handle
             ? ResolveVisibleMob(handle, radius) : null;
 
+        // Start/stop commands carry no target or client clock. A trusted host drives the attack tick.
+        public bool TryHandleNormalAttackCommand(FiestaPacket packet, int radius)
+        {
+            if (!IsZoneLoaded || !packet.Payload.IsEmpty) return false;
+            if (packet.Opcode == 0x2432)
+            {
+                normalAttackActive = false;
+                return true;
+            }
+            if (packet.Opcode != 0x242B || ResolveSelectedMob(radius) is null) return false;
+            normalAttackActive = true;
+            return true;
+        }
+
+        public PlayerAttackAttempt TickNormalAttack(int radius, int nowTenths)
+        {
+            if (!normalAttackActive || selected is not CombatRoute route ||
+                ResolveSelectedMob(radius) is not int mobId)
+            {
+                normalAttackActive = false;
+                return new(Outcome.Missing, null);
+            }
+            // Existing engine owns cooldown, range, line of sight, damage and rewards.
+            var result = owner.Roster.AttackOwned(AccountId, WorldNumber, route, mobId, nowTenths);
+            if (result.Hit?.Killed == true || result.Outcome is Outcome.Missing or Outcome.Invalid)
+                normalAttackActive = false;
+            if (result.Hit?.Killed == true) selectedTarget = null;
+            return result;
+        }
+
         private void ResetZoneLoad()
         {
             preparedLoad = null;
@@ -401,6 +434,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             loadCompleted = false;
             selectedTarget = null;
             targetHpOrder = 0;
+            normalAttackActive = false;
         }
 
         // Trusted Zone map transfer after its portal/admission policy succeeds.
