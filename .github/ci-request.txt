@@ -37,3 +37,5 @@ M026 | world | starter inventory envelope
 M026 | world | reject malformed starter weapon attributes
 
 M026 | world | initial Zone loading burst composition
+
+M026 | world | post-load parameter refresh
