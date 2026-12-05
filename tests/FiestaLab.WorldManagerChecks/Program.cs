@@ -329,6 +329,27 @@ try
     try { starterSkills.Classify(fighterKit! with { SkillIds=new ushort[]{ushort.MaxValue} }); }
     catch(InvalidDataException) { unknownSkill=true; }
     Check(unknownSkill,"unknown starter skill refused");
+
+    var starterCells=ZoneStarterInventoryCodec.Cells(fighterKit!);
+    Check(starterCells.Count==2 && starterCells.Single(c=>c.Box==8).ItemId==250 &&
+          starterCells.Single(c=>c.Box==8).Slot==fighterKit!.WeaponSlot &&
+          starterCells.Single(c=>c.Box==9).Slot==0,"starter weapon equipped once and other item assigned to bag");
+    bool missingAttributes=false;
+    try { initialSession.BuildInitialInventoryPackets(_=>null); }
+    catch(InvalidDataException) { missingAttributes=true; }
+    Check(missingAttributes,"missing item attributes refused instead of clearing inventory");
+    // Synthetic attribute data only: this tests the variable-length envelope, not the item-specific format.
+    var itemPackets=initialSession.BuildInitialInventoryPackets(c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot});
+    Check(itemPackets.Count==4 && itemPackets.All(p=>p.Opcode==0x1047) &&
+          itemPackets.Select(p=>p.Payload.Span[1]).SequenceEqual(new byte[]{9,8,12,15}) &&
+          itemPackets.All(p=>p.Payload.Span[2]==1),"inventory box order and clear flag");
+    var weaponBody=itemPackets[1].Payload.ToArray();
+    Check(weaponBody.Length==73 && weaponBody[0]==1 && weaponBody[3]==69 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(weaponBody.AsSpan(4))==(8<<10|fighterKit!.WeaponSlot) &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(weaponBody.AsSpan(6))==250,
+          "variable-length inventory envelope and equipped location");
+    Check(itemPackets[2].Payload.Span.SequenceEqual(new byte[]{0,12,1}) &&
+          itemPackets[3].Payload.Span.SequenceEqual(new byte[]{0,15,1}),"inactive inventory boxes empty");
     var mapComplete=new FiestaLibReloaded.Networking.FiestaPacket(0x1803,Array.Empty<byte>());
     Check(!initialSession.IsZoneLoaded && !initialSession.CompleteZoneLoad(mapComplete),
           "early map completion rejected");
@@ -374,7 +395,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=65) throw new Exception("Unexpected check count");
+if(count!=70) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
