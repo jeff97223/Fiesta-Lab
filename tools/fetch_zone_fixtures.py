@@ -31,3 +31,14 @@ if len(rows) != 49 or len({r.split()[2] for r in rows}) != 49:
 with ThreadPoolExecutor(max_workers=4) as pool:
     list(pool.map(fetch, rows))
 print("49 reviewed Zone data fixtures verified")
+
+# Separate creation policy fixtures; never expand the client's 49-checksum contract.
+creation_rows = [
+    "3c673c3367ab34807e48ab0bb2b7850038b20d62 44814 BadNameFilter.shn",
+    "01ee817b58edeab5c3042c62b648273c05a1ce8b 4444 FaceInfo.shn",
+    "c32c0ec88f689c1aa1cea4b6515f03019df8fdeb 2636 HairColorInfo.shn",
+    "c7e83a4f1fab0b0ee901cd9c89ac44b3d8ac0386 36032 HairInfo.shn",
+]
+with ThreadPoolExecutor(max_workers=4) as pool:
+    list(pool.map(fetch, creation_rows))
+print("4 reviewed creation policy data fixtures verified")
