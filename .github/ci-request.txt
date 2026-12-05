@@ -57,3 +57,5 @@ M026 | world | normal attack start stop and engine integration
 M026 | world | normal attack result packets
 
 M026 | world | admitted Zone initial transport
+
+M026 | world | retry Zone transport after CS0136 fix
