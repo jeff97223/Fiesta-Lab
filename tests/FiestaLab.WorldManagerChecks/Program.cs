@@ -572,11 +572,11 @@ try
     using(var missingWire=new MemoryStream())
     using(var missingConnection=new FiestaLibReloaded.Networking.FiestaConnection(missingWire))
     {
-        bool missingAttributes=false;
+        bool missingTransportAttributes=false;
         try { _=await ZoneInitialTransport.ExchangeAsync(missingConnection,initialSession,nextLoadRoute!.Value,
             _=>"Rou",starterSkills,_=>null,npcCatalog,mobs,10000,ct); }
-        catch(InvalidDataException) { missingAttributes=true; }
-        Check(missingAttributes && missingWire.ToArray().Length==0 && !initialSession.IsZoneLoaded,
+        catch(InvalidDataException) { missingTransportAttributes=true; }
+        Check(missingTransportAttributes && missingWire.ToArray().Length==0 && !initialSession.IsZoneLoaded,
             "missing item attributes fail before first network write");
     }
     ushort nearMob;
