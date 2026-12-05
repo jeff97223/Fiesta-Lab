@@ -141,10 +141,39 @@ try
     File.WriteAllText(Path.Combine(dir,"6.json"),new string('x',17000));
     Check(Reject<InvalidDataException>(()=>store.Load(6)), "oversized file rejected");
     Check(!Directory.EnumerateFiles(dir,"*.tmp").Any(), "no temporary files after writes");
+    // Account-to-character boundary, reusing the existing combat persistence and world.
+    var rosterWorld = World();
+    var roster = new AccountCharacterRoster(root, rosterWorld, store);
+    Check(roster.Create(101,1,0,10,"First",1,new(10,0),1000)==Outcome.Ok &&
+          roster.Create(202,1,0,11,"Second",1,new(10,0),1000)==Outcome.Ok, "create characters bound to separate accounts");
+    Check(roster.List(101,1).Single().CharacterId==10 && roster.List(202,1).Single().CharacterId==11 &&
+          roster.List(101,2).Count==0 && roster.List(999,1).Count==0, "account and world isolate character lists");
+    Check(roster.Create(101,1,0,12,"Third",1,new(10,0),1000)==Outcome.Invalid &&
+          roster.Create(202,1,1,10,"Third",1,new(10,0),1000)==Outcome.Invalid &&
+          roster.Create(202,1,1,12,"first",1,new(10,0),1000)==Outcome.Invalid &&
+          roster.Create(101,1,6,12,"Third",1,new(10,0),1000)==Outcome.Invalid &&
+          store.Load(12)==null, "reject occupied slot, duplicate ID or name, and out-of-range slot");
+    Check(roster.Create(101,1,1,1,"Unowned",1,new(10,0),1000)==Outcome.Invalid &&
+          roster.List(101,1).Count==1, "existing unowned snapshot cannot be claimed");
+    Check(roster.Connect(999,1,0,8,out _)==Outcome.Missing &&
+          roster.Connect(101,2,0,8,out _)==Outcome.Missing && rosterWorld.PlayerCount==0, "unauthorized account or world cannot restore a character");
+    Check(roster.Connect(101,1,0,8,out var ownedRoute)==Outcome.Ok && ownedRoute.HasValue &&
+          ownedRoute.Value.CharacterId==10 && rosterWorld.PlayerCount==1, "selection restores only owned character in existing engine");
+    Check(roster.Connect(101,1,0,9,out _)==Outcome.Invalid &&
+          roster.Disconnect(202,1,ownedRoute!.Value)==Outcome.Missing &&
+          rosterWorld.PlayerCount==1, "duplicate login and cross-account disconnect denied");
+    Check(roster.Disconnect(101,1,ownedRoute!.Value)==Outcome.Ok && rosterWorld.PlayerCount==0, "owned character saved and disconnected");
+    var rosterRestartWorld = World();
+    var rosterRestart = new AccountCharacterRoster(root,rosterRestartWorld,new JsonCombatCharacterStore(root));
+    Check(rosterRestart.List(101,1).Single().CharacterId==10 &&
+          rosterRestart.Connect(101,1,0,10,out var restoredRoute)==Outcome.Ok &&
+          restoredRoute.HasValue && restoredRoute.Value.CharacterId==10 &&
+          rosterRestartWorld.PlayerCount==1, "ownership and snapshot survive restart");
+
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=31) throw new Exception("Unexpected check count");
+if(count!=40) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
