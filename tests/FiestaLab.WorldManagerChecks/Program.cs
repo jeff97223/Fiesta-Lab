@@ -138,10 +138,31 @@ try
         throw new Exception("Missing reopened session");
     Check(reopened.Select(0,out var resumed)==Outcome.Ok && resumed.HasValue && resumed.Value.CharacterId==10 &&
           reopened.Close()==Outcome.Ok,"new authenticated handoff restores character");
+    var creation=manager.Open(transfers.Issue(new WorldTransferIdentity(303,"third",1)),"third") ??
+        throw new Exception("Missing creation session");
+    var appearance=new CharacterAppearance(0,5,1,7,8,9);
+    Check(creation.CreateCharacter(0,12,"Third",1,new(10,0),1000,appearance with {Class=0})==Outcome.Invalid &&
+          creation.ListCharacters().Count==0,"invalid appearance refused before creation");
+    Check(creation.CreateCharacter(0,12,"Third",1,new(10,0),1000,appearance)==Outcome.Ok &&
+          creation.ListCharacters().Single().Appearance==appearance,"creation persists approved appearance under session account");
+    var createdPacket=creation.BuildCharacterList(_=>presentation);
+    var createdAvatar=createdPacket.ReadBody<FiestaLibReloaded.Networking.Structs.PROTO_NC_USER_LOGINWORLD_ACK>().avatar.Single();
+    Check(createdAvatar.chrregnum==12 && createdAvatar.shape.chrclass==5 &&
+          createdAvatar.shape.gender==0 && createdAvatar.shape.race==1 &&
+          createdAvatar.shape.hairtype==7 && createdAvatar.shape.haircolor==8 &&
+          createdAvatar.shape.faceshape==9,"avatar list uses saved appearance rather than external defaults");
+    Check(creation.Close()==Outcome.Ok &&
+          creation.CreateCharacter(1,13,"Fourth",1,new(10,0),1000,appearance)==Outcome.Invalid,
+          "closed session cannot create character");
+    var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
+    Check(restartedRoster.List(303,1).Single().Appearance==appearance &&
+          restartedRoster.List(101,1).Single().Appearance is null,
+          "appearance survives restart and legacy entries remain unmodified");
+
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=17) throw new Exception("Unexpected check count");
+if(count!=22) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
