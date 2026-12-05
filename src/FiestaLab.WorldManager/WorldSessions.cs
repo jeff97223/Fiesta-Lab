@@ -48,7 +48,28 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             if (!owner.IsActive(this) || selected.HasValue)
                 throw new InvalidOperationException("Character list requires an active selection session.");
-            return CharacterListCodec.Encode(Handle, ListCharacters(), resolve);
+            return CharacterListCodec.Encode(Handle, ListCharacters(), character =>
+            {
+                var presentation = resolve(character);
+                var appearance = character.Appearance;
+                if (presentation is null || appearance is null) return presentation;
+                return presentation with
+                {
+                    Gender = appearance.Gender, Class = appearance.Class, Race = appearance.Race,
+                    Hair = appearance.Hair, HairColor = appearance.HairColor, Face = appearance.Face
+                };
+            });
+        }
+
+        // Only trusted server code may call this with a validated creation plan.
+        // Client requests must first pass game-data eligibility and appearance checks.
+        public Outcome CreateCharacter(byte slot, int characterId, string name, int mapId,
+            PursuitPoint position, int maxHp, CharacterAppearance appearance)
+        {
+            if (!owner.IsActive(this) || selected.HasValue || appearance is null || !appearance.IsValid())
+                return Outcome.Invalid;
+            return owner.Roster.Create(AccountId, WorldNumber, slot, characterId, name,
+                mapId, position, maxHp, appearance);
         }
 
         public Outcome Select(byte slot, out CombatRoute? route)
