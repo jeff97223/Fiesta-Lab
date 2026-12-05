@@ -445,3 +445,6 @@ Le propriétaire confirme ChangeServiceConfig réussite(s) pour start= disabled 
 
 ## AccountLog : suppression de l'enregistrement SCM — 5 décembre 2026
 Le propriétaire confirme DeleteService réussite(s) et query erreur 1060 : ancien service absent. Recréation proposée uniquement en mode DISABLED avec identité virtuelle initiale, sans démarrage, pour corriger l'écart LocalSystem et limiter les privilèges. Recréation non confirmée. Bases SQL et fichier non supprimés par sc.exe delete ; permissions SQL à vérifier si nécessaire. Incident Defender non clos, aucune nouvelle exécution autorisée dans ce diagnostic. P1/J01 non validé.
+
+## AccountLog : identité virtuelle rétablie — 5 décembre 2026
+Retour propriétaire : CreateService réussite(s) après suppression confirmée de l'ancien service, QueryServiceConfig réussi, chemin attendu, WIN32_OWN_PROCESS, START_TYPE 4 DISABLED, SERVICE_START_NAME NT SERVICE\_AccountLog. La recréation a résolu le problème de configuration qui avait donné 1057 ; cause initiale exacte non établie. Aucun démarrage effectué. Les droits SQL n'ont pas été modifiés dans cette étape. Incident Defender non clos ; conserver le service désactivé et traiter l'exclusion globale du dossier. J01 non validé, acquis conservés.
