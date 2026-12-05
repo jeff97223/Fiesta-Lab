@@ -218,6 +218,63 @@ try
     Check(returning.MapId==2 && returnSession.Close()==Outcome.Ok &&
           returnSession.RedeemZoneEntry(returning,2,out _)==Outcome.Invalid && world.PlayerCount==0,
           "reconnection targets saved map and closed reservation is invalid");
+
+    // Synthetic protocol tests on trusted original data; no real client or socket.
+    Check(ZoneEntryCodec.TryReadSelection(new FiestaLibReloaded.Networking.FiestaPacket(0x1001,new byte[]{5}),out byte slot) &&
+          slot==5 && !ZoneEntryCodec.TryReadSelection(new FiestaLibReloaded.Networking.FiestaPacket(0x1001,new byte[]{6}),out _) &&
+          !ZoneEntryCodec.TryReadSelection(new FiestaLibReloaded.Networking.FiestaPacket(0x1001,new byte[]{0,0}),out _),
+          "strict character selection request");
+    var zoneAck=ZoneEntryCodec.SelectionAck(System.Net.IPAddress.Loopback,9011);
+    Check(zoneAck.Opcode==0x1003 && zoneAck.Payload.Length==18 &&
+          System.Text.Encoding.ASCII.GetString(zoneAck.Payload.Span[..9])=="127.0.0.1" &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(zoneAck.Payload.Span[16..])==9011,
+          "Zone selection endpoint encoding");
+    string fixtureDirectory=Path.GetDirectoryName(Path.GetFullPath(args[1]))!;
+    var integrity=ZoneDataIntegrity.Load(fixtureDirectory);
+    var admittedSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
+        throw new Exception("Missing Zone admission session");
+    var admittedReservation=admittedSession.PrepareZoneEntry(0) ?? throw new Exception("Missing reservation");
+    var loginBytes=new byte[22+ZoneEntryCodec.ChecksumBytes];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(loginBytes,admittedSession.Handle);
+    System.Text.Encoding.ASCII.GetBytes(admittedReservation.CharacterName.AsSpan(),loginBytes.AsSpan(2,20));
+    int offset=22;
+    foreach(string file in ZoneDataIntegrity.RequiredFiles)
+    {
+        byte[] raw=File.ReadAllBytes(Path.Combine(fixtureDirectory,file));
+        byte[] decodedBody=raw[36..];
+        new Fiesta.Collab.Shn.Crypto.ShnCrypto().Crypt(decodedBody,0,decodedBody.Length);
+        decodedBody.CopyTo(raw,36);
+        string digest=Convert.ToHexString(System.Security.Cryptography.MD5.HashData(raw)).ToLowerInvariant();
+        System.Text.Encoding.ASCII.GetBytes(digest.AsSpan(),loginBytes.AsSpan(offset,32));
+        offset+=32;
+    }
+    var mapLogin=new FiestaLibReloaded.Networking.FiestaPacket(0x1801,loginBytes);
+    Check(ZoneDataIntegrity.RequiredFiles.Count==49 &&
+          ZoneEntryCodec.TryReadMapLogin(mapLogin,out var parsed) && parsed is not null &&
+          parsed.WorldHandle==admittedSession.Handle && integrity.Matches(parsed),
+          "49 real reference tables pass internal data comparison");
+    var malformed=(byte[])loginBytes.Clone();
+    malformed[22]=(byte)'G';
+    Check(!ZoneEntryCodec.TryReadMapLogin(new FiestaLibReloaded.Networking.FiestaPacket(0x1801,malformed),out _) &&
+          !ZoneEntryCodec.TryReadMapLogin(new FiestaLibReloaded.Networking.FiestaPacket(0x1801,loginBytes[..^1]),out _),
+          "malformed checksum and truncated Zone login rejected");
+    var changed=(byte[])loginBytes.Clone();
+    changed[22]=changed[22]==(byte)'0'?(byte)'1':(byte)'0';
+    var wrongName=(byte[])loginBytes.Clone();
+    wrongName[2]=(byte)'X';
+    Check(admittedSession.AdmitZoneEntry(admittedReservation,new FiestaLibReloaded.Networking.FiestaPacket(0x1801,changed),integrity,2,out _)==Outcome.Invalid &&
+          admittedSession.AdmitZoneEntry(admittedReservation,new FiestaLibReloaded.Networking.FiestaPacket(0x1801,wrongName),integrity,2,out _)==Outcome.Invalid &&
+          admittedSession.AdmitZoneEntry(admittedReservation with {},mapLogin,integrity,2,out _)==Outcome.Invalid &&
+          world.PlayerCount==0,"mismatched data, name and forged reservation never admit");
+    Check(admittedSession.AdmitZoneEntry(admittedReservation,mapLogin,integrity,2,out var admittedRoute)==Outcome.Ok &&
+          admittedRoute.HasValue && admittedRoute.Value.CharacterId==10 && world.PlayerCount==1 &&
+          admittedSession.AdmitZoneEntry(admittedReservation,mapLogin,integrity,2,out _)==Outcome.Invalid,
+          "matching internal reservation and data admit exactly once");
+    Check(admittedSession.Close()==Outcome.Ok && world.PlayerCount==0,"Zone admission closes through existing persistence");
+    bool missingData=false;
+    try { ZoneDataIntegrity.Load(root); }
+    catch(FileNotFoundException) { missingData=true; }
+    Check(missingData,"missing reference data fails closed");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
     var savedKit=restartedRoster.List(404,1).Single().StarterKit;
     Check(savedKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7 } &&
@@ -232,7 +289,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=39) throw new Exception("Unexpected check count");
+if(count!=47) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
