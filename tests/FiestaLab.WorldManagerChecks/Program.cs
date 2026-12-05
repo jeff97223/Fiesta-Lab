@@ -525,6 +525,18 @@ try
     Check(initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),10000,out var retargeted) &&
           retargeted[0].Payload.Span[28]==2 && initialSession.ResolveSelectedMob(10000)==1,
           "retarget emits next provisional HP order");
+    var startAttack=new FiestaLibReloaded.Networking.FiestaPacket(0x242B,Array.Empty<byte>());
+    var stopAttack=new FiestaLibReloaded.Networking.FiestaPacket(0x2432,Array.Empty<byte>());
+    Check(!initialSession.TryHandleNormalAttackCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x242B,new byte[]{1}),10000) &&
+          initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing,
+          "attack command requires empty payload and explicit start");
+    Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000) &&
+          initialSession.TickNormalAttack(10000,0).Outcome==Outcome.OutOfRange &&
+          world.Health(1,1)==liveHealth,"existing engine refuses distant attack without HP change");
+    Check(initialSession.TryHandleNormalAttackCommand(stopAttack,10000) &&
+          initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing,
+          "stop cancels normal attack");
+    Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000),"normal attack active before transfer");
     var handleFixture=new ZoneEntityHandles();
     Check(handleFixture.Mob(500)==1 && handleFixture.Mob(500)==1 &&
           handleFixture.Mob(501)==2 && handleFixture.Npc(500)==17084 &&
@@ -544,8 +556,31 @@ try
     bool unmapped=false;
     try { initialSession.BuildInitialZonePackets(_=>null); }
     catch(InvalidDataException) { unmapped=true; }
-    Check(unmapped && initialSession.Close()==Outcome.Ok && world.PlayerCount==0,
-          "missing map name refuses projection and disconnect preserves state");
+    Check(unmapped && initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing &&
+          !initialSession.TryHandleNormalAttackCommand(startAttack,10000),
+          "transfer clears attack state before next load");
+    _=initialSession.PrepareInitialZoneBurst(_=>"Rou",starterSkills,c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot});
+    if(!initialSession.MarkZoneLoadSent(nextLoadRoute!.Value) || !initialSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Test transfer setup failed");
+    var nearSight=initialSession.BuildInitialSight(10000,_=>"Rou",npcCatalog,mobs);
+    ushort nearMob=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(nearSight[0].Payload.Span[1..]);
+    Check(!initialSession.TryHandleNormalAttackCommand(startAttack,10000) &&
+          initialSession.TryHandleTargetRequest(TargetRequest(nearMob),10000,out _) &&
+          initialSession.TryHandleNormalAttackCommand(startAttack,10000),
+          "new map requires fresh target selection");
+    var beforeHit=world.Health(2,1);
+    var actualHit=initialSession.TickNormalAttack(10000,0);
+    Check(actualHit.Outcome==Outcome.Ok && actualHit.Hit is { } hit &&
+          hit.AppliedDamage>0 && hit.Health.Hp==beforeHit.Hp-hit.AppliedDamage &&
+          world.Health(2,1)==hit.Health,"attack reaches existing combat resolver and changes authoritative HP");
+    var afterHit=world.Health(2,1);
+    var repeatHit=initialSession.TickNormalAttack(10000,0);
+    Check(repeatHit.Outcome==(afterHit.Alive?Outcome.Cooldown:Outcome.Missing) &&
+          world.Health(2,1)==afterHit,"repeat cannot bypass cooldown or death");
+    Check(initialSession.TryHandleNormalAttackCommand(stopAttack,10000) &&
+          initialSession.TickNormalAttack(10000,100).Outcome==Outcome.Missing &&
+          initialSession.Close()==Outcome.Ok && world.PlayerCount==0,
+          "stop and disconnect preserve authoritative state");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
     var savedKit=restartedRoster.List(404,1).Single().StarterKit;
     Check(savedKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7 } &&
@@ -560,7 +595,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=102) throw new Exception("Unexpected check count");
+if(count!=110) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
