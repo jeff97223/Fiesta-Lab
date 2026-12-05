@@ -87,6 +87,22 @@ public sealed class AccountCharacterRoster
         return Outcome.Ok;
     }
 
+    // Persist only an explicit 0 -> 2 transition for the exact owned character.
+    public Outcome SkipTutorial(long accountId, byte worldNumber, byte slot, int characterId)
+    {
+        int index = entries.FindIndex(c => c.AccountId == accountId && c.WorldNumber == worldNumber &&
+            c.Slot == slot && c.CharacterId == characterId && c.TutorialState == 0);
+        if (index < 0 || world.RouteOf(characterId) is not null) return Outcome.Invalid;
+        var updated = entries[index] with { TutorialState = 2 };
+        var next = entries.ToList();
+        next[index] = updated;
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);
+        if (bytes.Length > MaxBytes) return Outcome.Invalid;
+        Write(bytes);
+        entries[index] = updated;
+        return Outcome.Ok;
+    }
+
     // Trusted WorldManager may inspect only a snapshot belonging to its account/world.
     public CombatCharacterSnapshot? SavedCharacter(long accountId, byte worldNumber, byte slot)
     {
