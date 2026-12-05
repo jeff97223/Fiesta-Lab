@@ -1,0 +1,50 @@
+using FiestaLab.Content;
+using FiestaLibReloaded.Networking;
+
+namespace FiestaLab.WorldManager;
+
+// One already authenticated and admitted Zone connection. The serial host owns the
+// session and must close/save it on any failed exchange. No listener or admission path.
+public static class ZoneInitialTransport
+{
+    public static async ValueTask<bool> ExchangeAsync(FiestaConnection connection,
+        WorldSessions.Session session, CombatRoute route, Func<int,string?> resolveMap,
+        StarterSkillCatalog skills, Func<InitialItemCell,byte[]?> attributes,
+        NpcPortalCatalog npcs, MobCatalog mobs, int sightRadius, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(session);
+        bool success = false;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        try
+        {
+            if (!session.CanBeginInitialLoad(route)) return false;
+            token.ThrowIfCancellationRequested();
+            // The complete first burst is prepared before any write.
+            var burst = session.PrepareInitialZoneBurst(resolveMap, skills, attributes);
+            foreach (var packet in burst)
+                await connection.WritePacketAsync(packet, token);
+            if (!session.MarkZoneLoadSent(route)) return false;
+
+            var completion = await connection.ReadPacketAsync(token);
+            if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
+                return false;
+
+            var sight = session.BuildInitialSight(sightRadius, resolveMap, npcs, mobs);
+            // Only implemented steps; unsupported original post-load packets are not fabricated.
+            foreach (var packet in equipment.Concat(sight).Concat(movement).Concat(refresh))
+                await connection.WritePacketAsync(packet, token);
+
+            success = true;
+            return true;
+        }
+        finally
+        {
+            // A partial exchange is not retryable on this connection.
+            // Session close/save remains the authenticated host's responsibility.
+            if (!success) connection.Dispose();
+        }
+    }
+}
