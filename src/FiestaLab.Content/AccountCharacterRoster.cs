@@ -101,6 +101,13 @@ public sealed class AccountCharacterRoster
         return world.Capture(route);
     }
 
+    public IReadOnlyList<VisibleMob>? CaptureOwnedVisibleMobs(long accountId, byte worldNumber,
+        CombatRoute route, int radius)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return null;
+        return world.CaptureVisibleMobs(route, radius);
+    }
+
     // Server-owned route operations; never expose arbitrary route selection to a client.
     public Outcome Transfer(long accountId, byte worldNumber, CombatRoute route, int destinationId,
         PursuitPoint arrival, out CombatRoute? next)
