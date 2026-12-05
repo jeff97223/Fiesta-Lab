@@ -37,6 +37,40 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(0x1802, body);
     }
 
+    // Final parameter refresh after the client confirms its initial map load.
+    // These are P1 values only; unimplemented parameters remain provisional.
+    public static IReadOnlyList<FiestaPacket> EncodeInitialRefresh(OwnedCharacter character,
+        CombatCharacterState state)
+    {
+        // Reuse the initial profile validation; never emit starter SP for progressed characters.
+        _ = EncodeAck(character, state);
+        uint hp = (uint)state.State.Hp;
+        uint sp = (uint)character.StarterKit!.Sp;
+        byte[] flags = { 0x10,0x11,0x24,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
+                         0x00,0x01,0x02,0x03,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D };
+        var parameters = new byte[1 + 5 * flags.Length];
+        parameters[0] = (byte)flags.Length;
+        for (int i = 0; i < flags.Length; i++)
+        {
+            int offset = 1 + 5 * i;
+            parameters[offset] = flags[i];
+            uint value = flags[i] switch { 0x10 => hp, 0x11 => sp, _ => 0u };
+            BinaryPrimitives.WriteUInt32LittleEndian(parameters.AsSpan(offset + 1, 4), value);
+        }
+        var health = new byte[6];
+        BinaryPrimitives.WriteUInt32LittleEndian(health, hp);
+        BinaryPrimitives.WriteUInt16LittleEndian(health.AsSpan(4), 1);
+        var spirit = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(spirit, sp);
+        return Array.AsReadOnly(new[]
+        {
+            new FiestaPacket(0x1035, parameters),
+            new FiestaPacket(0x240E, health),
+            new FiestaPacket(0x240F, spirit),
+            new FiestaPacket(0x245F, new byte[4])
+        });
+    }
+
     public static bool IsLoadComplete(FiestaPacket packet) =>
         packet.Opcode == 0x1803 && packet.Payload.IsEmpty;
 }
