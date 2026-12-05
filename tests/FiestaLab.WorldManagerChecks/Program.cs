@@ -134,6 +134,60 @@ try
     Check(session.Close()==Outcome.Ok && world.PlayerCount==0,"save and close");
     Check(session.ListCharacters().Count==0 && session.Select(0,out _)==Outcome.Invalid &&
           session.Close()==Outcome.Missing,"closed session cannot be reused");
+    // World wire admission using existing trusted tickets and a synthetic TCP peer.
+    FiestaLibReloaded.Networking.FiestaPacket WorldRequest(string name, byte[] key)
+    {
+        var data=new byte[320];
+        System.Text.Encoding.ASCII.GetBytes(name).CopyTo(data,0);
+        key.CopyTo(data,256);
+        return new FiestaLibReloaded.Networking.FiestaPacket(0x0C0F,data);
+    }
+    async Task<(bool Accepted, FiestaLibReloaded.Networking.FiestaPacket? Reply)> ExerciseWorldEntry(
+        FiestaLibReloaded.Networking.FiestaPacket request, bool expectReply)
+    {
+        using var entryTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var entryToken=entryTimeout.Token;
+        var acceptor=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+        acceptor.Start(1);
+        try
+        {
+            using var remote=new System.Net.Sockets.TcpClient(System.Net.Sockets.AddressFamily.InterNetwork);
+            await remote.ConnectAsync(System.Net.IPAddress.Loopback,((System.Net.IPEndPoint)acceptor.LocalEndpoint).Port,entryToken);
+            using var local=await acceptor.AcceptTcpClientAsync(entryToken);
+            using var server=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
+            using var peer=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream());
+            var admission=WorldEntryTransport.AcceptAsync(server,manager,_=>presentation,entryToken).AsTask();
+            await peer.WritePacketAsync(request,entryToken);
+            var reply=expectReply?await peer.ReadPacketAsync(entryToken):null;
+            var admitted=await admission;
+            if(admitted is not null)
+            {
+                if(admitted.AccountId!=101 || admitted.Close()!=Outcome.Ok)
+                    throw new Exception("Unexpected World admission identity");
+                return (true,reply);
+            }
+            if(await remote.GetStream().ReadAsync(new byte[1].AsMemory(),entryToken)!=0)
+                throw new Exception("Refused World connection remained open");
+            return (false,reply);
+        }
+        finally { acceptor.Stop(); }
+    }
+    var wireTicket=transfers.Issue(new WorldTransferIdentity(101,"first",1));
+    var rejectedWorld=await ExerciseWorldEntry(WorldRequest("second",wireTicket),true);
+    Check(!rejectedWorld.Accepted && rejectedWorld.Reply?.Opcode==0x0C15 &&
+          rejectedWorld.Reply.Payload.Span.SequenceEqual(new byte[]{0x44,0}),
+          "World wire rejects wrong account with authentication failure");
+    var malformedWorld=await ExerciseWorldEntry(new FiestaLibReloaded.Networking.FiestaPacket(0x0C1F,Array.Empty<byte>()),false);
+    Check(!malformedWorld.Accepted && malformedWorld.Reply is null,
+          "World wire closes on invalid first opcode without consuming reservation");
+    var admittedWorld=await ExerciseWorldEntry(WorldRequest("first",wireTicket),true);
+    Check(admittedWorld.Accepted && admittedWorld.Reply?.Opcode==0x0C14 &&
+          admittedWorld.Reply.Payload.Length==133 &&
+          admittedWorld.Reply.ReadBody<FiestaLibReloaded.Networking.Structs.PROTO_NC_USER_LOGINWORLD_ACK>().avatar.Single().chrregnum==10 &&
+          world.PlayerCount==0,"World wire sends only authenticated account character list");
+    var replayedWorld=await ExerciseWorldEntry(WorldRequest("first",wireTicket),true);
+    Check(!replayedWorld.Accepted && replayedWorld.Reply?.Opcode==0x0C15,
+          "World wire rejects replayed ticket");
     var reopened=manager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
         throw new Exception("Missing reopened session");
     Check(reopened.Select(0,out var resumed)==Outcome.Ok && resumed.HasValue && resumed.Value.CharacterId==10 &&
@@ -698,7 +752,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=121) throw new Exception("Unexpected check count");
+if(count!=125) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
