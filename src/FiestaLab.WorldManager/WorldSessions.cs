@@ -269,7 +269,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public bool CompleteZoneLoad(FiestaPacket packet) => CompleteZoneLoad(packet, out _);
 
         public bool CompleteZoneLoad(FiestaPacket packet, out IReadOnlyList<FiestaPacket> refresh)
+            => CompleteZoneLoad(packet, out _, out refresh);
+
+        // Separate batches: equipment before sight exchange, parameters at the end.
+        public bool CompleteZoneLoad(FiestaPacket packet, out IReadOnlyList<FiestaPacket> equipment,
+            out IReadOnlyList<FiestaPacket> refresh)
         {
+            equipment = Array.Empty<FiestaPacket>();
             refresh = Array.Empty<FiestaPacket>();
             if (!owner.IsActive(this) || !loadSent || loadCompleted ||
                 selected is not CombatRoute route || preparedLoad != route ||
@@ -278,7 +284,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
             var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             if (character is null || state is null) return false;
-            try { refresh = ZoneMapLoadCodec.EncodeInitialRefresh(character, state.Value); }
+            try
+            {
+                var initialEquipment = ZoneMapLoadCodec.EncodeInitialEquipment(character, state.Value);
+                var initialRefresh = ZoneMapLoadCodec.EncodeInitialRefresh(character, state.Value);
+                equipment = initialEquipment;
+                refresh = initialRefresh;
+            }
             catch (InvalidDataException) { return false; }
             loadCompleted = true;
             return true;
