@@ -51,3 +51,5 @@ M026 | world | combined NPC and monster initial sight
 M026 | world | typed map handles and reverse lookup
 
 M026 | world | monster target request and reply
+
+M026 | world | normal attack start stop and engine integration
