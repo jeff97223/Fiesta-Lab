@@ -559,11 +559,54 @@ try
     Check(unmapped && initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing &&
           !initialSession.TryHandleNormalAttackCommand(startAttack,10000),
           "transfer clears attack state before next load");
-    _=initialSession.PrepareInitialZoneBurst(_=>"Rou",starterSkills,c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot});
-    if(!initialSession.MarkZoneLoadSent(nextLoadRoute!.Value) || !initialSession.CompleteZoneLoad(mapComplete))
-        throw new Exception("Test transfer setup failed");
-    var nearSight=initialSession.BuildInitialSight(10000,_=>"Rou",npcCatalog,mobs);
-    ushort nearMob=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(nearSight[0].Payload.Span[1..]);
+    // Synthetic loopback transport: admitted session and fixture attributes, never a retail client.
+    using var entryDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    var ct=entryDeadline.Token;
+    using(var refusedWire=new MemoryStream())
+    using(var refusedConnection=new FiestaLibReloaded.Networking.FiestaConnection(refusedWire))
+    {
+        Check(!await ZoneInitialTransport.ExchangeAsync(refusedConnection,initialSession,initialRoute!.Value,
+            _=>"Rou",starterSkills,_=>null,npcCatalog,mobs,10000,ct) && refusedWire.ToArray().Length==0,
+            "stale route cannot write any Zone entry data");
+    }
+    using(var missingWire=new MemoryStream())
+    using(var missingConnection=new FiestaLibReloaded.Networking.FiestaConnection(missingWire))
+    {
+        bool missingAttributes=false;
+        try { _=await ZoneInitialTransport.ExchangeAsync(missingConnection,initialSession,nextLoadRoute!.Value,
+            _=>"Rou",starterSkills,_=>null,npcCatalog,mobs,10000,ct); }
+        catch(InvalidDataException) { missingAttributes=true; }
+        Check(missingAttributes && missingWire.ToArray().Length==0 && !initialSession.IsZoneLoaded,
+            "missing item attributes fail before first network write");
+    }
+    ushort nearMob;
+    var entryListener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+    entryListener.Start(1);
+    try
+    {
+        using var remote=new System.Net.Sockets.TcpClient(System.Net.Sockets.AddressFamily.InterNetwork);
+        await remote.ConnectAsync(System.Net.IPAddress.Loopback,((System.Net.IPEndPoint)entryListener.LocalEndpoint).Port,ct);
+        using var local=await entryListener.AcceptTcpClientAsync(ct);
+        using var serverConnection=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
+        using var peerConnection=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream());
+        var exchange=ZoneInitialTransport.ExchangeAsync(serverConnection,initialSession,nextLoadRoute!.Value,
+            _=>"Rou",starterSkills,c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot},npcCatalog,mobs,10000,ct).AsTask();
+        var firstBurst=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+        for(int i=0;i<18;i++)firstBurst.Add(await peerConnection.ReadPacketAsync(ct));
+        Check(firstBurst[0].Opcode==0x1038 && firstBurst[^1].Opcode==0x1802 &&
+            firstBurst.Count(p=>p.Opcode==0x1047)==4 && !initialSession.IsZoneLoaded,
+            "initial burst reaches TCP peer before map completion");
+        await peerConnection.WritePacketAsync(mapComplete,ct);
+        var secondBurst=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+        for(int i=0;i<36;i++)secondBurst.Add(await peerConnection.ReadPacketAsync(ct));
+        Check(await exchange && initialSession.IsZoneLoaded &&
+            secondBurst.Take(29).All(p=>p.Opcode==0x1C04) &&
+            secondBurst[29].Opcode==0x1C05 && secondBurst[30].Opcode==0x1C09 &&
+            secondBurst[31].Opcode==0x203E && secondBurst[32].Opcode==0x1035 &&
+            secondBurst[^1].Opcode==0x245F,"post-load burst order on actual loopback TCP");
+        nearMob=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(secondBurst[30].Payload.Span[1..]);
+    }
+    finally { entryListener.Stop(); }
     Check(!initialSession.TryHandleNormalAttackCommand(startAttack,10000) &&
           initialSession.TryHandleTargetRequest(TargetRequest(nearMob),10000,out _) &&
           initialSession.TryHandleNormalAttackCommand(startAttack,10000),
@@ -615,7 +658,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=114) throw new Exception("Unexpected check count");
+if(count!=118) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
