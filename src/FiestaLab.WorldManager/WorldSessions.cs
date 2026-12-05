@@ -76,18 +76,19 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         // require an explicit eligibility policy and a richer initial snapshot.
         // Appearance must already have been validated against trusted game data.
         public Outcome CreateBasicCharacter(byte slot, int characterId, string name,
-            CharacterAppearance appearance, CharacterCreationCatalog defaults,
+            CharacterAppearance appearance, CharacterStarterCatalog catalog,
             Func<string, int?> resolveMap)
         {
             if (!owner.IsActive(this) || selected.HasValue || appearance is null || !appearance.IsValid())
                 return Outcome.Invalid;
-            var start = defaults.Find(appearance.Class);
-            if (start is null || start.Level != 1 || start.Experience != 0)
+            var start = catalog.Defaults.Find(appearance.Class);
+            var kit = catalog.Find(appearance.Class);
+            if (start is null || kit is null || start.Level != 1 || start.Experience != 0)
                 return Outcome.Invalid;
             var mapId = resolveMap(start.Map);
             if (mapId is null) return Outcome.Invalid;
-            return CreateCharacter(slot, characterId, name, mapId.Value,
-                new PursuitPoint(start.X, start.Y), start.Hp, appearance);
+            return owner.Roster.Create(AccountId, WorldNumber, slot, characterId, name, mapId.Value,
+                new PursuitPoint(start.X, start.Y), start.Hp, appearance, kit);
         }
 
         public Outcome Select(byte slot, out CombatRoute? route)
