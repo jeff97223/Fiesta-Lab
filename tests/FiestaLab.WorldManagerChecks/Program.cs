@@ -495,6 +495,36 @@ try
           initialSession.ResolveVisibleMob(mappedNpc,10000) is null &&
           initialSession.ResolveVisibleMob(ushort.MaxValue,10000) is null,
           "reverse lookup checks entity type and current sight radius");
+    FiestaLibReloaded.Networking.FiestaPacket TargetRequest(ushort handle)
+    {
+        var bytes=new byte[2];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes,handle);
+        return new FiestaLibReloaded.Networking.FiestaPacket(0x2401,bytes);
+    }
+    Check(initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),10000,out var targetReply) &&
+          targetReply.Count==1 && initialSession.ResolveSelectedMob(10000)==1,
+          "target request resolves the selected living monster");
+    var targetBody=targetReply[0].Payload.ToArray();
+    var liveHealth=world.Health(initialRoute!.Value.MapId,1);
+    Check(targetReply[0].Opcode==0x2402 && targetBody.Length==30 && targetBody[0]==0 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(targetBody.AsSpan(1))==mappedMob &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(targetBody.AsSpan(3))==liveHealth.Hp &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(targetBody.AsSpan(7))==liveHealth.MaxHp &&
+          targetBody[27]==60 && targetBody[28]==1 && targetBody[29]==0,
+          "target reply projects authoritative HP and level in exact layout");
+    Check(!initialSession.TryHandleTargetRequest(TargetRequest(mappedNpc),10000,out var npcTarget) &&
+          npcTarget.Count==0 && !initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),1,out var farTarget) &&
+          farTarget.Count==0 && initialSession.ResolveSelectedMob(1) is null,
+          "noncombat and out-of-sight target requests refused");
+    Check(!initialSession.TryHandleTargetRequest(new FiestaLibReloaded.Networking.FiestaPacket(0x2401,new byte[]{1}),10000,out var invalidTarget) &&
+          invalidTarget.Count==0 && initialSession.ResolveSelectedMob(10000)==1,
+          "malformed target request does not replace valid selection");
+    Check(initialSession.TryHandleTargetRequest(TargetRequest(ushort.MaxValue),10000,out var clearedTarget) &&
+          clearedTarget.Count==1 && clearedTarget[0].Payload.Span[1]==255 && clearedTarget[0].Payload.Span[2]==255 &&
+          initialSession.ResolveSelectedMob(10000) is null,"explicit deselection");
+    Check(initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),10000,out var retargeted) &&
+          retargeted[0].Payload.Span[28]==2 && initialSession.ResolveSelectedMob(10000)==1,
+          "retarget emits next provisional HP order");
     var handleFixture=new ZoneEntityHandles();
     Check(handleFixture.Mob(500)==1 && handleFixture.Mob(500)==1 &&
           handleFixture.Mob(501)==2 && handleFixture.Npc(500)==17084 &&
@@ -508,7 +538,8 @@ try
     Check(initialSession.TransferZone(2,new(10,0),out var nextLoadRoute)==Outcome.Ok &&
           nextLoadRoute.HasValue && !initialSession.IsZoneLoaded &&
           !initialSession.CompleteZoneLoad(mapComplete) && !initialSession.MarkZoneLoadSent(initialRoute!.Value) &&
-          initialSession.ResolveVisibleMob(mappedMob,10000) is null,
+          initialSession.ResolveVisibleMob(mappedMob,10000) is null && initialSession.ResolveSelectedMob(10000) is null &&
+          !initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),10000,out var staleTarget) && staleTarget.Count==0,
           "map transfer invalidates previous load state");
     bool unmapped=false;
     try { initialSession.BuildInitialZonePackets(_=>null); }
@@ -529,7 +560,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=96) throw new Exception("Unexpected check count");
+if(count!=102) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
