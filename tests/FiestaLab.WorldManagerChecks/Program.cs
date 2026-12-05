@@ -357,7 +357,27 @@ try
     var mapComplete=new FiestaLibReloaded.Networking.FiestaPacket(0x1803,Array.Empty<byte>());
     Check(!initialSession.IsZoneLoaded && !initialSession.CompleteZoneLoad(mapComplete),
           "early map completion rejected");
-    var loadAck=initialSession.PrepareZoneLoadAck();
+    bool incompleteBurst=false;
+    try { initialSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,_=>null); }
+    catch(InvalidDataException) { incompleteBurst=true; }
+    Check(incompleteBurst && !initialSession.MarkZoneLoadSent(initialRoute!.Value),
+          "missing attributes cannot prepare or authorize the burst");
+    // Synthetic attribute data for integration only, not a production provider.
+    var burst=initialSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,
+        c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot});
+    Check(burst.Select(p=>(int)p.Opcode).SequenceEqual(new int[]{0x1038,0x1039,0x103A,0x103B,0x10CE,0x10D7,
+          0x103D,0x103E,0x1047,0x1047,0x1047,0x1047,0x1049,0x104A,0x1048,0x10DE,0x441E,0x1802}),
+          "initial burst order matches documented NA2016 sequence");
+    Check(burst[2].Payload.Span.SequenceEqual(new byte[]{14,0,0,0,1,0}) &&
+          burst[3].Payload.Span.SequenceEqual(new byte[]{14,0,0,0,0,0,12,0,0,0,0,0}) &&
+          burst[14].Payload.Span.SequenceEqual(new byte[]{255,255,255,255}) &&
+          burst[15].Payload.Span.SequenceEqual(new byte[16]),
+          "initial absent quest, group and disabled coin state encoded explicitly");
+    bool repeatedBurst=false;
+    try { initialSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,_=>null); }
+    catch(InvalidOperationException) { repeatedBurst=true; }
+    Check(repeatedBurst,"prepared burst cannot be replaced");
+    var loadAck=burst[^1];
     var loadBody=loadAck.Payload.ToArray();
     Check(loadAck.Opcode==0x1802 && loadBody.Length==242 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(loadBody)==initialRoute!.Value.Identity.Handle &&
@@ -399,7 +419,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=71) throw new Exception("Unexpected check count");
+if(count!=75) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
