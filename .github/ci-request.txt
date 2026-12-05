@@ -19,3 +19,5 @@ M026 | world | persistent character appearance
 M026 | world | original character defaults
 
 M026 | world | original starter kits and ItemInfo
+
+M026 | world | staged Zone admission and route transfer
