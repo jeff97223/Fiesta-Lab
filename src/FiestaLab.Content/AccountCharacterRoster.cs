@@ -93,6 +93,14 @@ public sealed class AccountCharacterRoster
         return store.Load(entry.CharacterId);
     }
 
+    public CombatCharacterState? CaptureOwned(long accountId, byte worldNumber, CombatRoute route)
+    {
+        if (!entries.Any(c => c.AccountId == accountId && c.WorldNumber == worldNumber &&
+            c.CharacterId == route.CharacterId) || world.RouteOf(route.CharacterId) != route)
+            return null;
+        return world.Capture(route);
+    }
+
     // Server-owned route operations; never expose arbitrary route selection to a client.
     public Outcome Transfer(long accountId, byte worldNumber, CombatRoute route, int destinationId,
         PursuitPoint arrival, out CombatRoute? next)
