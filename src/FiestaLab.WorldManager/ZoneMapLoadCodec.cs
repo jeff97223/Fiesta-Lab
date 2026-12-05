@@ -64,6 +64,19 @@ public static class ZoneMapLoadCodec
         return packets.AsReadOnly();
     }
 
+    // NA2016 ChrCommon.txt, Common table: WalkSpeed=33, RunSpeed=127.
+    // Initial, unmounted/unbuffed profile only. These are protocol units;
+    // the movement engine must separately validate displacement and timing.
+    public static FiestaPacket EncodeInitialMovementSpeed(OwnedCharacter character,
+        CombatCharacterState state)
+    {
+        _ = EncodeAck(character, state);
+        var body = new byte[4];
+        BinaryPrimitives.WriteUInt16LittleEndian(body, 33);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2), 127);
+        return new FiestaPacket(0x203E, body);
+    }
+
     // Final parameter refresh after the client confirms its initial map load.
     // These are P1 values only; unimplemented parameters remain provisional.
     public static IReadOnlyList<FiestaPacket> EncodeInitialRefresh(OwnedCharacter character,
