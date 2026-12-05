@@ -482,9 +482,33 @@ try
     try { initialSession.BuildInitialSight(10000,_=>"Unknown",npcCatalog,mobs,_=>300,i=>(ushort)(400+i)); }
     catch(InvalidDataException) { badMap=true; }
     Check(badMap,"combined sight refuses unbound catalogue map");
+    var typed=initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs);
+    ushort mappedMob=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(typed[0].Payload.Span[1..]);
+    ushort mappedNpc=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(typed[0].Payload.Span[150..]);
+    Check(initialSession.Handle is >=8000 and <=9499 && mappedMob is >=1 and <=7999 &&
+          mappedNpc is >=17084 and <=17339,"NA2016 typed handle ranges do not overlap");
+    var repeatedSight=initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs);
+    Check(typed[0].Payload.Span.SequenceEqual(repeatedSight[0].Payload.Span),
+          "same map entity IDs retain their handles");
+    Check(initialSession.ResolveVisibleMob(mappedMob,10000)==1 &&
+          initialSession.ResolveVisibleMob(mappedMob,1) is null &&
+          initialSession.ResolveVisibleMob(mappedNpc,10000) is null &&
+          initialSession.ResolveVisibleMob(ushort.MaxValue,10000) is null,
+          "reverse lookup checks entity type and current sight radius");
+    var handleFixture=new ZoneEntityHandles();
+    Check(handleFixture.Mob(500)==1 && handleFixture.Mob(500)==1 &&
+          handleFixture.Mob(501)==2 && handleFixture.Npc(500)==17084 &&
+          handleFixture.ResolveMob(1)==500 && handleFixture.ResolveNpc(17084)==500 &&
+          handleFixture.ResolveNpc(1) is null && handleFixture.Mob(0) is null &&
+          new ZoneEntityHandles().ResolveMob(1) is null,
+          "stable typed and map-local allocation");
+    for(int i=501;i<756;i++) _=handleFixture.Npc(i);
+    Check(handleFixture.Npc(755)==17339 && handleFixture.Npc(756) is null &&
+          handleFixture.Npc(500)==17084,"NPC pool exhaustion fails without reusing live handles");
     Check(initialSession.TransferZone(2,new(10,0),out var nextLoadRoute)==Outcome.Ok &&
           nextLoadRoute.HasValue && !initialSession.IsZoneLoaded &&
-          !initialSession.CompleteZoneLoad(mapComplete) && !initialSession.MarkZoneLoadSent(initialRoute!.Value),
+          !initialSession.CompleteZoneLoad(mapComplete) && !initialSession.MarkZoneLoadSent(initialRoute!.Value) &&
+          initialSession.ResolveVisibleMob(mappedMob,10000) is null,
           "map transfer invalidates previous load state");
     bool unmapped=false;
     try { initialSession.BuildInitialZonePackets(_=>null); }
@@ -505,7 +529,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=91) throw new Exception("Unexpected check count");
+if(count!=96) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
