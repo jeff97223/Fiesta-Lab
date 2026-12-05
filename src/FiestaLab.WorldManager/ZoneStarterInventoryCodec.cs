@@ -50,7 +50,8 @@ public static class ZoneStarterInventoryCodec
             foreach (var cell in entries)
             {
                 var attr = attributes(cell);
-                if (attr is null || attr.Length > 101 || cell.Slot > 1023)
+                if (attr is null || attr.Length > 101 || cell.Slot > 1023 ||
+                    (cell.Box == 8 && attr.Length != 65))
                     throw new InvalidDataException("Missing or invalid starter item attributes");
                 writer.Write((byte)(4 + attr.Length));
                 writer.Write((ushort)((box << 10) | cell.Slot));
