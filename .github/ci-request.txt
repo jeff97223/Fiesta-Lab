@@ -55,3 +55,5 @@ M026 | world | monster target request and reply
 M026 | world | normal attack start stop and engine integration
 
 M026 | world | normal attack result packets
+
+M026 | world | admitted Zone initial transport
