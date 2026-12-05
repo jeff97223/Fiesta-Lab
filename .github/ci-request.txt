@@ -27,3 +27,5 @@ M026 | world | Zone packet codecs and 49 data integrity checks
 M026 | world | initial Zone character projection
 
 M026 | world | map load acknowledgement and completion
+
+M026 | world | starter skills classification and projection
