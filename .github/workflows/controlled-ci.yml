@@ -194,5 +194,12 @@ jobs:
           git -C .upstream/ik-fiesta-collab checkout --detach FETCH_HEAD
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD)" = "eb69c9e9ff21a86942a6622d4223ba8abfa28a8d"
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
+      - name: Retrieve reviewed NA2016 character defaults
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/na2016-fixture
+          curl --fail --location --max-time 30 --max-filesize 1048576 --output .upstream/na2016-fixture/DefaultCharacterData.txt https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/DefaultCharacterData.txt
+          test "$(git hash-object .upstream/na2016-fixture/DefaultCharacterData.txt)" = "4c40360118b9d3291b89f6c5a7b68e860ff58f2c"
       - name: World session integration checks
-        run: dotnet run --project tests/FiestaLab.WorldManagerChecks/FiestaLab.WorldManagerChecks.csproj -c Release
+        run: dotnet run --project tests/FiestaLab.WorldManagerChecks/FiestaLab.WorldManagerChecks.csproj -c Release -- .upstream/na2016-fixture/DefaultCharacterData.txt
