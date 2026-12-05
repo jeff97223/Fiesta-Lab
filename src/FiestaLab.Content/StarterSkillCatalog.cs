@@ -11,15 +11,19 @@ public sealed class StarterSkillCatalog
 {
     private readonly HashSet<ushort> active;
     private readonly HashSet<ushort> passive;
-    private StarterSkillCatalog(HashSet<ushort> active, HashSet<ushort> passive)
+    private readonly HashSet<ushort> ambiguous;
+    public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
+    private StarterSkillCatalog(HashSet<ushort> active, HashSet<ushort> passive, HashSet<ushort> ambiguous)
     {
         this.active = active;
         this.passive = passive;
+        this.ambiguous = ambiguous;
     }
 
     public static async Task<StarterSkillCatalog> LoadAsync(string activePath, string passivePath)
     {
         var parser = new ShnDataProvider(new ShnCrypto(), NullLogger<ShnDataProvider>.Instance);
+        var ambiguous = new HashSet<ushort>();
         async Task<HashSet<ushort>> Read(string path, string name)
         {
             if (new FileInfo(path).Length > 16 * 1024 * 1024 || !parser.CanHandle(path))
@@ -32,13 +36,14 @@ public sealed class StarterSkillCatalog
             foreach (var row in tables[0].Rows)
             {
                 int id = MobCatalog.Number(row, "ID");
-                if (id < 0 || id >= ushort.MaxValue || !ids.Add((ushort)id))
-                    throw new InvalidDataException("Invalid or duplicate skill definition");
+                if (id < 0 || id >= ushort.MaxValue)
+                    throw new InvalidDataException("Invalid skill definition");
+                if (!ids.Add((ushort)id)) ambiguous.Add((ushort)id);
             }
             return ids;
         }
         return new StarterSkillCatalog(await Read(activePath, "ActiveSkill"),
-            await Read(passivePath, "PassiveSkill"));
+            await Read(passivePath, "PassiveSkill"), ambiguous);
     }
 
     public StarterSkillSet Classify(CharacterStarterKit kit)
@@ -50,7 +55,7 @@ public sealed class StarterSkillCatalog
         foreach (ushort id in kit.SkillIds)
         {
             bool isActive = active.Contains(id), isPassive = passive.Contains(id);
-            if (isActive == isPassive)
+            if (ambiguous.Contains(id) || isActive == isPassive)
                 throw new InvalidDataException($"Missing or ambiguous starter skill {id}");
             if (isActive) a.Add(id);
             else p.Add(id);
