@@ -128,6 +128,26 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return pending;
         }
 
+        internal void CancelZoneEntry(ZoneReservation reservation)
+        {
+            if (ReferenceEquals(pending, reservation)) pending = null;
+        }
+
+        // Already authenticated World session. This P1 path supports only
+        // characters whose trusted presentation records tutorial completion.
+        internal ZoneReservation? PrepareWireZoneEntry(byte slot,
+            Func<OwnedCharacter, AvatarPresentation?> resolve, out ushort error)
+        {
+            error = 0x145;
+            if (!owner.IsActive(this) || selected.HasValue) return null;
+            if (slot > 5) { error = 0x143; return null; }
+            pending = null;
+            var character = ListCharacters().SingleOrDefault(c => c.Slot == slot);
+            if (character is null) { error = 0x31EB; return null; }
+            if (resolve(character)?.TutorialState != 2) return null;
+            return PrepareZoneEntry(slot);
+        }
+
         // Trusted server boundary only: call after successful network-level admission.
         // Object identity, not client-supplied fields, establishes this internal reservation.
         public Outcome RedeemZoneEntry(ZoneReservation reservation, int destinationMapId, out CombatRoute? route)
