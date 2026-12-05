@@ -207,5 +207,7 @@ jobs:
           set -euo pipefail
           curl --fail --location --max-time 60 --max-filesize 16777216 --output .upstream/na2016-fixture/ItemInfo.shn https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/ItemInfo.shn
           test "$(git hash-object .upstream/na2016-fixture/ItemInfo.shn)" = "1f42d888874f83e8c44141189b4c7e43121ecd5c"
+      - name: Retrieve reviewed Zone data fixtures
+        run: python3 tools/fetch_zone_fixtures.py
       - name: World session integration checks
         run: dotnet run --project tests/FiestaLab.WorldManagerChecks/FiestaLab.WorldManagerChecks.csproj -c Release -- .upstream/na2016-fixture/DefaultCharacterData.txt .upstream/na2016-fixture/ItemInfo.shn
