@@ -41,3 +41,5 @@ M026 | world | initial Zone loading burst composition
 M026 | world | post-load parameter refresh
 
 M026 | world | post-load equipment appearance
+
+M026 | world | post-load movement speed
