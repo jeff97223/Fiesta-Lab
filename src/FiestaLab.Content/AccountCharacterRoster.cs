@@ -108,6 +108,15 @@ public sealed class AccountCharacterRoster
         return world.CaptureVisibleMobs(route, radius);
     }
 
+    // Trusted host supplies the simulation clock and a resolved runtime monster ID.
+    public PlayerAttackAttempt AttackOwned(long accountId, byte worldNumber, CombatRoute route,
+        int mobId, int nowTenths)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null)
+            return new(Outcome.Missing, null);
+        return world.Attack(route, mobId, nowTenths);
+    }
+
     // Server-owned route operations; never expose arbitrary route selection to a client.
     public Outcome Transfer(long accountId, byte worldNumber, CombatRoute route, int destinationId,
         PursuitPoint arrival, out CombatRoute? next)
