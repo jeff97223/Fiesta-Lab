@@ -303,6 +303,26 @@ try
     Check(initialPackets[1].Payload.Span.SequenceEqual(new byte[]{5,7,8,9}),
           "Zone shape uses persisted appearance");
 
+
+    var starterSkills=await StarterSkillCatalog.LoadAsync(Path.Combine(fixtureDirectory,"ActiveSkill.shn"),
+        Path.Combine(fixtureDirectory,"PassiveSkill.shn"));
+    var classified=starterSkills.Classify(fighterKit!);
+    Check(classified.Active.Concat(classified.Passive).Order().SequenceEqual(fighterKit!.SkillIds.Order()) &&
+          classified.Active.Count+classified.Passive.Count==25,"starter skills classified against original tables");
+    var skillPackets=initialSession.BuildInitialSkillPackets(starterSkills);
+    var activeSkills=skillPackets[0].ReadBody<FiestaLibReloaded.Networking.Structs.PROTO_NC_CHAR_CLIENT_SKILL_CMD>();
+    Check(skillPackets.Count==2 && skillPackets[0].Opcode==0x103D &&
+          skillPackets[0].Payload.Length==10+12*classified.Active.Count &&
+          activeSkills.skill.chrregnum==14 && activeSkills.skill.number==classified.Active.Count &&
+          activeSkills.skill.skill.Select(s=>s.skillid).SequenceEqual(classified.Active),
+          "active starter skills decoded by FiestaLib");
+    Check(skillPackets[1].Opcode==0x103E && skillPackets[1].Payload.Length==2+2*classified.Passive.Count &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(skillPackets[1].Payload.Span)==classified.Passive.Count,
+          "candidate passive packet has matching list count");
+    bool unknownSkill=false;
+    try { starterSkills.Classify(fighterKit! with { SkillIds=new ushort[]{ushort.MaxValue} }); }
+    catch(InvalidDataException) { unknownSkill=true; }
+    Check(unknownSkill,"unknown starter skill refused");
     var mapComplete=new FiestaLibReloaded.Networking.FiestaPacket(0x1803,Array.Empty<byte>());
     Check(!initialSession.IsZoneLoaded && !initialSession.CompleteZoneLoad(mapComplete),
           "early map completion rejected");
@@ -348,7 +368,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=59) throw new Exception("Unexpected check count");
+if(count!=63) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
