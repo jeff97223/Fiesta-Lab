@@ -448,6 +448,40 @@ try
     catch(InvalidDataException) { collision=true; }
     Check(collision && roster.CaptureOwnedVisibleMobs(999,1,initialRoute!.Value,10000) is null,
           "duplicate mapped mob handles and unowned routes refused");
+    var npcMapTable=Table("MapInfo",[Col("ID",2,2),Col("MapName",9,12),Col("Name",9,32),Col("MapFolderName",9,12)],
+        new Dictionary<string,object?>{["ID"]=(ushort)0,["MapName"]="RouN",["Name"]="RouN",["MapFolderName"]="RouN"},
+        new Dictionary<string,object?>{["ID"]=(ushort)1,["MapName"]="Rou",["Name"]="Rou",["MapFolderName"]="Rou"});
+    string npcFixture=Path.Combine(root,"sight-npc.txt");
+    File.WriteAllText(npcFixture,string.Join("\n",new[]{
+        "#exchange\t#\t\\x20","#delimiter\t\\x20",
+        "#Table ShineNPC","#ColumnName MobName Map Coord-X Coord-Y Direct NPCMenu Role RoleArg0",
+        "#Table LinkTable","#ColumnName argument MapServer MapClient Coord-X Coord-Y Direct Party",
+        "#recordin ShineNPC RespawnFixture RouN 10 20 -62 0 Gate GoRou",
+        "#recordin ShineNPC RespawnFixture RouN 30 40 90 1 Merchant Shop",
+        "#recordin ShineNPC RespawnFixture RouN 50 60 0 0 IDGate GoRou",
+        "#recordin ShineNPC RespawnFixture Rou 70 80 0 1 Merchant Shop",
+        "#recordin LinkTable GoRou Rou Rou 5 6 0 1","#End"}));
+    var npcCatalog=NpcPortalCatalog.FromTables(npcMapTable,Fiesta.Emu.Zone.Data.ShineTable.ParseFile(npcFixture));
+    var combined=initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs,_=>300,i=>(ushort)(400+i));
+    Check(combined.Count==1 && combined[0].Opcode==0x1C09 && combined[0].Payload.Length==1+3*149 &&
+          combined[0].Payload.Span[0]==3,"initial sight combines one monster and two same-map NPCs, excludes special gate");
+    var gateBrief=combined[0].Payload.Span.Slice(150,149).ToArray();
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(gateBrief)==401 &&
+          gateBrief[13]==149 && gateBrief[14]==1 &&
+          System.Text.Encoding.ASCII.GetString(gateBrief,15,3)=="Rou" && gateBrief[51]==8,
+          "ordinary portal direction and destination flag");
+    var merchantBrief=combined[0].Payload.Span.Slice(299,149).ToArray();
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(merchantBrief)==402 &&
+          merchantBrief[13]==45 && merchantBrief[14]==0 &&
+          merchantBrief.Skip(15).Take(99).All(v=>v==0),"ordinary NPC does not receive gate flags");
+    bool crossCollision=false;
+    try { initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs,_=>300,_=>300); }
+    catch(InvalidDataException) { crossCollision=true; }
+    Check(crossCollision,"combined sight refuses cross-category handle collisions");
+    bool badMap=false;
+    try { initialSession.BuildInitialSight(10000,_=>"Unknown",npcCatalog,mobs,_=>300,i=>(ushort)(400+i)); }
+    catch(InvalidDataException) { badMap=true; }
+    Check(badMap,"combined sight refuses unbound catalogue map");
     Check(initialSession.TransferZone(2,new(10,0),out var nextLoadRoute)==Outcome.Ok &&
           nextLoadRoute.HasValue && !initialSession.IsZoneLoaded &&
           !initialSession.CompleteZoneLoad(mapComplete) && !initialSession.MarkZoneLoadSent(initialRoute!.Value),
@@ -471,7 +505,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=86) throw new Exception("Unexpected check count");
+if(count!=91) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
