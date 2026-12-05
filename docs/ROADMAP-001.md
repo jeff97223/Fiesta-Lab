@@ -33,3 +33,6 @@ Entrée : décision explicite après P2. Concevoir et tester les améliorations 
 
 ## Situation de départ
 Le dernier workflow M025 vérifié a réussi le 2 décembre (https://github.com/jeff97223/Fiesta-Lab/actions/runs/46871289951) ; il valide des contrôles du prototype, pas une session avec le vrai client. Aucun critère J01–J06 n'est déclaré validé de bout en bout à cette date dans ce document. Prochaine action P1 : audit du chemin critique réseau/client et des ressources existantes, puis spécification et implémentation du minimum nécessaire au premier échange réel, avec test reproductible. Les trois chantiers conservent leurs acquis ; aucun travail n'est effacé.
+
+## Point d'entrée opérationnel — essai Folder Structure v0.1 (5 décembre 2026)
+Après lecture de cette feuille de route, consulter [AGENTS.md](../AGENTS.md) et [PROJECT-INDEX.md](PROJECT-INDEX.md) pour retrouver la mission active, les sources et les preuves, puis poursuivre le chemin critique P1. Essai sur les trois prochaines missions ordinaires, sans refonte ni tâche de benchmark séparée. ROADMAP-001 reste l'autorité ; aucune phase ni priorité modifiée.
