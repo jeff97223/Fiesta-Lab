@@ -151,3 +151,48 @@ jobs:
         run: dotnet run --project tests/FramingChecks/FramingChecks.csproj -c Release
       - name: TCP loopback exchange
         run: dotnet run --project tests/FiestaLab.TransportChecks/FiestaLab.TransportChecks.csproj -c Release
+
+  world:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'CI-world') || startsWith(github.event.head_commit.message, 'CI-full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Retrieve pinned FiestaLib source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/FiestaLib-Reloaded
+          git -C .upstream/FiestaLib-Reloaded init
+          git -C .upstream/FiestaLib-Reloaded fetch --depth=1 https://github.com/IkaronClaude/FiestaLib-Reloaded.git 06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca
+          git -C .upstream/FiestaLib-Reloaded checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/FiestaLib-Reloaded rev-parse HEAD)" = "06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca"
+      - name: Apply previously validated framing fix
+        run: python3 tools/patch_fiestalib_framing.py
+      - name: Retrieve pinned Emu Zone source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/ik-fiesta-emu-zone
+          git -C .upstream/ik-fiesta-emu-zone init
+          git -C .upstream/ik-fiesta-emu-zone fetch --depth=1 https://github.com/IkaronClaude/ik-fiesta-emu-zone.git 283e8ec41aff0c90c57f55c6d017fb4da58adf35
+          git -C .upstream/ik-fiesta-emu-zone checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD)" = "283e8ec41aff0c90c57f55c6d017fb4da58adf35"
+          test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
+      - name: Retrieve pinned Collab source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .upstream/ik-fiesta-collab
+          git -C .upstream/ik-fiesta-collab init
+          git -C .upstream/ik-fiesta-collab fetch --depth=1 https://github.com/IkaronClaude/ik-fiesta-collab.git eb69c9e9ff21a86942a6622d4223ba8abfa28a8d
+          git -C .upstream/ik-fiesta-collab checkout --detach FETCH_HEAD
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD)" = "eb69c9e9ff21a86942a6622d4223ba8abfa28a8d"
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
+      - name: World session integration checks
+        run: dotnet run --project tests/FiestaLab.WorldManagerChecks/FiestaLab.WorldManagerChecks.csproj -c Release
