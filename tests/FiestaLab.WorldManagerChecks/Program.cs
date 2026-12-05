@@ -826,6 +826,57 @@ try
     Check(restartedRoster.List(606,1).Single() is {CharacterId:16,TutorialState:0} restoredCreated &&
         restoredCreated.Appearance==approvedLook && restoredCreated.StarterKit?.WeaponId==250,
         "wire-created character survives restart with tutorial state and starter kit");
+    var tutorialSession=manager.Open(transfers.Issue(new WorldTransferIdentity(606,"wirecreator",1)),"wirecreator")
+        ?? throw new Exception("Missing tutorial session");
+    async Task<(ZoneReservation? Reservation, IReadOnlyList<FiestaLibReloaded.Networking.FiestaPacket> Replies)> TutorialWire(
+        ushort opcode,byte value)
+    {
+        using var wire=new MemoryStream();
+        using var connection=new FiestaLibReloaded.Networking.FiestaConnection(wire);
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var reservation=await WorldSelectionTransport.HandleAsync(connection,tutorialSession,
+            new FiestaLibReloaded.Networking.FiestaPacket(opcode,new byte[]{value}),
+            _=>presentation with {LoginMap="RouN",TutorialState=2},_=>9011,limit.Token);
+        wire.Position=0;
+        var replies=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+        while(wire.Position<wire.Length) replies.Add(await connection.ReadPacketAsync(limit.Token));
+        return (reservation,replies);
+    }
+    var unsolicited=await TutorialWire(0x1111,1);
+    Check(unsolicited.Reservation is null && unsolicited.Replies.Count==0 &&
+        tutorialSession.ListCharacters().Single().TutorialState==0,"unsolicited skip cannot change tutorial");
+    var question=await TutorialWire(0x1001,0);
+    Check(question.Reservation is null && question.Replies.Single().Opcode==0x1110 &&
+        question.Replies.Single().Payload.Span.SequenceEqual(new byte[1]) && world.PlayerCount==0,
+        "new avatar receives tutorial question rather than Zone address");
+    var playTutorial=await TutorialWire(0x1111,0);
+    Check(playTutorial.Reservation is null && playTutorial.Replies.Single().Opcode==0x1002 &&
+        tutorialSession.ListCharacters().Single().TutorialState==0,
+        "unsupported tutorial play request does not mark tutorial skipped");
+    _=await TutorialWire(0x1001,0);
+    _=await TutorialWire(0x1001,1);
+    var staleTutorial=await TutorialWire(0x1111,1);
+    Check(staleTutorial.Reservation is null && staleTutorial.Replies.Count==0 &&
+        tutorialSession.ListCharacters().Single().TutorialState==0,
+        "new selection cancels previous tutorial question");
+    _=await TutorialWire(0x1001,0);
+    var invalidAnswer=await TutorialWire(0x1111,2);
+    Check(invalidAnswer.Reservation is null && invalidAnswer.Replies.Single().Opcode==0x1002 &&
+        tutorialSession.ListCharacters().Single().TutorialState==0,
+        "only explicit skip value one is accepted");
+    _=await TutorialWire(0x1001,0);
+    var skipped=await TutorialWire(0x1111,1);
+    Check(skipped.Reservation is {CharacterId:16,MapId:1} &&
+        skipped.Replies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7032,0x7033,0x7034}) &&
+        tutorialSession.ListCharacters().Single().TutorialState==2 && world.PlayerCount==0,
+        "explicit skip persists and reserves original starting map");
+    var replayedSkip=await TutorialWire(0x1111,1);
+    var tutorialList=tutorialSession.BuildCharacterList(_=>presentation with {LoginMap="RouN",TutorialState=0});
+    Check(replayedSkip.Reservation is null && replayedSkip.Replies.Count==0 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(tutorialList.Payload.Span.Slice(128,4))==2 &&
+        tutorialSession.Close()==Outcome.Ok &&
+        new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root)).List(606,1).Single().TutorialState==2,
+        "skip cannot replay and state survives restart");
     Check(restartedRoster.List(303,1).Single().Appearance==appearance &&
           restartedRoster.List(101,1).Single().Appearance is null,
           "appearance survives restart and legacy entries remain unmodified");
@@ -833,7 +884,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=134) throw new Exception("Unexpected check count");
+if(count!=141) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
