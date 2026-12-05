@@ -9,7 +9,11 @@ public readonly record struct MobRuntimeRules(int Strength, int AttackRange, Mob
 
 // Single-owner composition of the immutable SHN catalogues and the newer map combat simulation.
 // Keep definitions shared; create independent runtime state for each spawn.
-public readonly record struct VisibleMob(int RuntimeId, int DefinitionId, PursuitPoint Position);
+public readonly record struct VisibleMob(int RuntimeId, int DefinitionId, PursuitPoint Position)
+{
+    public int Level { get; init; }
+    public MapMobHealth Health { get; init; }
+}
 public sealed record MobSpawnFailure(int Id,string GroupIndex,string MobName,int Attempts);
 public sealed record NavigablePopulationResult(int Spawned,IReadOnlyList<MobSpawnFailure> Failures);
 
@@ -202,11 +206,13 @@ public sealed class CatalogCombatMap
         var result = new List<VisibleMob>();
         foreach (var (id, slot) in instances.OrderBy(pair => pair.Key))
         {
-            if (!map.Health(id).Alive) continue;
+            var health = map.Health(id);
+            if (!health.Alive) continue;
             var position = slot.Actor.Position;
             long dx = (long)position.X - p.X, dy = (long)position.Y - p.Y;
             if (Math.Abs(dx) >= radius || Math.Abs(dy) >= radius || dx * dx + dy * dy >= limit) continue;
-            result.Add(new VisibleMob(id, slot.Definition.Id, position));
+            result.Add(new VisibleMob(id, slot.Definition.Id, position)
+                { Level = slot.Definition.Level, Health = health });
         }
         return result.AsReadOnly();
     }
