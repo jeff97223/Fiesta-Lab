@@ -131,6 +131,23 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return Select(entry.Slot, out route);
         }
 
+        // Internal boundary: the host must already have established the authorized Zone peer
+        // and obtained this exact reservation from the authenticated World session.
+        // A matching checksum report alone never grants admission.
+        public Outcome AdmitZoneEntry(ZoneReservation reservation,
+            FiestaLibReloaded.Networking.FiestaPacket packet, ZoneDataIntegrity integrity,
+            int destinationMapId, out CombatRoute? route)
+        {
+            route = null;
+            if (reservation is null || integrity is null ||
+                !ZoneEntryCodec.TryReadMapLogin(packet, out var request) || request is null ||
+                request.WorldHandle != reservation.WorldHandle ||
+                !string.Equals(request.CharacterName, reservation.CharacterName, StringComparison.Ordinal) ||
+                !integrity.Matches(request))
+                return Outcome.Invalid;
+            return RedeemZoneEntry(reservation, destinationMapId, out route);
+        }
+
         // Trusted Zone map transfer after its portal/admission policy succeeds.
         // Update the session route only on success so subsequent save uses the new map.
         public Outcome TransferZone(int destinationMapId, PursuitPoint arrival, out CombatRoute? route)
