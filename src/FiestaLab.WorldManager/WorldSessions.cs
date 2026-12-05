@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using FiestaLibReloaded.Networking;
 using FiestaLab.Content;
 using FiestaLab.Core;
 using FiestaLab.Login;
@@ -186,6 +188,51 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (character is null || state is null)
                 throw new InvalidDataException("Missing authoritative inventory state");
             return ZoneStarterInventoryCodec.Encode(character, state.Value, attributes);
+        }
+
+        // Assemble the initial level-one entry burst before notifying the host.
+        // No packets are sent here; attribute providers must be trusted and validated.
+        public IReadOnlyList<FiestaPacket> PrepareInitialZoneBurst(
+            Func<int, string?> resolveMap, StarterSkillCatalog catalog,
+            Func<InitialItemCell, byte[]?> attributes)
+        {
+            if (!owner.IsActive(this) || selected is not CombatRoute route || preparedLoad.HasValue)
+                throw new InvalidOperationException("No new initial Zone burst to prepare");
+            var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            string? mapName = resolveMap(route.MapId);
+            if (character is null || state is null || mapName is null)
+                throw new InvalidDataException("Missing authoritative initial Zone state");
+
+            // Encode from one captured state; failure leaves the load unprepared.
+            var packets = new List<FiestaPacket>();
+            packets.AddRange(ZoneCharacterCodec.EncodeInitial(character, state.Value, mapName));
+            byte[] EmptyQuest(int length)
+            {
+                var body = new byte[length];
+                BinaryPrimitives.WriteUInt32LittleEndian(body, (uint)character.CharacterId);
+                return body;
+            }
+            // Fresh P1 characters only: no quests, titles, buffs or group membership.
+            var doing = EmptyQuest(6);
+            doing[4] = 1;
+            var done = EmptyQuest(12);
+            BinaryPrimitives.WriteUInt16LittleEndian(done.AsSpan(6), 12);
+            packets.Add(new FiestaPacket(0x103A, doing));
+            packets.Add(new FiestaPacket(0x103B, done));
+            packets.Add(new FiestaPacket(0x10CE, EmptyQuest(6)));
+            packets.Add(new FiestaPacket(0x10D7, EmptyQuest(6)));
+            packets.AddRange(ZoneStarterSkillsCodec.Encode(character, state.Value, catalog));
+            packets.AddRange(ZoneStarterInventoryCodec.Encode(character, state.Value, attributes));
+            packets.Add(new FiestaPacket(0x1049, new byte[6]));
+            packets.Add(new FiestaPacket(0x104A, new byte[2]));
+            packets.Add(new FiestaPacket(0x1048, new byte[] { 255, 255, 255, 255 }));
+            // Coin exchange and periodic quests are not enabled in P1.
+            packets.Add(new FiestaPacket(0x10DE, new byte[16]));
+            packets.Add(new FiestaPacket(0x441E, new byte[16]));
+            packets.Add(ZoneMapLoadCodec.EncodeAck(character, state.Value));
+            preparedLoad = route;
+            return packets.AsReadOnly();
         }
 
         public bool IsZoneLoaded => owner.IsActive(this) && loadCompleted &&
