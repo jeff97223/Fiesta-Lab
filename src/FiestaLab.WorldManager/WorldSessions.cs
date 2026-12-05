@@ -304,6 +304,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // Trusted Zone host only: initial sight exchange after accepted client completion.
+        // Host owns radius and stable handle allocation, not the incoming packet.
+        public IReadOnlyList<FiestaPacket> BuildInitialMobSight(int radius, Func<int, ushort?> resolveHandle)
+        {
+            if (!IsZoneLoaded || selected is not CombatRoute route)
+                throw new InvalidOperationException("Zone load is not complete");
+            var mobs = owner.Roster.CaptureOwnedVisibleMobs(AccountId, WorldNumber, route, radius)
+                ?? throw new InvalidDataException("Missing owned map state");
+            return ZoneSightCodec.EncodeMobs(mobs, route.Identity.Handle, resolveHandle);
+        }
+
         private void ResetZoneLoad()
         {
             preparedLoad = null;
