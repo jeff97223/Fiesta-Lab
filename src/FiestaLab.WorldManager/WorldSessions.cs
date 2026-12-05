@@ -34,6 +34,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     {
         private readonly WorldSessions owner;
         private CombatRoute? selected;
+        private CombatRoute? preparedLoad;
+        private bool loadSent, loadCompleted;
         private ZoneReservation? pending;
         private long preparedAt;
         internal Session(WorldSessions owner, WorldTransferIdentity identity, ushort handle)
@@ -162,6 +164,53 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return ZoneCharacterCodec.EncodeInitial(character, state.Value, mapName);
         }
 
+        public bool IsZoneLoaded => owner.IsActive(this) && loadCompleted &&
+            selected.HasValue && preparedLoad == selected &&
+            owner.Roster.CaptureOwned(AccountId, WorldNumber, selected.Value) is not null;
+
+        // Prepare the final packet separately: intermediate entry packets must still
+        // be transmitted by the future host before this acknowledgement.
+        public FiestaLibReloaded.Networking.FiestaPacket PrepareZoneLoadAck()
+        {
+            if (!owner.IsActive(this) || selected is not CombatRoute route || preparedLoad.HasValue)
+                throw new InvalidOperationException("No new map load to acknowledge");
+            var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            if (character is null || state is null)
+                throw new InvalidDataException("Missing authoritative map load state");
+            var packet = ZoneMapLoadCodec.EncodeAck(character, state.Value);
+            preparedLoad = route;
+            return packet;
+        }
+
+        // Trusted host notification only after the complete entry burst was sent.
+        public bool MarkZoneLoadSent(CombatRoute route)
+        {
+            if (!owner.IsActive(this) || selected != route || preparedLoad != route ||
+                loadSent || owner.Roster.CaptureOwned(AccountId, WorldNumber, route) is null)
+                return false;
+            loadSent = true;
+            return true;
+        }
+
+        public bool CompleteZoneLoad(FiestaLibReloaded.Networking.FiestaPacket packet)
+        {
+            if (!owner.IsActive(this) || !loadSent || loadCompleted ||
+                selected is not CombatRoute route || preparedLoad != route ||
+                !ZoneMapLoadCodec.IsLoadComplete(packet) ||
+                owner.Roster.CaptureOwned(AccountId, WorldNumber, route) is null)
+                return false;
+            loadCompleted = true;
+            return true;
+        }
+
+        private void ResetZoneLoad()
+        {
+            preparedLoad = null;
+            loadSent = false;
+            loadCompleted = false;
+        }
+
         // Trusted Zone map transfer after its portal/admission policy succeeds.
         // Update the session route only on success so subsequent save uses the new map.
         public Outcome TransferZone(int destinationMapId, PursuitPoint arrival, out CombatRoute? route)
@@ -170,7 +219,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (!owner.IsActive(this) || selected is not CombatRoute current)
                 return Outcome.Missing;
             var result = owner.Roster.Transfer(AccountId, WorldNumber, current, destinationMapId, arrival, out route);
-            if (result == Outcome.Ok) selected = route;
+            if (result == Outcome.Ok)
+            {
+                selected = route;
+                ResetZoneLoad();
+            }
             return result;
         }
 
@@ -196,6 +249,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 selected = null;
             }
             pending = null;
+            ResetZoneLoad();
             owner.active.Remove(AccountId);
             return Outcome.Ok;
         }
