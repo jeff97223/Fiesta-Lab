@@ -176,6 +176,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return ZoneStarterSkillsCodec.Encode(character, state.Value, catalog);
         }
 
+        public IReadOnlyList<FiestaLibReloaded.Networking.FiestaPacket> BuildInitialInventoryPackets(
+            Func<InitialItemCell, byte[]?> attributes)
+        {
+            if (!owner.IsActive(this) || selected is not CombatRoute route || preparedLoad.HasValue)
+                throw new InvalidOperationException("Initial inventory requires the loading character");
+            var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            if (character is null || state is null)
+                throw new InvalidDataException("Missing authoritative inventory state");
+            return ZoneStarterInventoryCodec.Encode(character, state.Value, attributes);
+        }
+
         public bool IsZoneLoaded => owner.IsActive(this) && loadCompleted &&
             selected.HasValue && preparedLoad == selected &&
             owner.Roster.CaptureOwned(AccountId, WorldNumber, selected.Value) is not null;
