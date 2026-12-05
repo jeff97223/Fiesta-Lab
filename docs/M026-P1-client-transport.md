@@ -374,3 +374,6 @@ CSV NA2016_Binaries.csv fourni par le propriétaire, lu effectivement : 13 entr�
 - GamigoZR.exe : 3ac69237ed27553f1e910652907d4206fc259497609cfbf5be1d122fb8c774f6
 - Zone00 à Zone04 : db1cb42912556a4ea5cde5c18f15f2495b81465c70ca9c18ad5bc7e36611aff5
 Aucune signature Authenticode valide observée ; concordance de tailles et empreintes ne certifie ni provenance éditoriale ni innocuité. Prochaine action : analyse antivirus locale du dossier serveur, consulter le résultat et l'historique de protection ; aucune exclusion ni désactivation des protections. Exécution de binaires non vérifiés sur le PC principal déconseillée. Aucun lancement, modification moteur ou nouveau test client réel ; J01 inchangé.
+
+## Analyse Defender locale — 5 décembre 2026
+Capture Sécurité Windows : analyse personnalisée à 15:47, 1818 fichiers analysés, durée 3 secondes, 0 menace trouvée. Dossier Server demandé au propriétaire ; le chemin exact n'est pas affiché dans la capture. Résultat favorable, non certification d'innocuité des binaires non signés. Aucun lancement ni exclusion antivirus. Prochaine étape : préparer un environnement d'exécution isolé et une identité applicative sans droits administrateur ; conserver les protections et examiner les dépendances avant lancement de ressources autorisées. J01 non franchi, aucun changement moteur.
