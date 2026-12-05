@@ -644,6 +644,46 @@ try
     Check(initialSession.TickNormalAttack(10000,100).Outcome==Outcome.Missing &&
           initialSession.Close()==Outcome.Ok && world.PlayerCount==0,
           "stop and disconnect preserve authoritative state");
+    // Failure after the client completion, before post-load packets reach the peer.
+    var failingSession=manager.Open(transfers.Issue(new WorldTransferIdentity(505,"transportfail",1)),"transportfail")
+        ?? throw new Exception("Missing failure fixture session");
+    if(failingSession.CreateBasicCharacter(0,15,"FailureFixture",basicAppearance,starterCatalog,_=>1)!=Outcome.Ok)
+        throw new Exception("Failure fixture creation failed");
+    var failingReservation=failingSession.PrepareZoneEntry(0) ?? throw new Exception("Missing failure reservation");
+    if(failingSession.RedeemZoneEntry(failingReservation,1,out var failingRoute)!=Outcome.Ok || failingRoute is null)
+        throw new Exception("Failure fixture admission failed");
+    using var failureDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    var failureListener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+    failureListener.Start(1);
+    try
+    {
+        using var remoteFailure=new System.Net.Sockets.TcpClient(System.Net.Sockets.AddressFamily.InterNetwork);
+        await remoteFailure.ConnectAsync(System.Net.IPAddress.Loopback,((System.Net.IPEndPoint)failureListener.LocalEndpoint).Port,failureDeadline.Token);
+        using var localFailure=await failureListener.AcceptTcpClientAsync(failureDeadline.Token);
+        using var failureServer=new FiestaLibReloaded.Networking.FiestaConnection(localFailure.GetStream());
+        using var failurePeer=new FiestaLibReloaded.Networking.FiestaConnection(remoteFailure.GetStream());
+        int mapLookups=0;
+        var failedExchange=ZoneInitialTransport.ExchangeAsync(failureServer,failingSession,failingRoute.Value,
+            _=>++mapLookups==1?"RouN":"Unknown",starterSkills,c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot},
+            npcCatalog,mobs,10000,failureDeadline.Token).AsTask();
+        for(int i=0;i<18;i++) _=await failurePeer.ReadPacketAsync(failureDeadline.Token);
+        await failurePeer.WritePacketAsync(mapComplete,failureDeadline.Token);
+        bool failedAfterCompletion=false;
+        try { _=await failedExchange; }
+        catch(InvalidDataException) { failedAfterCompletion=true; }
+        Check(failedAfterCompletion && mapLookups==2 && !failingSession.IsZoneLoaded &&
+            !failingSession.TryHandleNormalAttackCommand(startAttack,10000),
+            "failed post-load projection revokes gameplay state");
+        using var retryWire=new MemoryStream();
+        using var retryConnection=new FiestaLibReloaded.Networking.FiestaConnection(retryWire);
+        Check(!await ZoneInitialTransport.ExchangeAsync(retryConnection,failingSession,failingRoute.Value,
+            _=>"RouN",starterSkills,c=>c.Box==8?new byte[65]:new byte[]{(byte)c.Lot},
+            npcCatalog,mobs,10000,failureDeadline.Token) && retryWire.ToArray().Length==0,
+            "partially sent admission cannot be retried");
+    }
+    finally { failureListener.Stop(); }
+    Check(failingSession.Close()==Outcome.Ok && world.PlayerCount==0,
+        "failed Zone session remains closable and saves through existing engine");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
     var savedKit=restartedRoster.List(404,1).Single().StarterKit;
     Check(savedKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7 } &&
@@ -658,7 +698,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=118) throw new Exception("Unexpected check count");
+if(count!=121) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
