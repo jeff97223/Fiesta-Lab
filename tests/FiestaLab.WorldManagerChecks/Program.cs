@@ -306,6 +306,12 @@ try
 
     var starterSkills=await StarterSkillCatalog.LoadAsync(Path.Combine(fixtureDirectory,"ActiveSkill.shn"),
         Path.Combine(fixtureDirectory,"PassiveSkill.shn"));
+    Check(starterSkills.AmbiguousIds.SequenceEqual(new ushort[]{9034}),
+          "original duplicate active skill identified without discarding unrelated definitions");
+    bool ambiguousSkill=false;
+    try { starterSkills.Classify(fighterKit! with { SkillIds=new ushort[]{9034} }); }
+    catch(InvalidDataException) { ambiguousSkill=true; }
+    Check(ambiguousSkill,"ambiguous skill refused when requested by starter kit");
     var classified=starterSkills.Classify(fighterKit!);
     Check(classified.Active.Concat(classified.Passive).Order().SequenceEqual(fighterKit!.SkillIds.Order()) &&
           classified.Active.Count+classified.Passive.Count==25,"starter skills classified against original tables");
@@ -368,7 +374,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=63) throw new Exception("Unexpected check count");
+if(count!=65) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
