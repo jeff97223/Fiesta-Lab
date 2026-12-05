@@ -13,7 +13,14 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     TimeProvider? timeProvider = null)
 {
     private readonly Dictionary<long, Session> active = new();
-    private ushort nextHandle;
+    private ushort nextHandle = 7999;
+    private readonly Dictionary<int, ZoneEntityHandles> mapHandles = new();
+    private ZoneEntityHandles HandlesFor(int mapId)
+    {
+        if (!mapHandles.TryGetValue(mapId, out var handles))
+            mapHandles.Add(mapId, handles = new ZoneEntityHandles());
+        return handles;
+    }
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private static readonly TimeSpan ZoneReservationLifetime = TimeSpan.FromSeconds(30);
 
@@ -22,7 +29,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         if (!transfers.TryRedeem(ticket, accountName, worldNumber, out var identity) || identity is null)
             return null;
         if (active.ContainsKey(identity.AccountId) || active.Count >= 128) return null;
-        do { nextHandle = nextHandle == ushort.MaxValue ? (ushort)1 : (ushort)(nextHandle + 1); }
+        do { nextHandle = nextHandle >= 9499 ? (ushort)8000 : (ushort)(nextHandle + 1); }
         while (active.Values.Any(s => s.Handle == nextHandle));
         var session = new Session(this, identity, nextHandle);
         active.Add(identity.AccountId, session);
@@ -327,6 +334,27 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ?? throw new InvalidDataException("Missing owned map state");
             return ZoneSightCodec.Encode(mobs, route.Identity.Handle, resolveMobHandle,
                 mapName, catalog, definitions, resolveNpcHandle);
+        }
+
+        // P1 host path: one stable registry shared by all viewers of the same map.
+        public IReadOnlyList<FiestaPacket> BuildInitialSight(int radius, Func<int,string?> resolveMap,
+            NpcPortalCatalog catalog, MobCatalog definitions)
+        {
+            if (!IsZoneLoaded || selected is not CombatRoute route)
+                throw new InvalidOperationException("Zone load is not complete");
+            var handles = owner.HandlesFor(route.MapId);
+            return BuildInitialSight(radius, resolveMap, catalog, definitions, handles.Mob, handles.Npc);
+        }
+
+        // Resolve only currently living nearby monsters on the owned route.
+        // This is a trusted host lookup, not yet an attack or a client packet handler.
+        public int? ResolveVisibleMob(ushort handle, int radius)
+        {
+            if (!IsZoneLoaded || selected is not CombatRoute route) return null;
+            int? id = owner.HandlesFor(route.MapId).ResolveMob(handle);
+            if (id is null) return null;
+            var mobs = owner.Roster.CaptureOwnedVisibleMobs(AccountId, WorldNumber, route, radius);
+            return mobs is not null && mobs.Any(m => m.RuntimeId == id.Value) ? id : null;
         }
 
         private void ResetZoneLoad()
