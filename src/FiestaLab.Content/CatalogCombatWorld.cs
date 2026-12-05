@@ -78,6 +78,13 @@ public sealed class CatalogCombatWorld
         var p = roster.Find(route.Identity) ?? throw new InvalidOperationException("Route invariant broken");
         return new(route, new(p.X,p.Y), roster.Capture(route.Identity));
     }
+    internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(CombatRoute route, int radius)
+    {
+        OutsideTick();
+        if (!Current(route)) throw new KeyNotFoundException("Stale or absent character route");
+        return loaded[route.MapId].CaptureVisibleMobs(route.Identity, radius);
+    }
+
     internal CombatCharacterSnapshot CaptureSnapshot(CombatRoute route)
     {
         var p = Capture(route);
