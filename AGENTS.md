@@ -16,6 +16,8 @@ Adopté à titre expérimental le 5 décembre 2026. Ce guide organise l'accès a
 - Aucun contournement de mécanismes de sécurité, aucune dépense ni exécution de ressources tierces non autorisées. Conserver les données de jeu privées et les registres historiques.
 - Préférer une action courte, vérifiable et utile au chemin critique. Ne pas créer de nouveaux dossiers, agents ou scripts de pilotage sans besoin démontré.
 
+- Ne jamais contacter de tiers, ni proposer au propriétaire de les contacter : interdiction permanente ROADMAP-001 §7. Lecture passive de sources publiques et tests locaux autorisés seulement ; rechercher une solution autonome.
+
 ## Sortie obligatoire
 - Ajouter le résultat, les références précises (commit, run, fichier, capture si disponible), limites, critère atteint ou non et prochaine action au rapport de mission existant. Ne pas effacer l'historique.
 - Actualiser PROJECT-INDEX uniquement si le pointeur vers la mission active ou les références structurelles changent ; l'état détaillé reste dans le rapport de mission.
@@ -27,4 +29,4 @@ Ce fichier est un point d'entrée lisible par les assistants de code qui le pren
 ## Signalement des actions du propriétaire (5 décembre 2026)
 - Continuer les actions réalisables dans le périmètre convenu quand le propriétaire dit « ok continu », sans demander de confirmations superflues.
 - Lorsqu'une intervention, décision, capture, exécution locale ou autorisation explicite du propriétaire est indispensable, placer un titre très visible « 🔴 ACTION REQUISE DE TA PART » en gros et en rouge si l'interface le permet, suivi de l'action précise. Ne pas utiliser cette alerte pour une simple information ou une étape que l'assistant peut réaliser seul.
-- Ne pas assimiler « ok continu » à la réalisation d'une action locale ni à une autorisation de changer de phase ou de publier un message externe. En cas de blocage réel, ne pas multiplier les travaux sans valeur directe.
+- Ne pas assimiler « ok continu » à la réalisation d'une action locale ni à une autorisation de changer de phase. Toute prise de contact externe est interdite par ROADMAP-001. En cas de blocage réel, ne pas multiplier les travaux sans valeur directe.
