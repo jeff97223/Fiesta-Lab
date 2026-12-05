@@ -394,8 +394,21 @@ try
           !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1803,new byte[]{0})) &&
           !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1802,Array.Empty<byte>())),
           "only exact completion after trusted send notification accepted");
-    Check(initialSession.CompleteZoneLoad(mapComplete) && initialSession.IsZoneLoaded &&
-          !initialSession.CompleteZoneLoad(mapComplete),"map completion accepted exactly once");
+    Check(initialSession.CompleteZoneLoad(mapComplete,out var refresh) && initialSession.IsZoneLoaded &&
+          !initialSession.CompleteZoneLoad(mapComplete,out var duplicateRefresh) && duplicateRefresh.Count==0,
+          "map completion accepted exactly once");
+    Check(refresh.Select(p=>(int)p.Opcode).SequenceEqual(new int[]{0x1035,0x240E,0x240F,0x245F}),
+          "post-load parameter refresh packet order");
+    var paramBody=refresh[0].Payload.ToArray();
+    Check(paramBody.Length==131 && paramBody[0]==26 && paramBody[1]==0x10 && paramBody[6]==0x11 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(paramBody.AsSpan(2))==52 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(paramBody.AsSpan(7))==10 &&
+          Enumerable.Range(2,24).All(i=>System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(paramBody.AsSpan(2+5*i))==0),
+          "post-load refresh uses initial HP/SP with provisional remaining parameters");
+    Check(refresh[1].Payload.Span.SequenceEqual(new byte[]{52,0,0,0,1,0}) &&
+          refresh[2].Payload.Span.SequenceEqual(new byte[]{10,0,0,0}) &&
+          refresh[3].Payload.Span.SequenceEqual(new byte[4]),
+          "post-load HP SP LP exact payload sizes and values");
     Check(initialSession.TransferZone(2,new(10,0),out var nextLoadRoute)==Outcome.Ok &&
           nextLoadRoute.HasValue && !initialSession.IsZoneLoaded &&
           !initialSession.CompleteZoneLoad(mapComplete) && !initialSession.MarkZoneLoadSent(initialRoute!.Value),
@@ -419,7 +432,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=75) throw new Exception("Unexpected check count");
+if(count!=78) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
