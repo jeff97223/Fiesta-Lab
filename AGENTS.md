@@ -23,3 +23,8 @@ Adopté à titre expérimental le 5 décembre 2026. Ce guide organise l'accès a
 - Pendant l'essai, ajouter une ligne de mesure au rapport de mission selon PROJECT-INDEX ; aucune nouvelle mission consacrée uniquement à mesurer l'organisation.
 
 Ce fichier est un point d'entrée lisible par les assistants de code qui le prennent en charge. Pour une conversation ChatGPT, sa lecture exige un accès effectif au dépôt et l'instruction de projet correspondante ; il ne s'agit pas d'une automatisation garantie.
+
+## Signalement des actions du propriétaire (5 décembre 2026)
+- Continuer les actions réalisables dans le périmètre convenu quand le propriétaire dit « ok continu », sans demander de confirmations superflues.
+- Lorsqu'une intervention, décision, capture, exécution locale ou autorisation explicite du propriétaire est indispensable, placer un titre très visible « 🔴 ACTION REQUISE DE TA PART » en gros et en rouge si l'interface le permet, suivi de l'action précise. Ne pas utiliser cette alerte pour une simple information ou une étape que l'assistant peut réaliser seul.
+- Ne pas assimiler « ok continu » à la réalisation d'une action locale ni à une autorisation de changer de phase ou de publier un message externe. En cas de blocage réel, ne pas multiplier les travaux sans valeur directe.
