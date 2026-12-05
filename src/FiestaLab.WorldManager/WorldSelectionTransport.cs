@@ -16,8 +16,8 @@ public static class WorldSelectionTransport
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(session);
-        if (request.Opcode != 0x1001 || request.Payload.Length != 1)
-            throw new InvalidDataException("Invalid character selection frame");
+        if (request.Opcode is not (0x1001 or 0x1111) || request.Payload.Length != 1)
+            throw new InvalidDataException("Invalid character selection or tutorial frame");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var token = deadline.Token;
@@ -25,7 +25,19 @@ public static class WorldSelectionTransport
         bool sent = false;
         try
         {
-            reservation = session.PrepareWireZoneEntry(request.Payload.Span[0], resolveProfile, out ushort error);
+            ushort error;
+            reservation = request.Opcode == 0x1001
+                ? session.PrepareWireZoneEntry(request.Payload.Span[0], resolveProfile, out error)
+                : session.AnswerWireTutorial(request.Payload.Span[0], out error);
+            if (reservation is null && error == 0)
+            {
+                if (request.Opcode == 0x1001)
+                {
+                    try { await connection.WritePacketAsync(new FiestaPacket(0x1110,new byte[1]),token); }
+                    catch { session.CancelWireTutorial(); throw; }
+                }
+                return null;
+            }
             ushort? port = reservation is null ? null : resolveLocalZonePort(reservation.MapId);
             if (reservation is null || port is null or 0)
             {
