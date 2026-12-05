@@ -318,3 +318,16 @@ Dossier permanent privé [DECOMPILE](https://drive.google.com/drive/folders/1GIj
 
 ## Comparaison des approches NA2016 — aparté du 5 décembre 2026
 ROADMAP relue. Documentation publique Astra et Fiesta Heroes (https://github.com/Alx-Benjamin/Astra ; https://doc.fiestaheroes.com/docs/server_and_client_setup) : réutilisation des exécutables serveur historiques, non équivalente à une réimplémentation du serveur. Relecture directe Pinata 80b487f92696e8d962da781946db9e38d4029bd4 : README blob 44f11e3f4eab6d0b83d632f412a1aec956c7a26d revendique client 2016 non modifié, connexion/sélection v0.1.0, entrée monde v0.2.0, jeu non encore jouable à cette révision ; docs/technical/flows/login.md et lib/login/handler.ex relus, traitement de sécurité simplifié, pas de fournisseur authentique établi. Estrella LoginHandler.cs blob fb4e8327d97fe2d457ad46c06693a02e1d1f2a5e et DragonFiesta UserHandlers.cs blob 8e3bb36706b672447aa58114c49505f376692a5d relus ; aucun fournisseur complet compatible NA2016 établi. Les revendications Pinata ne sont ni un test Fiesta Lab ni preuve d'identité exacte de tous les binaires utilisés. Aucun changement de phase, de moteur, nouveau CI ou test réel. Priorité P1 : examiner les preuves de compatibilité et provenance disponibles sans reproduire une validation de sécurité simplifiée. J01 reste non franchi.
+
+## Sauvegardes SQL NA2016 — contrôle d'intégrité (5 décembre 2026)
+ROADMAP relue. Sept fichiers .bak transmis par le propriétaire. Lecture effective des octets, comparaison de taille et SHA1 Git blob (en-tête `blob <taille>\0` puis octets) à l'arbre FiestaHeroes/NA2016 e796e73a3821905f8a3a76889c1c1cc134631441, Server/Databases. 7/7 concordances, total 33579008 octets. Tous commencent par la signature TAPE. Empreintes SHA256 recalculées :
+| Fichier | Octets | SHA256 |
+|---|---:|---|
+| Account.bak | 4509696 | 64b1ef54e502dc509d387b505ebb4b5447964ea7a420b5ba2936f0b5f94373d5 |
+| AccountLog.bak | 4640768 | dd5fe151dd04babc5835d335ae7a7c989cc59671ed71d222a4720935a8c044be |
+| OperatorTool.bak | 3702784 | 44671e8d725597ee035343c5e25973e96e224da3f4386e1d61f2e394b2725a1f |
+| Options.bak | 3985408 | ee4f5348509894865ca1459c24c1be12f772d0b8d1621014b39f74d3e8eb2149 |
+| StatisticsData.bak | 3710976 | 94b8785d4867d999c8a48b8c2981f0950470fedbd93a073911ba53464bbc47e1 |
+| World00_Character.bak | 9371648 | f697356132d3d3549b4109d4b797a52a2c3019d81e9aeabc42b9b6b0a401f4bf |
+| World00_GameLog.bak | 3657728 | 737601f6414cb052573c86748d2cc1edb246d5cecdc154f504850704653cf641 |
+Correspondance binaire à la référence, pas preuve de sécurité, de cohérence SQL interne ou de restaurabilité. Aucun contenu de comptes consulté, aucune restauration/exécution, aucun fichier modifié. SQL Server 2022 Developer en cours de téléchargement sur le PC selon capture utilisateur ; SSMS non confirmé installé. Prochaine vérification : achever installation SQL et examiner les en-têtes/RESTORE VERIFYONLY des sauvegardes autorisées avant toute restauration, conserver originaux intacts. Environnement de référence isolé recommandé ; décision utilisateur de préparer SQL sur PC principal ne valide pas les exécutables anciens ni les modifications des protections. Aucun test client réel ni changement moteur, J01 non franchi.
