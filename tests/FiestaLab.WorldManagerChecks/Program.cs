@@ -97,6 +97,35 @@ try
     Check(session.AccountId==101 && session.WorldNumber==1 && session.Handle!=0 &&
           manager.Open(ticket,"first")==null,"valid ticket redeemed exactly once");
     Check(session.ListCharacters().Single().CharacterId==10,"ticket identity determines roster");
+    var presentation=new AvatarPresentation
+    {
+        Level=7, LoginMap="Rou", Gender=1, Class=3, Race=2,
+        Hair=4, HairColor=5, Face=6,
+        Equipment=Enumerable.Repeat(ushort.MaxValue,20).ToArray(),
+        LeftUpgrade=1, RightUpgrade=2, BodyUpgrade=3, LegUpgrade=4, ShoesUpgrade=5,
+        TutorialState=2, TutorialStep=7
+    };
+    var packet=session.BuildCharacterList(_=>presentation);
+    var body=packet.Payload.ToArray();
+    Check(packet.Opcode==0x0C14 && body.Length==133 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(body)==session.Handle && body[2]==1,
+          "character list header and exact 130-byte entry");
+    var decoded=packet.ReadBody<FiestaLibReloaded.Networking.Structs.PROTO_NC_USER_LOGINWORLD_ACK>();
+    Check(decoded.numofavatar==1 && decoded.avatar[0].chrregnum==10 &&
+          decoded.avatar[0].level==7 && decoded.avatar[0].shape.chrclass==3 &&
+          decoded.avatar[0].shape.gender==1 && decoded.avatar[0].shape.race==2 &&
+          decoded.avatar[0].name.n5_name.Take(5).SequenceEqual(System.Text.Encoding.ASCII.GetBytes("First")),
+          "FiestaLib decodes owned character and appearance");
+    Check(body[3+88]==0x21 && body[3+89]==0x43 && body[3+90]==0xF5 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(3+125,4))==2 &&
+          body[3+129]==7, "upgrade and tutorial bytes explicitly preserved");
+    var empty=CharacterListCodec.Encode(1,Array.Empty<OwnedCharacter>(),_=>null);
+    Check(empty.Payload.Span.SequenceEqual(new byte[]{1,0,0}),"empty roster encodes header only");
+    bool refused=false;
+    try { session.BuildCharacterList(_=>null); }
+    catch(InvalidDataException) { refused=true; }
+    Check(refused,"missing presentation refused instead of inventing character data");
+
     Check(manager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first")==null,"duplicate active account refused");
     Check(session.Select(1,out _)==Outcome.Missing && world.PlayerCount==0,"other account slot inaccessible");
     Check(session.Select(0,out var route)==Outcome.Ok && route.HasValue &&
@@ -112,7 +141,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=12) throw new Exception("Unexpected check count");
+if(count!=17) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
