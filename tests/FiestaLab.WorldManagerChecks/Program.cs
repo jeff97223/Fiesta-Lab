@@ -302,6 +302,33 @@ try
           "Zone base uses original resources and current engine coordinates");
     Check(initialPackets[1].Payload.Span.SequenceEqual(new byte[]{5,7,8,9}),
           "Zone shape uses persisted appearance");
+
+    var mapComplete=new FiestaLibReloaded.Networking.FiestaPacket(0x1803,Array.Empty<byte>());
+    Check(!initialSession.IsZoneLoaded && !initialSession.CompleteZoneLoad(mapComplete),
+          "early map completion rejected");
+    var loadAck=initialSession.PrepareZoneLoadAck();
+    var loadBody=loadAck.Payload.ToArray();
+    Check(loadAck.Opcode==0x1802 && loadBody.Length==242 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(loadBody)==initialRoute!.Value.Identity.Handle &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(loadBody.AsSpan(146))==52 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(loadBody.AsSpan(150))==10 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(loadBody.AsSpan(234))==6888 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(loadBody.AsSpan(238))==7045,
+          "map load acknowledgement exact layout and initial parameters");
+    Check(!initialSession.CompleteZoneLoad(mapComplete) &&
+          !initialSession.MarkZoneLoadSent(initialRoute!.Value with {MapId=2}),
+          "prepared acknowledgement does not authorize completion or another route");
+    Check(initialSession.MarkZoneLoadSent(initialRoute!.Value) &&
+          !initialSession.MarkZoneLoadSent(initialRoute!.Value) &&
+          !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1803,new byte[]{0})) &&
+          !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1802,Array.Empty<byte>())),
+          "only exact completion after trusted send notification accepted");
+    Check(initialSession.CompleteZoneLoad(mapComplete) && initialSession.IsZoneLoaded &&
+          !initialSession.CompleteZoneLoad(mapComplete),"map completion accepted exactly once");
+    Check(initialSession.TransferZone(2,new(10,0),out var nextLoadRoute)==Outcome.Ok &&
+          nextLoadRoute.HasValue && !initialSession.IsZoneLoaded &&
+          !initialSession.CompleteZoneLoad(mapComplete) && !initialSession.MarkZoneLoadSent(initialRoute!.Value),
+          "map transfer invalidates previous load state");
     bool unmapped=false;
     try { initialSession.BuildInitialZonePackets(_=>null); }
     catch(InvalidDataException) { unmapped=true; }
@@ -321,7 +348,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=53) throw new Exception("Unexpected check count");
+if(count!=59) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
