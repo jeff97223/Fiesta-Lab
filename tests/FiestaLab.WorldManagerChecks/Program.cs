@@ -155,7 +155,7 @@ try
           creation.CreateCharacter(1,13,"Fourth",1,new(10,0),1000,appearance)==Outcome.Invalid,
           "closed session cannot create character");
 
-    if (args.Length != 1) throw new Exception("Expected reviewed NA2016 DefaultCharacterData.txt path");
+    if (args.Length != 2) throw new Exception("Expected reviewed NA2016 DefaultCharacterData.txt and ItemInfo.shn paths");
     var defaults = CharacterCreationCatalog.Parse(File.ReadAllText(args[0]));
     Check(defaults.Starts.Count==6 && defaults.Items.Count==22 && defaults.Skills.Count==476 &&
           defaults.Shapes.Count==6 && defaults.Shortcuts.Count==25,"parse all reviewed NA2016 creation rows");
@@ -163,19 +163,34 @@ try
     Check(fighter is { Map:"RouN", X:6888, Y:7045, Hp:52, Sp:10, Level:1, Experience:0 } &&
           defaults.Items.Any(i=>i.Class==1 && i.ItemId==250 && i.Lot==1) &&
           defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
+    var starterCatalog=await CharacterStarterCatalog.LoadAsync(defaults,args[1]);
+    var fighterKit=starterCatalog.Find(1);
+    Check(fighterKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7, Money:0 } &&
+          fighterKit.Items.Count==2 && fighterKit.SkillIds.Count==25 &&
+          fighterKit.InitialEquipment().Count(id=>id==250)==1,
+          "resolve real ItemInfo starter weapon and creation resources");
+    Check(new byte[]{1,6,11,16,21}.All(id=>starterCatalog.Find(id) is not null) &&
+          starterCatalog.Find(26) is null && starterCatalog.Find(16)!.SkillIds.Contains((ushort)6000),
+          "ordinary class kits and initial mage skill resolved");
     var starter=manager.Open(transfers.Issue(new WorldTransferIdentity(404,"starter",1)),"starter") ??
         throw new Exception("Missing starter session");
     var basicAppearance=new CharacterAppearance(0,1,1,7,8,9);
-    Check(starter.CreateBasicCharacter(0,14,"Starter",basicAppearance,defaults,_=>null)==Outcome.Invalid &&
-          starter.CreateBasicCharacter(0,14,"Starter",basicAppearance with {Class=26},defaults,_=>1)==Outcome.Invalid,
+    Check(starter.CreateBasicCharacter(0,14,"Starter",basicAppearance,starterCatalog,_=>null)==Outcome.Invalid &&
+          starter.CreateBasicCharacter(0,14,"Starter",basicAppearance with {Class=26},starterCatalog,_=>1)==Outcome.Invalid,
           "unmapped starting map and advanced starting level refused");
-    Check(starter.CreateBasicCharacter(0,14,"Starter",basicAppearance,defaults,
+    Check(starter.CreateBasicCharacter(0,14,"Starter",basicAppearance,starterCatalog,
           map=>map=="RouN"?1:null)==Outcome.Ok,"basic creation uses trusted map resolution");
     var started=new JsonCombatCharacterStore(root).Load(14);
     Check(started is { X:6888,Y:7045,Hp:52,MaxHp:52,Experience:0 } &&
           starter.ListCharacters().Single().Appearance==basicAppearance && starter.Close()==Outcome.Ok,
           "original starting position and HP persisted");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
+    var savedKit=restartedRoster.List(404,1).Single().StarterKit;
+    Check(savedKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7 } &&
+          savedKit.Items.Count==2 && savedKit.SkillIds.SequenceEqual(fighterKit!.SkillIds) &&
+          savedKit.InitialEquipment().SequenceEqual(fighterKit.InitialEquipment()),
+          "initial grant persisted once and restored with ownership");
+
     Check(restartedRoster.List(303,1).Single().Appearance==appearance &&
           restartedRoster.List(101,1).Single().Appearance is null,
           "appearance survives restart and legacy entries remain unmodified");
@@ -183,7 +198,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=27) throw new Exception("Unexpected check count");
+if(count!=30) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
