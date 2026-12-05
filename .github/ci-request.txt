@@ -9,3 +9,5 @@ M026 | network | world list and transfer reservations
 M026 | network | complete rolling transport transform
 
 M026 | full | account character ownership integration
+
+M026 | world | integration of ticket and character session
