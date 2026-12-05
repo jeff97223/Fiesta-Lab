@@ -73,3 +73,5 @@ M026 | world | creation policy and avatar creation wire
 M026 | world | tutorial skip and persisted selection
 
 M026 | world | integrated Login World Zone TCP scenario
+
+M026 | world | observed NA2016 warrior starter attributes
