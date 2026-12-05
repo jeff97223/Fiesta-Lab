@@ -50,6 +50,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private byte attackSequence, damageIndex;
         private ushort targetHpOrder;
         private ZoneReservation? pending;
+        private OwnedCharacter? tutorialQuestion;
         private long preparedAt;
         internal Session(WorldSessions owner, WorldTransferIdentity identity, ushort handle)
         {
@@ -122,6 +123,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             if (!owner.IsActive(this) || selected.HasValue || slot > 5) return null;
             pending = null;
+            tutorialQuestion = null;
             var character = ListCharacters().SingleOrDefault(c => c.Slot == slot);
             var snapshot = owner.Roster.SavedCharacter(AccountId, WorldNumber, slot);
             if (character is null || snapshot is null || snapshot.CharacterId != character.CharacterId)
@@ -136,20 +138,42 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (ReferenceEquals(pending, reservation)) pending = null;
         }
 
-        // Already authenticated World session. This P1 path supports only
-        // characters whose trusted presentation records tutorial completion.
+        // A zero error for selection means a tutorial question, not admission.
         internal ZoneReservation? PrepareWireZoneEntry(byte slot,
             Func<OwnedCharacter, AvatarPresentation?> resolve, out ushort error)
         {
             error = 0x145;
             if (!owner.IsActive(this) || selected.HasValue) return null;
+            tutorialQuestion = null;
             if (slot > 5) { error = 0x143; return null; }
             pending = null;
             var character = ListCharacters().SingleOrDefault(c => c.Slot == slot);
             if (character is null) { error = 0x31EB; return null; }
+            if (character.TutorialState == 0)
+            {
+                tutorialQuestion = character;
+                error = 0;
+                return null;
+            }
             if ((character.TutorialState ?? resolve(character)?.TutorialState) != 2) return null;
             return PrepareZoneEntry(slot);
         }
+
+        // A zero error here means an unsolicited/stale answer: no response.
+        internal ZoneReservation? AnswerWireTutorial(byte answer, out ushort error)
+        {
+            error = 0;
+            var question = tutorialQuestion;
+            tutorialQuestion = null;
+            if (!owner.IsActive(this) || selected.HasValue || question is null) return null;
+            error = 0x145;
+            if (answer != 1) return null;
+            if (owner.Roster.SkipTutorial(AccountId, WorldNumber, question.Slot, question.CharacterId) != Outcome.Ok)
+                return null;
+            return PrepareZoneEntry(question.Slot);
+        }
+
+        internal void CancelWireTutorial() => tutorialQuestion = null;
 
         // Trusted server boundary only: call after successful network-level admission.
         // Object identity, not client-supplied fields, establishes this internal reservation.
@@ -548,6 +572,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 selected = null;
             }
             pending = null;
+            tutorialQuestion = null;
             ResetZoneLoad();
             owner.active.Remove(AccountId);
             return Outcome.Ok;
