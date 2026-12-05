@@ -15,6 +15,7 @@ public static class ZoneInitialTransport
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(session);
         bool success = false;
+        bool prepared = false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var token = deadline.Token;
@@ -24,6 +25,7 @@ public static class ZoneInitialTransport
             token.ThrowIfCancellationRequested();
             // The complete first burst is prepared before any write.
             var burst = session.PrepareInitialZoneBurst(resolveMap, skills, attributes);
+            prepared = true;
             foreach (var packet in burst)
                 await connection.WritePacketAsync(packet, token);
             if (!session.MarkZoneLoadSent(route)) return false;
@@ -44,7 +46,11 @@ public static class ZoneInitialTransport
         {
             // A partial exchange is not retryable on this connection.
             // Session close/save remains the authenticated host's responsibility.
-            if (!success) connection.Dispose();
+            if (!success)
+            {
+                if (prepared) session.InvalidateInitialLoad(route);
+                connection.Dispose();
+            }
         }
     }
 }
