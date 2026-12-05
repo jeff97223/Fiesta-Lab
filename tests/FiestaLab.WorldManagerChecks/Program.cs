@@ -394,9 +394,21 @@ try
           !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1803,new byte[]{0})) &&
           !initialSession.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1802,Array.Empty<byte>())),
           "only exact completion after trusted send notification accepted");
-    Check(initialSession.CompleteZoneLoad(mapComplete,out var refresh) && initialSession.IsZoneLoaded &&
-          !initialSession.CompleteZoneLoad(mapComplete,out var duplicateRefresh) && duplicateRefresh.Count==0,
+    Check(initialSession.CompleteZoneLoad(mapComplete,out var equipment,out var refresh) && initialSession.IsZoneLoaded &&
+          !initialSession.CompleteZoneLoad(mapComplete,out var duplicateEquipment,out var duplicateRefresh) &&
+          duplicateEquipment.Count==0 && duplicateRefresh.Count==0,
           "map completion accepted exactly once");
+    Check(equipment.Count==30 && equipment.Take(29).All(p=>p.Opcode==0x1C04 && p.Payload.Length==3) &&
+          equipment.Take(29).Select(p=>(int)p.Payload.Span[2]).SequenceEqual(Enumerable.Range(1,29)) &&
+          equipment.Take(29).All(p=>System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==initialRoute!.Value.Identity.Handle),
+          "post-load equipment clears all 29 slots for the owned handle");
+    var worn=equipment[29].Payload.ToArray();
+    Check(equipment[29].Opcode==0x1C05 && worn.Length==9 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(worn)==initialRoute!.Value.Identity.Handle &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(2))==250 &&
+          worn[4]==0 && worn[5]==fighterKit!.WeaponSlot && worn[6]==255 && worn[7]==255 && worn[8]==0,
+          "post-load equipped starter weapon appearance");
+
     Check(refresh.Select(p=>(int)p.Opcode).SequenceEqual(new int[]{0x1035,0x240E,0x240F,0x245F}),
           "post-load parameter refresh packet order");
     var paramBody=refresh[0].Payload.ToArray();
@@ -432,7 +444,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=78) throw new Exception("Unexpected check count");
+if(count!=80) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
