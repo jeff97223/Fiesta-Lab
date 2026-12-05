@@ -770,6 +770,52 @@ try
     finally { failureListener.Stop(); }
     Check(failingSession.Close()==Outcome.Ok && world.PlayerCount==0,
         "failed Zone session remains closable and saves through existing engine");
+    var creationPolicy=await CharacterCreationPolicy.LoadAsync(fixtureDirectory);
+    string wireName=Enumerable.Range(1,100).Select(i=>"LabHero"+i).First(creationPolicy.AllowsName);
+    var approvedLook=new CharacterAppearance(0,1,1,creationPolicy.FreeHair[0],
+        creationPolicy.FreeColors[0],creationPolicy.FreeFaces[0]);
+    Check(creationPolicy.AllowsAppearance(approvedLook) && !creationPolicy.AllowsName("Bad Name"),
+        "reviewed name and grade-zero appearance tables loaded");
+    var wireCreator=manager.Open(transfers.Issue(new WorldTransferIdentity(606,"wirecreator",1)),"wirecreator")
+        ?? throw new Exception("Missing wire creator");
+    int allocated=0;
+    async Task<(bool Created, FiestaLibReloaded.Networking.FiestaPacket Reply)> CreateWire(
+        byte requestedSlot,string requestedName,byte requestedClass)
+    {
+        byte[] data=new byte[25];
+        data[0]=requestedSlot;
+        System.Text.Encoding.ASCII.GetBytes(requestedName).CopyTo(data,1);
+        data[21]=(byte)((requestedClass<<2)|3); // untrusted race bits deliberately wrong
+        data[22]=approvedLook.Hair;data[23]=approvedLook.HairColor;data[24]=approvedLook.Face;
+        using var wire=new MemoryStream();
+        using var connection=new FiestaLibReloaded.Networking.FiestaConnection(wire);
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        bool created=await WorldCreationTransport.HandleAsync(connection,wireCreator,
+            new FiestaLibReloaded.Networking.FiestaPacket(0x1401,data),starterCatalog,creationPolicy,
+            ()=>16+allocated++,_=>1,limit.Token);
+        wire.Position=0;
+        return (created,await connection.ReadPacketAsync(limit.Token));
+    }
+    var badCreate=await CreateWire(0,"Bad Name",1);
+    var badClassCreate=await CreateWire(0,wireName,26);
+    Check(!badCreate.Created && badCreate.Reply.Opcode==0x1404 &&
+        badCreate.Reply.Payload.Span.SequenceEqual(new byte[]{0x82,0}) &&
+        !badClassCreate.Created && badClassCreate.Reply.Payload.Span.SequenceEqual(new byte[]{0x83,0}) &&
+        allocated==0 && wireCreator.ListCharacters().Count==0,
+        "invalid name and advanced class refused before character allocation");
+    var goodCreate=await CreateWire(0,wireName,1);
+    var createdOwned=wireCreator.ListCharacters().Single();
+    Check(goodCreate.Created && goodCreate.Reply.Opcode==0x1406 &&
+        goodCreate.Reply.Payload.Length==131 && goodCreate.Reply.Payload.Span[0]==1 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(goodCreate.Reply.Payload.Span[1..])==16 &&
+        System.Text.Encoding.ASCII.GetString(goodCreate.Reply.Payload.Span.Slice(28,4))=="RouN" &&
+        goodCreate.Reply.Payload.Span[45]==5 && goodCreate.Reply.Payload.Span[121]==0 &&
+        createdOwned.Appearance==approvedLook && createdOwned.TutorialState==0 &&
+        createdOwned.StarterKit?.WeaponId==250 && world.PlayerCount==0,
+        "wire creation returns new avatar and stores approved race, kit and tutorial state");
+    var duplicateCreate=await CreateWire(0,wireName,1);
+    Check(!duplicateCreate.Created && duplicateCreate.Reply.Payload.Span.SequenceEqual(new byte[]{0x85,0}) &&
+        allocated==1 && wireCreator.Close()==Outcome.Ok,"occupied slot refused without duplicate creation");
     var restartedRoster=new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root));
     var savedKit=restartedRoster.List(404,1).Single().StarterKit;
     Check(savedKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7 } &&
@@ -777,6 +823,9 @@ try
           savedKit.InitialEquipment().SequenceEqual(fighterKit.InitialEquipment()),
           "initial grant persisted once and restored with ownership");
 
+    Check(restartedRoster.List(606,1).Single() is {CharacterId:16,TutorialState:0} restoredCreated &&
+        restoredCreated.Appearance==approvedLook && restoredCreated.StarterKit?.WeaponId==250,
+        "wire-created character survives restart with tutorial state and starter kit");
     Check(restartedRoster.List(303,1).Single().Appearance==appearance &&
           restartedRoster.List(101,1).Single().Appearance is null,
           "appearance survives restart and legacy entries remain unmodified");
@@ -784,7 +833,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=129) throw new Exception("Unexpected check count");
+if(count!=134) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
