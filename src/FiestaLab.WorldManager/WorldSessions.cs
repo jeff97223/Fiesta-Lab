@@ -1,0 +1,72 @@
+using FiestaLab.Content;
+using FiestaLab.Core;
+using FiestaLab.Login;
+
+namespace FiestaLab.WorldManager;
+
+// One trusted, serial owner. No network listener and no authentication fallback.
+public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacterRoster roster, byte worldNumber)
+{
+    private readonly Dictionary<long, Session> active = new();
+    private ushort nextHandle;
+
+    public Session? Open(ReadOnlySpan<byte> ticket, string accountName)
+    {
+        if (!transfers.TryRedeem(ticket, accountName, worldNumber, out var identity) || identity is null)
+            return null;
+        if (active.ContainsKey(identity.AccountId) || active.Count >= 128) return null;
+        do { nextHandle = nextHandle == ushort.MaxValue ? (ushort)1 : (ushort)(nextHandle + 1); }
+        while (active.Values.Any(s => s.Handle == nextHandle));
+        var session = new Session(this, identity, nextHandle);
+        active.Add(identity.AccountId, session);
+        return session;
+    }
+
+    private bool IsActive(Session session) =>
+        active.TryGetValue(session.AccountId, out var current) && ReferenceEquals(current, session);
+
+    public sealed class Session
+    {
+        private readonly WorldSessions owner;
+        private CombatRoute? selected;
+        internal Session(WorldSessions owner, WorldTransferIdentity identity, ushort handle)
+        {
+            this.owner = owner;
+            AccountId = identity.AccountId;
+            WorldNumber = identity.WorldNumber;
+            Handle = handle;
+        }
+        public long AccountId { get; }
+        public byte WorldNumber { get; }
+        public ushort Handle { get; }
+
+        public IReadOnlyList<OwnedCharacter> ListCharacters() =>
+            owner.IsActive(this) ? owner.Roster.List(AccountId, WorldNumber) : Array.Empty<OwnedCharacter>();
+
+        public Outcome Select(byte slot, out CombatRoute? route)
+        {
+            route = null;
+            if (!owner.IsActive(this) || selected.HasValue) return Outcome.Invalid;
+            var result = owner.Roster.Connect(AccountId, WorldNumber, slot, Handle, out route);
+            if (result == Outcome.Ok) selected = route;
+            return result;
+        }
+
+        // A trusted Zone owner will provide the latest route after map transfers.
+        // Until then a stale route or failed save must retain the session, not silently lose progress.
+        public Outcome Close()
+        {
+            if (!owner.IsActive(this)) return Outcome.Missing;
+            if (selected is CombatRoute route)
+            {
+                var result = owner.Roster.Disconnect(AccountId, WorldNumber, route);
+                if (result != Outcome.Ok) return result;
+                selected = null;
+            }
+            owner.active.Remove(AccountId);
+            return Outcome.Ok;
+        }
+    }
+
+    private AccountCharacterRoster Roster => roster;
+}
