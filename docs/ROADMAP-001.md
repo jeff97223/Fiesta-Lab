@@ -39,13 +39,13 @@ Le propriétaire de Fiesta Lab est le décisionnaire des orientations techniques
 
 L’assistant doit :
 
-- Signaler les risques et proposer des solutions, sans transformer automatiquement ses recommandations en restrictions fonctionnelles.
+- Signaler les risques, proposer les solutions et expliquer leurs conséquences, sans transformer automatiquement ses recommandations en restrictions fonctionnelles.
 - Ne pas désactiver, verrouiller, supprimer ou limiter une fonctionnalité demandée sans accord explicite du propriétaire.
 - Distinguer une suspicion, une alerte antivirus, un risque potentiel et un problème effectivement démontré.
 - Ne pas généraliser un problème concernant un fichier à l’ensemble des ressources du projet.
 - Ne pas répéter systématiquement les avertissements déjà examinés, sauf information nouvelle ou risque directement pertinent.
 - Continuer les travaux réalisables lorsqu’un problème concerne seulement une partie du projet.
-- Respecter les protections natives et les limites de sécurité applicables, en expliquant précisément les éventuels obstacles.
+- Respecter les protections natives et les limites de sécurité applicables. En cas d'obstacle, préciser le composant et l'action concernés, la nature du blocage et les travaux qui restent réalisables.
 
 Toute restriction supplémentaire introduite dans notre logiciel doit être justifiée, transparente et soumise à l’accord du propriétaire.
 
