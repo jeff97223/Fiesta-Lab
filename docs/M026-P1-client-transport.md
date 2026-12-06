@@ -612,3 +612,6 @@ Retour propriétaire : _Login RUNNING (4), PID 16920, codes Windows/service 0. S
 
 ## GamigoZR — démarrage SCM confirmé, 6 décembre 2026
 Retour propriétaire : _GamigoZR RUNNING (4), PID 3092, codes Windows/service 0, aucune connexion TCP affichée par la requête Get-NetTCPConnection filtrée sur le PID (erreurs silencieuses). Aucun port spécifique déclaré dans ServerInfo.txt local. Démarrage SCM confirmé, rôle et disponibilité applicative non validés ; examiner le journal du service si disponible. Aucun changement de code/configuration. J01 non validé.
+
+## WorldManager — démarrage SCM et écoute partielle, 6 décembre 2026
+Retour propriétaire : _WorldManager RUNNING (4), PID 21812, codes Windows/service 0. Seul port 127.0.0.1:9015 LISTEN parmi 9013–9015 ; test TCP 9013 False. Comportement similaire à Login (9012 seul en écoute), hypothèse de dépendances applicatives non encore disponibles à vérifier dans les journaux, sans causalité démontrée. GamigoZR toujours RUNNING PID 3092. Total observé : quatre services RUNNING, Account seul validé initialisation SQL et TCP, AccountLog échec DB_Init, sept services non testés. Aucun changement de code/configuration ; J01 non validé. Prochain diagnostic : regrouper les états et journaux des services pour éviter les manipulations redondantes.
