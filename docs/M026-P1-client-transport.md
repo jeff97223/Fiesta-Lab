@@ -872,3 +872,7 @@ Le propriétaire confirme que les essais précédents fonctionnent désormais et
 
 ### Consommables de soin — archer niveau 6
 Lecture ItemInfo.csv privé et ItemUseEffect.shn de FiestaHeroes/NA2016 (blob 654387af63062b0663c0bb065d0329a15e22daca ; 240 enregistrements, longueurs et fin de fichier concordantes). Jointure InxName/ItemIndex, DemandLv <=6, effets A/B/C de type 0 HP et 1 SP. Maximum soin instantané dans cette jointure : EQ_US_BowlofCurry ID28007, niveau1, classe objet0, UseClass1, MaxLot50, UsePotion, valeurs HP/SP16959 chacune ; quatre autres objets événementiels classe3 ont les mêmes valeurs. Rabbit Chocolate EQ_US_RabbitChoco ID28041 HP10000, niveau1, MaxLot50. BestLowHpPotion ID3500 HP250, niveau1, MaxLot50. HPMPotion2 ID30042 niveau1 MaxLot200000, classe24, réserve distincte (comportement non confirmé, pas un soin instantané de 200000). Commande recommandée &makeitem EQ_US_BowlofCurry -l50 ; conditions supplémentaires et effet réel à tester. Référentiels consultés, aucune modification du jeu ni nouvelle décompilation, soutien test P1/J04.
+
+
+### Commande GM levelup — confirmation en jeu
+Le propriétaire rapporte que &levelup 10 ajoute dix niveaux au niveau courant (et non un niveau absolu). Commande utilisée plusieurs fois pour atteindre le niveau 50 sur le serveur de référence NA2016. Progression par commande GM, distincte de la progression normale par XP. Aucun nouveau test de l'émulateur ni validation supplémentaire de J04/J05 ; aucun changement de code par l'assistant.
