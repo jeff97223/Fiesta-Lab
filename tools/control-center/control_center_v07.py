@@ -27,6 +27,7 @@ SERVICE_PS = r"""
 $names = @('_Account','_AccountLog','_Login','_Character','_GameLog','_WorldManager','_GamigoZR','_Zone0','_Zone1','_Zone2','_Zone3','_Zone4','MSSQLSERVER')
 $filter = ($names | ForEach-Object {"Name='$_'"}) -join ' OR '
 $rows = @(Get-CimInstance Win32_Service -Filter $filter)
+$controllers = @(Get-Service -Name $names -ErrorAction SilentlyContinue)
 $os = Get-CimInstance Win32_OperatingSystem
 $cpus = @(Get-CimInstance Win32_Processor)
 $logical = [int](($cpus | Measure-Object NumberOfLogicalProcessors -Sum).Sum)
@@ -62,7 +63,13 @@ $items = @(
         if ($procId -gt 0 -and $null -eq $portError) {
             $ports = @($listeners | Where-Object OwningProcess -eq $procId | ForEach-Object {"$($_.LocalAddress):$($_.LocalPort)"} | Sort-Object -Unique)
         }
-        [pscustomobject]@{name=$n; installed=$true; state=$s.State; mode=$s.StartMode; identity=$s.StartName; pid=$procId; ramMiB=$mem; cpuSeconds=$cpu; started=$started; listeners=$ports}
+        $controller = $controllers | Where-Object Name -eq $n | Select-Object -First 1
+        $required = @(); $dependent = @()
+        if ($controller) {
+            $required = @($controller.ServicesDependedOn | Where-Object Status -ne 'Running' | ForEach-Object Name)
+            $dependent = @($controller.DependentServices | Where-Object Status -ne 'Stopped' | ForEach-Object Name)
+        }
+        [pscustomobject]@{requiresInactive=$required; dependentsActive=$dependent; name=$n; installed=$true; state=$s.State; mode=$s.StartMode; identity=$s.StartName; pid=$procId; ramMiB=$mem; cpuSeconds=$cpu; started=$started; listeners=$ports}
     }
 )
 [pscustomobject]@{services=$items; totalMiB=[math]::Round($os.TotalVisibleMemorySize/1024); freeMiB=[math]::Round($os.FreePhysicalMemory/1024); logical=$logical; cpuLoad=$load; portError=$portError; top=$top} | ConvertTo-Json -Depth 6 -Compress
@@ -167,9 +174,10 @@ GROUP_PS = r"""
 $n = $env:FIESTA_SERVICE
 $a = $env:FIESTA_ACTION
 $s = Get-Service -Name $n -ErrorAction Stop
-if ($a -eq 'check') {
+if ($a -in @('check','check_running')) {
     if ($s.StartType -eq 'Disabled') { throw "$n : demarrage desactive dans Windows." }
     if ($s.Status -notin @('Running','Stopped')) { throw "$n : etat transitoire." }
+    if ($a -eq 'check_running' -and $s.Status -ne 'Running') { throw "$n : service arrete." }
     return
 }
 if ($a -eq 'start') {
@@ -191,7 +199,7 @@ $s.Refresh()
 Write-Output $s.Status.ToString()
 """
 def group_step(action, name):
-    if name not in NAMES or action not in ("check", "start", "stop"):
+    if name not in NAMES or action not in ("check", "check_running", "start", "stop"):
         raise ValueError("Action invalide")
     env = dict(os.environ, FIESTA_SERVICE=name, FIESTA_ACTION=action)
     result = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-Command", PREFIX + GROUP_PS],
@@ -219,7 +227,7 @@ def group_snapshot():
     with group_lock:
         return {**group_state, "steps": list(group_state["steps"])}
 
-def run_group(action, selected):
+def run_group(action, selected, individual=False):
     current = "Vérification"
     try:
         # Check startability before a restart stops any selected service.
@@ -228,7 +236,7 @@ def run_group(action, selected):
                 core_ready()
             for name in selected:
                 current = "Vérification " + name
-                group_step("check", name)
+                group_step("check_running" if individual and action == "restart" else "check", name)
         for verb, name in group_plan(action, selected):
             current = ("Attente " if verb == "wait" else verb + " ") + name
             with group_lock:
@@ -248,6 +256,15 @@ def run_group(action, selected):
     except Exception as exc:
         message = "Séquence interrompue : " + current + " — " + str(exc)[:500] + ". Vérifier les états avant de réessayer."
     finally:
+        try:
+            final_data = collect(SERVICE_PS, 25)
+            for service in final_data["services"]:
+                service["cpuPercent"] = None
+            with lock:
+                cache["services"] = {"at": time.time(), "data": final_data, "error": None}
+        except Exception as exc:
+            with lock:
+                cache["services"] = {"at": time.time(), "data": None, "error": str(exc)[:800]}
         with group_lock:
             group_state["steps"].append(time.strftime("[%H:%M:%S] ") + message)
             group_state["message"] = message
@@ -361,10 +378,12 @@ function individualReason(s,action){
  const locked=lockedReason();if(locked)return locked;
  if(!s.installed)return 'Service absent ou état inconnu';
  if(!['Running','Stopped'].includes(s.state))return 'État transitoire : attendre';
- if(action==='stop')return s.state==='Running'?'':'Déjà arrêté';
+ if(action==='stop')return s.state!=='Running'?'Déjà arrêté':s.dependentsActive?.length?'Dépendances actives : '+s.dependentsActive.join(', '):'';
  if(s.mode==='Disabled'||!s.mode)return 'Démarrage désactivé ou inconnu dans Windows';
  if(s.name.startsWith('_Zone')&&!coreReady())return 'Les sept services principaux doivent être actifs';
  if(action==='restart'&&s.state!=='Running')return 'Service arrêté';
+ if(action==='restart'&&s.dependentsActive?.length)return 'Dépendances actives : '+s.dependentsActive.join(', ');
+ if(s.requiresInactive?.length)return 'Dépendances non actives : '+s.requiresInactive.join(', ');
  return action==='start'&&s.state==='Running'?'Déjà actif':'';
 }
 function groupReason(action){
@@ -410,7 +429,7 @@ async function serviceAction(action,name){
  put('actionresult','Demande en cours : '+name);
  try{
    const r=await fetch('/api/service/'+action+'/'+name,{method:'POST',headers:{'X-Fiesta-Token':'__ACTION_TOKEN__'},cache:'no-store'});
-   const x=await r.json().catch(()=>({}));put('actionresult',x.message||('HTTP '+r.status+' : vérifier l’état avant de réessayer.'));
+   const x=await r.json().catch(()=>({}));put('actionresult',x.message||('HTTP '+r.status+' : vérifier l’état avant de réessayer.'));if(r.ok)groupBusy=true;
  }catch(e){put('actionresult','Résultat non confirmé : '+e.message+' ; vérifier l’état avant de réessayer.');}
  finally{actionBusy=false;updateGroupControls();refresh();}
 }
@@ -477,40 +496,17 @@ class Handler(BaseHTTPRequestHandler):
         if not action_lock.acquire(blocking=False):
             self.action_response(409, "Une autre action est déjà en cours.")
             return
+        with group_lock:
+            group_state.update(running=True, message="Commande acceptée : " + action + " " + name, steps=[])
         try:
-            # Fixed command, exact allowlisted names, current Windows identity only.
-            # No changes to service mode, ACLs, Defender or other protections.
-            if name in ZONES and action in ("start", "restart"):
-                core_ready()
-            if action == "restart":
-                env = dict(os.environ, FIESTA_SERVICE=name)
-                restart_ps = r"""
-$n = $env:FIESTA_SERVICE
-$s = Get-Service -Name $n -ErrorAction Stop
-if ($s.StartType -eq 'Disabled') { throw 'Démarrage désactivé dans Windows.' }
-if ($s.Status -ne 'Running') { throw 'Le service doit être actif pour être redémarré.' }
-Restart-Service -Name $n -ErrorAction Stop
-(Get-Service -Name $n -ErrorAction Stop).Status.ToString()
-"""
-                result = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-Command", PREFIX + restart_ps],
-                                        env=env, capture_output=True, timeout=30, encoding="utf-8",
-                                        errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            else:
-                sc = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "sc.exe")
-                result = subprocess.run([sc, action, name], capture_output=True,
-                                        timeout=30, errors="replace",
-                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            if result.returncode == 0:
-                code, msg = 200, name + " : demande " + action + " acceptée ; vérifier l’état réel dans le tableau."
-            else:
-                code, msg = 409, name + " : action refusée ou impossible par Windows (code " + str(result.returncode) + "). " + (result.stdout + result.stderr).strip()[:700]
-        except subprocess.TimeoutExpired:
-            code, msg = 504, name + " : délai dépassé ; état à vérifier avant toute nouvelle demande."
-        except Exception as exc:
-            code, msg = 500, "Erreur locale : " + str(exc)[:300]
-        finally:
+            threading.Thread(target=run_group, args=(action, [name], True), daemon=True).start()
+        except Exception:
+            with group_lock:
+                group_state.update(running=False, message="Impossible de lancer la commande.")
             action_lock.release()
-        self.action_response(code, msg)
+            self.action_response(500, "Impossible de lancer la commande.")
+            return
+        self.action_response(202, "Commande acceptée ; suivre le journal.")
 
     def do_GET(self):
         if self.headers.get("Host", "").lower() not in (HOST, LOCAL_NAME, f"{HOST}:{PORT}", f"{LOCAL_NAME}:{PORT}"):
