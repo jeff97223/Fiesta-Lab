@@ -609,3 +609,6 @@ Retour propriétaire : _Account SCM RUNNING (4), PID 16052, codes Windows/servic
 
 ## Login — validation SCM partielle, 6 décembre 2026
 Retour propriétaire : _Login RUNNING (4), PID 16920, codes Windows/service 0. Seul port 127.0.0.1:9012 LISTEN pour ce PID parmi 9010–9012 ; Test-NetConnection 127.0.0.1:9010 False. Login démarré au sens SCM mais port client indisponible. Hypothèse de dépendances applicatives encore indisponibles, non démontrée ; lire dernier DebugMessage de Login avant correction. Account déjà validé SCM/TCP/initialisation, AccountLog erreur DB_Init. Pas de modification SQL, des services ou du logiciel ; J01 non validé.
+
+## GamigoZR — démarrage SCM confirmé, 6 décembre 2026
+Retour propriétaire : _GamigoZR RUNNING (4), PID 3092, codes Windows/service 0, aucune connexion TCP affichée par la requête Get-NetTCPConnection filtrée sur le PID (erreurs silencieuses). Aucun port spécifique déclaré dans ServerInfo.txt local. Démarrage SCM confirmé, rôle et disponibilité applicative non validés ; examiner le journal du service si disponible. Aucun changement de code/configuration. J01 non validé.
