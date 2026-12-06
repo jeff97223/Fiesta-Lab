@@ -888,3 +888,7 @@ NA2016_008_Demarrage.pcapng, 2402744 octets, SHA256 cf9acd072f81841cdd95b558182c
 
 ### PCAP-008 — précision du propriétaire
 Le propriétaire précise avoir utilisé la commande GM d'immortalité (orthographe déclarée `&immotal`) sur la dernière carte. Cette information explique vraisemblablement les 820 résultats d'attaque mob->joueur à dégâts nuls précédemment consignés ; instant exact d'activation et orthographe canonique non vérifiés. Exclure ces observations des références de dégâts normaux, mais conserver leur intérêt pour les échanges réseau et le comportement sous mode GM. Aucun changement de code ni de phase.
+
+
+### PCAP-008 — orthographe canonique de la commande GM
+Confirmation statique dans l'export existant Zone.c : ligne 30402 enregistrement `&immortal` avec niveau administrateur 10 ; lignes 23873–23912 `AmpersandCommand::ac_immortal`, bascule du flag InAdminImmortal et de sp_AdminFunction entre sp_Immortal et sp_NoAdmin, messages `Immortal Mode True` / `Immortal Mode False`. Aucun argument exploité. Corroboration documentaire RaGEZONE : https://forum.ragezone.com/threads/gm-commands.815669/ et https://forum.ragezone.com/threads/gm-commands.966317/. Corrige l'orthographe déclarative &immotal de l'entrée précédente sans supprimer l'historique. Persistance du mode entre zones/reconnexions non testée ; aucune nouvelle décompilation ou modification du jeu.
