@@ -823,3 +823,6 @@ Aucun développement ni changement de configuration, droits SQL, protection ou e
 
 ## 6 décembre 2026 — référencement de Fiesta GM Studio
 À la demande explicite du propriétaire, création de [GM-STUDIO-001](GM-STUDIO-001.md), fiche de référence du futur outil GM indépendant du CC, et ajout du pointeur à PROJECT-INDEX. Vision, fonctionnalités, séparation des accès, architecture proposée, réutilisation des exports SHN/SQLite existants, miniatures, commandes GM, objectifs de performance non mesurés et extensions consignés. Aucun prototype, code, test, déploiement ou accès distant mis en place. Nom provisoire ; chantier en standby jusqu'à décision explicite. P1 et capture du vrai client inchangées. Aucun autre document stratégique modifié.
+
+## 6 décembre 2026 — décision plateformes de l'émulateur
+Le propriétaire approuve Windows et Linux comme cibles prioritaires natives, code commun, macOS et ARM64 à préserver, Android/iOS exploratoires sans développement immédiat. Actualisation de [ADR-001](ADR-001-architecture-performance.md) remplaçant la cible initiale Linux seule. Aucun code, workflow ni configuration locale modifié ; aucune compatibilité multiplateforme validée par ce seul enregistrement. P1 et capture du vrai client restent prioritaires.
