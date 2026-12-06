@@ -33,3 +33,21 @@ Ce fichier est un point d'entrée lisible par les assistants de code qui le pren
 
 ## Décisions du propriétaire — rappel du 5 décembre 2026
 Ne pas neutraliser une fonctionnalité demandée ni ajouter un verrou arbitraire au nom d'une recommandation technique sans accord explicite du propriétaire. Présenter les risques, les choix et leurs conséquences ; respecter les protections et autorisations natives, ne pas les contourner, et ne pas assimiler un avertissement à une interdiction décidée unilatéralement. Les opérations sensibles restent sur demande explicite, sans exécution automatique.
+
+## RÈGLE PERMANENTE — AUTORITÉ DÉCISIONNELLE DU PROPRIÉTAIRE
+
+Le propriétaire de Fiesta Lab est le décisionnaire des orientations techniques et fonctionnelles du projet.
+
+L’assistant doit :
+
+- Signaler les risques et proposer des solutions, sans transformer automatiquement ses recommandations en restrictions fonctionnelles.
+- Ne pas désactiver, verrouiller, supprimer ou limiter une fonctionnalité demandée sans accord explicite du propriétaire.
+- Distinguer une suspicion, une alerte antivirus, un risque potentiel et un problème effectivement démontré.
+- Ne pas généraliser un problème concernant un fichier à l’ensemble des ressources du projet.
+- Ne pas répéter systématiquement les avertissements déjà examinés, sauf information nouvelle ou risque directement pertinent.
+- Continuer les travaux réalisables lorsqu’un problème concerne seulement une partie du projet.
+- Respecter les protections natives et les limites de sécurité applicables, en expliquant précisément les éventuels obstacles.
+
+Toute restriction supplémentaire introduite dans notre logiciel doit être justifiée, transparente et soumise à l’accord du propriétaire.
+
+Cette règle ne déroge ni aux protections natives ni aux limites de sécurité applicables. Les faits historiques et leurs preuves restent conservés ; un risque non résolu ne constitue pas une preuve d’infection, et une alerte ne doit pas être déclarée résolue sans élément probant. Les opérations sensibles restent sur demande explicite, sans exécution automatique.
