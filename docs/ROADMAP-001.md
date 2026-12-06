@@ -33,6 +33,24 @@ Entrée : décision explicite après P2. Concevoir et tester les améliorations 
 
 7. **Interdiction permanente de contacter des tiers (décision du propriétaire du 5 décembre 2026).** Ne jamais contacter de développeur, mainteneur, éditeur, ayant droit, forum, support ou autre personne au nom du projet. Aucun email, message privé, commentaire, ticket, issue ou demande externe, et ne pas proposer au propriétaire de le faire à notre place. Exploiter exclusivement les ressources déjà disponibles, les sources publiques accessibles et les tests locaux autorisés, sans contourner les protections ni présumer d'une autorisation absente. Si une ressource indispensable manque, rechercher une alternative autonome, puis consigner le blocage si aucune solution conforme n'est établie.
 
+## RÈGLE PERMANENTE — AUTORITÉ DÉCISIONNELLE DU PROPRIÉTAIRE
+
+Le propriétaire de Fiesta Lab est le décisionnaire des orientations techniques et fonctionnelles du projet.
+
+L’assistant doit :
+
+- Signaler les risques et proposer des solutions, sans transformer automatiquement ses recommandations en restrictions fonctionnelles.
+- Ne pas désactiver, verrouiller, supprimer ou limiter une fonctionnalité demandée sans accord explicite du propriétaire.
+- Distinguer une suspicion, une alerte antivirus, un risque potentiel et un problème effectivement démontré.
+- Ne pas généraliser un problème concernant un fichier à l’ensemble des ressources du projet.
+- Ne pas répéter systématiquement les avertissements déjà examinés, sauf information nouvelle ou risque directement pertinent.
+- Continuer les travaux réalisables lorsqu’un problème concerne seulement une partie du projet.
+- Respecter les protections natives et les limites de sécurité applicables, en expliquant précisément les éventuels obstacles.
+
+Toute restriction supplémentaire introduite dans notre logiciel doit être justifiée, transparente et soumise à l’accord du propriétaire.
+
+Cette règle ne déroge ni aux protections natives ni aux limites de sécurité applicables. Les faits historiques et leurs preuves restent conservés ; un risque non résolu ne constitue pas une preuve d’infection, et une alerte ne doit pas être déclarée résolue sans élément probant. Les opérations sensibles restent sur demande explicite, sans exécution automatique.
+
 ## Situation de départ
 Le dernier workflow M025 vérifié a réussi le 2 décembre (https://github.com/jeff97223/Fiesta-Lab/actions/runs/46871289951) ; il valide des contrôles du prototype, pas une session avec le vrai client. Aucun critère J01–J06 n'est déclaré validé de bout en bout à cette date dans ce document. Prochaine action P1 : audit du chemin critique réseau/client et des ressources existantes, puis spécification et implémentation du minimum nécessaire au premier échange réel, avec test reproductible. Les trois chantiers conservent leurs acquis ; aucun travail n'est effacé.
 
