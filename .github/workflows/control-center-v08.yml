@@ -1,0 +1,22 @@
+name: Control Center v0.8 checks
+on:
+  push:
+    paths:
+      - 'tools/control-center/control_center_v08.py'
+      - 'tools/control-center/FiestaLab_v08.ps1'
+      - 'tools/control-center/FiestaLab_v08.cmd'
+      - 'tools/control-center/test_control_center_v08.py'
+      - '.github/workflows/control-center-v08.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/control-center/test_control_center_v08.py
+      - run: python3 -m py_compile tools/control-center/control_center_v08.py
