@@ -714,3 +714,6 @@ Retour PowerShell propriétaire : _Zone0 RUNNING PID 8504, codes 0, écoute 9016
 
 ## J01 — création de compte client non réussie
 Propriétaire signale deux essais infructueux, identifiant simple puis préfixe r_ conforme à la documentation FiestaHeroes (https://doc.fiestaheroes.com/docs/server_and_client_setup, contenu indexé vérifié). Message d'erreur client exact non transmis. Ne pas présumer que l'échec concerne uniquement la création du compte ; vérifier journal Login et existence de la table tUser, métadonnées et nombre de lignes sans afficher de mots de passe ni de comptes tiers. Aucun changement de base, aucun redémarrage, aucun contournement d'authentification. J01 reste non validé.
+
+## J01 — table de comptes vide confirmée
+Le propriétaire indique COUNT(*) = 0 pour Account.dbo.tUser après essais client. Aucun compte créé dans cette table. Guide FiestaHeroes vérifié : création par préfixe r_, mais possibilité de désactivation par paramètres. Cause de l'échec non établie, message client et métadonnées des colonnes non transmis. Proposer d'inspecter schéma et procédures de création avant insertion d'un nouveau compte de test ordinaire ; ne pas supposer format de mot de passe ni privilèges, conserver authentification. Aucun changement SQL ni service effectué. J01 non validé.
