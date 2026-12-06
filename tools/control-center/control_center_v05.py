@@ -151,10 +151,54 @@ def worker(key, script, interval, timeout):
 HTML = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fiesta Lab | Control Center</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101722;color:#e5edf7;font:14px system-ui,sans-serif}main{max-width:1300px;margin:auto;padding:28px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:26px;margin:0}h2{font-size:18px;margin:0 0 16px}.sub{color:#9baec5} .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:22px 0}.card,section{background:#192435;border:1px solid #30435b;border-radius:12px;padding:18px}.number{font-size:27px;font-weight:650;margin-top:8px}.grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:14px}section{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #30435b;vertical-align:top}th{color:#a7bad0;font-weight:500;white-space:nowrap}td:last-child{overflow-wrap:anywhere;max-width:200px}.ok{color:#79e0ad}.warn{color:#f5c377}.bad{color:#ff9090}.muted{color:#9baec5}button{background:#2c405b;color:white;border:1px solid #506989;border-radius:7px;padding:8px 12px;cursor:pointer}button:disabled{opacity:.5}.db{display:flex;justify-content:space-between;gap:8px;padding:11px 0;border-bottom:1px solid #30435b}.note{font-size:12px;color:#a7bad0;line-height:1.55}.err{white-space:pre-wrap;overflow-wrap:anywhere;color:#f5c377}.pill{font-size:12px;padding:4px 9px;border:1px solid #405672;border-radius:20px}.footer{margin-top:16px}@media(max-width:850px){.grid{grid-template-columns:1fr}main{padding:14px}}
-.wide{grid-column:1/-1}.history{width:100%;height:auto;max-height:200px;background:#111b29;border-radius:8px}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.actions a{color:#e5edf7;text-decoration:none;background:#2c405b;border:1px solid #506989;border-radius:7px;padding:8px 12px}.legend{display:flex;gap:20px;flex-wrap:wrap;margin:8px 0}.legend span:first-child{color:#79e0ad}.legend span:last-child{color:#79b9ff}</style></head><body><main>
-<header><div><h1>Fiesta Lab <span class="sub">/ Control Center</span></h1><p class="sub">NA2016 · Supervision locale · v0.5</p></div><div class="actions"><span class="pill" id="link">Connexion…</span><button id="refresh">Actualiser</button><a href="/api/export" download="fiestalab-diagnostic.json">Exporter JSON</a></div></header>
+.wide{grid-column:1/-1}.history{width:100%;height:auto;max-height:200px;background:#111b29;border-radius:8px}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.actions a{color:#e5edf7;text-decoration:none;background:#2c405b;border:1px solid #506989;border-radius:7px;padding:8px 12px}.legend{display:flex;gap:20px;flex-wrap:wrap;margin:8px 0}.legend span:first-child{color:#79e0ad}.legend span:last-child{color:#79b9ff}
+/* Service controls have their own responsive layout. */
+main{max-width:1440px;padding:24px}
+.service-grid{grid-template-columns:minmax(0,1fr)}
+.service-grid section{min-width:0}
+#service-table{table-layout:auto}
+#service-table td{overflow-wrap:normal;max-width:none;vertical-align:middle}
+#service-table td:first-child{font-weight:600;white-space:nowrap}
+#service-table td:nth-child(7){overflow-wrap:anywhere;min-width:80px}
+#service-table td:last-child{width:1%;white-space:normal;max-width:none}
+.service-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.service-buttons button{white-space:nowrap;word-break:normal;overflow-wrap:normal;padding:7px 10px;min-height:34px;font-size:12px}
+.service-buttons button:disabled{opacity:.65;cursor:not-allowed}
+.service-buttons button:not(:disabled){border-color:#a6c1df}
+#databases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:0 24px}
+@media(min-width:1051px){#service-table .service-buttons{flex-wrap:nowrap}}
+@media(max-width:1050px){
+ main{padding:16px}
+ .cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:9px;margin:16px 0}
+ .card,section{padding:14px}
+ .number{font-size:23px}
+ .grid{grid-template-columns:minmax(0,1fr)}
+ #service-table,#service-table tbody{display:block;width:100%}
+ #service-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ #service-table tbody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ #service-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;padding:12px;border:1px solid #30435b;border-radius:8px;background:#111b29;align-content:start;min-width:0}
+ #service-table td{display:block;border:0;padding:0;min-width:0;max-width:none;overflow-wrap:anywhere}
+ #service-table td:nth-child(7){min-width:0}
+ #service-table td::before{content:attr(data-label);display:block;color:#a7bad0;font-size:11px;margin-bottom:3px}
+ #service-table td:first-child{font-size:14px;white-space:normal}
+ #service-table td:first-child::before,#service-table td:nth-child(2)::before{display:none}
+ #service-table td:nth-child(2){text-align:right;font-weight:600}
+ #service-table td:nth-child(7),#service-table td:last-child{grid-column:1/-1;width:auto}
+ #service-table td:last-child{padding-top:8px;border-top:1px solid #30435b}
+ #service-table td:last-child::before{display:none}
+ .service-buttons button{flex:1 0 auto}
+}
+@media(max-width:680px){
+ main{padding:10px}
+ h1{font-size:21px}
+ #service-table tbody{grid-template-columns:minmax(0,1fr)}
+ .actions{gap:6px}
+ .actions button,.actions a{padding:7px 9px}
+}
+</style></head><body><main>
+<header><div><h1>Fiesta Lab <span class="sub">/ Control Center</span></h1><p class="sub">NA2016 · Supervision locale · v0.5.1</p></div><div class="actions"><span class="pill" id="link">Connexion…</span><button id="refresh">Actualiser</button><a href="/api/export" download="fiestalab-diagnostic.json">Exporter JSON</a></div></header>
 <div class="cards"><div class="card">Services installés<div class="number" id="installed">—</div></div><div class="card">Services démarrés<div class="number" id="running">—</div></div><div class="card">SQL Server<div class="number" id="sqlstate">—</div></div><div class="card">Bases ONLINE<div class="number" id="dbcount">—</div></div><div class="card">CPU machine<div class="number" id="cpu">—</div></div><div class="card">RAM machine<div class="number" id="ram">—</div></div></div>
-<div class="grid"><section><h2>Services Windows</h2><p class="note" id="svcdate"></p><div id="svcerr" class="err"></div><p class="note warn">Démarrage et redémarrage verrouillés : validation des exécutables NA2016 en attente. Arrêt individuel sans force, selon les droits Windows.</p><p id="actionresult" class="note" role="status"></p><table><thead><tr><th>Service</th><th>État</th><th>Démarrage</th><th>PID</th><th>RAM (Mio)</th><th>CPU (%)</th><th>Écoute TCP</th><th>Actions</th></tr></thead><tbody id="services"></tbody></table><p class="note">Running = processus déclaré actif par Windows, pas une preuve de fonctionnement du jeu. CPU par service normalisé sur tous les cœurs. Les ports correspondent aux PID observés, pas à un test de connexion.</p></section>
+<div class="grid service-grid"><section><h2>Services Windows</h2><p class="note" id="svcdate"></p><div id="svcerr" class="err"></div><p class="note warn">Démarrage et redémarrage verrouillés par précaution : sécurité des exécutables NA2016 non confirmée. Cela ne signifie pas que les fichiers sont absents. Arrêt disponible uniquement pour les services actifs, selon les droits Windows.</p><p id="actionresult" class="note" role="status"></p><table id="service-table"><thead><tr><th>Service</th><th>État</th><th>Démarrage</th><th>PID</th><th>RAM (Mio)</th><th>CPU (%)</th><th>Écoute TCP</th><th>Actions</th></tr></thead><tbody id="services"></tbody></table><p class="note">Running = processus déclaré actif par Windows, pas une preuve de fonctionnement du jeu. CPU par service normalisé sur tous les cœurs. Les ports correspondent aux PID observés, pas à un test de connexion.</p></section>
 <section><h2>SQL &amp; bases</h2><p class="note" id="sqldate"></p><div id="sqlerr" class="err"></div><div id="databases"></div><h2 style="margin-top:22px">Moteur SQL</h2><p id="sqlresources">—</p><p class="note">Connexion locale avec ton identité Windows. NOT_VISIBLE signifie absente ou non visible avec ces droits. ONLINE ne valide pas les procédures de jeu.</p></section></div>
 <div class="grid" style="margin-top:14px"><section><h2>Historique des ressources</h2><div class="legend"><span>CPU (%)</span><span>RAM (%)</span></div><svg id="historychart" class="history" viewBox="0 0 640 150" role="img" aria-label="Historique CPU et RAM"></svg><p class="note" id="historynote">Collecte en cours…</p></section><section><h2>Changements de services</h2><div id="events"></div><p class="note">100 derniers changements observés depuis le lancement du panneau.</p></section><section class="wide"><h2>10 processus les plus gourmands en RAM</h2><table><thead><tr><th>Processus</th><th>PID</th><th>RAM résidente (Mio)</th></tr></thead><tbody id="top"></tbody></table><p class="note">Mémoire résidente, incluant des pages éventuellement partagées. Ne pas additionner ces valeurs pour déduire la RAM totale.</p></section></div>
 <p class="note footer">Collecte services, RAM, CPU, processus et ports : 10 s. SQL : 30 s. Arrêt individuel autorisé uniquement selon les droits Windows. Aucun démarrage, changement de configuration ou arrêt forcé. Fermer la console arrête la supervision.</p>
@@ -211,11 +255,12 @@ function render(x){
    cell(tr,s.name);cell(tr,label,s.state==='Running'?'ok':s.state==='Missing'?'bad':'muted');
    cell(tr,s.mode==='Disabled'?'Désactivé':s.mode==='Manual'?'Manuel':s.mode==='Auto'?'Automatique':val(s.mode),s.mode==='Disabled'?'warn':'');
    cell(tr,s.pid||'—');cell(tr,val(s.ramMiB));cell(tr,val(s.cpuPercent));cell(tr,d?.portError?'Non mesuré':s.listeners?.join(', ')||'—');
-   const a=document.createElement('td');
+   const a=document.createElement('td');const controls=document.createElement('div');controls.className='service-buttons';
    for(const label of ['Démarrer','Redémarrer']){
-     const b=document.createElement('button');b.textContent=label;b.disabled=true;b.title='Exécutable non validé';a.append(b);
+     const b=document.createElement('button');b.textContent=label;b.disabled=true;b.title='Verrouillage de sécurité : exécutable non validé, pas nécessairement absent';controls.append(b);
    }
-   const b=document.createElement('button');b.textContent='Arrêter';b.disabled=actionBusy||s.state!=='Running';b.onclick=()=>stopService(s.name);a.append(b);tr.append(a);
+   const b=document.createElement('button');b.textContent='Arrêter';b.disabled=actionBusy||s.state!=='Running';b.onclick=()=>stopService(s.name);b.title=actionBusy?'Action en cours':s.state==='Running'?'Demander un arrêt normal':s.state==='Stopped'?'Service déjà arrêté':'État indisponible ou transition en cours';controls.append(b);a.append(controls);tr.append(a);
+   ['Service','État','Démarrage Windows','PID','RAM (Mio)','CPU (%)','Écoute TCP','Actions'].forEach((label,i)=>tr.children[i].setAttribute('data-label',label));
    tr.title=s.identity||'';$('services').append(tr);
  }
  $('top').replaceChildren();
