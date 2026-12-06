@@ -20,3 +20,24 @@ jobs:
           persist-credentials: false
       - run: python3 tools/control-center/test_control_center_v08.py
       - run: python3 -m py_compile tools/control-center/control_center_v08.py
+      - name: Verify launcher checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, re
+          root = pathlib.Path("tools/control-center")
+          launcher = (root / "FiestaLab_v08.cmd").read_text()
+          for variable, file in [("FIESTA_PS_SHA", "FiestaLab_v08.ps1"), ("FIESTA_PY_SHA", "control_center_v08.py")]:
+              expected = re.search(variable + r"=([0-9a-f]{64})", launcher).group(1)
+              assert hashlib.sha256((root / file).read_bytes()).hexdigest() == expected, file
+              print(file, "SHA-256 OK")
+          PY
+      - name: Package verified version
+        uses: actions/upload-artifact@v4
+        with:
+          name: FiestaLab_Control_Center_v08
+          path: |
+            tools/control-center/FiestaLab_v08.cmd
+            tools/control-center/FiestaLab_v08.ps1
+            tools/control-center/control_center_v08.py
+          if-no-files-found: error
+          retention-days: 30
