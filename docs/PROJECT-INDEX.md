@@ -12,6 +12,7 @@ Créé le 5 décembre 2026. Index de navigation, pas un deuxième journal ni une
 | Architecture et performance | [ADR-001](ADR-001-architecture-performance.md), [M013](M013-performance-baseline.md), [validation M013](M013-performance-baseline-validation.md) |
 | Rapports de mission et preuves de validation | [Dossier docs](./), [GitHub Actions](https://github.com/jeff97223/Fiesta-Lab/actions) |
 | Code et tests actuels | [src](../src), [tests](../tests), [tools](../tools) |
+| Projet futur GM Studio : catalogue SHN, visuels et commandes GM (standby) | [GM-STUDIO-001](GM-STUDIO-001.md) |
 | Bibliothèque permanente privée (archives, journal, index de collecte) | [Google Drive](https://drive.google.com/drive/folders/1WklWARMGWPFyyFS6Hdlxp9umN6ULWFKm) ; vérifier l'accès et les métadonnées, ne pas publier les ressources privées |
 
 ## Repères techniques — consulter seulement selon le besoin
