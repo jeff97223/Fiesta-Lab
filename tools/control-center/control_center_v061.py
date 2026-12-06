@@ -351,7 +351,7 @@ function render(x){
    const canStop=s.installed&&s.state==='Running';
    const canRestart=canStop&&s.mode!=='Disabled'&&!!s.mode;
    for(const [action,label,allowed] of [['start','Démarrer',canStart],['stop','Arrêter',canStop],['restart','Redémarrer',canRestart]]){
-     const b=document.createElement('button');b.textContent=label;b.disabled=actionBusy||groupBusy||!allowed;
+     const b=document.createElement('button');b.textContent=label;b.disabled=actionBusy||groupBusy||groupSubmitting||!allowed;
      b.title=actionBusy?'Action en cours':allowed?'Demander à Windows : '+label:(!s.installed?'Service absent ou état inconnu':s.mode==='Disabled'&&action!=='stop'?'Démarrage désactivé dans Windows':'Action incompatible avec l’état actuel');
      b.onclick=()=>serviceAction(action,s.name);controls.append(b);
    }
@@ -412,7 +412,7 @@ $('grestart').onclick=()=>groupAction('restart');
 updateGroupControls();
 async function serviceAction(action,name){
  const label={start:'Démarrer',stop:'Arrêter',restart:'Redémarrer'}[action];
- if(actionBusy||groupBusy||!label||!names.includes(name)||!confirm(label+' '+name+' ?'+(action==='stop'?'':' Les protections et autorisations Windows restent applicables.')))return;
+ if(actionBusy||groupBusy||groupSubmitting||!label||!names.includes(name)||!confirm(label+' '+name+' ?'+(action==='stop'?'':' Les protections et autorisations Windows restent applicables.')))return;
  actionBusy=true;updateGroupControls();document.querySelectorAll('#services button').forEach(b=>b.disabled=true);
  put('actionresult','Demande en cours : '+name);
  try{
