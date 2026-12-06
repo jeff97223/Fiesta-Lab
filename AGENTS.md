@@ -30,3 +30,6 @@ Ce fichier est un point d'entrée lisible par les assistants de code qui le pren
 - Continuer les actions réalisables dans le périmètre convenu quand le propriétaire dit « ok continu », sans demander de confirmations superflues.
 - Lorsqu'une intervention, décision, capture, exécution locale ou autorisation explicite du propriétaire est indispensable, placer un titre très visible « 🔴 ACTION REQUISE DE TA PART » en gros et en rouge si l'interface le permet, suivi de l'action précise. Ne pas utiliser cette alerte pour une simple information ou une étape que l'assistant peut réaliser seul.
 - Ne pas assimiler « ok continu » à la réalisation d'une action locale ni à une autorisation de changer de phase. Toute prise de contact externe est interdite par ROADMAP-001. En cas de blocage réel, ne pas multiplier les travaux sans valeur directe.
+
+## Décisions du propriétaire — rappel du 5 décembre 2026
+Ne pas neutraliser une fonctionnalité demandée ni ajouter un verrou arbitraire au nom d'une recommandation technique sans accord explicite du propriétaire. Présenter les risques, les choix et leurs conséquences ; respecter les protections et autorisations natives, ne pas les contourner, et ne pas assimiler un avertissement à une interdiction décidée unilatéralement. Les opérations sensibles restent sur demande explicite, sans exécution automatique.
