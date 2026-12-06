@@ -723,3 +723,6 @@ Export NA2016_SQL_Inventory(8).rpt lu : nUserNo identity(100,1), sUserID nvarcha
 
 ## J01 — création SQL du compte de test confirmée
 NA2016_SQL_Inventory(9).rpt lu : une ligne affectée, nUserNo 100, sUserID FiestaTest01, nAuthID 1, bIsBlock 0, bIsDelete 0 ; fin 2026-12-06 02:39:10 -04:00. Création locale réalisée par propriétaire ; mot de passe non transmis. Compatibilité de l'authentification encore à vérifier dans le client, cause de l'échec de création automatique non établie. Aucun changement de service ou de code. J01 non validé.
+
+## J01 — échec de connexion du compte de test, 6 décembre 2026
+Le propriétaire signale ne pas réussir à se connecter avec le compte créé. Requête SQL de vérification MD5 proposée auparavant, résultat exact non communiqué ; ne pas assimiler concordance locale à validation client. Lecture des références canoniques et de l'export Login.c existant : ProcessLink attend les liens Account et AccountLog avant Listen_Client ; ce constat ne démontre pas la cause du refus. Diagnostic groupé en lecture seule proposé après un nouvel essai : derniers journaux Msg des services Login, Account et AccountLog, message client exact, comparaison locale du MD5 ASCII et Unicode si nécessaire. Aucune modification du mot de passe, du code, des services ni des protections. J01 reste non validé, cause indéterminée.
