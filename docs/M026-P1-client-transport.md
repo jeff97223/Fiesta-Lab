@@ -606,3 +606,6 @@ Fichiers locaux transmis : Msg_2026-12-05(1).txt (4804 octets), Msg_2026-12-06(1
 
 ## Validation locale Account et signalement Login — 6 décembre 2026
 Retour propriétaire : _Account SCM RUNNING (4), PID 16052, codes Windows/service 0, port 127.0.0.1:9031 LISTEN, Test-NetConnection TCP True. Confirme le deuxième démarrage réel et la disponibilité TCP, en complément des 81 workers SQL et de l'initialisation applicative consignés précédemment. Ping False sans incidence sur le test TCP réussi. Le propriétaire signale aussi Login démarré ; vérification indépendante demandée sur SCM, PID, ports 9010–9012 et test TCP 9010 (configuration ServerInfo locale fournie). Fonctionnement du protocole et authentification client encore non validés. Aucun changement de code ni de configuration ; P1/J01 inchangé.
+
+## Login — validation SCM partielle, 6 décembre 2026
+Retour propriétaire : _Login RUNNING (4), PID 16920, codes Windows/service 0. Seul port 127.0.0.1:9012 LISTEN pour ce PID parmi 9010–9012 ; Test-NetConnection 127.0.0.1:9010 False. Login démarré au sens SCM mais port client indisponible. Hypothèse de dépendances applicatives encore indisponibles, non démontrée ; lire dernier DebugMessage de Login avant correction. Account déjà validé SCM/TCP/initialisation, AccountLog erreur DB_Init. Pas de modification SQL, des services ou du logiciel ; J01 non validé.
