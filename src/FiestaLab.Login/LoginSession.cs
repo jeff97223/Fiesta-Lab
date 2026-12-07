@@ -157,3 +157,12 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
             ? AccountGateResult.Accepted : AccountGateResult.SecurityRejected;
     }
 }
+
+/// <summary>Fournisseur XTrap pass-through inspiré de Pinata v0.2.0 (clé ignorée).</summary>
+public sealed class PinataPassthroughSecuritySession : ILoginSecuritySession
+{
+    public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
+        ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] { 0x00 });
+
+    public bool VerifyResponse(ReadOnlyMemory<byte> response) => true;
+}
