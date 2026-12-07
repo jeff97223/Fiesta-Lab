@@ -576,6 +576,13 @@ try
     Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(merchantBrief)==402 &&
           merchantBrief[13]==45 && merchantBrief[14]==0 &&
           merchantBrief.Skip(15).Take(99).All(v=>v==0),"ordinary NPC does not receive gate flags");
+    string unsignedNpcFixture=Path.Combine(root,"sight-npc-unsigned.txt");
+    File.WriteAllText(unsignedNpcFixture,File.ReadAllText(npcFixture)
+        .Replace("RouN 30 40 90 1 Merchant","RouN 30 40 215 1 Merchant"));
+    var unsignedNpcCatalog=NpcPortalCatalog.FromTables(npcMapTable,Fiesta.Emu.Zone.Data.ShineTable.ParseFile(unsignedNpcFixture));
+    var unsignedSight=initialSession.BuildInitialSight(10000,_=>"RouN",unsignedNpcCatalog,mobs,_=>300,i=>(ushort)(400+i));
+    Check(unsignedSight.Count==1 && unsignedSight[0].Payload.Span[299+13]==107 &&
+          unsignedSight[0].Payload.Span[150+13]==149,"original 215-degree orientation encoded without changing negative direction");
     bool crossCollision=false;
     try { initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs,_=>300,_=>300); }
     catch(InvalidDataException) { crossCollision=true; }
@@ -1164,7 +1171,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=166) throw new Exception("Unexpected check count");
+if(count!=167) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
