@@ -1,0 +1,85 @@
+name: Fiesta Lab - Windows test preparation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-client-test-build.yml'
+permissions:
+  contents: read
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Retrieve existing pinned dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global core.autocrlf false
+          mkdir -p .upstream
+          for spec in \
+            'FiestaLib-Reloaded 06f1fe8a553d9d3d75f4e8233ad5ba1cc85c98ca' \
+            'ik-fiesta-emu-zone 283e8ec41aff0c90c57f55c6d017fb4da58adf35' \
+            'ik-fiesta-collab eb69c9e9ff21a86942a6622d4223ba8abfa28a8d'; do
+            read -r name revision <<< "$spec"
+            git init ".upstream/$name"
+            git -C ".upstream/$name" fetch --depth=1 "https://github.com/IkaronClaude/$name.git" "$revision"
+            git -C ".upstream/$name" checkout --detach FETCH_HEAD
+            test "$(git -C ".upstream/$name" rev-parse HEAD)" = "$revision"
+          done
+          test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
+      - name: Apply existing transport patch
+        run: python tools/patch_fiestalib_framing.py
+      - name: Windows transport regression (synthetic)
+        run: |
+          dotnet run --project tests/FramingChecks/FramingChecks.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/FiestaLab.TransportChecks/FiestaLab.TransportChecks.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile World and Zone dependencies for Windows
+        run: dotnet build src/FiestaLab.WorldManager/FiestaLab.WorldManager.csproj -c Release -r win-x64
+      - name: Publish existing version diagnostic
+        run: dotnet publish src/FiestaLab.LoginHost/FiestaLab.LoginHost.csproj -c Release -r win-x64 --self-contained true -o out/windows-diagnostic
+      - name: Check packaged executable default behavior
+        run: |
+          & ./out/windows-diagnostic/FiestaLab.LoginHost.exe *> diagnostic-default.txt
+          if ($LASTEXITCODE -ne 2) { throw 'Unexpected default exit code' }
+          Get-Content diagnostic-default.txt
+          if (!(Select-String -Path diagnostic-default.txt -SimpleMatch 'live authentication unavailable' -Quiet)) { throw 'Missing unavailable status' }
+          exit 0
+      - name: Add diagnostic instructions and build identity
+        run: |
+          @'
+          FIESTA LAB - WINDOWS PREPARATION / VERSION DIAGNOSTIC
+          This is NOT a playable server. World and Zone libraries were compiled separately,
+          not attached to this executable. Live security integration remains unavailable.
+          No client, game data, native server binaries or protocol configuration included.
+          No installation or administrator privileges needed for this self-contained diagnostic.
+          No Windows services, SQL configuration or client files are modified.
+          Do not repeat the already verified version test unless troubleshooting a specific regression.
+          Optional isolated local use:
+          FiestaLab.LoginHost.exe --version-diagnostic <reviewed Shine Engine archive>
+          Use the existing isolated lab with port 9010 free and fictional credentials only.
+          The program exits after version verification; SecurityUnavailable is expected.
+          No world ticket, account admission or gameplay is provided.
+          '@ | Set-Content out/windows-diagnostic/README.txt -Encoding utf8
+          "Commit: $env:GITHUB_SHA" | Set-Content out/windows-diagnostic/BUILD.txt
+          Copy-Item diagnostic-default.txt out/windows-diagnostic/
+          Get-ChildItem out/windows-diagnostic -File | Get-FileHash -Algorithm SHA256 |
+            Select-Object Hash,@{n='File';e={Split-Path $_.Path -Leaf}} |
+            Export-Csv out/manifest.csv -NoTypeInformation
+          Copy-Item out/manifest.csv out/windows-diagnostic/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FiestaLab-Windows-Version-Diagnostic
+          path: out/windows-diagnostic/
+          if-no-files-found: error
+          retention-days: 7
