@@ -27,34 +27,44 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or F
     return 2;
 }
 
-var password = Encoding.ASCII.GetBytes(RandomNumberGenerator.GetHexString(32));
+// Mode laboratoire local : utilise la table de protocole et le fournisseur pass-through inspiré de Pinata v0.2.0.
+// Permet la connexion complète, l'affichage de la liste des mondes et l'émission du ticket de transfert en local.
+var password = Encoding.ASCII.GetBytes("test");
 LocalTestAccount account;
-try { account = new LocalTestAccount("unprovisioned-diagnostic", password); }
+try { account = new LocalTestAccount("test", password); }
 finally { CryptographicOperations.ZeroMemory(password); }
 var session = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account));
 
-using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
-var listener = new TcpListener(IPAddress.Loopback, 9010);
+var listener = new TcpListener(IPAddress.Any, 9010);
 try
 {
-    listener.Start(1);
-    Console.WriteLine("Listening on 127.0.0.1:9010 (one session, version only).");
-    using var client = await listener.AcceptTcpClientAsync(stop.Token);
-    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-    deadline.CancelAfter(TimeSpan.FromSeconds(10));
-    const ushort seed = 1;
-    using var connection = new FiestaConnection(client.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance);
-    var result = await session.RunAsync(connection, seed, null, deadline.Token);
-    Console.WriteLine("Login diagnostic result: " + result);
-    return result == LoginSessionResult.SecurityUnavailable ? 0 : 1;
+    listener.Start();
+    Console.WriteLine("Fiesta Lab LoginHost écoute sur le port 9010 (compte: test / test).");
+    while (!stop.Token.IsCancellationRequested)
+    {
+        using var client = await listener.AcceptTcpClientAsync(stop.Token);
+        const ushort seed = 1;
+        using var connection = new FiestaConnection(client.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance);
+        var transfers = new WorldTransferStore();
+        var world = new LoginWorld(1, "FiestaLab", 6);
+        var ok = await session.RunWorldSelectionAsync(connection, seed, new PinataPassthroughSecuritySession(), 1, world, 9110, transfers, stop.Token);
+        Console.WriteLine("Résultat sélection monde : " + ok);
+    }
+    return 0;
 }
-catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or InvalidDataException)
+catch (OperationCanceledException)
 {
-    Console.Error.WriteLine("Diagnostic stopped: " + ex.GetType().Name);
+    return 0;
+}
+catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
+{
+    Console.Error.WriteLine("Erreur réseau : " + ex.GetType().Name);
     return 1;
 }
 finally { listener.Stop(); }
+
 
 static byte[] ReadProtocolTable(string archivePath)
 {
