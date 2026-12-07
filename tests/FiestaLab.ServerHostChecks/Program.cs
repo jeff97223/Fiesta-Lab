@@ -10,8 +10,9 @@ using FiestaLab.ServerHost;
 using FiestaLab.WorldManager;
 using FiestaLibReloaded.Networking;
 
-// All three peer pairs are owned and preconnected by this test. No retail client,
-// admission fallback, public listener or test security implementation is distributed.
+// All clients and ephemeral loopback listeners are owned by this test.
+// Endpoint comparison identifies test-owned peers only; it is not production authentication.
+// No test admission implementation is distributed.
 if (args.Length != 1) throw new ArgumentException("Expected reviewed Shine fixture directory");
 string dataDirectory = Path.GetFullPath(args[0]);
 var temporary = Directory.CreateTempSubdirectory("fiestalab-server-flow-");
@@ -25,21 +26,39 @@ void Check(bool ok, string description)
 
 try
 {
-    int firstId = await Scenario(true);
-    int secondId = await Scenario(false);
-    Check(firstId == secondId, "restart retains the same character identity");
+    int firstId;
+    using (var listeners = new LocalGameListeners(0, 0, 0))
+    {
+        Check(new[]{listeners.LoginPort, listeners.WorldPort, listeners.ZonePort}.Distinct().Count()==3,
+            "three distinct TCP service endpoints are bound");
+        var preparation = await RouNPreparation.LoadAsync(dataDirectory, temporary.FullName,
+            listeners.WorldPort, listeners.ZonePort);
+        firstId = await Scenario(preparation, listeners, true, AdmissionCase.Authorized);
+    }
+    using (var listeners = new LocalGameListeners(0, 0, 0))
+    {
+        var preparation = await RouNPreparation.LoadAsync(dataDirectory, temporary.FullName,
+            listeners.WorldPort, listeners.ZonePort);
+        int deniedId = await Scenario(preparation, listeners, false, AdmissionCase.UnownedPeer);
+        int invalidDataId = await Scenario(preparation, listeners, false, AdmissionCase.InvalidData);
+        int secondId = await Scenario(preparation, listeners, false, AdmissionCase.Authorized);
+        Check(firstId == deniedId && firstId == invalidDataId && firstId == secondId,
+            "restart and refused admissions retain identity; subsequent valid connection succeeds on same host");
+    }
     Console.WriteLine($"{count} unified host checks passed");
+    if (count != 23) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
-async Task<int> Scenario(bool create)
+async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listeners, bool create,
+    AdmissionCase admission)
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
     var ct = deadline.Token;
-    using var loginPair = await OwnedPair.OpenAsync(ct);
-    using var worldPair = await OwnedPair.OpenAsync(ct);
-    using var zonePair = await OwnedPair.OpenAsync(ct);
-    var preparation = await RouNPreparation.LoadAsync(dataDirectory, temporary.FullName, worldPair.Port, zonePair.Port);
+    using var loginPeer = BoundPeer();
+    using var worldPeer = BoundPeer();
+    using var zonePeer = BoundPeer();
+    using var unownedPeer = BoundPeer();
     var runtime = preparation.Runtime;
     const long accountId = 707;
     const string accountName = "runtimefixture";
@@ -51,14 +70,22 @@ async Task<int> Scenario(bool create)
     var lobby = new TaskCompletionSource<WorldLobbyEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
     var entered = new TaskCompletionSource<CombatRouteAndPosition>(TaskCreationOptions.RunContinuationsAsynchronously);
     var gameplay = new TaskCompletionSource<GameplayTransportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-    var host = runtime.Sessions.RunAsync(loginPair.Server, login, 1, fixture, accountId,
-        _ => ValueTask.FromResult<FiestaConnection?>(worldPair.Server),
-        (entry, _) =>
+    FiestaConnection Transport(TcpClient accepted, TcpClient expected)
+    {
+        if (!Equals(accepted.Client.RemoteEndPoint, expected.Client.LocalEndPoint))
+            throw new InvalidOperationException("Unexpected test-owned transport");
+        return new FiestaConnection(accepted.GetStream());
+    }
+    var host = runtime.Sessions.RunLocalAsync(listeners, login, 1, fixture, accountId,
+        socket => Transport(socket, loginPeer),
+        socket => Transport(socket, worldPeer),
+        (socket, entry, _) =>
         {
-            // The test already owns this exact connected peer; this callback is not
-            // an authenticator for any other connection and is absent from ServerHost.
             lobby.TrySetResult(entry);
-            return ValueTask.FromResult<FiestaConnection?>(zonePair.Server);
+            // Only admit the exact peer owned by this test. No general network admission.
+            return ValueTask.FromResult<FiestaConnection?>(
+                Equals(socket.Client.RemoteEndPoint, zonePeer.Client.LocalEndPoint)
+                    ? new FiestaConnection(socket.GetStream()) : null);
         },
         async (w, z, session, route, token) =>
         {
@@ -91,9 +118,8 @@ async Task<int> Scenario(bool create)
 
     try
     {
-        var lp = loginPair.Peer;
-        var wp = worldPair.Peer;
-        var zp = zonePair.Peer;
+        await loginPeer.ConnectAsync(IPAddress.Loopback, listeners.LoginPort, ct);
+        using var lp = new FiestaConnection(loginPeer.GetStream());
         await Expect(lp, 0x0807);
         byte[] versionBytes = new byte[64];
         Encoding.ASCII.GetBytes(version).CopyTo(versionBytes, 0);
@@ -109,9 +135,11 @@ async Task<int> Scenario(bool create)
         await Send(lp, 0x0C0B, new byte[] {1});
         var selected = await Expect(lp, 0x0C0C);
         Check(selected.Payload.Length == 83 && selected.Payload.Span[0] == 6 &&
-            BinaryPrimitives.ReadUInt16LittleEndian(selected.Payload.Span[17..]) == worldPair.Port,
+            BinaryPrimitives.ReadUInt16LittleEndian(selected.Payload.Span[17..]) == listeners.WorldPort,
             "owned synthetic Login selects world and returns a reservation");
 
+        await worldPeer.ConnectAsync(IPAddress.Loopback, listeners.WorldPort, ct);
+        using var wp = new FiestaConnection(worldPeer.GetStream());
         byte[] worldRequest = new byte[320];
         Encoding.ASCII.GetBytes(accountName).CopyTo(worldRequest, 0);
         selected.Payload.Span[19..].CopyTo(worldRequest.AsSpan(256));
@@ -142,11 +170,22 @@ async Task<int> Scenario(bool create)
         }
         var link = await Expect(wp, 0x1003);
         await Expect(wp, 0x7032); await Expect(wp, 0x7033); await Expect(wp, 0x7034);
+        var selectedPeer = admission == AdmissionCase.UnownedPeer ? unownedPeer : zonePeer;
+        await selectedPeer.ConnectAsync(IPAddress.Loopback, listeners.ZonePort, ct);
         var entry = await lobby.Task.WaitAsync(ct);
         Check(entry.Reservation.MapId == preparation.MapId &&
-            BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span[16..]) == zonePair.Port,
+            BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span[16..]) == listeners.ZonePort,
             "character selection routes to the actual RouN field");
 
+        if (admission == AdmissionCase.UnownedPeer)
+        {
+            Check(await host == GameSessionResult.ZoneUnavailable && !entered.Task.IsCompleted &&
+                runtime.World.PlayerCount == 0 && !entry.Session.IsZoneLoaded &&
+                entry.Session.ListCharacters().Count == 0,
+                "unexpected Zone peer denied before map entry; lobby session closed");
+            return entry.Reservation.CharacterId;
+        }
+        using var zp = new FiestaConnection(zonePeer.GetStream());
         // Test-side data comparison, independently reproduced from reviewed files.
         byte[] request = new byte[22 + ZoneEntryCodec.ChecksumBytes];
         BinaryPrimitives.WriteUInt16LittleEndian(request, entry.Reservation.WorldHandle);
@@ -161,7 +200,17 @@ async Task<int> Scenario(bool create)
             Encoding.ASCII.GetBytes(Convert.ToHexString(MD5.HashData(raw)).ToLowerInvariant()).CopyTo(request, offset);
             offset += 32;
         }
+        if (admission == AdmissionCase.InvalidData)
+            request[22] = request[22] == (byte)'0' ? (byte)'1' : (byte)'0';
         await Send(zp, 0x1801, request);
+        if (admission == AdmissionCase.InvalidData)
+        {
+            Check(await host == GameSessionResult.ZoneRejected && !entered.Task.IsCompleted &&
+                runtime.World.PlayerCount == 0 && !entry.Session.IsZoneLoaded &&
+                entry.Session.ListCharacters().Count == 0,
+                "owned Zone peer with mismatched data denied; lobby session closed");
+            return entry.Reservation.CharacterId;
+        }
         var initial = await Until(zp, 0x1802);
         await Send(zp, 0x1803, Array.Empty<byte>());
         var postLoad = await Until(zp, 0x245F);
@@ -192,6 +241,19 @@ async Task<int> Scenario(bool create)
     }
 }
 
+static TcpClient BoundPeer()
+{
+    var peer = new TcpClient(AddressFamily.InterNetwork);
+    try
+    {
+        peer.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        return peer;
+    }
+    catch { peer.Dispose(); throw; }
+}
+
+enum AdmissionCase { Authorized, UnownedPeer, InvalidData }
+
 sealed record CombatRouteAndPosition(int Id, int Map, PursuitPoint? Position, bool Loaded);
 
 sealed class OwnedFixtureSecurity : ILoginSecuritySession
@@ -202,43 +264,4 @@ sealed class OwnedFixtureSecurity : ILoginSecuritySession
     public bool VerifyResponse(ReadOnlyMemory<byte> response) =>
         CryptographicOperations.FixedTimeEquals(response.Span, fixture);
     public byte[] TestReply() => new[] { (byte)fixture.Length }.Concat(fixture).ToArray();
-}
-
-sealed class OwnedPair : IDisposable
-{
-    private readonly TcpClient serverSocket, peerSocket;
-    public FiestaConnection Server { get; }
-    public FiestaConnection Peer { get; }
-    public ushort Port { get; }
-
-    private OwnedPair(TcpClient server, TcpClient peer, ushort port)
-    {
-        serverSocket = server; peerSocket = peer; Port = port;
-        Server = new FiestaConnection(server.GetStream());
-        Peer = new FiestaConnection(peer.GetStream());
-    }
-
-    public static async Task<OwnedPair> OpenAsync(CancellationToken ct)
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        var peer = new TcpClient(AddressFamily.InterNetwork);
-        TcpClient? server = null;
-        try
-        {
-            listener.Start(1);
-            ushort port = (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
-            await peer.ConnectAsync(IPAddress.Loopback, port, ct);
-            server = await listener.AcceptTcpClientAsync(ct);
-            if (!Equals(server.Client.RemoteEndPoint, peer.Client.LocalEndPoint))
-                throw new InvalidOperationException("Not the owned test peer");
-            return new OwnedPair(server, peer, port);
-        }
-        catch { server?.Dispose(); peer.Dispose(); throw; }
-        finally { listener.Stop(); }
-    }
-
-    public void Dispose()
-    {
-        Server.Dispose(); Peer.Dispose(); serverSocket.Dispose(); peerSocket.Dispose();
-    }
 }
