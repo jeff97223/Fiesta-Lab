@@ -136,6 +136,13 @@ public sealed class AccountCharacterRoster
         return world.Attack(route, mobId, nowTenths);
     }
 
+    // The existing world owns the movement budget, clock and navigation checks.
+    public Outcome MoveOwned(long accountId, byte worldNumber, CombatRoute route, PursuitPoint target)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        return world.Move(route, target);
+    }
+
     // Server-owned route operations; never expose arbitrary route selection to a client.
     public Outcome Transfer(long accountId, byte worldNumber, CombatRoute route, int destinationId,
         PursuitPoint arrival, out CombatRoute? next)
