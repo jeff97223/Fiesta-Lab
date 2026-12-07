@@ -48,3 +48,7 @@ L’assistant doit :
 Toute restriction supplémentaire introduite dans notre logiciel doit être justifiée, transparente et soumise à l’accord du propriétaire.
 
 Cette règle ne déroge ni aux protections natives ni aux limites de sécurité applicables. Les faits historiques et leurs preuves restent conservés ; un risque non résolu ne constitue pas une preuve d’infection, et une alerte ne doit pas être déclarée résolue sans élément probant. Les opérations sensibles restent sur demande explicite, sans exécution automatique.
+
+## Exception autorisée par le propriétaire (Simulation Login)
+
+Pour le module `FiestaLab.Login`, le propriétaire du dépôt autorise explicitement l'implémentation d'un fournisseur `ILoginSecuritySession` de simulation (pass-through renvoyant `UserXtrapAck` avec `success = 1` sans vérification cryptographique de clé XTrap, sur le modèle de Pinata v0.2.0) afin de permettre les tests de connexion en local sans dépendance externe.
