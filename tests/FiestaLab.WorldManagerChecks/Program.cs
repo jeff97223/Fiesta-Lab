@@ -909,9 +909,26 @@ try
         using var pipelineZonePeer=zonePair.Peer;
         var pipelineLogin=new LoginSession(new LoginVersionGate("fixture-version"),
             new LoginAccountGate(new LocalTestAccount("pipeline","test-only-password"u8)));
-        var loginTask=pipelineLogin.RunWorldSelectionAsync(pipelineLoginServer,1,
-            new PipelineFixtureSecurity(),707,new LoginWorld(1,"Lab",6),worldPair.Port,
-            transfers,pipelineToken).AsTask();
+        var lobbySource=new TaskCompletionSource<WorldLobbyEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loadedSource=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseGameplay=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host=new GameSessionHost(roster,new GameSessionSettings(
+            new LoginWorld(1,"Lab",6),worldPair.Port,
+            _=>presentation with {LoginMap="RouN",TutorialState=0},starterCatalog,creationPolicy,
+            ()=>17,map=>map=="RouN"?1:null,map=>map==1?zonePair.Port:null,
+            integrity,_=>"RouN",starterSkills,Na2016CapturedStarterAttributes.Resolve,npcCatalog,mobs,10000));
+        var hostTask=host.RunAsync(pipelineLoginServer,pipelineLogin,1,new PipelineFixtureSecurity(),707,
+            _=>ValueTask.FromResult<FiestaLibReloaded.Networking.FiestaConnection?>(pipelineWorldServer),
+            (entry,_)=>{
+                // Only this test owns both endpoints. Not a real-client authentication provider.
+                lobbySource.TrySetResult(entry);
+                return ValueTask.FromResult<FiestaLibReloaded.Networking.FiestaConnection?>(pipelineZoneServer);
+            },
+            async (worldConnection,zoneConnection,activeSession,route,token)=>{
+                loadedSource.TrySetResult(ReferenceEquals(worldConnection,pipelineWorldServer) &&
+                    ReferenceEquals(zoneConnection,pipelineZoneServer) && activeSession.IsZoneLoaded && route.MapId==1);
+                await releaseGameplay.Task.WaitAsync(token);
+            },pipelineToken);
         async Task Send(FiestaLibReloaded.Networking.FiestaConnection peer,ushort opcode,byte[] body)
             => await peer.WritePacketAsync(new FiestaLibReloaded.Networking.FiestaPacket(opcode,body),pipelineToken);
         var seedFrame=await pipelineLoginPeer.ReadPacketAsync(pipelineToken);
@@ -928,14 +945,11 @@ try
         var listFrame=await pipelineLoginPeer.ReadPacketAsync(pipelineToken);
         await Send(pipelineLoginPeer,0x0C0B,new byte[]{1});
         var selectedWorld=await pipelineLoginPeer.ReadPacketAsync(pipelineToken);
-        Check(await loginTask && seedFrame.Opcode==0x0807 && challengeFrame.Opcode==0x0C67 &&
+        Check(seedFrame.Opcode==0x0807 && challengeFrame.Opcode==0x0C67 &&
             securityFrame.Opcode==0x0C05 && listFrame.Opcode==0x0C0A && selectedWorld.Opcode==0x0C0C &&
             selectedWorld.Payload.Length==83 &&
             System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(selectedWorld.Payload.Span[17..])==worldPair.Port,
             "pipeline Login issues actual reservation through TCP after fixture authentication");
-        var lobbyTask=WorldLobbyTransport.RunAsync(pipelineWorldServer,manager,
-            _=>presentation with {LoginMap="RouN",TutorialState=0},starterCatalog,creationPolicy,
-            ()=>17,map=>map=="RouN"?1:null,map=>map==1?zonePair.Port:null,pipelineToken).AsTask();
         byte[] worldRequest=new byte[320];
         System.Text.Encoding.ASCII.GetBytes("pipeline").CopyTo(worldRequest,0);
         selectedWorld.Payload.Span[19..].CopyTo(worldRequest.AsSpan(256));
@@ -954,7 +968,7 @@ try
         await Send(pipelineWorldPeer,0x1111,new byte[]{1});
         var worldReplies=new List<FiestaLibReloaded.Networking.FiestaPacket>();
         for(int i=0;i<4;i++)worldReplies.Add(await pipelineWorldPeer.ReadPacketAsync(pipelineToken));
-        var lobby=await lobbyTask ?? throw new Exception("Pipeline lobby did not reserve a map");
+        var lobby=await lobbySource.Task.WaitAsync(pipelineToken);
         try
         {
             Check(newAvatar.Opcode==0x1406 && tutorialPrompt.Opcode==0x1110 &&
@@ -967,22 +981,16 @@ try
             System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(zoneRequest,lobby.Reservation.WorldHandle);
             System.Text.Encoding.ASCII.GetBytes(pipelineName).CopyTo(zoneRequest,2);
             await Send(pipelineZonePeer,0x1801,zoneRequest);
-            // The test owns both sockets and explicitly supplies the exact reserved peer.
-            // Production must establish the authorized Zone peer independently.
-            var zoneLoginFrame=await pipelineZoneServer.ReadPacketAsync(pipelineToken);
-            Check(lobby.Session.AdmitZoneEntry(lobby.Reservation,zoneLoginFrame,integrity,1,out var pipelineRoute)==Outcome.Ok &&
-                pipelineRoute.HasValue && world.PlayerCount==1,"pipeline Zone validates exact reservation and all 49 reference checksums");
+
             var pipelineKit=lobby.Session.ListCharacters().Single().StarterKit!;
             Check(Na2016CapturedStarterAttributes.Supports(pipelineKit) &&
                 !Na2016CapturedStarterAttributes.Supports(starterCatalog.Find(6)!) &&
                 Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(8,12,750,1)) is null &&
                 Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(9,0,46003,2)) is null,
                 "observed starter attributes limited to exact supported warrior kit");
-            var pipelineLoad=ZoneInitialTransport.ExchangeAsync(pipelineZoneServer,lobby.Session,pipelineRoute!.Value,
-                _=>"RouN",starterSkills,Na2016CapturedStarterAttributes.Resolve,
-                npcCatalog,mobs,10000,pipelineToken).AsTask();
             var initialBurst=new List<FiestaLibReloaded.Networking.FiestaPacket>();
             for(int i=0;i<18;i++)initialBurst.Add(await pipelineZonePeer.ReadPacketAsync(pipelineToken));
+            Check(world.PlayerCount==1,"host admits exact reserved test peer and validates all 49 reference checksums");
             var capturedBoxes=initialBurst.Where(p=>p.Opcode==0x1047).ToArray();
             Check(capturedBoxes.Length==4 &&
                 capturedBoxes[0].Payload.Span.SequenceEqual(Convert.FromHexString("0109010c0024b3b30000000000000000")) &&
@@ -991,14 +999,15 @@ try
             await pipelineZonePeer.WritePacketAsync(mapComplete,pipelineToken);
             var finalBurst=new List<FiestaLibReloaded.Networking.FiestaPacket>();
             for(int i=0;i<36;i++)finalBurst.Add(await pipelineZonePeer.ReadPacketAsync(pipelineToken));
-            Check(await pipelineLoad && lobby.Session.IsZoneLoaded && initialBurst[0].Opcode==0x1038 &&
+            Check(await loadedSource.Task.WaitAsync(pipelineToken) && lobby.Session.IsZoneLoaded && initialBurst[0].Opcode==0x1038 &&
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBurst[0].Payload.Span)==17 &&
                 initialBurst[^1].Opcode==0x1802 && finalBurst.Any(p=>p.Opcode==0x1C09) &&
                 finalBurst[^1].Opcode==0x245F,"pipeline reaches Zone loaded with starter and visibility packets");
         }
         finally
         {
-            if(lobby.Session.Close()!=Outcome.Ok)throw new Exception("Pipeline save failed");
+            releaseGameplay.TrySetResult(true);
+            if(await hostTask!=GameSessionResult.Completed)throw new Exception("Host did not complete and save the pipeline");
         }
         Check(world.PlayerCount==0 &&
             new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root)).List(707,1).Single()
