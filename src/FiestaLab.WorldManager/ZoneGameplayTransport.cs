@@ -18,7 +18,7 @@ public static class ZoneGameplayTransport
     public static async Task<GameplayTransportResult> RunAsync(
         FiestaConnection world, FiestaConnection zone, WorldSessions.Session session,
         int sightRadius, ushort attackSpeedMs, Func<int> serverNowTenths,
-        Action<int> advanceWorld, CancellationToken ct)
+        Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
@@ -32,6 +32,7 @@ public static class ZoneGameplayTransport
         var token = lifetime.Token;
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
         var movement = new ZoneMovementTransport(session);
+        var portals = portalSettings is null ? null : new ZonePortalTransport(session, portalSettings);
         int lastTick = -1;
         Task<FiestaPacket>? worldRead = null, zoneRead = null;
         Task<bool>? tick = null;
@@ -57,12 +58,18 @@ public static class ZoneGameplayTransport
                     var packet = await zoneRead;
                     IReadOnlyList<FiestaPacket> reply;
                     bool accepted;
+                    ZonePortalTransition? transition = null;
                     switch (packet.Opcode)
                     {
                         case 0x2012:
                         case 0x2017:
                         case 0x2019:
                             accepted = movement.TryHandle(packet, out reply);
+                            break;
+                        case 0x200A:
+                        case 0x3C02:
+                            if (portals is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
+                            accepted = portals.TryHandle(packet, out reply, out transition);
                             break;
                         case 0x2401:
                             accepted = session.TryHandleTargetRequest(packet, sightRadius, out reply);
@@ -77,6 +84,13 @@ public static class ZoneGameplayTransport
                     if (!accepted) return new(GameplayTransportEnd.InvalidZoneCommand, packet.Opcode);
                     foreach (var response in reply)
                         await zone.WritePacketAsync(response, token);
+                    if (transition is not null)
+                    {
+                        movement = new ZoneMovementTransport(session);
+                        if (!await ZoneInitialTransport.ReloadAsync(zone, session, transition,
+                                portalSettings!, sightRadius, token))
+                            return new(GameplayTransportEnd.ZoneNotLoaded);
+                    }
                     zoneRead = zone.ReadPacketAsync(token).AsTask();
                 }
                 if (tick.IsCompleted)
