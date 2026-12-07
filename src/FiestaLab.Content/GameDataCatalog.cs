@@ -1,0 +1,73 @@
+namespace FiestaLab.Content;
+
+/// <summary>One read-only server-data snapshot assembled from the existing catalogue readers.
+/// It neither starts network services nor performs client authentication.</summary>
+public sealed class GameDataCatalog
+{
+    public CharacterStarterCatalog Characters { get; }
+    public CharacterCreationPolicy CreationPolicy { get; }
+    public StarterSkillCatalog Skills { get; }
+    public MobCatalog Mobs { get; }
+    public MobWeaponCatalog Weapons { get; }
+    public NpcPortalCatalog Npcs { get; }
+    public FieldCatalog Fields { get; }
+    public IReadOnlyList<StarterDataStatus> Starters { get; }
+
+    private GameDataCatalog(CharacterStarterCatalog characters, CharacterCreationPolicy policy,
+        StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
+        NpcPortalCatalog npcs, FieldCatalog fields)
+    {
+        Characters = characters;
+        CreationPolicy = policy;
+        Skills = skills;
+        Mobs = mobs;
+        Weapons = weapons;
+        Npcs = npcs;
+        Fields = fields;
+
+        // Report missing links rather than replacing original data with guessed values.
+        var statuses = new List<StarterDataStatus>();
+        foreach (var start in Characters.Defaults.Starts.Where(s => s.Level == 1 && s.Experience == 0)
+                     .OrderBy(s => s.Class))
+        {
+            var issues = new List<string>();
+            int? mapId = Fields.ResolveOrdinary(start.Map);
+            if (mapId is null) issues.Add("Starting map has no unique ordinary field");
+            var kit = Characters.Find(start.Class);
+            if (kit is null) issues.Add("Missing starter kit");
+            else
+            {
+                try { _ = Skills.Classify(kit); }
+                catch (InvalidDataException ex) { issues.Add(ex.Message); }
+            }
+            statuses.Add(new(start.Class, start.Map, mapId, issues.AsReadOnly()));
+        }
+        Starters = statuses.AsReadOnly();
+    }
+
+    /// <summary>Load reviewed server files from the original 9Data/Shine directory.
+    /// No source files or persistent characters are modified.</summary>
+    public static async Task<GameDataCatalog> LoadAsync(string directory)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        string root = Path.GetFullPath(directory);
+        string At(string name) => Path.Combine(root, name);
+        string defaultsPath = At("DefaultCharacterData.txt");
+        if (new FileInfo(defaultsPath).Length > 1024 * 1024)
+            throw new InvalidDataException("Character defaults too large");
+        var defaults = CharacterCreationCatalog.Parse(await File.ReadAllTextAsync(defaultsPath));
+        var characters = await CharacterStarterCatalog.LoadAsync(defaults, At("ItemInfo.shn"));
+        var policy = await CharacterCreationPolicy.LoadAsync(root);
+        var skills = await StarterSkillCatalog.LoadAsync(At("ActiveSkill.shn"), At("PassiveSkill.shn"));
+        var mobs = await MobCatalog.LoadAsync(root);
+        var weapons = await MobWeaponCatalog.LoadAsync(root, mobs);
+        var npcs = await NpcPortalCatalog.LoadAsync(At("MapInfo.shn"), At("World/NPC.txt"));
+        var fields = FieldCatalog.Load(At("World/Field.txt"), npcs.Maps);
+        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields);
+    }
+}
+
+public sealed record StarterDataStatus(byte Class, string Map, int? RuntimeMapId, IReadOnlyList<string> Issues)
+{
+    public bool Ready => Issues.Count == 0;
+}
