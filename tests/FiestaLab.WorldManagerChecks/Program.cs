@@ -1063,8 +1063,8 @@ try
             await Send(pipelineZonePeer,0x3C02,new byte[]{1});
             await Send(pipelineZonePeer,0x3C02,new byte[]{0});
             await Send(pipelineZonePeer,0x200A,gateClick);
-            var reopened=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
-            Check(reopened.Opcode==0x3C01,"cancelled gate cannot be replayed and reopens normally");
+            var reopenedGateMenu=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(reopenedGateMenu.Opcode==0x3C01,"cancelled gate cannot be replayed and reopens normally");
             await Send(pipelineZonePeer,0x3C02,new byte[]{0});
             var link=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(link.Opcode==0x1809 && link.Payload.Length==10 &&
