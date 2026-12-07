@@ -8,6 +8,7 @@ on:
       - 'src/FiestaLab.ServerHost/**'
       - 'tests/FiestaLab.ServerHostChecks/**'
       - 'src/FiestaLab.Content/GameDataCatalog.cs'
+      - 'src/FiestaLab.WorldManager/ZoneSightCodec.cs'
 permissions:
   contents: read
 jobs:
