@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Net;
+using System.Net.Sockets;
 using FiestaLab.Content;
 using FiestaLab.Core;
 using FiestaLibReloaded.Networking;
@@ -10,13 +12,22 @@ public sealed record ZonePortalSettings(
     NpcPortalCatalog Catalog, MobCatalog Mobs,
     Func<int, string?> ResolveMapName, Func<string, int?> ResolveMapId,
     Func<int, int, bool> CanReloadOnCurrentZone,
-    Func<int, PortalAccessProfile?> Access);
+    Func<int, PortalAccessProfile?> Access,
+    CrossZoneSettings? CrossZone = null);
 
-internal sealed record ZonePortalTransition(CombatRoute Route, FiestaPacket Command);
+// The provider must independently authenticate and authorize the replacement peer for
+// the exact account/session and destination route. No address-only or checksum-only fallback.
+public sealed record CrossZoneSettings(
+    Func<int, IPEndPoint?> ResolveEndpoint,
+    Func<WorldSessions.Session, CombatRoute, CancellationToken, ValueTask<FiestaConnection?>> AcceptAuthorizedPeer,
+    ZoneDataIntegrity Integrity, StarterSkillCatalog Skills,
+    Func<InitialItemCell, byte[]?> Attributes);
+
+internal sealed record ZonePortalTransition(CombatRoute Route, FiestaPacket Command, bool Reconnect);
 
 /// <summary>Ordinary registered Gate NPCs only. This initial adapter supports the
 /// reference same-Zone reload on an already authenticated connection.
-/// Cross-Zone reconnection needs a separate admission path and is not implemented here.</summary>
+/// Cross-Zone reconnection is available only through the separately configured trusted provider.</summary>
 internal sealed class ZonePortalTransport(WorldSessions.Session session, ZonePortalSettings settings)
 {
     private sealed record Pending(PortalPrompt Prompt, int Destination, ushort MapIndex, PursuitPoint Origin);
@@ -39,7 +50,7 @@ internal sealed class ZonePortalTransport(WorldSessions.Session session, ZonePor
             var gate = settings.Catalog.Gates.SingleOrDefault(g => g.Npc.RowId == row &&
                 string.Equals(g.Npc.Map, sourceName, StringComparison.OrdinalIgnoreCase));
             if (gate is null || settings.ResolveMapId(gate.Link.ServerMap) is not int dest ||
-                !settings.CanReloadOnCurrentZone(source, dest)) return true;
+                !CanRoute(source, dest)) return true;
             var map = settings.Catalog.Maps.SingleOrDefault(m =>
                 string.Equals(m.MapName, gate.Link.ClientMap, StringComparison.OrdinalIgnoreCase));
             if (map is null || map.Id is < 0 or > ushort.MaxValue) return true;
@@ -67,19 +78,39 @@ internal sealed class ZonePortalTransport(WorldSessions.Session session, ZonePor
         pending = null;
         if (open is null) return true;
         long dx = (long)pos.X - open.Origin.X, dy = (long)pos.Y - open.Origin.Y;
+        bool local = settings.CanReloadOnCurrentZone(source, open.Destination);
+        var endpoint = local ? null : ResolveEndpoint(open.Destination);
         bool accept = packet.Payload.Span[0] == 0 && dx * dx + dy * dy <= 1_000_000 &&
-            settings.CanReloadOnCurrentZone(source, open.Destination);
+            (local || endpoint is not null);
         var result = session.ConfirmZonePortal(open.Prompt, accept, settings.Access, out var next);
         if (!accept || result != Outcome.Ok || next is not CombatRoute route) return true;
         if (route.MapId != open.Destination || session.ArrivalPosition(route) is not PursuitPoint arrival ||
             arrival.X < 0 || arrival.Y < 0)
             throw new InvalidDataException("Inconsistent registered gate destination.");
-        var link = new byte[10];
+        var link = new byte[local ? 10 : 30];
         BinaryPrimitives.WriteUInt16LittleEndian(link, open.MapIndex);
         BinaryPrimitives.WriteUInt32LittleEndian(link.AsSpan(2), (uint)arrival.X);
         BinaryPrimitives.WriteUInt32LittleEndian(link.AsSpan(6), (uint)arrival.Y);
-        transition = new(route, new FiestaPacket(0x1809, link));
+        if (!local)
+        {
+            var address = ZoneEntryCodec.SelectionAck(endpoint!.Address, (ushort)endpoint.Port);
+            address.Payload.Span.CopyTo(link.AsSpan(10,18));
+            BinaryPrimitives.WriteUInt16LittleEndian(link.AsSpan(28), session.Handle);
+        }
+        transition = new(route, new FiestaPacket(local ? (ushort)0x1809 : (ushort)0x180A, link), !local);
         return true;
+    }
+
+    private bool CanRoute(int source, int destination) =>
+        settings.CanReloadOnCurrentZone(source, destination) || ResolveEndpoint(destination) is not null;
+
+    private IPEndPoint? ResolveEndpoint(int destination)
+    {
+        var endpoint = settings.CrossZone?.ResolveEndpoint(destination);
+        return endpoint is not null && endpoint.AddressFamily == AddressFamily.InterNetwork &&
+            endpoint.Port is > 0 and <= ushort.MaxValue &&
+            !endpoint.Address.Equals(IPAddress.Any) && !endpoint.Address.Equals(IPAddress.Broadcast)
+            ? endpoint : null;
     }
 
     private void Cancel()
