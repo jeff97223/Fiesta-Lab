@@ -902,12 +902,15 @@ try
         var loginPair=await PipelinePair();
         var worldPair=await PipelinePair();
         var zonePair=await PipelinePair();
+        var returnZonePair=await PipelinePair();
         using var pipelineLoginServer=loginPair.Server;
         using var pipelineLoginPeer=loginPair.Peer;
         using var pipelineWorldServer=worldPair.Server;
         using var pipelineWorldPeer=worldPair.Peer;
         using var pipelineZoneServer=zonePair.Server;
         using var pipelineZonePeer=zonePair.Peer;
+        using var returnZoneServer=returnZonePair.Server;
+        using var returnZonePeer=returnZonePair.Peer;
         var pipelineLogin=new LoginSession(new LoginVersionGate("fixture-version"),
             new LoginAccountGate(new LocalTestAccount("pipeline","test-only-password"u8)));
         var lobbySource=new TaskCompletionSource<WorldLobbyEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -918,13 +921,22 @@ try
         using var gameplayStop=CancellationTokenSource.CreateLinkedTokenSource(pipelineToken);
         // Synthetic gate near the starter, using the existing catalogue parser and portal engine.
         string pipelineGatePath=Path.Combine(root,"pipeline-gate.txt");
-        File.WriteAllText(pipelineGatePath,File.ReadAllText(npcFixture).Replace("RouN 10 20 -62","RouN 6888 7045 -62"));
+        File.WriteAllText(pipelineGatePath,File.ReadAllText(npcFixture)
+            .Replace("RouN 10 20 -62","RouN 6888 7045 -62")
+            .Replace("#End","#recordin ShineNPC RespawnFixture Rou 5 6 0 0 Gate BackRouN\n#recordin LinkTable BackRouN RouN RouN 6888 7045 0 1\n#End"));
         var pipelineNpcs=NpcPortalCatalog.FromTables(npcMapTable,Fiesta.Emu.Zone.Data.ShineTable.ParseFile(pipelineGatePath));
         int? PipelineMap(string name)=>name=="RouN"?1:name=="Rou"?2:null;
         string? PipelineName(int map)=>map==1?"RouN":map==2?"Rou":null;
-        world.RegisterPortal(pipelineNpcs.Bind(pipelineNpcs.Gates.Single(),PipelineMap,1000,150));
+        foreach(var fixtureGate in pipelineNpcs.Gates)
+            world.RegisterPortal(pipelineNpcs.Bind(fixtureGate,PipelineMap,1000,150));
+        var returnEndpoint=new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,returnZonePair.Port);
         var pipelinePortals=new ZonePortalSettings(pipelineNpcs,mobs,PipelineName,PipelineMap,
-            (source,dest)=>source==1 && dest==2,_=>new PortalAccessProfile(1,false));
+            (source,dest)=>source==1 && dest==2,_=>new PortalAccessProfile(1,false),
+            new CrossZoneSettings(map=>map==1?returnEndpoint:null,
+                (active,route,_)=>ValueTask.FromResult<FiestaLibReloaded.Networking.FiestaConnection?>(
+                    // Synthetic test owns both ends of this exact replacement connection.
+                    active.AccountId==707 && route.CharacterId==17 && route.MapId==1?returnZoneServer:null),
+                integrity,starterSkills,Na2016CapturedStarterAttributes.Resolve));
         var host=new GameSessionHost(roster,new GameSessionSettings(
             new LoginWorld(1,"Lab",6),worldPair.Port,
             _=>presentation with {LoginMap="RouN",TutorialState=0},starterCatalog,creationPolicy,
@@ -1078,6 +1090,35 @@ try
             Check(reloaded.Any(p=>p.Opcode==0x1C09) && reloaded[^1].Opcode==0x245F &&
                 lobby.Session.IsZoneLoaded && lobby.Session.ZonePosition()==new PursuitPoint(5,6) && world.PlayerCount==1,
                 "same Zone socket completes destination load without duplicate player");
+            var returnSight=reloaded.Single(p=>p.Opcode==0x1C09).Payload.ToArray();
+            int returnGateOffset=Enumerable.Range(0,returnSight[0])
+                .Select(i=>1+i*149).Single(i=>returnSight[i+14]==1);
+            await Send(pipelineZonePeer,0x200A,returnSight.AsSpan(returnGateOffset,2).ToArray());
+            var returnMenu=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(returnMenu.Opcode==0x3C01,"cross Zone gate opens the existing confirmation");
+            await Send(pipelineZonePeer,0x3C02,new byte[]{0});
+            var crossLink=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(crossLink.Opcode==0x180A && crossLink.Payload.Length==30 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(crossLink.Payload.Span)==0 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(crossLink.Payload.Span[26..])==returnZonePair.Port &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(crossLink.Payload.Span[28..])==lobby.Session.Handle &&
+                !lobby.Session.IsZoneLoaded && new JsonCombatCharacterStore(root).Load(17) is {MapId:2,X:5,Y:6},
+                "cross Zone link advertises configured destination and checkpoints source before reload");
+            await Send(returnZonePeer,0x1801,zoneRequest);
+            var returnEntry=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+            for(int i=0;i<18;i++)returnEntry.Add(await returnZonePeer.ReadPacketAsync(pipelineToken));
+            Check(returnEntry[0].Opcode==0x1038 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(returnEntry[0].Payload.Span)==17 &&
+                returnEntry[^1].Opcode==0x1802 && world.PlayerCount==1,
+                "replacement authorized Zone peer receives entry for the same character");
+            await returnZonePeer.WritePacketAsync(mapComplete,pipelineToken);
+            var returnBurst=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+            for(int i=0;i<36;i++)returnBurst.Add(await returnZonePeer.ReadPacketAsync(pipelineToken));
+            await returnZonePeer.WritePacketAsync(TargetRequest(ushort.MaxValue),pipelineToken);
+            var returnTarget=await returnZonePeer.ReadPacketAsync(pipelineToken);
+            Check(returnBurst[^1].Opcode==0x245F && returnTarget.Opcode==0x2402 &&
+                lobby.Session.IsZoneLoaded && lobby.Session.ZonePosition()==new PursuitPoint(6888,7045) &&
+                world.PlayerCount==1,"gameplay resumes on replacement Zone without duplicate character");
             await Send(pipelineWorldPeer,0xFFFF,Array.Empty<byte>());
             Check(await gameplayResult.Task.WaitAsync(pipelineToken)==new GameplayTransportResult(
                 GameplayTransportEnd.UnsupportedWorldPacket,0xFFFF),"gameplay reports unsupported World packet instead of fabricating reply");
@@ -1090,7 +1131,7 @@ try
         Check(world.PlayerCount==0 &&
             new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root)).List(707,1).Single()
                 is {CharacterId:17,TutorialState:2,StarterKit.WeaponId:250} &&
-            new JsonCombatCharacterStore(root).Load(17) is {MapId:2,X:5,Y:6},
+            new JsonCombatCharacterStore(root).Load(17) is {MapId:1,X:6888,Y:7045},
             "pipeline closes and preserves created character and destination without duplication");
     }
     Check(restartedRoster.List(303,1).Single().Appearance==appearance &&
@@ -1100,7 +1141,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=158) throw new Exception("Unexpected check count");
+if(count!=162) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
