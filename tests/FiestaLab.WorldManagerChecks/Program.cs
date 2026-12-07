@@ -911,7 +911,8 @@ try
             new LoginAccountGate(new LocalTestAccount("pipeline","test-only-password"u8)));
         var lobbySource=new TaskCompletionSource<WorldLobbyEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
         var loadedSource=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseGameplay=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gameplayResult=new TaskCompletionSource<GameplayTransportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var gameplayStop=CancellationTokenSource.CreateLinkedTokenSource(pipelineToken);
         var host=new GameSessionHost(roster,new GameSessionSettings(
             new LoginWorld(1,"Lab",6),worldPair.Port,
             _=>presentation with {LoginMap="RouN",TutorialState=0},starterCatalog,creationPolicy,
@@ -927,7 +928,9 @@ try
             async (worldConnection,zoneConnection,activeSession,route,token)=>{
                 loadedSource.TrySetResult(ReferenceEquals(worldConnection,pipelineWorldServer) &&
                     ReferenceEquals(zoneConnection,pipelineZoneServer) && activeSession.IsZoneLoaded && route.MapId==1);
-                await releaseGameplay.Task.WaitAsync(token);
+                var result=await ZoneGameplayTransport.RunAsync(worldConnection,zoneConnection,activeSession,
+                    10000,500,()=>0,gameplayStop.Token);
+                gameplayResult.TrySetResult(result);
             },pipelineToken);
         async Task Send(FiestaLibReloaded.Networking.FiestaConnection peer,ushort opcode,byte[] body)
             => await peer.WritePacketAsync(new FiestaLibReloaded.Networking.FiestaPacket(opcode,body),pipelineToken);
@@ -1003,10 +1006,23 @@ try
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBurst[0].Payload.Span)==17 &&
                 initialBurst[^1].Opcode==0x1802 && finalBurst.Any(p=>p.Opcode==0x1C09) &&
                 finalBurst[^1].Opcode==0x245F,"pipeline reaches Zone loaded with starter and visibility packets");
+            await pipelineZonePeer.WritePacketAsync(TargetRequest(ushort.MaxValue),pipelineToken);
+            var clear=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(clear.Opcode==0x2402 && clear.Payload.Length==30 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(clear.Payload.Span[1..])==ushort.MaxValue,
+                "live transport dispatches target clear through loaded session");
+            await pipelineZonePeer.WritePacketAsync(stopAttack,pipelineToken);
+            var stopped=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(stopped.Opcode==0x243D && stopped.Payload.Length==2 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(stopped.Payload.Span)==lobby.Session.Handle,
+                "live transport dispatches attack stop through loaded session");
+            await Send(pipelineWorldPeer,0xFFFF,Array.Empty<byte>());
+            Check(await gameplayResult.Task.WaitAsync(pipelineToken)==new GameplayTransportResult(
+                GameplayTransportEnd.UnsupportedWorldPacket,0xFFFF),"gameplay reports unsupported World packet instead of fabricating reply");
         }
         finally
         {
-            releaseGameplay.TrySetResult(true);
+            gameplayStop.Cancel();
             if(await hostTask!=GameSessionResult.Completed)throw new Exception("Host did not complete and save the pipeline");
         }
         Check(world.PlayerCount==0 &&
@@ -1021,7 +1037,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=149) throw new Exception("Unexpected check count");
+if(count!=152) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
