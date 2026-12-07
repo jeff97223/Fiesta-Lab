@@ -1,0 +1,100 @@
+name: Fiesta Lab - Game data preparation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/game-data-check.yml'
+      - 'src/FiestaLab.DataCheck/**'
+      - 'src/FiestaLab.Content/GameDataCatalog.cs'
+permissions:
+  contents: read
+jobs:
+  data-check:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Retrieve existing pinned content dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global core.autocrlf false
+          mkdir -p .upstream
+          for spec in \
+            'ik-fiesta-emu-zone 283e8ec41aff0c90c57f55c6d017fb4da58adf35' \
+            'ik-fiesta-collab eb69c9e9ff21a86942a6622d4223ba8abfa28a8d'; do
+            read -r name revision <<< "$spec"
+            git init ".upstream/$name"
+            git -C ".upstream/$name" fetch --depth=1 "https://github.com/IkaronClaude/$name.git" "$revision"
+            git -C ".upstream/$name" checkout --detach FETCH_HEAD
+            test "$(git -C ".upstream/$name" rev-parse HEAD)" = "$revision"
+          done
+          test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
+          test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
+      - name: Retrieve only the fourteen reviewed data files
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, urllib.request
+          root = pathlib.Path(".upstream/na2016-fixture")
+          base = "https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/"
+          wanted = {"ItemInfo.shn", "ActiveSkill.shn", "PassiveSkill.shn", "MapInfo.shn", "MobInfo.shn"}
+          rows = [r for r in pathlib.Path("tests/FiestaLab.WorldManagerChecks/na2016-zone-files.txt").read_text().splitlines() if r.split()[2] in wanted]
+          rows += [
+              "3c673c3367ab34807e48ab0bb2b7850038b20d62 44814 BadNameFilter.shn",
+              "01ee817b58edeab5c3042c62b648273c05a1ce8b 4444 FaceInfo.shn",
+              "c32c0ec88f689c1aa1cea4b6515f03019df8fdeb 2636 HairColorInfo.shn",
+              "c7e83a4f1fab0b0ee901cd9c89ac44b3d8ac0386 36032 HairInfo.shn",
+              "4c40360118b9d3291b89f6c5a7b68e860ff58f2c 21122 DefaultCharacterData.txt",
+              "52eb36866a909c6996f7a8083706e62b77004a22 489178 MobInfoServer.shn",
+              "9e58638e9a7c77a3490ce6479f3c70c5b169406f 896794 MobWeapon.shn",
+              "e2bba06526b734cb7a7293cdb0bae13a9ff3581e 47304 World/Field.txt",
+              "14bd2afd93551de5ee5c53f0cedf43b4a54b52f2 91194 World/NPC.txt",
+          ]
+          assert len(rows) == 14
+          for row in rows:
+              digest, length, name = row.split()
+              size = int(length)
+              with urllib.request.urlopen(base + name, timeout=30) as response:
+                  data = response.read(size + 1)
+              if len(data) != size or hashlib.sha1(f"blob {size}\0".encode() + data).hexdigest() != digest:
+                  raise ValueError(f"Data fixture mismatch: {name}")
+              path = root / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(data)
+              print(f"Verified {name}")
+          PY
+      - name: Build data preparation executable
+        run: dotnet build src/FiestaLab.DataCheck/FiestaLab.DataCheck.csproj -c Release
+      - name: Validate actual reference data
+        shell: pwsh
+        run: |
+          dotnet run --project src/FiestaLab.DataCheck/FiestaLab.DataCheck.csproj -c Release --no-build -- .upstream/na2016-fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish read-only Windows tool
+        run: dotnet publish src/FiestaLab.DataCheck/FiestaLab.DataCheck.csproj -c Release -r win-x64 --self-contained true -o out/data-check
+      - name: Verify published program
+        shell: pwsh
+        run: |
+          & ./out/data-check/FiestaLab.DataCheck.exe .upstream/na2016-fixture | Tee-Object -FilePath out/data-check/VALIDATION.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Commit: $env:GITHUB_SHA" | Set-Content out/data-check/BUILD.txt
+          @'
+          Fiesta Lab — read-only data preparation.
+          Use: FiestaLab.DataCheck.exe "<reviewed server 9Data/Shine directory>"
+          Loads character, skill, mob, weapon, map, field and NPC catalogues.
+          Reports unresolved starter data; never starts a server or opens sockets.
+          No original game data or client files are included.
+          '@ | Set-Content out/data-check/README.txt -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FiestaLab-Windows-DataCheck
+          path: out/data-check
+          retention-days: 7
+          if-no-files-found: error
