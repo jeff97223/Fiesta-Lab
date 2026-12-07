@@ -85,6 +85,21 @@ var root=Path.Combine(Path.GetTempPath(),"fiesta-world-session-"+Guid.NewGuid().
 Directory.CreateDirectory(root);
 try
 {
+    // Exercise the runtime ID allocator separately from all wire fixtures.
+    var allocationRoot=Path.Combine(root,"allocation");
+    var allocationWorld=World();
+    var allocationStore=new JsonCombatCharacterStore(allocationRoot);
+    var allocationRoster=new AccountCharacterRoster(allocationRoot,allocationWorld,allocationStore);
+    Check(allocationRoster.AllocateCharacterId()==1 && allocationRoster.AllocateCharacterId()==2,
+          "character allocation reserves distinct process-local IDs");
+    Check(allocationRoster.Create(101,1,0,2,"Allocated",1,new(10,0),1000)==Outcome.Ok &&
+          new CombatCharacterSessions(allocationWorld,allocationStore).Create(3,1,new(10,0),1000)==Outcome.Ok,
+          "allocated character and unowned snapshot persisted separately");
+    var reloadedAllocation=new AccountCharacterRoster(allocationRoot,World(),new JsonCombatCharacterStore(allocationRoot));
+    Check(reloadedAllocation.AllocateCharacterId()==4 && reloadedAllocation.AllocateCharacterId()==5 &&
+          reloadedAllocation.List(101,1).Single().CharacterId==2,
+          "allocator survives restart without reusing persisted or orphaned IDs");
+
     var world=World();
     var roster=new AccountCharacterRoster(root,world,new JsonCombatCharacterStore(root));
     Check(roster.Create(101,1,0,10,"First",1,new(10,0),1000)==Outcome.Ok &&
@@ -1149,7 +1164,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=163) throw new Exception("Unexpected check count");
+if(count!=166) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
