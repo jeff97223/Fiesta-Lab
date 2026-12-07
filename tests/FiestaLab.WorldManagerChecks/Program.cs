@@ -916,11 +916,20 @@ try
         var movementStart=new TaskCompletionSource<PursuitPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
         var movementReached=new TaskCompletionSource<PursuitPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var gameplayStop=CancellationTokenSource.CreateLinkedTokenSource(pipelineToken);
+        // Synthetic gate near the starter, using the existing catalogue parser and portal engine.
+        string pipelineGatePath=Path.Combine(root,"pipeline-gate.txt");
+        File.WriteAllText(pipelineGatePath,File.ReadAllText(npcFixture).Replace("RouN 10 20 -62","RouN 6888 7045 -62"));
+        var pipelineNpcs=NpcPortalCatalog.FromTables(npcMapTable,Fiesta.Emu.Zone.Data.ShineTable.ParseFile(pipelineGatePath));
+        int? PipelineMap(string name)=>name=="RouN"?1:name=="Rou"?2:null;
+        string? PipelineName(int map)=>map==1?"RouN":map==2?"Rou":null;
+        world.RegisterPortal(pipelineNpcs.Bind(pipelineNpcs.Gates.Single(),PipelineMap,1000,150));
+        var pipelinePortals=new ZonePortalSettings(pipelineNpcs,mobs,PipelineName,PipelineMap,
+            (source,dest)=>source==1 && dest==2,_=>new PortalAccessProfile(1,false));
         var host=new GameSessionHost(roster,new GameSessionSettings(
             new LoginWorld(1,"Lab",6),worldPair.Port,
             _=>presentation with {LoginMap="RouN",TutorialState=0},starterCatalog,creationPolicy,
             ()=>17,map=>map=="RouN"?1:null,map=>map==1?zonePair.Port:null,
-            integrity,_=>"RouN",starterSkills,Na2016CapturedStarterAttributes.Resolve,npcCatalog,mobs,10000));
+            integrity,PipelineName,starterSkills,Na2016CapturedStarterAttributes.Resolve,pipelineNpcs,mobs,10000));
         var hostTask=host.RunAsync(pipelineLoginServer,pipelineLogin,1,new PipelineFixtureSecurity(),707,
             _=>ValueTask.FromResult<FiestaLibReloaded.Networking.FiestaConnection?>(pipelineWorldServer),
             (entry,_)=>{
@@ -939,7 +948,7 @@ try
                         _=world.Tick(now);
                         if(activeSession.ZonePosition() is PursuitPoint p && p==new PursuitPoint(start.X+3,start.Y))
                             movementReached.TrySetResult(p);
-                    },gameplayStop.Token);
+                    },gameplayStop.Token,pipelinePortals);
                 gameplayResult.TrySetResult(result);
             },pipelineToken);
         async Task Send(FiestaLibReloaded.Networking.FiestaConnection peer,ushort opcode,byte[] body)
@@ -1043,6 +1052,32 @@ try
             Check(stopped.Opcode==0x243D && stopped.Payload.Length==2 &&
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(stopped.Payload.Span)==lobby.Session.Handle,
                 "live transport dispatches attack stop through loaded session");
+            var gateSight=finalBurst.Single(p=>p.Opcode==0x1C09);
+            byte[] gateClick=new byte[2];
+            gateSight.Payload.Span.Slice(150,2).CopyTo(gateClick);
+            await Send(pipelineZonePeer,0x200A,gateClick);
+            var menu=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(menu.Opcode==0x3C01 && menu.Payload.Length==208 && menu.Payload.Span[141]==2 &&
+                menu.Payload.Span[142]==0 && menu.Payload.Span[175]==1,
+                "ordinary nearby gate opens a two-choice confirmation");
+            await Send(pipelineZonePeer,0x3C02,new byte[]{1});
+            await Send(pipelineZonePeer,0x3C02,new byte[]{0});
+            await Send(pipelineZonePeer,0x200A,gateClick);
+            var reopened=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(reopened.Opcode==0x3C01,"cancelled gate cannot be replayed and reopens normally");
+            await Send(pipelineZonePeer,0x3C02,new byte[]{0});
+            var link=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(link.Opcode==0x1809 && link.Payload.Length==10 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span)==1 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(link.Payload.Span[2..])==5 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(link.Payload.Span[6..])==6 &&
+                !lobby.Session.IsZoneLoaded,"confirmed gate transfers to destination and requires reload");
+            await pipelineZonePeer.WritePacketAsync(mapComplete,pipelineToken);
+            var reloaded=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+            for(int i=0;i<36;i++)reloaded.Add(await pipelineZonePeer.ReadPacketAsync(pipelineToken));
+            Check(reloaded.Any(p=>p.Opcode==0x1C09) && reloaded[^1].Opcode==0x245F &&
+                lobby.Session.IsZoneLoaded && lobby.Session.ZonePosition()==new PursuitPoint(5,6) && world.PlayerCount==1,
+                "same Zone socket completes destination load without duplicate player");
             await Send(pipelineWorldPeer,0xFFFF,Array.Empty<byte>());
             Check(await gameplayResult.Task.WaitAsync(pipelineToken)==new GameplayTransportResult(
                 GameplayTransportEnd.UnsupportedWorldPacket,0xFFFF),"gameplay reports unsupported World packet instead of fabricating reply");
@@ -1054,8 +1089,9 @@ try
         }
         Check(world.PlayerCount==0 &&
             new AccountCharacterRoster(root,World(),new JsonCombatCharacterStore(root)).List(707,1).Single()
-                is {CharacterId:17,TutorialState:2,StarterKit.WeaponId:250},
-            "pipeline closes and preserves created character without duplication");
+                is {CharacterId:17,TutorialState:2,StarterKit.WeaponId:250} &&
+            new JsonCombatCharacterStore(root).Load(17) is {MapId:2,X:5,Y:6},
+            "pipeline closes and preserves created character and destination without duplication");
     }
     Check(restartedRoster.List(303,1).Single().Appearance==appearance &&
           restartedRoster.List(101,1).Single().Appearance is null,
@@ -1064,7 +1100,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=154) throw new Exception("Unexpected check count");
+if(count!=158) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
