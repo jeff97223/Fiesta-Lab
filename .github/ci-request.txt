@@ -91,3 +91,5 @@ M026 | world | 2026-12-07 | replacement Zone transport after ordinary gate
 M026 | world | 2026-12-07 | actual local listeners in integrated pipeline
 
 M026 | full | 2026-12-07 | asynchronous Login account and genuine security synchronization
+
+M026 | full | 2026-12-07 | final Login regression: synchronization and explicit account refusal states
