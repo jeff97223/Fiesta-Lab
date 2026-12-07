@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/windows-client-test-build.yml'
+      - 'tools/patch_fiestalib_framing.py'
 permissions:
   contents: read
 jobs:
