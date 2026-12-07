@@ -70,7 +70,8 @@ CatalogCombatMap Map(int id)
     created++;
     var map = new CatalogCombatMap(id,64,mobs,weapons,nav,(_,_,_) => true,
         _ => new PlayerAttackRules(50,5,1000), _ => new(60,300,400,400),
-        _ => new(60,150,120), (_,w) => new(300,w.Range,new(3,10,5),new(2,5),1,true,10),500);
+        _ => new(60,150,120), (_,w) => new(300,w.Range,new(3,10,5),new(2,5),1,true,10),500,
+        playerStepBudget: _ => 12);
     map.Spawn(1,"RespawnFixture",new(0,0));
     return map;
 }
@@ -912,6 +913,8 @@ try
         var lobbySource=new TaskCompletionSource<WorldLobbyEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
         var loadedSource=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var gameplayResult=new TaskCompletionSource<GameplayTransportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var movementStart=new TaskCompletionSource<PursuitPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var movementReached=new TaskCompletionSource<PursuitPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var gameplayStop=CancellationTokenSource.CreateLinkedTokenSource(pipelineToken);
         var host=new GameSessionHost(roster,new GameSessionSettings(
             new LoginWorld(1,"Lab",6),worldPair.Port,
@@ -928,8 +931,15 @@ try
             async (worldConnection,zoneConnection,activeSession,route,token)=>{
                 loadedSource.TrySetResult(ReferenceEquals(worldConnection,pipelineWorldServer) &&
                     ReferenceEquals(zoneConnection,pipelineZoneServer) && activeSession.IsZoneLoaded && route.MapId==1);
+                var start=activeSession.ZonePosition() ?? throw new Exception("Missing loaded position");
+                movementStart.TrySetResult(start);
+                int clock=1000;
                 var result=await ZoneGameplayTransport.RunAsync(worldConnection,zoneConnection,activeSession,
-                    10000,500,()=>0,gameplayStop.Token);
+                    10000,500,()=>clock++,now=>{
+                        _=world.Tick(now);
+                        if(activeSession.ZonePosition() is PursuitPoint p && p==new PursuitPoint(start.X+3,start.Y))
+                            movementReached.TrySetResult(p);
+                    },gameplayStop.Token);
                 gameplayResult.TrySetResult(result);
             },pipelineToken);
         async Task Send(FiestaLibReloaded.Networking.FiestaConnection peer,ushort opcode,byte[] body)
@@ -1006,6 +1016,23 @@ try
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(initialBurst[0].Payload.Span)==17 &&
                 initialBurst[^1].Opcode==0x1802 && finalBurst.Any(p=>p.Opcode==0x1C09) &&
                 finalBurst[^1].Opcode==0x245F,"pipeline reaches Zone loaded with starter and visibility packets");
+            var moveFrom=await movementStart.Task.WaitAsync(pipelineToken);
+            byte[] walkBody=new byte[16];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(walkBody,(uint)moveFrom.X);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(walkBody.AsSpan(4),(uint)moveFrom.Y);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(walkBody.AsSpan(8),(uint)(moveFrom.X+3));
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(walkBody.AsSpan(12),(uint)moveFrom.Y);
+            await Send(pipelineZonePeer,0x2017,walkBody);
+            var moved=await movementReached.Task.WaitAsync(pipelineToken);
+            Check(moved==new PursuitPoint(moveFrom.X+3,moveFrom.Y),"loaded gameplay movement advances actual server position");
+            byte[] badStop=new byte[8];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badStop,uint.MaxValue);
+            await Send(pipelineZonePeer,0x2012,badStop);
+            var correction=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(correction.Opcode==0x201B && correction.Payload.Length==8 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(correction.Payload.Span)==(uint)moved.X &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(correction.Payload.Span[4..])==(uint)moved.Y,
+                "invalid client stop returns authoritative position without teleporting");
             await pipelineZonePeer.WritePacketAsync(TargetRequest(ushort.MaxValue),pipelineToken);
             var clear=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(clear.Opcode==0x2402 && clear.Payload.Length==30 &&
@@ -1037,7 +1064,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=152) throw new Exception("Unexpected check count");
+if(count!=154) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
