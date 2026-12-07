@@ -65,15 +65,21 @@ public sealed class LoginAccountGate(LocalTestAccount account)
 {
     internal string AccountName => account.AccountName;
 
+    // CPU-bound password derivation is independent of the network read.
+    // The session owns and awaits this task; no account decision grants admission alone.
+    internal Task<bool> CheckCredentialsAsync(FiestaPacket login, CancellationToken ct) =>
+        Task.Run(() => account.Matches(login), ct);
+
+    internal static bool IsWellFormedSecurityRequest(FiestaPacket request) =>
+        request.Opcode == 0x0C04 && request.Payload.Length >= 2 &&
+        request.Payload.Span[0] == request.Payload.Length - 1;
+
     public AccountGateResult Evaluate(VersionGateResult version, FiestaPacket login,
         FiestaPacket securityRequest, Func<ReadOnlyMemory<byte>, bool>? verifySecurity)
     {
         if (version != VersionGateResult.VersionAccepted)
             return AccountGateResult.Rejected;
-        if (securityRequest.Opcode != 0x0C04 || securityRequest.Payload.Length < 2)
-            return AccountGateResult.Rejected;
-        int declared = securityRequest.Payload.Span[0];
-        if (declared != securityRequest.Payload.Length - 1)
+        if (!IsWellFormedSecurityRequest(securityRequest))
             return AccountGateResult.Rejected;
         if (!account.Matches(login)) return AccountGateResult.Rejected;
         // A genuine session-bound security provider is mandatory in a live host.
