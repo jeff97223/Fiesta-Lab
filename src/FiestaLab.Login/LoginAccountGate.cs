@@ -4,6 +4,13 @@ using FiestaLibReloaded.Networking;
 
 namespace FiestaLab.Login;
 
+public enum LocalAccountStatus
+{
+    Active,
+    Blocked,
+    NotLoginable
+}
+
 /// <summary>One explicitly provisioned, in-memory laboratory account. Not a public account service.</summary>
 public sealed class LocalTestAccount
 {
@@ -12,9 +19,12 @@ public sealed class LocalTestAccount
     private readonly byte[] _verifier;
     private const int Iterations = 600_000;
 
-    public LocalTestAccount(string name, ReadOnlySpan<byte> testPassword)
+    public LocalTestAccount(string name, ReadOnlySpan<byte> testPassword,
+        LocalAccountStatus status = LocalAccountStatus.Active)
     {
         ArgumentNullException.ThrowIfNull(name);
+        if (!Enum.IsDefined(status)) throw new ArgumentOutOfRangeException(nameof(status));
+        Status = status;
         if (name.Length is < 1 or > 260 || name.Any(c => c < 0x21 || c > 0x7e))
             throw new ArgumentException("Expected a printable ASCII test account name.", nameof(name));
         if (testPassword.Length is < 1 or > 36 || testPassword.Contains((byte)0))
@@ -25,6 +35,7 @@ public sealed class LocalTestAccount
     }
 
     internal string AccountName => Encoding.ASCII.GetString(_name);
+    internal LocalAccountStatus Status { get; }
 
     private static ReadOnlySpan<byte> UntilNull(ReadOnlySpan<byte> bytes)
     {
@@ -57,7 +68,9 @@ public enum AccountGateResult
     Rejected,
     SecurityUnavailable,
     SecurityRejected,
-    Accepted
+    Accepted,
+    Blocked,
+    NotLoginable
 }
 
 /// <summary>Session decision only. Does not emit success packets or establish a session.</summary>
@@ -67,8 +80,20 @@ public sealed class LoginAccountGate(LocalTestAccount account)
 
     // CPU-bound password derivation is independent of the network read.
     // The session owns and awaits this task; no account decision grants admission alone.
-    internal Task<bool> CheckCredentialsAsync(FiestaPacket login, CancellationToken ct) =>
-        Task.Run(() => account.Matches(login), ct);
+    internal Task<AccountGateResult> CheckCredentialsAsync(FiestaPacket login, CancellationToken ct) =>
+        Task.Run(() => CheckAccount(login), ct);
+
+    private AccountGateResult CheckAccount(FiestaPacket login)
+    {
+        if (!account.Matches(login)) return AccountGateResult.Rejected;
+        return account.Status switch
+        {
+            LocalAccountStatus.Blocked => AccountGateResult.Blocked,
+            LocalAccountStatus.NotLoginable => AccountGateResult.NotLoginable,
+            LocalAccountStatus.Active => AccountGateResult.Accepted,
+            _ => AccountGateResult.Rejected
+        };
+    }
 
     internal static bool IsWellFormedSecurityRequest(FiestaPacket request) =>
         request.Opcode == 0x0C04 && request.Payload.Length >= 2 &&
@@ -81,11 +106,12 @@ public sealed class LoginAccountGate(LocalTestAccount account)
             return AccountGateResult.Rejected;
         if (!IsWellFormedSecurityRequest(securityRequest))
             return AccountGateResult.Rejected;
-        if (!account.Matches(login)) return AccountGateResult.Rejected;
+        var accountResult = CheckAccount(login);
+        if (accountResult == AccountGateResult.Rejected) return accountResult;
         // A genuine session-bound security provider is mandatory in a live host.
         // No provider and no default approval are shipped with this module.
         if (verifySecurity is null) return AccountGateResult.SecurityUnavailable;
         return verifySecurity(securityRequest.Payload[1..])
-            ? AccountGateResult.Accepted : AccountGateResult.SecurityRejected;
+            ? accountResult : AccountGateResult.SecurityRejected;
     }
 }
