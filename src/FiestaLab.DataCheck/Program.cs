@@ -30,7 +30,7 @@ try
     // All catalogue reads succeeded. A nonzero exit indicates unresolved starter data.
     return data.Starters.Count > 0 && ready == data.Starters.Count ? 0 : 1;
 }
-catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
     FormatException or InvalidOperationException or OverflowException or KeyNotFoundException)
 {
     Console.Error.WriteLine("Data preparation failed: " + ex.Message);
