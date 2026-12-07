@@ -197,8 +197,8 @@ Check(!transfers.TryRedeem(superseded, "fixture", 1, out _) &&
     transfers.TryRedeem(replacement, "fixture", 1, out _), "new ticket invalidates previous reservation");
 // Login to World handoff: synthetic provider and local account, never a retail client.
 async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaPacket login,
-    FiestaPacket request, bool expectSuccess, bool expectAccountFailure = false,
-    bool holdVerification = false)
+    FiestaPacket request, bool expectSuccess, byte? expectedAccountError = null,
+    bool holdVerification = false, LoginSession? loginSession = null)
 {
     using var selectionDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
     var token = selectionDeadline.Token;
@@ -212,7 +212,7 @@ async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaP
         using var local = await acceptor.AcceptTcpClientAsync(token);
         using var session = new FiestaConnection(local.GetStream(), NullCipher.Instance);
         using var peer = new FiestaConnection(remote.GetStream(), NullCipher.Instance);
-        var pending = assembled.RunWorldSelectionAsync(session, 1, provider, 42,
+        var pending = (loginSession ?? assembled).RunWorldSelectionAsync(session, 1, provider, 42,
             new LoginWorld(1,"Lab",6), 9110, handoffs, token).AsTask();
         if (!Equal(await peer.ReadPacketAsync(token), LoginVersionGate.Seed(1))) return false;
         await peer.WritePacketAsync(valid, token);
@@ -234,8 +234,8 @@ async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaP
         }
         if (!expectSuccess)
         {
-            if (expectAccountFailure &&
-                !Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C09, new byte[] {0x45, 0})))
+            if (expectedAccountError.HasValue &&
+                !Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C09, new byte[] {expectedAccountError.Value, 0})))
                 return false;
             return !await pending && await remote.GetStream().ReadAsync(new byte[1].AsMemory(),token)==0;
         }
@@ -264,7 +264,7 @@ async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaP
     finally { acceptor.Stop(); }
 }
 Check(await ExerciseWorldSelection(null,correct,security,false),"no world list or ticket without security provider");
-Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),badPassword,security,false,expectAccountFailure:true),
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),badPassword,security,false,expectedAccountError:0x45),
     "verified security and incorrect credentials yield account refusal without handoff");
 Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,new FiestaPacket(0x0C04,new byte[]{2,0xA1,0x00}),false),
     "no world handoff after negative security decision");
@@ -278,6 +278,19 @@ Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,b
 using (var simulated = new SimulatedLoginSecuritySession(holdVerification:true))
     Check(await ExerciseWorldSelection(simulated,correct,security,true,holdVerification:true),
         "world handoff waits for the pending verification decision");
+var blockedSession = new LoginSession(gate,
+    new LoginAccountGate(new LocalTestAccount("fixture", "fixture-password"u8, LocalAccountStatus.Blocked)));
+var unavailableSession = new LoginSession(gate,
+    new LoginAccountGate(new LocalTestAccount("fixture", "fixture-password"u8, LocalAccountStatus.NotLoginable)));
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,false,
+    expectedAccountError:0x47,loginSession:blockedSession),
+    "blocked account yields refusal after verified security");
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,false,
+    expectedAccountError:0x48,loginSession:unavailableSession),
+    "unavailable account yields refusal after verified security");
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,badSecurity,false,
+    loginSession:blockedSession),
+    "malformed security discloses no blocked-account status");
 // Independent fixture table: exercise rollover and state across multiple frames.
 var rollingTable = Enumerable.Range(0, FiestaRollingCipher.TableSize).Select(i => (byte)(i % 251)).ToArray();
 var rolling = new FiestaRollingCipher(rollingTable, 498);
@@ -300,7 +313,7 @@ byte[] isolatedByte = { 0 };
 isolated.Transform(isolatedByte);
 Check(isolatedByte[0] == initial, "connection owns its protocol table and state");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 41) throw new InvalidOperationException("Unexpected check count");
+if (count != 44) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
