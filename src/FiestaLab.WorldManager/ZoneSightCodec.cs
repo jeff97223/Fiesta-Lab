@@ -58,7 +58,10 @@ public static class ZoneSightCodec
                 }
                 // Refuse missing definitions instead of guessing an entity model.
                 int definitionId = definitions.Get(npc.MobName).Id;
-                if (npc.Direct is < -180 or > 180)
+                // Reviewed NA2016 NPC.txt mixes signed and unsigned degree values
+                // (-180 through 354, including 215 in RouN). Keep the existing
+                // provisional half-degree-pair projection over the full positive cycle.
+                if (npc.Direct is < -180 or > 359)
                     throw new InvalidDataException("Unsupported NPC direction");
                 int direction = npc.Direct / 2;
                 if (direction < 0) direction += 180;
