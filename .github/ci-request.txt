@@ -85,3 +85,5 @@ M026 | world | 2026-12-07 | movement destinations wired to loaded gameplay
 M026 | world | 2026-12-07 | retry movement after test variable CS0136 fix
 
 M026 | world | 2026-12-07 | ordinary gate and same-Zone reload integrated
+
+M026 | world | 2026-12-07 | replacement Zone transport after ordinary gate
