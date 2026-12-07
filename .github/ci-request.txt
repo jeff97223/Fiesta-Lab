@@ -97,3 +97,5 @@ M026 | full | 2026-12-07 | final Login regression: synchronization and explicit 
 M026 | network | 2026-12-07 | standard build and transport regression after owner changes
 
 M026 | world | 2026-12-07 | persistent-roster character ID allocation regression
+
+M026 | full | 2026-12-07 | unified runtime composition and regression
