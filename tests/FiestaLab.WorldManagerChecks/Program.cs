@@ -1023,15 +1023,15 @@ try
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(walkBody.AsSpan(8),(uint)(moveFrom.X+3));
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(walkBody.AsSpan(12),(uint)moveFrom.Y);
             await Send(pipelineZonePeer,0x2017,walkBody);
-            var moved=await movementReached.Task.WaitAsync(pipelineToken);
-            Check(moved==new PursuitPoint(moveFrom.X+3,moveFrom.Y),"loaded gameplay movement advances actual server position");
+            var pipelineMoved=await movementReached.Task.WaitAsync(pipelineToken);
+            Check(pipelineMoved==new PursuitPoint(moveFrom.X+3,moveFrom.Y),"loaded gameplay movement advances actual server position");
             byte[] badStop=new byte[8];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badStop,uint.MaxValue);
             await Send(pipelineZonePeer,0x2012,badStop);
             var correction=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(correction.Opcode==0x201B && correction.Payload.Length==8 &&
-                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(correction.Payload.Span)==(uint)moved.X &&
-                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(correction.Payload.Span[4..])==(uint)moved.Y,
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(correction.Payload.Span)==(uint)pipelineMoved.X &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(correction.Payload.Span[4..])==(uint)pipelineMoved.Y,
                 "invalid client stop returns authoritative position without teleporting");
             await pipelineZonePeer.WritePacketAsync(TargetRequest(ushort.MaxValue),pipelineToken);
             var clear=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
