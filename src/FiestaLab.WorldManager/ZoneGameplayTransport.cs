@@ -12,23 +12,27 @@ public sealed record GameplayTransportResult(GameplayTransportEnd End, ushort? O
 
 /// <summary>Initial serial gameplay dispatcher for an already admitted, loaded session.
 /// Both connection lifetimes and persistence remain owned by GameSessionHost.
-/// No admission, authentication, movement or additional combat rules are implemented here.</summary>
+/// No admission, authentication or additional combat rules are implemented here.</summary>
 public static class ZoneGameplayTransport
 {
     public static async Task<GameplayTransportResult> RunAsync(
         FiestaConnection world, FiestaConnection zone, WorldSessions.Session session,
-        int sightRadius, ushort attackSpeedMs, Func<int> serverNowTenths, CancellationToken ct)
+        int sightRadius, ushort attackSpeedMs, Func<int> serverNowTenths,
+        Action<int> advanceWorld, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(serverNowTenths);
+        ArgumentNullException.ThrowIfNull(advanceWorld);
         if (sightRadius <= 0 || attackSpeedMs == 0) throw new ArgumentOutOfRangeException(nameof(sightRadius));
         if (!session.IsZoneLoaded) return new(GameplayTransportEnd.ZoneNotLoaded);
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = lifetime.Token;
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        var movement = new ZoneMovementTransport(session);
+        int lastTick = -1;
         Task<FiestaPacket>? worldRead = null, zoneRead = null;
         Task<bool>? tick = null;
         try
@@ -55,6 +59,11 @@ public static class ZoneGameplayTransport
                     bool accepted;
                     switch (packet.Opcode)
                     {
+                        case 0x2012:
+                        case 0x2017:
+                        case 0x2019:
+                            accepted = movement.TryHandle(packet, out reply);
+                            break;
                         case 0x2401:
                             accepted = session.TryHandleTargetRequest(packet, sightRadius, out reply);
                             break;
@@ -73,9 +82,20 @@ public static class ZoneGameplayTransport
                 if (tick.IsCompleted)
                 {
                     if (!await tick) break;
-                    _ = session.TickNormalAttack(sightRadius, serverNowTenths(), attackSpeedMs, out var replies);
-                    foreach (var response in replies)
-                        await zone.WritePacketAsync(response, token);
+                    int now = serverNowTenths();
+                    if (now < 0 || now < lastTick)
+                        throw new InvalidOperationException("Invalid trusted gameplay clock.");
+                    if (now > lastTick)
+                    {
+                        // This callback belongs to the serial simulation owner; never tick twice.
+                        advanceWorld(now);
+                        lastTick = now;
+                        foreach (var response in movement.Tick())
+                            await zone.WritePacketAsync(response, token);
+                        _ = session.TickNormalAttack(sightRadius, now, attackSpeedMs, out var replies);
+                        foreach (var response in replies)
+                            await zone.WritePacketAsync(response, token);
+                    }
                     tick = timer.WaitForNextTickAsync(token).AsTask();
                 }
             }
