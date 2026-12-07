@@ -496,6 +496,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             owner.IsActive(this) && selected == route
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
 
+        // Called only after the configured host independently admits the replacement peer.
+        // Match the exact active transferred route, owned character and reference data.
+        internal bool ValidateTransferredZoneEntry(CombatRoute route, FiestaPacket packet, ZoneDataIntegrity integrity)
+        {
+            if (!CanBeginInitialLoad(route) || !ZoneEntryCodec.TryReadMapLogin(packet, out var request) ||
+                request is null || request.WorldHandle != Handle || !integrity.Matches(request))
+                return false;
+            var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
+            return character is not null &&
+                string.Equals(character.Name, request.CharacterName, StringComparison.Ordinal);
+        }
+
         internal bool PrepareSameZoneReload(CombatRoute route)
         {
             if (!CanBeginInitialLoad(route)) return false;
