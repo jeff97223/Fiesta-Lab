@@ -37,7 +37,7 @@ var session = new LoginSession(new LoginVersionGate("10022024000000"), new Login
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
-var listener = new TcpListener(IPAddress.Any, 9010);
+var listener = new TcpListener(IPAddress.Loopback, 9010);
 try
 {
     listener.Start();
