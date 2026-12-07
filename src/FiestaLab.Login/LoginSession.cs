@@ -15,7 +15,8 @@ public enum LoginSessionResult
     SecurityUnavailable,
     AccountRejected,
     SecurityRejected,
-    AccountVerified
+    AccountVerified,
+    InvalidRequest
 }
 
 /// <summary>Orchestrates a single Login connection. Does not grant world access.</summary>
@@ -43,7 +44,15 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
                 throw new ArgumentException("Invalid trusted laboratory configuration");
             var worlds = new[] { world };
             var list = LoginWorldList.Encode(worlds);
-            if (await RunAsync(connection, seed, security, token) != LoginSessionResult.AccountVerified)
+            var result = await RunAsync(connection, seed, security, token);
+            if (result == LoginSessionResult.AccountRejected)
+            {
+                // Both checks have completed; security was verified but credentials failed.
+                // The current local account store has no blocked/maintenance account states.
+                await connection.WritePacketAsync(new FiestaPacket(0x0C09, new byte[] {0x45, 0}), token);
+                return false;
+            }
+            if (result != LoginSessionResult.AccountVerified)
                 return false;
 
             // This response reports the actual decision of the configured provider.
@@ -105,14 +114,32 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
 
         var login = await connection.ReadPacketAsync(ct);
         if (login.Opcode != 0x0C5A || login.Payload.Length != 316)
-            return LoginSessionResult.AccountRejected;
+            return LoginSessionResult.InvalidRequest;
+
+        // Open/pending: account derivation and the session-bound security response
+        // are independent. Await both even if either rejects; never issue a world ticket
+        // or disclose the account result before the configured provider validates.
+        var pending = accountGate.CheckCredentialsAsync(login, ct);
+        var verification = ReadAndVerifySecurityAsync(connection, security, ct);
+        await Task.WhenAll(pending, verification);
+        ct.ThrowIfCancellationRequested();
+
+        var securityResult = await verification;
+        if (securityResult == AccountGateResult.Rejected)
+            return LoginSessionResult.InvalidRequest;
+        if (securityResult != AccountGateResult.Accepted)
+            return LoginSessionResult.SecurityRejected;
+        return await pending ? LoginSessionResult.AccountVerified : LoginSessionResult.AccountRejected;
+    }
+
+    private static async Task<AccountGateResult> ReadAndVerifySecurityAsync(
+        FiestaConnection connection, ILoginSecuritySession security, CancellationToken ct)
+    {
         var request = await connection.ReadPacketAsync(ct);
-        return accountGate.Evaluate(version, login, request, security.VerifyResponse) switch
-        {
-            AccountGateResult.Accepted => LoginSessionResult.AccountVerified,
-            AccountGateResult.SecurityRejected => LoginSessionResult.SecurityRejected,
-            AccountGateResult.SecurityUnavailable => LoginSessionResult.SecurityUnavailable,
-            _ => LoginSessionResult.AccountRejected
-        };
+        if (!LoginAccountGate.IsWellFormedSecurityRequest(request))
+            return AccountGateResult.Rejected;
+        ct.ThrowIfCancellationRequested();
+        return security.VerifyResponse(request.Payload[1..])
+            ? AccountGateResult.Accepted : AccountGateResult.SecurityRejected;
     }
 }
