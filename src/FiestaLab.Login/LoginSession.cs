@@ -16,7 +16,9 @@ public enum LoginSessionResult
     AccountRejected,
     SecurityRejected,
     AccountVerified,
-    InvalidRequest
+    InvalidRequest,
+    AccountBlocked,
+    AccountNotLoginable
 }
 
 /// <summary>Orchestrates a single Login connection. Does not grant world access.</summary>
@@ -45,11 +47,17 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
             var worlds = new[] { world };
             var list = LoginWorldList.Encode(worlds);
             var result = await RunAsync(connection, seed, security, token);
-            if (result == LoginSessionResult.AccountRejected)
+            byte? refusalCode = result switch
             {
-                // Both checks have completed; security was verified but credentials failed.
-                // The current local account store has no blocked/maintenance account states.
-                await connection.WritePacketAsync(new FiestaPacket(0x0C09, new byte[] {0x45, 0}), token);
+                LoginSessionResult.AccountRejected => 0x45,
+                LoginSessionResult.AccountBlocked => 0x47,
+                LoginSessionResult.AccountNotLoginable => 0x48,
+                _ => null
+            };
+            if (refusalCode.HasValue)
+            {
+                // These outcomes are reached only after the configured security provider validates.
+                await connection.WritePacketAsync(new FiestaPacket(0x0C09, new byte[] {refusalCode.Value, 0}), token);
                 return false;
             }
             if (result != LoginSessionResult.AccountVerified)
@@ -129,7 +137,13 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
             return LoginSessionResult.InvalidRequest;
         if (securityResult != AccountGateResult.Accepted)
             return LoginSessionResult.SecurityRejected;
-        return await pending ? LoginSessionResult.AccountVerified : LoginSessionResult.AccountRejected;
+        return (await pending) switch
+        {
+            AccountGateResult.Accepted => LoginSessionResult.AccountVerified,
+            AccountGateResult.Blocked => LoginSessionResult.AccountBlocked,
+            AccountGateResult.NotLoginable => LoginSessionResult.AccountNotLoginable,
+            _ => LoginSessionResult.AccountRejected
+        };
     }
 
     private static async Task<AccountGateResult> ReadAndVerifySecurityAsync(
