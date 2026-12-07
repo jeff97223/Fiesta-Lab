@@ -143,6 +143,31 @@ public sealed class AccountCharacterRoster
         return world.Move(route, target);
     }
 
+    public PortalRequest BeginOwnedPortal(long accountId, byte worldNumber, CombatRoute route,
+        int portalId, Func<int, PortalAccessProfile?> access)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null)
+            return new(Outcome.Missing, null);
+        return world.BeginPortal(route, portalId, access);
+    }
+
+    public Outcome ConfirmOwnedPortal(long accountId, byte worldNumber, CombatRoute route,
+        long promptId, bool accept, Func<int, PortalAccessProfile?> access, out CombatRoute? next)
+    {
+        next = null;
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        // Preserve the source snapshot before any accepted transfer.
+        if (accept)
+        {
+            var saved = sessions.Checkpoint(route);
+            if (saved != Outcome.Ok) return saved;
+        }
+        var result = world.ConfirmPortal(route, promptId, accept, access);
+        if (result == Outcome.Ok && accept)
+            next = world.RouteOf(route.CharacterId) ?? throw new InvalidOperationException("Missing portal route");
+        return result;
+    }
+
     // Server-owned route operations; never expose arbitrary route selection to a client.
     public Outcome Transfer(long accountId, byte worldNumber, CombatRoute route, int destinationId,
         PursuitPoint arrival, out CombatRoute? next)
