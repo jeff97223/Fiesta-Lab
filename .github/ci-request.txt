@@ -79,3 +79,5 @@ M026 | world | observed NA2016 warrior starter attributes
 M026 | world | 2026-12-07 | integrated game session lifetime owner
 
 M026 | world | 2026-12-07 | gameplay transport dispatch after Zone load
+
+M026 | world | 2026-12-07 | movement destinations wired to loaded gameplay
