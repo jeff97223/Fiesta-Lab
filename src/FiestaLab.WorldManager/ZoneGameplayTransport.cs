@@ -5,13 +5,13 @@ namespace FiestaLab.WorldManager;
 public enum GameplayTransportEnd
 {
     ConnectionClosed, Cancelled, UnsupportedWorldPacket, UnsupportedZonePacket,
-    InvalidZoneCommand, ZoneNotLoaded
+    InvalidZoneCommand, ZoneNotLoaded, CrossZoneUnavailable, CrossZoneRejected
 }
 
 public sealed record GameplayTransportResult(GameplayTransportEnd End, ushort? Opcode = null);
 
 /// <summary>Initial serial gameplay dispatcher for an already admitted, loaded session.
-/// Both connection lifetimes and persistence remain owned by GameSessionHost.
+/// GameSessionHost owns World, initial Zone and persistence; this loop owns replacement Zone connections.
 /// No admission, authentication or additional combat rules are implemented here.</summary>
 public static class ZoneGameplayTransport
 {
@@ -31,6 +31,7 @@ public static class ZoneGameplayTransport
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = lifetime.Token;
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        var initialZone = zone;
         var movement = new ZoneMovementTransport(session);
         var portals = portalSettings is null ? null : new ZonePortalTransport(session, portalSettings);
         int lastTick = -1;
@@ -87,7 +88,44 @@ public static class ZoneGameplayTransport
                     if (transition is not null)
                     {
                         movement = new ZoneMovementTransport(session);
-                        if (!await ZoneInitialTransport.ReloadAsync(zone, session, transition,
+                        if (transition.Reconnect)
+                        {
+                            var cross = portalSettings!.CrossZone!;
+                            await zone.WritePacketAsync(transition.Command, token);
+                            // The old transport no longer owns gameplay. No read is pending on it.
+                            zone.Dispose();
+                            using var handoff = CancellationTokenSource.CreateLinkedTokenSource(token);
+                            handoff.CancelAfter(TimeSpan.FromSeconds(30));
+                            FiestaConnection? replacement;
+                            try
+                            {
+                                replacement = await cross.AcceptAuthorizedPeer(session, transition.Route, handoff.Token);
+                            }
+                            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                            {
+                                return new(GameplayTransportEnd.CrossZoneUnavailable);
+                            }
+                            if (replacement is null || ReferenceEquals(replacement, zone) ||
+                                ReferenceEquals(replacement, initialZone) || ReferenceEquals(replacement, world))
+                                return new(GameplayTransportEnd.CrossZoneUnavailable);
+                            zone = replacement;
+                            if (worldRead.IsCompleted) return new(GameplayTransportEnd.ConnectionClosed);
+                            try
+                            {
+                                var entry = await zone.ReadPacketAsync(handoff.Token);
+                                if (!session.ValidateTransferredZoneEntry(transition.Route, entry, cross.Integrity))
+                                    return new(GameplayTransportEnd.CrossZoneRejected);
+                            }
+                            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                            {
+                                return new(GameplayTransportEnd.CrossZoneUnavailable);
+                            }
+                            if (!await ZoneInitialTransport.ExchangeAsync(zone, session, transition.Route,
+                                    portalSettings.ResolveMapName, cross.Skills, cross.Attributes,
+                                    portalSettings.Catalog, portalSettings.Mobs, sightRadius, token))
+                                return new(GameplayTransportEnd.ZoneNotLoaded);
+                        }
+                        else if (!await ZoneInitialTransport.ReloadAsync(zone, session, transition,
                                 portalSettings!, sightRadius, token))
                             return new(GameplayTransportEnd.ZoneNotLoaded);
                     }
@@ -129,6 +167,7 @@ public static class ZoneGameplayTransport
                 try { await task; }
                 catch (Exception) when (task.IsFaulted || task.IsCanceled) { /* Primary outcome already determined. */ }
             }
+            if (!ReferenceEquals(zone, initialZone)) zone.Dispose();
         }
     }
 }
