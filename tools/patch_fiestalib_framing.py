@@ -59,8 +59,8 @@ c = c.replace(old_transform, "        _receiveCipher.Transform(frameData);", 2)
 c = replace_once(c, old_transform, "        _sendCipher.Transform(frameData);")
 
 # All source and context checks complete before any write.
-packet.write_text(p, encoding="utf-8")
-connection.write_text(c, encoding="utf-8")
+packet.write_text(p, encoding="utf-8", newline="\n")
+connection.write_text(c, encoding="utf-8", newline="\n")
 subprocess.run(["git", "-C", str(root), "diff", "--check"], check=True)
 subprocess.run(["git", "-C", str(root), "diff", "--stat"], check=True)
 print("Applied M009 framing fix to pinned source")
