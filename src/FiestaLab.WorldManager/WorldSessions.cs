@@ -456,6 +456,15 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // Only a loaded, owned character can supply a position or request an engine step.
+        public PursuitPoint? ZonePosition() =>
+            IsZoneLoaded && selected is CombatRoute route
+                ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
+
+        public Outcome MoveZoneStep(PursuitPoint target) =>
+            IsZoneLoaded && selected is CombatRoute route
+                ? owner.Roster.MoveOwned(AccountId, WorldNumber, route, target) : Outcome.Missing;
+
         // Recheck the selection at use time; a saved handle is not attack authorization.
         public int? ResolveSelectedMob(int radius) => selectedTarget is ushort handle
             ? ResolveVisibleMob(handle, radius) : null;
