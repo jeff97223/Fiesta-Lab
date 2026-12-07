@@ -167,8 +167,8 @@ async Task<bool> ExerciseSession(ILoginSecuritySession? provider, FiestaPacket l
     finally { acceptor.Stop(); }
 }
 Check(await ExerciseSession(null, correct, security, LoginSessionResult.SecurityUnavailable), "assembled session fails closed without security");
-Check(await ExerciseSession(new FixtureSecurity(), correct, security, LoginSessionResult.AccountVerified), "assembled synthetic login decision");
-Check(await ExerciseSession(new FixtureSecurity(), badPassword, security, LoginSessionResult.AccountRejected), "assembled session rejects wrong credentials");
+Check(await ExerciseSession(new SimulatedLoginSecuritySession(), correct, security, LoginSessionResult.AccountVerified), "assembled synthetic login decision");
+Check(await ExerciseSession(new SimulatedLoginSecuritySession(), badPassword, security, LoginSessionResult.AccountRejected), "assembled session rejects wrong credentials");
 // Candidate NA2016 world-list encoding and server-internal handoff reservations.
 var worldList = LoginWorldList.Encode(new LoginWorld[] { new(1, "Enid", 6), new(2, "E bijou", 0) });
 var expectedWorlds = new byte[37];
@@ -197,7 +197,8 @@ Check(!transfers.TryRedeem(superseded, "fixture", 1, out _) &&
     transfers.TryRedeem(replacement, "fixture", 1, out _), "new ticket invalidates previous reservation");
 // Login to World handoff: synthetic provider and local account, never a retail client.
 async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaPacket login,
-    FiestaPacket request, bool expectSuccess)
+    FiestaPacket request, bool expectSuccess, bool expectAccountFailure = false,
+    bool holdVerification = false)
 {
     using var selectionDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
     var token = selectionDeadline.Token;
@@ -221,8 +222,23 @@ async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaP
             await peer.WritePacketAsync(login, token);
             await peer.WritePacketAsync(request, token);
         }
+        if (holdVerification)
+        {
+            var simulated = (SimulatedLoginSecuritySession)provider!;
+            try
+            {
+                await simulated.VerificationStarted.Task.WaitAsync(token);
+                if (pending.IsCompleted || remote.Available != 0) return false;
+            }
+            finally { simulated.ReleaseVerification(); }
+        }
         if (!expectSuccess)
+        {
+            if (expectAccountFailure &&
+                !Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C09, new byte[] {0x45, 0})))
+                return false;
             return !await pending && await remote.GetStream().ReadAsync(new byte[1].AsMemory(),token)==0;
+        }
 
         if (!Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C05,new byte[]{1})) ||
             !Equal(await peer.ReadPacketAsync(token), LoginWorldList.Encode(new LoginWorld[]{new(1,"Lab",6)}))) return false;
@@ -248,11 +264,20 @@ async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaP
     finally { acceptor.Stop(); }
 }
 Check(await ExerciseWorldSelection(null,correct,security,false),"no world list or ticket without security provider");
-Check(await ExerciseWorldSelection(new FixtureSecurity(),badPassword,security,false),"no world handoff after incorrect credentials");
-Check(await ExerciseWorldSelection(new FixtureSecurity(),correct,new FiestaPacket(0x0C04,new byte[]{2,0xA1,0x00}),false),
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),badPassword,security,false,expectAccountFailure:true),
+    "verified security and incorrect credentials yield account refusal without handoff");
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,new FiestaPacket(0x0C04,new byte[]{2,0xA1,0x00}),false),
     "no world handoff after negative security decision");
-Check(await ExerciseWorldSelection(new FixtureSecurity(),correct,security,true),
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true),
     "verified local Login sends world list, refresh and one-use account-bound ticket");
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),badPassword,
+    new FiestaPacket(0x0C04,new byte[]{2,0xA1,0x00}),false),
+    "failed security discloses no credential result");
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,badSecurity,false),
+    "malformed security request yields no world handoff");
+using (var simulated = new SimulatedLoginSecuritySession(holdVerification:true))
+    Check(await ExerciseWorldSelection(simulated,correct,security,true,holdVerification:true),
+        "world handoff waits for the pending verification decision");
 // Independent fixture table: exercise rollover and state across multiple frames.
 var rollingTable = Enumerable.Range(0, FiestaRollingCipher.TableSize).Select(i => (byte)(i % 251)).ToArray();
 var rolling = new FiestaRollingCipher(rollingTable, 498);
@@ -275,7 +300,7 @@ byte[] isolatedByte = { 0 };
 isolated.Transform(isolatedByte);
 Check(isolatedByte[0] == initial, "connection owns its protocol table and state");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 38) throw new InvalidOperationException("Unexpected check count");
+if (count != 41) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
@@ -285,12 +310,26 @@ sealed class DiagnosticCipher : IFiestaStreamCipher
     }
 }
 
-sealed class FixtureSecurity : ILoginSecuritySession
+// Existing synthetic fixture, test assembly only; not a native security implementation.
+// It verifies the test payload rather than unconditionally approving a response.
+sealed class SimulatedLoginSecuritySession(bool holdVerification = false) : ILoginSecuritySession, IDisposable
 {
+    private readonly TaskCompletionSource<bool> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<bool> VerificationStarted { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
         ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] {0xA1,0xB2});
-    public bool VerifyResponse(ReadOnlyMemory<byte> response) =>
-        response.Span.SequenceEqual(new byte[] {0xA1,0xB2});
+
+    public bool VerifyResponse(ReadOnlyMemory<byte> response)
+    {
+        VerificationStarted.TrySetResult(true);
+        if (holdVerification && !release.Task.Wait(TimeSpan.FromSeconds(5))) return false;
+        return response.Span.SequenceEqual(new byte[] {0xA1,0xB2});
+    }
+
+    public void ReleaseVerification() => release.TrySetResult(true);
+    public void Dispose() => ReleaseVerification();
 }
 
 sealed class TransferTestClock : TimeProvider
