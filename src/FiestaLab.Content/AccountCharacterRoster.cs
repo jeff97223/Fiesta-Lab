@@ -30,6 +30,7 @@ public sealed class AccountCharacterRoster
     private readonly ICombatCharacterStore store;
     private readonly string filename;
     private readonly List<OwnedCharacter> entries;
+    private long nextCharacterId = 1;
     private const int MaxBytes = 1024 * 1024;
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -67,6 +68,23 @@ public sealed class AccountCharacterRoster
     public IReadOnlyList<OwnedCharacter> List(long accountId, byte worldNumber) =>
         entries.Where(c => c.AccountId == accountId && c.WorldNumber == worldNumber)
                .OrderBy(c => c.Slot).ToArray();
+
+    /// <summary>Allocate a process-local character ID for the serial server owner.
+    /// Existing roster entries and orphaned snapshots are never reused.
+    /// The ID is not a persisted character until Create succeeds.</summary>
+    public int AllocateCharacterId()
+    {
+        if (entries.Count != 0)
+            nextCharacterId = Math.Max(nextCharacterId, (long)entries.Max(c => c.CharacterId) + 1);
+        while (nextCharacterId <= int.MaxValue)
+        {
+            int id = (int)nextCharacterId;
+            bool available = store.Load(id) is null;
+            nextCharacterId++;
+            if (available) return id;
+        }
+        throw new InvalidOperationException("Character ID space exhausted");
+    }
 
     // Character ID, initial map, position and HP are chosen by trusted server code.
     public Outcome Create(long accountId, byte worldNumber, byte slot, int characterId,
