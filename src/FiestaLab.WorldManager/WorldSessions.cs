@@ -465,6 +465,44 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             IsZoneLoaded && selected is CombatRoute route
                 ? owner.Roster.MoveOwned(AccountId, WorldNumber, route, target) : Outcome.Missing;
 
+        internal int? LoadedMapId => IsZoneLoaded ? selected?.MapId : null;
+
+        internal int? ResolveZoneNpc(ushort handle) =>
+            IsZoneLoaded && selected is CombatRoute route
+                ? owner.HandlesFor(route.MapId).ResolveNpc(handle) : null;
+
+        internal PortalRequest BeginZonePortal(int portalId, Func<int, PortalAccessProfile?> access) =>
+            IsZoneLoaded && selected is CombatRoute route
+                ? owner.Roster.BeginOwnedPortal(AccountId, WorldNumber, route, portalId, access)
+                : new(Outcome.Missing, null);
+
+        internal Outcome ConfirmZonePortal(PortalPrompt prompt, bool accept,
+            Func<int, PortalAccessProfile?> access, out CombatRoute? next)
+        {
+            next = null;
+            if (!IsZoneLoaded || selected is not CombatRoute route || prompt.Route != route)
+                return Outcome.Missing;
+            var result = owner.Roster.ConfirmOwnedPortal(AccountId, WorldNumber, route,
+                prompt.Id, accept, access, out next);
+            if (result == Outcome.Ok && accept && next.HasValue)
+            {
+                selected = next;
+                ResetZoneLoad();
+            }
+            return result;
+        }
+
+        internal PursuitPoint? ArrivalPosition(CombatRoute route) =>
+            owner.IsActive(this) && selected == route
+                ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
+
+        internal bool PrepareSameZoneReload(CombatRoute route)
+        {
+            if (!CanBeginInitialLoad(route)) return false;
+            preparedLoad = route;
+            return true;
+        }
+
         // Recheck the selection at use time; a saved handle is not attack authorization.
         public int? ResolveSelectedMob(int radius) => selectedTarget is ushort handle
             ? ResolveVisibleMob(handle, radius) : null;
