@@ -170,10 +170,46 @@ try
           restoredRoute.HasValue && restoredRoute.Value.CharacterId==10 &&
           rosterRestartWorld.PlayerCount==1, "ownership and snapshot survive restart");
 
+    // Real item IDs and lots, distinct from the existing synthetic reward counter.
+    var kit = new CharacterStarterKit(1, 50, 2, 3, 0,
+        new StarterItem[] { new(1, 100, 1), new(1, 200, 3), new(1, 201, 2) },
+        Array.Empty<ushort>(), 100, 10);
+    Check(rosterRestart.Create(303,1,0,20,"Inventory",1,new(10,0),1000,
+        new CharacterAppearance(0,1,0,0,0,0),kit)==Outcome.Ok, "starter items persisted at creation");
+    Check(store.Load(20)!.Inventory!.Cells.Count==3 && store.Load(20)!.Items==0, "inventory and token count distinct");
+    Check(rosterRestart.Connect(303,1,0,20,out var invRoute)==Outcome.Ok, "inventory loaded into active route");
+    var ir=invRoute!.Value;
+    Check(rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.Box==8).ItemId==100 &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==200).Lot==3, "equipped starter and bag lots restored");
+    Check(rosterRestart.MoveOwnedBagStack(101,1,ir,0,5)==Outcome.Missing &&
+        rosterRestart.CaptureOwnedInventory(101,1,ir)==null, "inventory ownership enforced");
+    Check(rosterRestart.MoveOwnedBagStack(303,1,ir,0,1)==Outcome.Invalid &&
+        rosterRestart.MoveOwnedBagStack(303,1,ir,9,5)==Outcome.Invalid, "occupied destination and missing source unchanged");
+    Check(rosterRestart.MoveOwnedBagStack(303,1,ir,0,5)==Outcome.Ok &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==200).Slot==5, "whole stack moves without duplication");
+    Check(rosterRestart.Transfer(303,1,ir,2,new(10,0),out var invNext)==Outcome.Ok &&
+        rosterRestart.MoveOwnedBagStack(303,1,ir,5,6)==Outcome.Missing, "transfer invalidates stale inventory route");
+    Check(rosterRestart.Disconnect(303,1,invNext!.Value)==Outcome.Ok &&
+        store.Load(20)!.Inventory!.Cells.Single(c=>c.ItemId==200).Slot==5, "inventory checkpoint after map transfer");
+    var invWorld=World();
+    var invRestart=new AccountCharacterRoster(root,invWorld,new JsonCombatCharacterStore(root));
+    Check(invRestart.Connect(303,1,0,21,out var invRestored)==Outcome.Ok &&
+        invRestart.CaptureOwnedInventory(303,1,invRestored!.Value)!.Cells.Count==3 &&
+        invRestart.CaptureOwnedInventory(303,1,invRestored!.Value)!.Cells.Single(c=>c.ItemId==200).Slot==5, "restart preserves exact cells, no starter regrant");
+    Check(Reject<InvalidDataException>(()=>store.Create(store.Load(20)! with {CharacterId=21,
+        Inventory=new CharacterInventory(new CharacterItemCell[]{new(9,0,200,1),new(9,0,201,1)})})), "duplicate inventory cells rejected");
+    // Simulate a pre-inventory save, keeping its original roster starter kit.
+    Check(invRestart.Disconnect(303,1,invRestored!.Value)==Outcome.Ok, "inventory session closes normally");
+    store.Save(store.Load(20)! with {Inventory=null});
+    Check(invRestart.Connect(303,1,0,22,out var legacyInventory)==Outcome.Ok &&
+        invRestart.CaptureOwnedInventory(303,1,legacyInventory!.Value)!.Cells.Count==3, "legacy snapshot initializes from existing starter kit");
+    Check(invRestart.Disconnect(303,1,legacyInventory!.Value)==Outcome.Ok &&
+        store.Load(20)!.Inventory is not null, "legacy initialization persisted");
+
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=40) throw new Exception("Unexpected check count");
+if(count!=54) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -17,6 +17,8 @@ public sealed record CombatCharacterSnapshot
     public required int MaxHp { get; init; }
     public required long Experience { get; init; }
     public required int Items { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CharacterInventory? Inventory { get; init; }
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -27,6 +29,7 @@ public sealed record CombatCharacterSnapshot
             MaxHp <= 0 || Hp < 0 || Hp > MaxHp || Experience < 0 ||
             Items is < 0 or > 10 || RemainingCooldown is < 0 or > int.MaxValue)
             throw new InvalidDataException("Invalid combat character snapshot");
+        Inventory?.Validate();
     }
 }
 
@@ -106,7 +109,7 @@ public sealed class JsonCombatCharacterStore : ICombatCharacterStore
 // Trusted owner serializes calls. Never expose this facade as unauthenticated network commands.
 public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCharacterStore store)
 {
-    public Outcome Create(int id, int mapId, PursuitPoint position, int maxHp)
+    public Outcome Create(int id, int mapId, PursuitPoint position, int maxHp, CharacterStarterKit? starterKit = null)
     {
         if (id <= 0 || !world.IsRegistered(mapId) || world.RouteOf(id) is not null ||
             position.X is < -1_000_000 or > 1_000_000 || position.Y is < -1_000_000 or > 1_000_000 ||
@@ -114,15 +117,19 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         return store.Create(new CombatCharacterSnapshot
         {
             Version = 2, CharacterId = id, MapId = mapId, X = position.X, Y = position.Y,
-            Hp = maxHp, MaxHp = maxHp, Experience = 0, Items = 0, Eligible = true, RemainingCooldown = 0
+            Hp = maxHp, MaxHp = maxHp, Experience = 0, Items = 0, Eligible = true, RemainingCooldown = 0,
+            Inventory = starterKit is null ? null : CharacterInventory.FromStarter(starterKit)
         }) ? Outcome.Ok : Outcome.Invalid;
     }
-    public Outcome Connect(int id, ushort handle)
+    public Outcome Connect(int id, ushort handle, CharacterStarterKit? starterKit = null)
     {
         if (id <= 0 || handle == 0 || world.RouteOf(id) is not null) return Outcome.Invalid;
         var state = store.Load(id);
         if (state is null) return Outcome.Missing;
         if (state.CharacterId != id) throw new InvalidDataException("Character ID mismatch");
+        // Legacy snapshots never had mutable item state. Preserve the old token count separately.
+        if (state.Inventory is null && starterKit is not null)
+            state = state with { Inventory = CharacterInventory.FromStarter(starterKit) };
         return world.RestoreSnapshot(state, handle);
     }
     public Outcome Checkpoint(CombatRoute route)

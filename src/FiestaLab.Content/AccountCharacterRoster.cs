@@ -96,7 +96,7 @@ public sealed class AccountCharacterRoster
         var next = entries.Append(entry).ToList();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);
         if (bytes.Length > MaxBytes) return Outcome.Invalid;
-        var result = sessions.Create(characterId, mapId, position, maxHp);
+        var result = sessions.Create(characterId, mapId, position, maxHp, starterKit);
         if (result != Outcome.Ok) return result;
         // A failed roster write leaves an unowned snapshot, not an accessible character.
         // Never reassign an existing snapshot; recovery of orphans is a trusted maintenance task.
@@ -136,6 +136,20 @@ public sealed class AccountCharacterRoster
             c.CharacterId == route.CharacterId) || world.RouteOf(route.CharacterId) != route)
             return null;
         return world.Capture(route);
+    }
+
+    public CharacterInventory? CaptureOwnedInventory(long accountId, byte worldNumber, CombatRoute route)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return null;
+        return world.CaptureInventory(route);
+    }
+
+    // Called by trusted gameplay code only; no new wire command is introduced here.
+    public Outcome MoveOwnedBagStack(long accountId, byte worldNumber, CombatRoute route,
+        ushort source, ushort destination)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        return world.MoveBagStack(route, source, destination);
     }
 
     public IReadOnlyList<VisibleMob>? CaptureOwnedVisibleMobs(long accountId, byte worldNumber,
@@ -208,7 +222,7 @@ public sealed class AccountCharacterRoster
         if (entry is null) return Outcome.Missing;
         if (entries.Any(c => c.AccountId == accountId && world.RouteOf(c.CharacterId) is not null))
             return Outcome.Invalid;
-        var result = sessions.Connect(entry.CharacterId, handle);
+        var result = sessions.Connect(entry.CharacterId, handle, entry.StarterKit);
         if (result == Outcome.Ok)
             route = world.RouteOf(entry.CharacterId) ?? throw new InvalidOperationException("Missing route after connect");
         return result;

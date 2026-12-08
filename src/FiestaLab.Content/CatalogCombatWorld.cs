@@ -11,6 +11,7 @@ public sealed class CatalogCombatWorld
     private readonly HashSet<int> registered = new();
     private readonly SortedDictionary<int, CatalogCombatMap> loaded = new();
     private readonly Dictionary<int, CombatRoute> routes = new();
+    private readonly Dictionary<int, CharacterInventory> inventories = new();
     private readonly Dictionary<int, int> lastMove = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly Dictionary<int, PortalPrompt> prompts = new();
@@ -85,6 +86,24 @@ public sealed class CatalogCombatWorld
         return loaded[route.MapId].CaptureVisibleMobs(route.Identity, radius);
     }
 
+    internal CharacterInventory? CaptureInventory(CombatRoute route)
+    {
+        OutsideTick();
+        return Current(route) && inventories.TryGetValue(route.CharacterId, out var inventory)
+            ? inventory.Copy() : null;
+    }
+
+    internal Outcome MoveBagStack(CombatRoute route, ushort source, ushort destination)
+    {
+        OutsideTick();
+        if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
+            return Outcome.Missing;
+        var next = inventory.MoveBagStack(source, destination);
+        if (next is null) return Outcome.Invalid;
+        inventories[route.CharacterId] = next;
+        return Outcome.Ok;
+    }
+
     internal CombatCharacterSnapshot CaptureSnapshot(CombatRoute route)
     {
         var p = Capture(route);
@@ -93,6 +112,7 @@ public sealed class CatalogCombatWorld
             Version = 2, CharacterId = route.CharacterId, MapId = route.MapId,
             X = p.Position.X, Y = p.Position.Y, Hp = p.State.Hp, MaxHp = p.State.MaxHp,
             Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
+            Inventory = CaptureInventory(route),
             Eligible = p.State.Eligible,
             RemainingCooldown = Math.Max(0, p.State.NextAttack - NowTenths)
         };
@@ -113,6 +133,7 @@ public sealed class CatalogCombatWorld
         if (result != Outcome.Ok) return result;
         if (!exists) loaded.Add(snapshot.MapId, map);
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
+        if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
         generation = identity.Session;
         return Outcome.Ok;
     }
@@ -147,6 +168,7 @@ public sealed class CatalogCombatWorld
         if (!loaded[route.MapId].Roster.Remove(route.Identity))
             throw new InvalidOperationException("Route invariant broken");
         routes.Remove(route.CharacterId);
+        inventories.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);
         prompts.Remove(route.CharacterId);
         return true;
