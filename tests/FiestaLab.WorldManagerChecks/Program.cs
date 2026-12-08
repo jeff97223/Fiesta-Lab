@@ -332,6 +332,20 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(zoneAck.Payload.Span[16..])==9011,
           "Zone selection endpoint encoding");
     string fixtureDirectory=Path.GetDirectoryName(Path.GetFullPath(args[1]))!;
+    var xpBands=CharacterExperienceCatalog.Load(Path.Combine(fixtureDirectory,"World","ChrCommon.txt"));
+    Check(xpBands.Count==150 && xpBands.ConfiguredLevelLimit==125,
+          "original experience table retains 150 levels and configured cap separately");
+    Check(xpBands.At(1)==new CharacterExperienceBand(1,0,10) &&
+          xpBands.At(2)==new CharacterExperienceBand(2,10,40),"original cumulative XP bounds");
+    Check(xpBands.Resolve(9,125).Level==1 && xpBands.Resolve(10,125).Level==2 &&
+          xpBands.Resolve(40,125).Level==3,"XP threshold boundaries resolve exactly");
+    Check(xpBands.At(100).NextExperience==4701456361L &&
+          xpBands.Resolve(128814473151L,125).Level==125 &&
+          xpBands.Resolve(141803001369L,150).Level==126,"64-bit XP and caller-selected level ceiling");
+    bool malformedXp=false;
+    try { CharacterExperienceCatalog.Parse("#table Common\n#record LevelLimit 2\n#table StatTable\n#columnname level NextExp\n#record 1 10\n#record 2 9"); }
+    catch(InvalidDataException) { malformedXp=true; }
+    Check(malformedXp,"nonmonotonic experience table rejected");
     var integrity=ZoneDataIntegrity.Load(fixtureDirectory);
     var admittedSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
         throw new Exception("Missing Zone admission session");
@@ -1191,7 +1205,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=167) throw new Exception("Unexpected check count");
+if(count!=177) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
