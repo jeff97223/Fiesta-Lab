@@ -207,6 +207,35 @@ try
     Check(invRestart.Disconnect(303,1,legacyInventory!.Value)==Outcome.Ok &&
         store.Load(20)!.Inventory is not null, "legacy initialization persisted");
 
+    // SP is a mutable owned resource, not a grant on every connection.
+    var spiritStore = new JsonCombatCharacterStore(root);
+    Check(spiritStore.Load(20)!.Spirit == new CharacterSpirit(50,50), "starter SP stored");
+    var spiritXp = CharacterExperienceCatalog.Parse("#table Common\n#record LevelLimit 3\n#table StatTable\n#columnname level NextExp\n#record 1 10\n#record 2 40\n#record 3 100");
+    spiritStore.Save(spiritStore.Load(20)! with { Experience=17, Spirit=null });
+    var spiritWorld=World();
+    var spiritRoster=new AccountCharacterRoster(root,spiritWorld,spiritStore,spiritXp);
+    Check(spiritRoster.Connect(303,1,0,33,out var spiritRoute)==Outcome.Ok &&
+          spiritRoster.CaptureOwned(303,1,spiritRoute!.Value) is {Spirit: {Current:50,Maximum:50}, ExperienceBand: {Level:2}},
+          "legacy SP migration and level derived from saved XP");
+    var sr=spiritRoute!.Value;
+    Check(spiritRoster.SpendOwnedSpirit(101,1,sr,1)==Outcome.Missing &&
+          spiritRoster.SpendOwnedSpirit(303,1,sr,51)==Outcome.Invalid &&
+          spiritRoster.SpendOwnedSpirit(303,1,sr,-1)==Outcome.Invalid &&
+          spiritRoster.CaptureOwned(303,1,sr)!.Value.Spirit!.Value.Current==50,
+          "invalid or foreign SP costs do not mutate state");
+    Check(spiritRoster.SpendOwnedSpirit(303,1,sr,50)==Outcome.Ok &&
+          spiritRoster.Transfer(303,1,sr,1,new(10,0),out var spiritNext)==Outcome.Ok &&
+          spiritRoster.SpendOwnedSpirit(303,1,sr,1)==Outcome.Missing &&
+          spiritRoster.Disconnect(303,1,spiritNext!.Value)==Outcome.Ok,
+          "SP spent exactly once and survives map handoff");
+    var spiritRestart=new AccountCharacterRoster(root,World(),spiritStore,spiritXp);
+    Check(spiritRestart.Connect(303,1,0,34,out var spiritRestored)==Outcome.Ok &&
+          spiritRestart.CaptureOwned(303,1,spiritRestored!.Value) is {Spirit: {Current:0,Maximum:50}, ExperienceBand: {Level:2}} &&
+          spiritRestart.Disconnect(303,1,spiritRestored!.Value)==Outcome.Ok,
+          "zero SP and level survive restart without refill");
+    Check(Reject<InvalidDataException>(()=>spiritStore.Create(spiritStore.Load(20)! with {CharacterId=99,
+          Spirit=new CharacterSpirit(51,50)})), "invalid persisted SP rejected");
+
     // Synthetic catalogue mirrors the reviewed ItemInfo / UseClass / ClassName join.
     var itemFields = new[] { "ID","Class","Equip","UseClass","DemandLv" };
     Dictionary<string,object?> Item(uint id, uint group, uint slot, uint use, uint level) =>
@@ -310,7 +339,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=73) throw new Exception("Unexpected check count");
+if(count!=79) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

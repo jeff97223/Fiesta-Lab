@@ -17,7 +17,7 @@ public static class ZoneStarterSkillsCodec
         if (kit is null || character.Appearance is null || !character.Appearance.IsValid() ||
             kit.Class != character.Appearance.Class || character.CharacterId <= 0 ||
             character.CharacterId != state.Route.CharacterId ||
-            state.State.Progress.Experience != 0 || state.State.Progress.Items != 0)
+            (state.ExperienceBand is null && state.State.Progress.Experience != 0))
             throw new InvalidDataException("Unsupported initial skill projection");
 
         var skills = catalog.Classify(kit);

@@ -21,7 +21,9 @@ public static class ZoneMapLoadCodec
             state.Route.Identity.Handle == 0 ||
             state.State.MaxHp <= 0 || state.State.Hp < 0 ||
             state.State.Hp > state.State.MaxHp ||
-            state.State.Progress.Experience != 0 || state.State.Progress.Items != 0 ||
+            state.State.Progress.Experience < 0 ||
+            (state.ExperienceBand is null && state.State.Progress.Experience != 0) ||
+            (state.Spirit is CharacterSpirit spirit && !spirit.IsValid) ||
             state.Position.X < 0 || state.Position.Y < 0)
             throw new InvalidDataException("Unsupported initial map load profile");
 
@@ -29,8 +31,13 @@ public static class ZoneMapLoadCodec
         BinaryPrimitives.WriteUInt16LittleEndian(body, state.Route.Identity.Handle);
         // Parameter offsets relative to the 232-byte block: EXP bounds 0..15,
         // stat pairs 16..143, maxima 144..167, remaining parameters 168..231.
+        if (state.ExperienceBand is CharacterExperienceBand band)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(2,8), (ulong)band.PreviousExperience);
+            BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(10,8), (ulong)band.NextExperience);
+        }
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(146,4), (uint)state.State.MaxHp);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(150,4), (uint)kit.Sp);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(150,4), (uint)(state.Spirit?.Maximum ?? kit.Sp));
         // Other parameter fields remain explicitly provisional zeros in P1.
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(234,4), (uint)state.Position.X);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(238,4), (uint)state.Position.Y);
@@ -87,10 +94,10 @@ public static class ZoneMapLoadCodec
     public static IReadOnlyList<FiestaPacket> EncodeInitialRefresh(OwnedCharacter character,
         CombatCharacterState state)
     {
-        // Reuse the initial profile validation; never emit starter SP for progressed characters.
+        // Reuse the entry profile validation and current authoritative HP/SP.
         _ = EncodeAck(character, state);
         uint hp = (uint)state.State.Hp;
-        uint sp = (uint)character.StarterKit!.Sp;
+        uint sp = (uint)(state.Spirit?.Current ?? character.StarterKit!.Sp);
         byte[] flags = { 0x10,0x11,0x24,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
                          0x00,0x01,0x02,0x03,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D };
         var parameters = new byte[1 + 5 * flags.Length];

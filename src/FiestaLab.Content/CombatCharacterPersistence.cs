@@ -19,6 +19,8 @@ public sealed record CombatCharacterSnapshot
     public required int Items { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CharacterInventory? Inventory { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CharacterSpirit? Spirit { get; init; }
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -30,6 +32,8 @@ public sealed record CombatCharacterSnapshot
             Items is < 0 or > 10 || RemainingCooldown is < 0 or > int.MaxValue)
             throw new InvalidDataException("Invalid combat character snapshot");
         Inventory?.Validate();
+        if (Spirit is CharacterSpirit spirit && !spirit.IsValid)
+            throw new InvalidDataException("Invalid persisted SP");
     }
 }
 
@@ -118,7 +122,8 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         {
             Version = 2, CharacterId = id, MapId = mapId, X = position.X, Y = position.Y,
             Hp = maxHp, MaxHp = maxHp, Experience = 0, Items = 0, Eligible = true, RemainingCooldown = 0,
-            Inventory = starterKit is null ? null : CharacterInventory.FromStarter(starterKit)
+            Inventory = starterKit is null ? null : CharacterInventory.FromStarter(starterKit),
+            Spirit = starterKit is null ? null : new CharacterSpirit(starterKit.Sp, starterKit.Sp)
         }) ? Outcome.Ok : Outcome.Invalid;
     }
     public Outcome Connect(int id, ushort handle, CharacterStarterKit? starterKit = null)
@@ -130,6 +135,9 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         // Legacy snapshots never had mutable item state. Preserve the old token count separately.
         if (state.Inventory is null && starterKit is not null)
             state = state with { Inventory = CharacterInventory.FromStarter(starterKit) };
+        // Zero SP is a real state, not a missing value.
+        if (state.Spirit is null && starterKit is not null)
+            state = state with { Spirit = new CharacterSpirit(starterKit.Sp, starterKit.Sp) };
         return world.RestoreSnapshot(state, handle);
     }
     public Outcome Checkpoint(CombatRoute route)

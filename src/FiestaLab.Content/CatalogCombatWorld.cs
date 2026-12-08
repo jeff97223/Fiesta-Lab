@@ -2,7 +2,16 @@ using FiestaLab.Core;
 namespace FiestaLab.Content;
 
 public readonly record struct CombatRoute(int CharacterId, int MapId, TargetIdentity Identity);
-public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoint Position, MapPlayerState State);
+public readonly record struct CharacterSpirit(int Current, int Maximum)
+{
+    public bool IsValid => Current >= 0 && Maximum >= Current;
+}
+
+public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoint Position, MapPlayerState State)
+{
+    public CharacterSpirit? Spirit { get; init; }
+    public CharacterExperienceBand? ExperienceBand { get; init; }
+}
 
 // Single trusted owner. Factory constructs fresh, optionally populated maps on demand.
 public sealed class CatalogCombatWorld
@@ -12,6 +21,7 @@ public sealed class CatalogCombatWorld
     private readonly SortedDictionary<int, CatalogCombatMap> loaded = new();
     private readonly Dictionary<int, CombatRoute> routes = new();
     private readonly Dictionary<int, CharacterInventory> inventories = new();
+    private readonly Dictionary<int, CharacterSpirit> spirits = new();
     private readonly Dictionary<int, int> lastMove = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly Dictionary<int, PortalPrompt> prompts = new();
@@ -77,7 +87,10 @@ public sealed class CatalogCombatWorld
         if (!Current(route)) throw new KeyNotFoundException("Stale or absent character route");
         var roster = loaded[route.MapId].Roster;
         var p = roster.Find(route.Identity) ?? throw new InvalidOperationException("Route invariant broken");
-        return new(route, new(p.X,p.Y), roster.Capture(route.Identity));
+        return new CombatCharacterState(route, new(p.X,p.Y), roster.Capture(route.Identity))
+        {
+            Spirit = spirits.TryGetValue(route.CharacterId, out var spirit) ? spirit : null
+        };
     }
     internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(CombatRoute route, int radius)
     {
@@ -117,6 +130,19 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Trusted gameplay owner only; skill validation must precede committing a cost.
+    internal Outcome SpendSpirit(CombatRoute route, int cost)
+    {
+        OutsideTick();
+        if (!Current(route) || !spirits.TryGetValue(route.CharacterId, out var spirit))
+            return Outcome.Missing;
+        var state = Capture(route).State;
+        if (cost < 0 || cost > spirit.Current || state.Hp == 0 || !state.Eligible)
+            return Outcome.Invalid;
+        spirits[route.CharacterId] = spirit with { Current = spirit.Current - cost };
+        return Outcome.Ok;
+    }
+
     internal CombatCharacterSnapshot CaptureSnapshot(CombatRoute route)
     {
         var p = Capture(route);
@@ -126,6 +152,7 @@ public sealed class CatalogCombatWorld
             X = p.Position.X, Y = p.Position.Y, Hp = p.State.Hp, MaxHp = p.State.MaxHp,
             Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
             Inventory = CaptureInventory(route),
+            Spirit = p.Spirit,
             Eligible = p.State.Eligible,
             RemainingCooldown = Math.Max(0, p.State.NextAttack - NowTenths)
         };
@@ -147,6 +174,7 @@ public sealed class CatalogCombatWorld
         if (!exists) loaded.Add(snapshot.MapId, map);
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
+        if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
         generation = identity.Session;
         return Outcome.Ok;
     }
@@ -182,6 +210,7 @@ public sealed class CatalogCombatWorld
             throw new InvalidOperationException("Route invariant broken");
         routes.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
+        spirits.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);
         prompts.Remove(route.CharacterId);
         return true;

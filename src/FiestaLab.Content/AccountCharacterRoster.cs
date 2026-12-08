@@ -28,6 +28,8 @@ public sealed class AccountCharacterRoster
     private readonly CatalogCombatWorld world;
     private readonly CombatCharacterSessions sessions;
     private readonly ICombatCharacterStore store;
+    private readonly CharacterExperienceCatalog? experience;
+    private readonly int experienceCeiling;
     private readonly string filename;
     private readonly List<OwnedCharacter> entries;
     private long nextCharacterId = 1;
@@ -39,10 +41,14 @@ public sealed class AccountCharacterRoster
         MaxDepth = 8
     };
 
-    public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store)
+    public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store,
+        CharacterExperienceCatalog? experience = null, int? experienceCeiling = null)
     {
         this.world = world;
         this.store = store;
+        this.experience = experience;
+        this.experienceCeiling = experienceCeiling ?? (int?)experience?.ConfiguredLevelLimit ?? 0;
+        if (experience is not null) _ = experience.At(this.experienceCeiling);
         sessions = new CombatCharacterSessions(world, store);
         string root = Path.GetFullPath(directory);
         Directory.CreateDirectory(root);
@@ -135,7 +141,17 @@ public sealed class AccountCharacterRoster
         if (!entries.Any(c => c.AccountId == accountId && c.WorldNumber == worldNumber &&
             c.CharacterId == route.CharacterId) || world.RouteOf(route.CharacterId) != route)
             return null;
-        return world.Capture(route);
+        var state = world.Capture(route);
+        return state with { ExperienceBand = ResolveExperience(state.State.Progress.Experience) };
+    }
+
+    public CharacterExperienceBand? ResolveExperience(long totalExperience) =>
+        experience?.Resolve(totalExperience, experienceCeiling);
+
+    public Outcome SpendOwnedSpirit(long accountId, byte worldNumber, CombatRoute route, int cost)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        return world.SpendSpirit(route, cost);
     }
 
     public CharacterInventory? CaptureOwnedInventory(long accountId, byte worldNumber, CombatRoute route)

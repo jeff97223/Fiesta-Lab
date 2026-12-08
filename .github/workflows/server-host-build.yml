@@ -58,6 +58,7 @@ jobs:
               "52eb36866a909c6996f7a8083706e62b77004a22 489178 MobInfoServer.shn",
               "9e58638e9a7c77a3490ce6479f3c70c5b169406f 896794 MobWeapon.shn",
               "e2bba06526b734cb7a7293cdb0bae13a9ff3581e 47304 World/Field.txt",
+              "6c012035f11125f39b6a951deb137023332e3b52 73465 World/ChrCommon.txt",
               "14bd2afd93551de5ee5c53f0cedf43b4a54b52f2 91194 World/NPC.txt",
               "1782b057afb4867a8d9e385b0dc0e5b1c016abdb 1389 MobRegen/RouN.txt",
               "ae2c57d7a6cc2dc4f58ce42c470a7503ce5fbfbc 524296 BlockInfo/RouN.shbd",

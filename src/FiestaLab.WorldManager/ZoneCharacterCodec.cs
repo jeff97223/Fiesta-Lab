@@ -5,8 +5,7 @@ using FiestaLibReloaded.Networking;
 
 namespace FiestaLab.WorldManager;
 
-// Initial P1 projection only. Once SP, inventory and levels become mutable,
-// replace the initial-kit inputs with the current authoritative state.
+// P1 entry projection. XP and SP use authoritative state; stones and money remain creation defaults.
 // This is the first two packets of the entry sequence, not a complete login burst.
 public static class ZoneCharacterCodec
 {
@@ -21,7 +20,9 @@ public static class ZoneCharacterCodec
         if (character.CharacterId != state.Route.CharacterId || character.CharacterId <= 0 ||
             character.Slot > 5 || appearance is null || !appearance.IsValid() ||
             kit is null || !kit.IsValid() || kit.Class != appearance.Class ||
-            state.State.Progress.Experience != 0 || state.State.Progress.Items != 0 ||
+            state.State.Progress.Experience < 0 ||
+            (state.ExperienceBand is null && state.State.Progress.Experience != 0) ||
+            (state.Spirit is CharacterSpirit spirit && !spirit.IsValid) ||
             state.Position.X < 0 || state.Position.Y < 0 ||
             state.State.Hp < 0 || kit.HpStones > ushort.MaxValue || kit.SpStones > ushort.MaxValue)
             throw new InvalidDataException("Missing or unsupported initial character state");
@@ -30,13 +31,13 @@ public static class ZoneCharacterCodec
         BinaryPrimitives.WriteUInt32LittleEndian(body, (uint)character.CharacterId);
         Text(body.AsSpan(4,20), character.Name);
         body[24] = character.Slot;
-        body[25] = 1; // ordinary level-one creation only
+        body[25] = state.ExperienceBand?.Level ?? (byte)1;
         BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(26,8), (ulong)state.State.Progress.Experience);
         // Power/guard stones absent in the initial P1 profile.
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(38,2), (ushort)kit.HpStones);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(40,2), (ushort)kit.SpStones);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(42,4), (uint)state.State.Hp);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(46,4), (uint)kit.Sp);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(46,4), (uint)(state.Spirit?.Current ?? kit.Sp));
         // LP and fame inactive in the initial P1 profile.
         BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(58,8), (ulong)kit.Money);
         Text(body.AsSpan(66,12), mapName);

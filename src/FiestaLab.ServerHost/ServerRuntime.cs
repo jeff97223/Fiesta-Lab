@@ -40,7 +40,7 @@ public sealed class ServerRuntime
         if (worldPort == 0 || sightRadius <= 0) throw new ArgumentOutOfRangeException(nameof(worldPort));
 
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
-            new JsonCombatCharacterStore(persistenceDirectory));
+            new JsonCombatCharacterStore(persistenceDirectory), data.Experience);
         var fieldNames = data.Fields.Ordinary.ToDictionary(f => f.RuntimeId, f => f.ClientMap);
         string? MapName(int mapId) => fieldNames.GetValueOrDefault(mapId);
         int? MapId(string name) => data.Fields.ResolveOrdinary(name) is int id && world.IsRegistered(id)
@@ -54,16 +54,22 @@ public sealed class ServerRuntime
             var snapshot = roster.SavedCharacter(character.AccountId, character.WorldNumber, character.Slot);
             if (appearance is null || kit is null || snapshot is null ||
                 snapshot.CharacterId != character.CharacterId ||
-                snapshot.Experience != 0 || snapshot.Items != 0 ||
+                (data.Experience is null && snapshot.Experience != 0) ||
                 data.Characters.Defaults.Find(appearance.Class) is not { Level: 1 } start ||
                 MapName(snapshot.MapId) is not string map)
-                return null; // Existing initial-state projection, not a mutable equipment/level model.
+                return null;
+            var band = roster.ResolveExperience(snapshot.Experience);
+            var inventory = snapshot.Inventory ?? CharacterInventory.FromStarter(kit);
+            var worn = inventory.Cells.Where(c => c.Box == 8).ToArray();
+            if (worn.Length > 1 || worn.Any(c => c.Slot is not (10 or 12) || c.Lot != 1)) return null;
+            var equipment = Enumerable.Repeat(ushort.MaxValue, 20).ToArray();
+            foreach (var cell in worn) equipment[cell.Slot == 12 ? 2 : 4] = cell.ItemId;
             return new AvatarPresentation
             {
-                Level = start.Level, LoginMap = map, Gender = appearance.Gender,
+                Level = band is CharacterExperienceBand b ? b.Level : start.Level, LoginMap = map, Gender = appearance.Gender,
                 Class = appearance.Class, Race = appearance.Race, Hair = appearance.Hair,
                 HairColor = appearance.HairColor, Face = appearance.Face,
-                Equipment = kit.InitialEquipment(), LeftUpgrade = 0, RightUpgrade = 0,
+                Equipment = Array.AsReadOnly(equipment), LeftUpgrade = 0, RightUpgrade = 0,
                 BodyUpgrade = 0, LegUpgrade = 0, ShoesUpgrade = 0,
                 TutorialState = character.TutorialState ?? 0, TutorialStep = 0
             };

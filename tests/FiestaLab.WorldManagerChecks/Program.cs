@@ -346,6 +346,32 @@ try
     try { CharacterExperienceCatalog.Parse("#table Common\n#record LevelLimit 2\n#table StatTable\n#columnname level NextExp\n#record 1 10\n#record 2 9"); }
     catch(InvalidDataException) { malformedXp=true; }
     Check(malformedXp,"nonmonotonic experience table rejected");
+    // Isolated evolved-character save and actual entry projection.
+    var progressedRoot=Path.Combine(root,"progressed");
+    var progressedStore=new JsonCombatCharacterStore(progressedRoot);
+    var progressedRoster=new AccountCharacterRoster(progressedRoot,World(),progressedStore,xpBands);
+    Check(progressedRoster.Create(909,1,0,90,"Progressed",1,new(10,0),52,basicAppearance,fighterKit)==Outcome.Ok,
+          "progression fixture created with original starter kit");
+    progressedStore.Save(progressedStore.Load(90)! with {Experience=17,Spirit=new CharacterSpirit(3,10)});
+    Check(progressedRoster.Connect(909,1,0,90,out var progressedRoute)==Outcome.Ok,
+          "progression fixture reconnects");
+    var evolved=progressedRoster.List(909,1).Single();
+    var evolvedState=progressedRoster.CaptureOwned(909,1,progressedRoute!.Value)!.Value;
+    var evolvedBase=ZoneCharacterCodec.EncodeInitial(evolved,evolvedState,"RouN")[0].Payload.ToArray();
+    Check(evolvedBase[25]==2 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(evolvedBase.AsSpan(26))==17 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(evolvedBase.AsSpan(46))==3,
+          "reconnection base sends saved XP derived level and current SP");
+    var evolvedMap=ZoneMapLoadCodec.EncodeAck(evolved,evolvedState).Payload.ToArray();
+    var evolvedRefresh=ZoneMapLoadCodec.EncodeInitialRefresh(evolved,evolvedState);
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(evolvedMap.AsSpan(2))==10 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(evolvedMap.AsSpan(10))==40 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(evolvedMap.AsSpan(150))==10 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(evolvedRefresh.Single(p=>p.Opcode==0x240F).Payload.Span)==3,
+          "map bounds and maximum/current SP are distinct");
+    Check(progressedRoster.Disconnect(909,1,progressedRoute!.Value)==Outcome.Ok,
+          "progressed projection fixture saves without modifying XP");
+
     var integrity=ZoneDataIntegrity.Load(fixtureDirectory);
     var admittedSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
         throw new Exception("Missing Zone admission session");
@@ -1205,7 +1231,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=177) throw new Exception("Unexpected check count");
+if(count!=182) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
