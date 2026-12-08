@@ -352,7 +352,7 @@ try
     var progressedRoster=new AccountCharacterRoster(progressedRoot,World(),progressedStore,xpBands);
     Check(progressedRoster.Create(909,1,0,90,"Progressed",1,new(10,0),52,basicAppearance,fighterKit)==Outcome.Ok,
           "progression fixture created with original starter kit");
-    progressedStore.Save(progressedStore.Load(90)! with {Experience=17,Spirit=new CharacterSpirit(3,10)});
+    progressedStore.Save(progressedStore.Load(90)! with {Experience=17,Spirit=new CharacterSpirit(3,10),Level=null});
     Check(progressedRoster.Connect(909,1,0,90,out var progressedRoute)==Outcome.Ok,
           "progression fixture reconnects");
     var evolved=progressedRoster.List(909,1).Single();
@@ -371,6 +371,49 @@ try
           "map bounds and maximum/current SP are distinct");
     Check(progressedRoster.Disconnect(909,1,progressedRoute!.Value)==Outcome.Ok,
           "progressed projection fixture saves without modifying XP");
+
+    var classCatalog=await CharacterClassCatalog.LoadAsync(fixtureDirectory);
+    Check(classCatalog.Find(1,1) is {MaxHp:52,MaxSp:10} &&
+          classCatalog.Find(1,2) is {MaxHp:74,MaxSp:20}, "class ID mapped to original editable parameter rows");
+    string changedParam=Path.Combine(root,"changed-ParamFighterServer.txt");
+    var originalParam=File.ReadAllText(Path.Combine(fixtureDirectory,"World","ParamFighterServer.txt"));
+    var changedLines=originalParam.Split('\n');
+    int paramHeader=Array.FindIndex(changedLines,l=>l.StartsWith("#columnname"));
+    int hpColumn=Array.IndexOf(changedLines[paramHeader].Split('\t'),"MaxHP");
+    int rowTwo=Array.FindIndex(changedLines,l=>l.StartsWith("#record\t2 "));
+    var changedRow=changedLines[rowTwo].Split('\t');
+    changedRow[hpColumn]="999";
+    changedLines[rowTwo]=string.Join("\t",changedRow);
+    File.WriteAllText(changedParam,string.Join("\n",changedLines));
+    Check(CharacterClassCatalog.LoadTable(changedParam)[2].MaxHp==999 &&
+          classCatalog.Find(1,2)!.MaxHp==74, "edited TXT changes loaded max HP without recompilation");
+    var advancementRoot=Path.Combine(root,"advancement");
+    var advancementStore=new JsonCombatCharacterStore(advancementRoot);
+    var advancementRoster=new AccountCharacterRoster(advancementRoot,World(),advancementStore,xpBands,classStats:classCatalog);
+    var advancementCreated=advancementRoster.Create(910,1,0,91,"Advance",1,new(10,0),52,basicAppearance,fighterKit);
+    var advancementConnected=advancementRoster.Connect(910,1,0,91,out var advancementEntry);
+    Check(advancementCreated==Outcome.Ok && advancementConnected==Outcome.Ok, "advancement character joins");
+    var advancementRoute=advancementEntry!.Value;
+    advancementRoster.AttackOwned(910,1,advancementRoute,1,0);
+    var advancementKill=advancementRoster.AttackOwned(910,1,advancementRoute,1,5);
+    var advanced=advancementRoster.CaptureOwned(910,1,advancementRoute)!.Value;
+    Check(advancementKill.Hit is {Killed:true,ExperienceAwarded:17} &&
+          advanced is {Level:2,Spirit:{Current:10,Maximum:20},ClassStats:{Strength:10}} &&
+          advanced.State.MaxHp==74 && advanced.State.Hp==52, "actual reward advances level and original maxima without invented refill");
+    var advancedCharacter=advancementRoster.List(910,1).Single();
+    var levelPacket=ZoneMapLoadCodec.EncodeLevelUp(advancedCharacter,advanced,1);
+    Check(levelPacket.Opcode==0x240C && levelPacket.Payload.Length==235 && levelPacket.Payload.Span[0]==2 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span[19..])==10 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span[147..])==74,
+          "level-up notification carries original parameter block");
+    Check(advancementRoster.Disconnect(910,1,advancementRoute)==Outcome.Ok &&
+          advancementStore.Load(91) is {Level:2,Experience:17,MaxHp:74}, "actual earned level persisted");
+    var editedXp=CharacterExperienceCatalog.Parse("#table Common\n#record LevelLimit 3\n#table StatTable\n#columnname level NextExp\n#record 1 100\n#record 2 400\n#record 3 1000");
+    var editedRoster=new AccountCharacterRoster(advancementRoot,World(),advancementStore,editedXp,classStats:classCatalog);
+    Check(editedRoster.Connect(910,1,0,92,out var editedRoute)==Outcome.Ok &&
+          editedRoster.CaptureOwned(910,1,editedRoute!.Value) is {ExperienceBand:{Level:2,PreviousExperience:100}},
+          "curve edit does not retroactively downgrade an earned level");
+    Check(editedRoster.Disconnect(910,1,editedRoute!.Value)==Outcome.Ok,"edited-curve session saves normally");
 
     var integrity=ZoneDataIntegrity.Load(fixtureDirectory);
     var admittedSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
@@ -1231,7 +1274,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=182) throw new Exception("Unexpected check count");
+if(count!=190) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

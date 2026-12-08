@@ -77,6 +77,14 @@ public sealed class MapCombatRoster
         players[id] = p with { Candidate = p.Candidate with { Eligible = eligible } };
     }
     internal long Admission(TargetIdentity id) => players[id].Admission;
+    // Trusted progression owner: change the maximum without inventing a heal.
+    public void SetMaximumHealth(TargetIdentity id, int maximum)
+    {
+        if (maximum <= 0) throw new ArgumentOutOfRangeException(nameof(maximum));
+        var p = players[id];
+        int hp = Math.Min(p.Hp, maximum);
+        players[id] = p with { MaxHp = maximum, Hp = hp, Candidate = p.Candidate with { Alive = hp > 0 } };
+    }
     public int Hp(TargetIdentity id) => players[id].Hp;
     public MapPlayerProgress Progress(TargetIdentity id) => players[id].Progress;
     internal long NextAttack(TargetIdentity id) => players[id].NextAttack;

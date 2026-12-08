@@ -21,6 +21,8 @@ public sealed record CombatCharacterSnapshot
     public CharacterInventory? Inventory { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CharacterSpirit? Spirit { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte? Level { get; init; }
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -32,6 +34,7 @@ public sealed record CombatCharacterSnapshot
             Items is < 0 or > 10 || RemainingCooldown is < 0 or > int.MaxValue)
             throw new InvalidDataException("Invalid combat character snapshot");
         Inventory?.Validate();
+        if (Level is 0) throw new InvalidDataException("Invalid persisted level");
         if (Spirit is CharacterSpirit spirit && !spirit.IsValid)
             throw new InvalidDataException("Invalid persisted SP");
     }
@@ -113,7 +116,7 @@ public sealed class JsonCombatCharacterStore : ICombatCharacterStore
 // Trusted owner serializes calls. Never expose this facade as unauthenticated network commands.
 public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCharacterStore store)
 {
-    public Outcome Create(int id, int mapId, PursuitPoint position, int maxHp, CharacterStarterKit? starterKit = null)
+    public Outcome Create(int id, int mapId, PursuitPoint position, int maxHp, CharacterStarterKit? starterKit = null, byte? level = null)
     {
         if (id <= 0 || !world.IsRegistered(mapId) || world.RouteOf(id) is not null ||
             position.X is < -1_000_000 or > 1_000_000 || position.Y is < -1_000_000 or > 1_000_000 ||
@@ -123,10 +126,12 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
             Version = 2, CharacterId = id, MapId = mapId, X = position.X, Y = position.Y,
             Hp = maxHp, MaxHp = maxHp, Experience = 0, Items = 0, Eligible = true, RemainingCooldown = 0,
             Inventory = starterKit is null ? null : CharacterInventory.FromStarter(starterKit),
-            Spirit = starterKit is null ? null : new CharacterSpirit(starterKit.Sp, starterKit.Sp)
+            Spirit = starterKit is null ? null : new CharacterSpirit(starterKit.Sp, starterKit.Sp),
+            Level = level
         }) ? Outcome.Ok : Outcome.Invalid;
     }
-    public Outcome Connect(int id, ushort handle, CharacterStarterKit? starterKit = null)
+    public Outcome Connect(int id, ushort handle, CharacterStarterKit? starterKit = null,
+        Func<long, byte?>? migrateLevel = null)
     {
         if (id <= 0 || handle == 0 || world.RouteOf(id) is not null) return Outcome.Invalid;
         var state = store.Load(id);
@@ -138,6 +143,8 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         // Zero SP is a real state, not a missing value.
         if (state.Spirit is null && starterKit is not null)
             state = state with { Spirit = new CharacterSpirit(starterKit.Sp, starterKit.Sp) };
+        if (state.Level is null && migrateLevel is not null)
+            state = state with { Level = migrateLevel(state.Experience) };
         return world.RestoreSnapshot(state, handle);
     }
     public Outcome Checkpoint(CombatRoute route)

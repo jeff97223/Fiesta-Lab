@@ -10,6 +10,8 @@ public readonly record struct CharacterSpirit(int Current, int Maximum)
 public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoint Position, MapPlayerState State)
 {
     public CharacterSpirit? Spirit { get; init; }
+    public byte? Level { get; init; }
+    public CharacterClassStats? ClassStats { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
 }
 
@@ -22,6 +24,7 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int, CombatRoute> routes = new();
     private readonly Dictionary<int, CharacterInventory> inventories = new();
     private readonly Dictionary<int, CharacterSpirit> spirits = new();
+    private readonly Dictionary<int, byte> levels = new();
     private readonly Dictionary<int, int> lastMove = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly Dictionary<int, PortalPrompt> prompts = new();
@@ -89,7 +92,8 @@ public sealed class CatalogCombatWorld
         var p = roster.Find(route.Identity) ?? throw new InvalidOperationException("Route invariant broken");
         return new CombatCharacterState(route, new(p.X,p.Y), roster.Capture(route.Identity))
         {
-            Spirit = spirits.TryGetValue(route.CharacterId, out var spirit) ? spirit : null
+            Spirit = spirits.TryGetValue(route.CharacterId, out var spirit) ? spirit : null,
+            Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null
         };
     }
     internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(CombatRoute route, int radius)
@@ -143,6 +147,23 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Advancement is explicit and monotonic; editing the XP table alone never changes a saved level.
+    internal void AdvanceLevel(CombatRoute route, byte level, CharacterClassStats? stats)
+    {
+        OutsideTick();
+        if (!Current(route) || level == 0 ||
+            (levels.TryGetValue(route.CharacterId, out byte old) && level <= old))
+            throw new InvalidOperationException("Invalid advancement");
+        if (stats is not null)
+        {
+            if (stats.Level != level) throw new InvalidDataException("Class parameter level mismatch");
+            loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, stats.MaxHp);
+            if (spirits.TryGetValue(route.CharacterId, out var spirit))
+                spirits[route.CharacterId] = new(Math.Min(spirit.Current, stats.MaxSp), stats.MaxSp);
+        }
+        levels[route.CharacterId] = level;
+    }
+
     internal CombatCharacterSnapshot CaptureSnapshot(CombatRoute route)
     {
         var p = Capture(route);
@@ -153,6 +174,7 @@ public sealed class CatalogCombatWorld
             Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
             Inventory = CaptureInventory(route),
             Spirit = p.Spirit,
+            Level = p.Level,
             Eligible = p.State.Eligible,
             RemainingCooldown = Math.Max(0, p.State.NextAttack - NowTenths)
         };
@@ -175,6 +197,7 @@ public sealed class CatalogCombatWorld
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
+        if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
         generation = identity.Session;
         return Outcome.Ok;
     }
@@ -211,6 +234,7 @@ public sealed class CatalogCombatWorld
         routes.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
         spirits.Remove(route.CharacterId);
+        levels.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);
         prompts.Remove(route.CharacterId);
         return true;

@@ -29,6 +29,7 @@ public sealed class AccountCharacterRoster
     private readonly CombatCharacterSessions sessions;
     private readonly ICombatCharacterStore store;
     private readonly CharacterExperienceCatalog? experience;
+    private readonly CharacterClassCatalog? classStats;
     private readonly int experienceCeiling;
     private readonly string filename;
     private readonly List<OwnedCharacter> entries;
@@ -42,11 +43,13 @@ public sealed class AccountCharacterRoster
     };
 
     public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store,
-        CharacterExperienceCatalog? experience = null, int? experienceCeiling = null)
+        CharacterExperienceCatalog? experience = null, int? experienceCeiling = null,
+        CharacterClassCatalog? classStats = null)
     {
         this.world = world;
         this.store = store;
         this.experience = experience;
+        this.classStats = classStats;
         this.experienceCeiling = experienceCeiling ?? (int?)experience?.ConfiguredLevelLimit ?? 0;
         if (experience is not null) _ = experience.At(this.experienceCeiling);
         sessions = new CombatCharacterSessions(world, store);
@@ -102,7 +105,8 @@ public sealed class AccountCharacterRoster
         var next = entries.Append(entry).ToList();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);
         if (bytes.Length > MaxBytes) return Outcome.Invalid;
-        var result = sessions.Create(characterId, mapId, position, maxHp, starterKit);
+        var result = sessions.Create(characterId, mapId, position, maxHp, starterKit,
+            experience is null ? null : (byte)1);
         if (result != Outcome.Ok) return result;
         // A failed roster write leaves an unowned snapshot, not an accessible character.
         // Never reassign an existing snapshot; recovery of orphans is a trusted maintenance task.
@@ -142,11 +146,14 @@ public sealed class AccountCharacterRoster
             c.CharacterId == route.CharacterId) || world.RouteOf(route.CharacterId) != route)
             return null;
         var state = world.Capture(route);
-        return state with { ExperienceBand = ResolveExperience(state.State.Progress.Experience) };
+        var band = ResolveExperience(state.State.Progress.Experience, state.Level);
+        var entry = entries.Single(c => c.CharacterId == route.CharacterId);
+        return state with { ExperienceBand = band, ClassStats = band is { } b && entry.Appearance is { } a
+            ? classStats?.Find(a.Class, b.Level) : null };
     }
 
-    public CharacterExperienceBand? ResolveExperience(long totalExperience) =>
-        experience?.Resolve(totalExperience, experienceCeiling);
+    public CharacterExperienceBand? ResolveExperience(long totalExperience, byte? savedLevel = null) =>
+        savedLevel is byte level ? experience?.At(level) : experience?.Resolve(totalExperience, experienceCeiling);
 
     public Outcome SpendOwnedSpirit(long accountId, byte worldNumber, CombatRoute route, int cost)
     {
@@ -206,9 +213,22 @@ public sealed class AccountCharacterRoster
     public PlayerAttackAttempt AttackOwned(long accountId, byte worldNumber, CombatRoute route,
         int mobId, int nowTenths)
     {
-        if (CaptureOwned(accountId, worldNumber, route) is null)
-            return new(Outcome.Missing, null);
-        return world.Attack(route, mobId, nowTenths);
+        var before = CaptureOwned(accountId, worldNumber, route);
+        if (before is null) return new(Outcome.Missing, null);
+        var result = world.Attack(route, mobId, nowTenths);
+        if (result.Hit is { ExperienceAwarded: > 0 } && experience is not null)
+        {
+            var after = world.Capture(route);
+            byte next = experience.Resolve(after.State.Progress.Experience, experienceCeiling).Level;
+            byte old = before.Value.ExperienceBand?.Level ?? (byte)1;
+            if (next > old)
+            {
+                var entry = entries.Single(c => c.CharacterId == route.CharacterId);
+                var stats = entry.Appearance is { } appearance ? classStats?.Find(appearance.Class, next) : null;
+                world.AdvanceLevel(route, next, stats);
+            }
+        }
+        return result;
     }
 
     // The existing world owns the movement budget, clock and navigation checks.
@@ -265,7 +285,8 @@ public sealed class AccountCharacterRoster
         if (entry is null) return Outcome.Missing;
         if (entries.Any(c => c.AccountId == accountId && world.RouteOf(c.CharacterId) is not null))
             return Outcome.Invalid;
-        var result = sessions.Connect(entry.CharacterId, handle, entry.StarterKit);
+        var result = sessions.Connect(entry.CharacterId, handle, entry.StarterKit,
+            xp => ResolveExperience(xp)?.Level);
         if (result == Outcome.Ok)
             route = world.RouteOf(entry.CharacterId) ?? throw new InvalidOperationException("Missing route after connect");
         return result;

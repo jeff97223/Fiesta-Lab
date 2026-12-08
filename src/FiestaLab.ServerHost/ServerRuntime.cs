@@ -40,7 +40,7 @@ public sealed class ServerRuntime
         if (worldPort == 0 || sightRadius <= 0) throw new ArgumentOutOfRangeException(nameof(worldPort));
 
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
-            new JsonCombatCharacterStore(persistenceDirectory), data.Experience);
+            new JsonCombatCharacterStore(persistenceDirectory), data.Experience, classStats: data.ClassStats);
         var fieldNames = data.Fields.Ordinary.ToDictionary(f => f.RuntimeId, f => f.ClientMap);
         string? MapName(int mapId) => fieldNames.GetValueOrDefault(mapId);
         int? MapId(string name) => data.Fields.ResolveOrdinary(name) is int id && world.IsRegistered(id)
@@ -58,7 +58,7 @@ public sealed class ServerRuntime
                 data.Characters.Defaults.Find(appearance.Class) is not { Level: 1 } start ||
                 MapName(snapshot.MapId) is not string map)
                 return null;
-            var band = roster.ResolveExperience(snapshot.Experience);
+            var band = roster.ResolveExperience(snapshot.Experience, snapshot.Level);
             var inventory = snapshot.Inventory ?? CharacterInventory.FromStarter(kit);
             var worn = inventory.Cells.Where(c => c.Box == 8).ToArray();
             if (worn.Length > 1 || worn.Any(c => c.Slot is not (10 or 12) || c.Lot != 1)) return null;

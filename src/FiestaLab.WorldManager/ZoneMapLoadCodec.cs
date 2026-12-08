@@ -36,12 +36,33 @@ public static class ZoneMapLoadCodec
             BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(2,8), (ulong)band.PreviousExperience);
             BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(10,8), (ulong)band.NextExperience);
         }
+        if (state.ClassStats is CharacterClassStats stats)
+        {
+            // H: SHINE_CHAR_STATVAR contains base and change. Only the base is sourced here.
+            int[] values = [stats.Strength, stats.Constitution, stats.Dexterity,
+                stats.Intelligence, stats.Wisdom, stats.MentalPower];
+            for (int i = 0; i < values.Length; i++)
+                BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(18 + i * 8, 4), (uint)values[i]);
+        }
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(146,4), (uint)state.State.MaxHp);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(150,4), (uint)(state.Spirit?.Maximum ?? kit.Sp));
         // Other parameter fields remain explicitly provisional zeros in P1.
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(234,4), (uint)state.Position.X);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(238,4), (uint)state.Position.Y);
         return new FiestaPacket(0x1802, body);
+    }
+
+    // LEVELUP has the same 232-byte parameter block as MAPLOGIN_ACK.
+    public static FiestaPacket EncodeLevelUp(OwnedCharacter character, CombatCharacterState state, ushort mobHandle)
+    {
+        if (state.ExperienceBand is not CharacterExperienceBand band || mobHandle == 0)
+            throw new InvalidDataException("Missing level-up projection");
+        var map = EncodeAck(character, state);
+        var body = new byte[3 + ParameterSize];
+        body[0] = band.Level;
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1), mobHandle);
+        map.Payload.Span.Slice(2, ParameterSize).CopyTo(body.AsSpan(3));
+        return new FiestaPacket(0x240C, body);
     }
 
     // Plain weapon appearance from the authoritative occupied equipment cells.

@@ -8,6 +8,7 @@ public sealed class GameDataCatalog
     public CharacterCreationPolicy CreationPolicy { get; }
     public StarterSkillCatalog Skills { get; }
     public CharacterExperienceCatalog? Experience { get; }
+    public CharacterClassCatalog? ClassStats { get; }
     public MobCatalog Mobs { get; }
     public MobWeaponCatalog Weapons { get; }
     public NpcPortalCatalog Npcs { get; }
@@ -16,7 +17,8 @@ public sealed class GameDataCatalog
 
     private GameDataCatalog(CharacterStarterCatalog characters, CharacterCreationPolicy policy,
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
-        NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience)
+        NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
+        CharacterClassCatalog? classStats)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -26,6 +28,7 @@ public sealed class GameDataCatalog
         Npcs = npcs;
         Fields = fields;
         Experience = experience;
+        ClassStats = classStats;
 
         // Report missing links rather than replacing original data with guessed values.
         var statuses = new List<StarterDataStatus>();
@@ -68,7 +71,9 @@ public sealed class GameDataCatalog
         // Preserve older isolated fixture sets; the original server directory contains this table.
         string xpPath = At("World/ChrCommon.txt");
         var experience = File.Exists(xpPath) ? CharacterExperienceCatalog.Load(xpPath) : null;
-        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience);
+        var classStats = Directory.EnumerateFiles(At("World"), "Param*Server.txt").Any()
+            ? await CharacterClassCatalog.LoadAsync(root) : null;
+        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats);
     }
 }
 

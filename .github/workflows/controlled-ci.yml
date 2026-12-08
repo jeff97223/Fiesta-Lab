@@ -245,5 +245,11 @@ jobs:
           mkdir -p .upstream/na2016-fixture/World
           curl --fail --location --max-time 30 --max-filesize 1048576 --output .upstream/na2016-fixture/World/ChrCommon.txt https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/World/ChrCommon.txt
           test "$(git hash-object .upstream/na2016-fixture/World/ChrCommon.txt)" = "6c012035f11125f39b6a951deb137023332e3b52"
+      - name: Retrieve reviewed fighter class parameters
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --max-time 30 --max-filesize 1048576 --output .upstream/na2016-fixture/World/ParamFighterServer.txt https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/World/ParamFighterServer.txt
+          test "$(git hash-object .upstream/na2016-fixture/World/ParamFighterServer.txt)" = "cf131634f7d889fef32ce74a0f2944866877a070"
       - name: World session integration checks
         run: dotnet run --project tests/FiestaLab.WorldManagerChecks/FiestaLab.WorldManagerChecks.csproj -c Release -- .upstream/na2016-fixture/DefaultCharacterData.txt .upstream/na2016-fixture/ItemInfo.shn

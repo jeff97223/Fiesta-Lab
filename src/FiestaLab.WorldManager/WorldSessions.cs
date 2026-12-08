@@ -568,6 +568,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             reply = Array.Empty<FiestaPacket>();
             if (attackSpeedMs == 0) return new(Outcome.Invalid, null);
             ushort? target = selectedTarget;
+            var before = selected is CombatRoute initialRoute
+                ? owner.Roster.CaptureOwned(AccountId, WorldNumber, initialRoute) : null;
             var result = TickNormalAttack(radius, nowTenths);
             if (result.Outcome != Outcome.Ok || result.Hit is not PlayerHitResult hit || target is not ushort defender)
                 return result;
@@ -575,6 +577,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             damageIndex = unchecked((byte)(damageIndex + 1));
             reply = ZoneNormalAttackCodec.EncodeHit(Handle, defender, hit, attackSpeedMs,
                 targetHpOrder, damageIndex, attackSequence);
+            if (hit.ExperienceAwarded > 0 && before?.ExperienceBand is CharacterExperienceBand oldBand &&
+                selected is CombatRoute currentRoute &&
+                owner.Roster.CaptureOwned(AccountId, WorldNumber, currentRoute) is CombatCharacterState after &&
+                after.ExperienceBand is CharacterExperienceBand newBand && newBand.Level > oldBand.Level)
+            {
+                var character = ListCharacters().Single(c => c.CharacterId == currentRoute.CharacterId);
+                var packets = reply.ToList();
+                // XP and level events are queued by the reference client against the dying monster.
+                int xpIndex = packets.FindIndex(p => p.Opcode == 0x240B);
+                packets.Insert(xpIndex + 1, ZoneMapLoadCodec.EncodeLevelUp(character, after, defender));
+                reply = packets.AsReadOnly();
+            }
             return result;
         }
 
