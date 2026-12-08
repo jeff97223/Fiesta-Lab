@@ -195,6 +195,11 @@ if(args.Length==2 && args[0]=="--roumen")
 {
     // Data integration only. No sockets, no client, no authentication provider.
     string shine=args[1];
+    var itemCatalog=await InventoryItemCatalog.LoadAsync(shine);
+    var dropCatalog=await MonsterDropCatalog.LoadAsync(shine,itemCatalog);
+    var defaults=CharacterCreationCatalog.Parse(File.ReadAllText(Path.Combine(shine,"DefaultCharacterData.txt")));
+    var starter=await CharacterStarterCatalog.LoadAsync(defaults,Path.Combine(shine,"ItemInfo.shn"));
+    var kit=starter.Find(1) ?? throw new InvalidDataException("Missing fighter starter kit");
     var rm=await MobCatalog.LoadAsync(shine);
     var rw=await MobWeaponCatalog.LoadAsync(shine,rm);
     var npc=await NpcPortalCatalog.LoadAsync(Path.Combine(shine,"MapInfo.shn"),Path.Combine(shine,"World","NPC.txt"));
@@ -213,14 +218,25 @@ if(args.Length==2 && args[0]=="--roumen")
     foreach(var field in fc.Ordinary.Where(f=>f.RuntimeId==town || f.RuntimeId==forest))
         geometry.Add(field.RuntimeId,EmuZoneBlockNavigation.Load(field.RuntimeId,
             Path.Combine(shine,"BlockInfo",field.ClientMap+".shbd")));
-    var prepared=rs.CreateNavigableWorld(field=>
+    var rewards=new Dictionary<string,MapItemReward?>(StringComparer.OrdinalIgnoreCase);
+    MapItemReward? Reward(MobDefinition mob)
+    {
+        if(rewards.TryGetValue(mob.Name,out var existing)) return existing;
+        var candidate=dropCatalog.Candidates(mob.Name,"RouCos01")
+            .Select(c=>MonsterDropCatalog.PlainReward(c,c.Group.MinLot))
+            .FirstOrDefault(r=>r.HasValue);
+        rewards.Add(mob.Name,candidate);
+        return candidate;
+    }
+    FieldWorldAssembly Prepare()=>rs.CreateNavigableWorld(field=>
     {
         int id=field.RuntimeId;
         var grid=geometry[id];
         // Local provisional fixture rules, not a reconstruction of original combat.
         var map=new CatalogCombatMap(id,64,rm,rw,grid,grid.CanTraverse,
-            _=>new PlayerAttackRules(500,5,1000),_=>new(60,300,400,400),
-            _=>new(60,150,120),(_,w)=>new(300,w.Range,new(3,10,5),new(2,5),1,true,999),500);
+            _=>new PlayerAttackRules(10000,5,1000),_=>new(60,300,20000,20000),
+            _=>new(60,150,120),(mob,w)=>new MobRuntimeRules(300,w.Range,new(3,10,5),new(2,5),1,false,999)
+                {ItemDrop=Reward(mob)},500,playerStepBudget:_=>10000);
         loaded[id]=map;return map;
     },gates,[town,forest],(field,p,result)=>
     {
@@ -231,10 +247,16 @@ if(args.Length==2 && args[0]=="--roumen")
             Console.WriteLine($"Unplaced: {failure.Id} {failure.GroupIndex} {failure.MobName}");
         results[field.RuntimeId]=result;
     });
-    var w=prepared.World;
+    var w=Prepare().World;
+    string save=Path.Combine(Path.GetTempPath(),"roumen-items-"+Guid.NewGuid().ToString("N"));
+    try
+    {
+    var roster=new AccountCharacterRoster(save,w,new JsonCombatCharacterStore(save));
     Check(w.RegisteredCount==2 && w.LoadedCount==0,"real scenario maps registered lazily");
-    // Begin at the original gate for a focused portal test; not a replay of walking from spawn.
-    Check(w.Join(1,town,1,outbound.Source,1000)==Outcome.Ok,"real gate point admits offline test character");
+    // Begin at original gate. Large HP, damage/range and movement budget are fixture values only.
+    Check(roster.Create(101,1,0,1,"RoumenTest",town,outbound.Source,100000,
+        new CharacterAppearance(0,1,0,0,0,0),kit)==Outcome.Ok &&
+        roster.Connect(101,1,0,1,out _)==Outcome.Ok,"real gate point admits offline test character with original starter items");
     w.Tick(0);
     var tr=w.RouteOf(1)!.Value;
     var request=w.BeginPortal(tr,outbound.Id,_=>new PortalAccessProfile(1,false));
@@ -244,8 +266,58 @@ if(args.Length==2 && args[0]=="--roumen")
     Check(fr.MapId==forest && w.Capture(fr).Position==outbound.Arrival && w.LoadedCount==2 &&
         results[town].Spawned==0 && results[forest].Spawned>0 &&
         loaded[forest].MobCount==results[forest].Spawned,"real forest is populated on entry");
-    Check(w.Leave(fr) && w.PlayerCount==0,"offline character exits cleanly");
-    Console.WriteLine("Original-data field integration complete; fixture combat parameters, no client validation.");
+    var target=roster.CaptureOwnedVisibleMobs(101,1,fr,10000)!
+        .Where(m=>Reward(loaded[forest].Definition(m.RuntimeId)).HasValue &&
+            geometry[forest].CanTraverse(forest,outbound.Arrival,m.Position))
+        .OrderBy(m=>Math.Pow((long)m.Position.X-outbound.Arrival.X,2)+Math.Pow((long)m.Position.Y-outbound.Arrival.Y,2))
+        .FirstOrDefault();
+    Check(target.RuntimeId>0,"reachable populated monster with resolved original item candidate");
+    var definition=loaded[forest].Definition(target.RuntimeId);
+    var expected=Reward(definition)!.Value;
+    PlayerHitResult? kill=null;
+    int clock=0;
+    for(int n=0;n<10;n++,clock+=5)
+    {
+        var attack=roster.AttackOwned(101,1,fr,target.RuntimeId,clock);
+        if(attack.Hit is {Killed:true} hit){kill=hit;break;}
+        if(attack.Outcome!=Outcome.Ok) throw new InvalidOperationException("Scenario attack: "+attack.Outcome);
+    }
+    Check(kill.HasValue && kill.Value.ExperienceAwarded==definition.Experience && kill.Value.DropId.HasValue,
+        "original monster awards original XP and selected item");
+    long dropId=kill!.Value.DropId!.Value;
+    Check(loaded[forest].FindDrop(dropId)?.Item==expected,"ground drop contains resolved item ID and lot");
+    var before=roster.CaptureOwnedInventory(101,1,fr)!.Cells.Count;
+    Check(roster.LootOwnedItem(101,1,fr,dropId,10000,itemCatalog,128)==Outcome.Ok &&
+        roster.LootOwnedItem(101,1,fr,dropId,10000,itemCatalog,128)==Outcome.Missing &&
+        roster.CaptureOwnedInventory(101,1,fr)!.Cells.Count==before+1,
+        "item collected once into actual starter inventory");
+    var collected=roster.CaptureOwnedInventory(101,1,fr)!.Cells;
+    var path=new EmuZonePathNavigation(geometry[forest],maxExpanded:4096)
+        .FindPath(forest,w.Capture(fr).Position,inbound.Source) ?? throw new InvalidDataException("Return gate route unavailable");
+    foreach(var point in path)
+    {
+        w.Tick(++clock);
+        if(w.Capture(fr).Position!=point)
+            Check(roster.MoveOwned(101,1,fr,point)==Outcome.Ok,"walk return path segment");
+    }
+    w.Tick(++clock);
+    var back=roster.BeginOwnedPortal(101,1,fr,inbound.Id,_=>new PortalAccessProfile(1,false));
+    Check(back.Outcome==Outcome.Ok && roster.ConfirmOwnedPortal(101,1,fr,back.Prompt!.Value.Id,true,
+        _=>new PortalAccessProfile(1,false),out var returned)==Outcome.Ok,
+        "original return portal works after collection");
+    var savedRoute=w.RouteOf(1)!.Value;
+    Check(savedRoute.MapId==town && roster.Disconnect(101,1,savedRoute)==Outcome.Ok && w.PlayerCount==0,
+        "save original item and XP after return");
+    var restarted=Prepare().World;
+    var restoredRoster=new AccountCharacterRoster(save,restarted,new JsonCombatCharacterStore(save));
+    Check(restoredRoster.Connect(101,1,0,2,out var restored)==Outcome.Ok &&
+        restarted.LoadedCount==1 && restarted.Capture(restored!.Value).State.Progress.Experience==definition.Experience &&
+        restoredRoster.CaptureOwnedInventory(101,1,restored!.Value)!.Cells.SequenceEqual(collected),
+        "reconnect original town with exact item cells and XP");
+    Console.WriteLine($"ORIGINAL ITEM SCENARIO: {definition.Name}, XP {definition.Experience}, item {expected.ItemId}, lot {expected.Lot}, inventory {before}->{collected.Count}");
+    }
+    finally { Directory.Delete(save,true); }
+    Console.WriteLine("Original-data field and item integration complete; deterministic fixture reward and combat, no client validation.");
 }
 else if(args.Length==1)
 {

@@ -264,6 +264,11 @@ try
         candidates[0].Item.Id==101 && candidates[0].Rule.RawRate==1000, "original-style symbolic group joined to item ID");
     Check(MonsterDropCatalog.PlainReward(candidates[0],2)==null &&
         MonsterDropCatalog.PlainReward(candidates[0],1)==new MapItemReward(101,1), "explicit plain loot candidate respects source lot");
+    var mismatched=Table("ItemInfoServer",new[]{Num("ID"),Text(),Col("DropGroupA",9,40),Col("DropGroupB",9,40)},
+        new Dictionary<string,object?> {["ID"]=101u,["InxName"]="WrongName",["DropGroupA"]="WeaponGroup",["DropGroupB"]="-"} );
+    var isolated=MonsterDropCatalog.FromData(equipment,mismatched,DropText("ItemDropGroup",gh,gv),DropText("ItemGroup",dh,dv));
+    Check(isolated.NameMismatchIds.SequenceEqual(new ushort[]{101}) && isolated.Candidates("RespawnFixture","Map1").Count==0 &&
+        equipment.Find(101)!=null, "mismatched name reported without removing item definition");
     var chosenReward=MonsterDropCatalog.PlainReward(candidates[0],1)!.Value;
 
     // A configured item reward, not a reconstruction of NA2016 drop probabilities.
@@ -305,7 +310,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=72) throw new Exception("Unexpected check count");
+if(count!=73) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
