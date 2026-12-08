@@ -206,10 +206,48 @@ try
     Check(invRestart.Disconnect(303,1,legacyInventory!.Value)==Outcome.Ok &&
         store.Load(20)!.Inventory is not null, "legacy initialization persisted");
 
+    // Synthetic catalogue mirrors the reviewed ItemInfo / UseClass / ClassName join.
+    var itemFields = new[] { "ID","Class","Equip","UseClass","DemandLv" };
+    Dictionary<string,object?> Item(uint id, uint group, uint slot, uint use, uint level) =>
+        new() { ["InxName"]="Item"+id, ["ID"]=id, ["Class"]=group, ["Equip"]=slot, ["UseClass"]=use, ["DemandLv"]=level };
+    var items = Make("ItemInfo",itemFields,Item(100,5,10,1,1),Item(101,5,10,1,1),
+        Item(102,5,10,2,1),Item(103,5,10,1,5),Item(200,1,0,1,1),Item(201,1,0,1,1));
+    var matrix = Table("UseClassTypeInfo",new[]{Num("UseClass"),Num("Fighter"),Num("Cleric")},
+        new Dictionary<string,object?> {["UseClass"]=1u,["Fighter"]=1u,["Cleric"]=1u},
+        new Dictionary<string,object?> {["UseClass"]=2u,["Fighter"]=0u,["Cleric"]=1u});
+    var names = Table("ClassName",new[]{Num("ClassID")},
+        new Dictionary<string,object?> {["ClassID"]=1u},new Dictionary<string,object?> {["ClassID"]=2u});
+    var equipment=InventoryItemCatalog.FromTables(items,matrix,names);
+    Check(equipment.Count==6 && equipment.CanEquip(100,1,1) && !equipment.CanEquip(102,1,1) &&
+        !equipment.CanEquip(103,1,1) && equipment.CanEquip(103,1,5) && !equipment.CanEquip(200,1,1), "item class and level table eligibility");
+    var weaponKit=kit with {Items=new StarterItem[]{new(1,100,1),new(1,101,1),new(1,102,1),new(1,103,1),new(1,200,3)}};
+    Check(invRestart.Create(404,1,0,22,"Equipment",1,new(10,0),1000,
+        new CharacterAppearance(0,1,0,0,0,0),weaponKit)==Outcome.Ok &&
+        invRestart.Connect(404,1,0,23,out _)==Outcome.Ok, "equipment character created");
+    var er=invWorld.RouteOf(22)!.Value;
+    Check(invRestart.EquipOwnedWeapon(303,1,er,0,equipment,1)==Outcome.Missing &&
+        invRestart.EquipOwnedWeapon(404,1,er,1,equipment,1)==Outcome.Invalid &&
+        invRestart.EquipOwnedWeapon(404,1,er,2,equipment,1)==Outcome.Invalid &&
+        invRestart.EquipOwnedWeapon(404,1,er,3,equipment,1)==Outcome.Invalid, "ownership class level and stack respected");
+    Check(invRestart.EquipOwnedWeapon(404,1,er,0,equipment,1)==Outcome.Ok &&
+        invRestart.CaptureOwnedInventory(404,1,er)!.Cells.Single(x=>x.Box==8).ItemId==101 &&
+        invRestart.CaptureOwnedInventory(404,1,er)!.Cells.Single(x=>x.Box==9&&x.Slot==0).ItemId==100, "weapon swap preserves old weapon");
+    Check(invRestart.UnequipOwnedWeapon(404,1,er,10,0)==Outcome.Invalid &&
+        invRestart.UnequipOwnedWeapon(404,1,er,10,5)==Outcome.Ok &&
+        invRestart.CaptureOwnedInventory(404,1,er)!.Cells.All(x=>x.Box==9), "unequip into empty bag slot");
+    Check(invRestart.EquipOwnedWeapon(404,1,er,5,equipment,1)==Outcome.Ok &&
+        invRestart.Disconnect(404,1,er)==Outcome.Ok, "reequip and save");
+    var equipmentWorld=World();
+    var equipmentRestart=new AccountCharacterRoster(root,equipmentWorld,new JsonCombatCharacterStore(root));
+    Check(equipmentRestart.Connect(404,1,0,24,out var equipmentRoute)==Outcome.Ok &&
+        equipmentRestart.CaptureOwnedInventory(404,1,equipmentRoute!.Value)!.Cells.Count==5 &&
+        equipmentRestart.CaptureOwnedInventory(404,1,equipmentRoute!.Value)!.Cells.Single(x=>x.Box==8).ItemId==101,
+        "changed equipment survives restart without duplication");
+
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=54) throw new Exception("Unexpected check count");
+if(count!=61) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

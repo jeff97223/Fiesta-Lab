@@ -1,0 +1,99 @@
+using Fiesta.Collab.Core.Models;
+using Fiesta.Collab.Shn;
+using Fiesta.Collab.Shn.Crypto;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace FiestaLab.Content;
+
+// The minimum item definition for P1. Keep raw equip and class codes; no inferred combat modifiers.
+public sealed record InventoryItemDefinition(ushort Id, string IndexName, int ItemClass,
+    int EquipCode, int UseClass, int RequiredLevel);
+
+public sealed class InventoryItemCatalog
+{
+    private readonly Dictionary<ushort, InventoryItemDefinition> items;
+    private readonly Dictionary<int, HashSet<int>> allowed;
+    private readonly HashSet<int> classes;
+    private readonly HashSet<ushort> ambiguous;
+    public int Count => items.Count;
+    public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
+    public int ClassCount => classes.Count;
+    public int UseClassCount => allowed.Count;
+    private InventoryItemCatalog(Dictionary<ushort, InventoryItemDefinition> items,
+        Dictionary<int, HashSet<int>> allowed, HashSet<int> classes, HashSet<ushort> ambiguous)
+    {
+        this.items = items; this.allowed = allowed; this.classes = classes; this.ambiguous = ambiguous;
+    }
+
+    public InventoryItemDefinition? Find(ushort id) =>
+        ambiguous.Contains(id) ? null : items.GetValueOrDefault(id);
+
+    public bool CanEquip(ushort id, int classId, int level) =>
+        Find(id) is { } item && item.EquipCode > 0 && level > 0 &&
+        level >= item.RequiredLevel && classes.Contains(classId) &&
+        allowed.TryGetValue(item.UseClass, out var set) && set.Contains(classId);
+
+    public static async Task<InventoryItemCatalog> LoadAsync(string directory)
+    {
+        var parser = new ShnDataProvider(new ShnCrypto(), NullLogger<ShnDataProvider>.Instance);
+        async Task<TableEntry> Read(string name)
+        {
+            string path = Path.Combine(directory, name + ".shn");
+            if (new FileInfo(path).Length is <= 36 or > 16 * 1024 * 1024 || !parser.CanHandle(path))
+                throw new InvalidDataException("Unexpected item table envelope: " + name);
+            var tables = await parser.ReadAsync(path);
+            if (tables.Count != 1) throw new InvalidDataException("Expected one item table");
+            return tables[0];
+        }
+        return FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"));
+    }
+
+    public static InventoryItemCatalog FromTables(TableEntry itemTable, TableEntry matrix, TableEntry classTable)
+    {
+        if (itemTable.Schema.TableName != "ItemInfo" || matrix.Schema.TableName != "UseClassTypeInfo" ||
+            classTable.Schema.TableName != "ClassName" ||
+            new[] { itemTable, matrix, classTable }.Any(t => t.Schema.SourceFormat != "shn"))
+            throw new InvalidDataException("Unexpected item table identity");
+
+        // Positional ClassID mapping follows the reviewed ik-fiesta-emu-zone EquipmentCatalog.
+        // Check the reference class IDs fit the matrix; do not infer permissions from item names.
+        var columns = matrix.Schema.Columns.Where(c => c.Name != "UseClass").Select(c => c.Name).ToArray();
+        if (!matrix.Schema.Columns.Any(c => c.Name == "UseClass") || columns.Length == 0)
+            throw new InvalidDataException("Missing class matrix");
+        var classes = new HashSet<int>();
+        foreach (var row in classTable.Rows)
+        {
+            int id = MobCatalog.Number(row, "ClassID");
+            if (id == 0) continue;
+            if (id < 0 || !classes.Add(id))
+                throw new InvalidDataException("Invalid class ID");
+        }
+        if (classes.Count == 0) throw new InvalidDataException("Empty class catalogue");
+        var allowed = new Dictionary<int, HashSet<int>>();
+        foreach (var row in matrix.Rows)
+        {
+            int code = MobCatalog.Number(row, "UseClass");
+            var set = new HashSet<int>();
+            for (int i = 0; i < columns.Length; i++)
+                if (MobCatalog.Number(row, columns[i]) != 0 && classes.Contains(i + 1)) set.Add(i + 1);
+            if (!allowed.TryAdd(code, set)) throw new InvalidDataException("Duplicate class matrix code");
+        }
+        if (allowed.Count == 0) throw new InvalidDataException("Empty class matrix");
+        var items = new Dictionary<ushort, InventoryItemDefinition>();
+        var ambiguous = new HashSet<ushort>();
+        foreach (var row in itemTable.Rows)
+        {
+            int id = MobCatalog.Number(row, "ID");
+            if (id < 0 || id >= ushort.MaxValue) continue; // not representable in the existing cell model
+            if (!row.TryGetValue("InxName", out var raw) || raw is not string index)
+                throw new InvalidDataException("Missing item index");
+            if (string.IsNullOrWhiteSpace(index)) continue;
+            var def = new InventoryItemDefinition((ushort)id, index, MobCatalog.Number(row, "Class"),
+                MobCatalog.Number(row, "Equip"), MobCatalog.Number(row, "UseClass"), MobCatalog.Number(row, "DemandLv"));
+            if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
+        }
+        foreach (ushort id in ambiguous) items.Remove(id);
+        if (items.Count == 0) throw new InvalidDataException("Empty item catalogue");
+        return new(items, allowed, classes, ambiguous);
+    }
+}

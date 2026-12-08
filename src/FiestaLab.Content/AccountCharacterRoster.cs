@@ -152,6 +152,25 @@ public sealed class AccountCharacterRoster
         return world.MoveBagStack(route, source, destination);
     }
 
+    // The level is resolved by trusted server gameplay code, not an incoming packet.
+    // Current class comes from the owned roster; class evolution is not implemented yet.
+    public Outcome EquipOwnedWeapon(long accountId, byte worldNumber, CombatRoute route,
+        ushort source, InventoryItemCatalog catalog, int level)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        var entry = entries.Single(c => c.CharacterId == route.CharacterId);
+        if (entry.Appearance is not { } appearance) return Outcome.Invalid;
+        return world.ChangeEquipment(route, inventory => inventory.EquipWeapon(source, catalog, appearance.Class, level));
+    }
+
+    public Outcome UnequipOwnedWeapon(long accountId, byte worldNumber, CombatRoute route,
+        ushort source, ushort destination)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        return world.ChangeEquipment(route, inventory => inventory.UnequipWeapon(source, destination));
+    }
+
     public IReadOnlyList<VisibleMob>? CaptureOwnedVisibleMobs(long accountId, byte worldNumber,
         CombatRoute route, int radius)
     {

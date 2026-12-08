@@ -104,6 +104,19 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    internal Outcome ChangeEquipment(CombatRoute route, Func<CharacterInventory, CharacterInventory?> change)
+    {
+        OutsideTick();
+        if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
+            return Outcome.Missing;
+        var state = Capture(route).State;
+        if (state.Hp == 0 || !state.Eligible) return Outcome.Invalid;
+        var next = change(inventory);
+        if (next is null) return Outcome.Invalid;
+        inventories[route.CharacterId] = next;
+        return Outcome.Ok;
+    }
+
     internal CombatCharacterSnapshot CaptureSnapshot(CombatRoute route)
     {
         var p = Capture(route);

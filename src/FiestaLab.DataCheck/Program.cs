@@ -1,6 +1,6 @@
 using FiestaLab.Content;
 
-if (args.Length != 1)
+if (args.Length != 1 && !(args.Length == 2 && args[1] == "--check-items"))
 {
     Console.WriteLine("Usage: FiestaLab.DataCheck <reviewed 9Data/Shine directory>");
     Console.WriteLine("Read-only data preparation. This tool is not a game server.");
@@ -10,6 +10,23 @@ if (args.Length != 1)
 try
 {
     var data = await GameDataCatalog.LoadAsync(args[0]);
+    if (args.Length == 2)
+    {
+        var items = await InventoryItemCatalog.LoadAsync(args[0]);
+        Console.WriteLine($"Unique item definitions: {items.Count}");
+        Console.WriteLine($"Ambiguous item IDs: {items.AmbiguousIds.Count}");
+        Console.WriteLine($"Class definitions: {items.ClassCount}, use-class rows: {items.UseClassCount}");
+        foreach (var starter in data.Starters)
+        {
+            var kit = data.Characters.Find(starter.Class);
+            if (kit is null) throw new InvalidDataException("Missing starter kit");
+            if (kit.Items.Any(i => items.Find(i.ItemId) is null) ||
+                !items.CanEquip(kit.WeaponId, kit.Class, 1) ||
+                items.Find(kit.WeaponId)?.EquipCode != kit.WeaponSlot)
+                throw new InvalidDataException($"Item catalogue mismatch for starter class {kit.Class}");
+            Console.WriteLine($"Starter class {kit.Class}: item IDs and weapon eligibility verified");
+        }
+    }
     Console.WriteLine($"Character definitions: {data.Characters.Defaults.Starts.Count}");
     Console.WriteLine($"Mob definitions: {data.Mobs.Count}");
     Console.WriteLine($"Mob attack definitions: {data.Weapons.AttackCount}");

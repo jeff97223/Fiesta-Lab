@@ -7,6 +7,7 @@ on:
       - '.github/workflows/game-data-check.yml'
       - 'src/FiestaLab.DataCheck/**'
       - 'src/FiestaLab.Content/GameDataCatalog.cs'
+      - 'src/FiestaLab.Content/InventoryItemCatalog.cs'
 permissions:
   contents: read
 jobs:
@@ -37,7 +38,7 @@ jobs:
           done
           test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
-      - name: Retrieve only the fourteen reviewed data files
+      - name: Retrieve only the sixteen reviewed data files
         shell: bash
         run: |
           python - <<'PY'
@@ -57,7 +58,11 @@ jobs:
               "e2bba06526b734cb7a7293cdb0bae13a9ff3581e 47304 World/Field.txt",
               "14bd2afd93551de5ee5c53f0cedf43b4a54b52f2 91194 World/NPC.txt",
           ]
-          assert len(rows) == 14
+          rows += [
+              "4c1a926aff7dcdb9e5297c6a75af923522e59e18 1816 ClassName.shn",
+              "4f46316c08020b1f1149069e7a386fa15b82ff6d 2907 UseClassTypeInfo.shn",
+          ]
+          assert len(rows) == 16
           for row in rows:
               digest, length, name = row.split()
               size = int(length)
@@ -75,14 +80,14 @@ jobs:
       - name: Validate actual reference data
         shell: pwsh
         run: |
-          dotnet run --project src/FiestaLab.DataCheck/FiestaLab.DataCheck.csproj -c Release --no-build -- .upstream/na2016-fixture
+          dotnet run --project src/FiestaLab.DataCheck/FiestaLab.DataCheck.csproj -c Release --no-build -- .upstream/na2016-fixture --check-items
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish read-only Windows tool
         run: dotnet publish src/FiestaLab.DataCheck/FiestaLab.DataCheck.csproj -c Release -r win-x64 --self-contained true -o out/data-check
       - name: Verify published program
         shell: pwsh
         run: |
-          & ./out/data-check/FiestaLab.DataCheck.exe .upstream/na2016-fixture | Tee-Object -FilePath out/data-check/VALIDATION.txt
+          & ./out/data-check/FiestaLab.DataCheck.exe .upstream/na2016-fixture --check-items | Tee-Object -FilePath out/data-check/VALIDATION.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "Commit: $env:GITHUB_SHA" | Set-Content out/data-check/BUILD.txt
           @'

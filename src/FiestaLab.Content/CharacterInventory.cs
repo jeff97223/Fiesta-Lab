@@ -35,6 +35,33 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         return new CharacterInventory(cells).Copy();
     }
 
+    // First P1 weapon path. Only the two starter weapon positions are mapped so far.
+    // Other equipment families require their own slot/attribute policy; no wire command yet.
+    internal CharacterInventory? EquipWeapon(ushort source, InventoryItemCatalog catalog, int classId, int level)
+    {
+        var item = Cells.SingleOrDefault(c => c.Box == 9 && c.Slot == source);
+        if (item is null || item.Lot != 1 || catalog.Find(item.ItemId) is not
+            { ItemClass: 5, EquipCode: 10 or 12 } def || !catalog.CanEquip(item.ItemId, classId, level))
+            return null;
+        ushort slot = (ushort)def.EquipCode;
+        // A P1 swap is supported in the same position; cross-position weapon rules are not inferred.
+        if (Cells.Any(c => c.Box == 8 && c.Slot is 10 or 12 && c.Slot != slot)) return null;
+        var old = Cells.SingleOrDefault(c => c.Box == 8 && c.Slot == slot);
+        return new CharacterInventory(Cells.Select(c => c == item
+            ? c with { Box = 8, Slot = slot }
+            : c == old ? c with { Box = 9, Slot = source } : c).ToArray()).Copy();
+    }
+
+    internal CharacterInventory? UnequipWeapon(ushort source, ushort destination)
+    {
+        if (source is not (10 or 12) || destination > 1023 ||
+            Cells.Any(c => c.Box == 9 && c.Slot == destination)) return null;
+        var item = Cells.SingleOrDefault(c => c.Box == 8 && c.Slot == source);
+        if (item is null) return null;
+        return new CharacterInventory(Cells.Select(c => c == item
+            ? c with { Box = 9, Slot = destination } : c).ToArray()).Copy();
+    }
+
     // First domain operation: move a whole stack to an empty bag cell.
     // No implicit merge, grant, deletion, or equipment policy.
     internal CharacterInventory? MoveBagStack(ushort source, ushort destination)
