@@ -40,7 +40,7 @@ jobs:
           done
           test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
-      - name: Retrieve sixteen reviewed startup data files
+      - name: Retrieve seventeen reviewed startup data files
         shell: bash
         run: |
           python - <<'PY'
@@ -63,7 +63,7 @@ jobs:
               "1782b057afb4867a8d9e385b0dc0e5b1c016abdb 1389 MobRegen/RouN.txt",
               "ae2c57d7a6cc2dc4f58ce42c470a7503ce5fbfbc 524296 BlockInfo/RouN.shbd",
           ]
-          assert len(rows) == 16
+          assert len(rows) == 17
           for row in rows:
               digest, length, name = row.split()
               size = int(length)

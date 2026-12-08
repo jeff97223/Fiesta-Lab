@@ -39,7 +39,7 @@ jobs:
           done
           test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
-      - name: Retrieve only the nineteen reviewed data files
+      - name: Retrieve twenty reviewed data files
         shell: bash
         run: |
           python - <<'PY'
@@ -69,7 +69,7 @@ jobs:
               "a8bdfb364664b80b74300f4983a78e94d41b2a2f 81513 World/ItemDropGroup.txt",
               "462403f5361bc449d15ebe2eb7390ed99e3b52d9 1372458 World/ItemDropTable.txt",
           ]
-          assert len(rows) == 19
+          assert len(rows) == 20
           for row in rows:
               digest, length, name = row.split()
               size = int(length)
