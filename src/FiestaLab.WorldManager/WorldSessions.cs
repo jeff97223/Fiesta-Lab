@@ -245,7 +245,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             if (character is null || state is null)
                 throw new InvalidDataException("Missing authoritative inventory state");
-            return ZoneStarterInventoryCodec.Encode(character, state.Value, attributes);
+            var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route)
+                ?? throw new InvalidDataException("Missing authoritative inventory");
+            return ZoneStarterInventoryCodec.Encode(character, state.Value, inventory, attributes);
         }
 
         internal bool CanBeginInitialLoad(CombatRoute route) =>
@@ -296,7 +298,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             packets.Add(new FiestaPacket(0x10CE, EmptyQuest(6)));
             packets.Add(new FiestaPacket(0x10D7, EmptyQuest(6)));
             packets.AddRange(ZoneStarterSkillsCodec.Encode(character, state.Value, catalog));
-            packets.AddRange(ZoneStarterInventoryCodec.Encode(character, state.Value, attributes));
+            var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route)
+                ?? throw new InvalidDataException("Missing authoritative inventory");
+            packets.AddRange(ZoneStarterInventoryCodec.Encode(character, state.Value, inventory, attributes));
             packets.Add(new FiestaPacket(0x1049, new byte[6]));
             packets.Add(new FiestaPacket(0x104A, new byte[2]));
             packets.Add(new FiestaPacket(0x1048, new byte[] { 255, 255, 255, 255 }));
@@ -365,7 +369,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (character is null || state is null) return false;
             try
             {
-                var initialEquipment = ZoneMapLoadCodec.EncodeInitialEquipment(character, state.Value);
+                var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route)
+                    ?? throw new InvalidDataException("Missing authoritative equipment");
+                var initialEquipment = ZoneMapLoadCodec.EncodeInitialEquipment(character, state.Value, inventory);
                 var initialRefresh = ZoneMapLoadCodec.EncodeInitialRefresh(character, state.Value);
                 var initialMovement = Array.AsReadOnly(new[] { ZoneMapLoadCodec.EncodeInitialMovementSpeed(character, state.Value) });
                 equipment = initialEquipment;

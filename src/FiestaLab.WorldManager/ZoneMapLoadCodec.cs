@@ -37,12 +37,15 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(0x1802, body);
     }
 
-    // Fresh character appearance only. Mutable equipment must eventually replace the starter kit.
+    // Plain weapon appearance from the authoritative occupied equipment cells.
     public static IReadOnlyList<FiestaPacket> EncodeInitialEquipment(OwnedCharacter character,
-        CombatCharacterState state)
+        CombatCharacterState state, CharacterInventory inventory)
     {
         _ = EncodeAck(character, state);
-        var kit = character.StarterKit!;
+        ArgumentNullException.ThrowIfNull(inventory);
+        var worn = inventory.Cells.Where(c => c.Box == 8).ToArray();
+        if (worn.Any(c => c.Slot is not (10 or 12) || c.Lot != 1 || c.ItemId == ushort.MaxValue) || worn.Length > 1)
+            throw new InvalidDataException("Unsupported equipment appearance layout");
         ushort handle = state.Route.Identity.Handle;
         var packets = new List<FiestaPacket>(30);
         // Original client refresh clears each equipment slot before showing the worn items.
@@ -53,14 +56,16 @@ public static class ZoneMapLoadCodec
             body[2] = slot;
             packets.Add(new FiestaPacket(0x1C04, body));
         }
-        var weapon = new byte[9];
-        BinaryPrimitives.WriteUInt16LittleEndian(weapon, handle);
-        BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(2), kit.WeaponId);
-        // Initial unenhanced weapon, no active weapon title.
-        weapon[5] = kit.WeaponSlot;
-        BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(6), ushort.MaxValue);
-        // No active licence: kill level zero (documented original fallback).
-        packets.Add(new FiestaPacket(0x1C05, weapon));
+        foreach (var cell in worn)
+        {
+            var weapon = new byte[9];
+            BinaryPrimitives.WriteUInt16LittleEndian(weapon, handle);
+            BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(2), cell.ItemId);
+            // Domain currently stores plain weapons only: no upgrade, title or licence state.
+            weapon[5] = (byte)cell.Slot;
+            BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(6), ushort.MaxValue);
+            packets.Add(new FiestaPacket(0x1C05, weapon));
+        }
         return packets.AsReadOnly();
     }
 

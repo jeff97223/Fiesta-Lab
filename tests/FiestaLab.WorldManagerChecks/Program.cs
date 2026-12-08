@@ -436,6 +436,26 @@ try
     Check(starterCells.Count==2 && starterCells.Single(c=>c.Box==8).ItemId==250 &&
           starterCells.Single(c=>c.Box==8).Slot==fighterKit!.WeaponSlot &&
           starterCells.Single(c=>c.Box==9).Slot==0,"starter weapon equipped once and other item assigned to bag");
+    // Move the real owned bag cell before projection, then restore the starting fixture.
+    Check(roster.MoveOwnedBagStack(404,1,initialRoute!.Value,0,7)==Outcome.Ok,
+          "owned persistent bag cell moved before transport projection");
+    var movedPackets=initialSession.BuildInitialInventoryPackets(Na2016CapturedStarterAttributes.Resolve);
+    Check(movedPackets[0].Payload.Span[0]==1 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(movedPackets[0].Payload.Span[4..])==(9<<10|7),
+          "inventory transport reflects current bag slot, not the starter slot");
+    Check(roster.MoveOwnedBagStack(404,1,initialRoute.Value,7,0)==Outcome.Ok,
+          "owned bag cell restored for existing entry fixture");
+    var owned=initialSession.ListCharacters().Single(c=>c.CharacterId==14);
+    var currentState=roster.CaptureOwned(404,1,initialRoute.Value)!.Value;
+    var emptyWorn=new CharacterInventory(new CharacterItemCell[]{new(9,0,46003,1),new(9,1,250,1)});
+    var emptyAppearance=ZoneMapLoadCodec.EncodeInitialEquipment(owned,currentState,emptyWorn);
+    Check(emptyAppearance.Count==29 && emptyAppearance.All(p=>p.Opcode==0x1C04),
+          "unequipped weapon is not recreated in appearance");
+    var alternateWorn=new CharacterInventory(new CharacterItemCell[]{new(8,12,251,1)});
+    var alternateAppearance=ZoneMapLoadCodec.EncodeInitialEquipment(owned,currentState,alternateWorn);
+    Check(alternateAppearance.Count==30 && alternateAppearance[^1].Opcode==0x1C05 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(alternateAppearance[^1].Payload.Span[2..])==251,
+          "appearance uses the current plain weapon identifier (synthetic cell)");
     bool missingAttributes=false;
     try { initialSession.BuildInitialInventoryPackets(_=>null); }
     catch(InvalidDataException) { missingAttributes=true; }
