@@ -101,3 +101,5 @@ M026 | world | 2026-12-07 | persistent-roster character ID allocation regression
 M026 | full | 2026-12-07 | unified runtime composition and regression
 
 M026 | full | 2026-12-07 | final unified runtime and original NPC orientation correction
+
+2026-12-08 offline field gameplay regression
