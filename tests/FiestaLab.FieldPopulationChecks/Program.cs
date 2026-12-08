@@ -191,7 +191,63 @@ try
 finally{Directory.Delete(root,true);}
 Console.WriteLine($"{count} field population checks passed");
 if(count!=32)throw new Exception("Unexpected count");
-if(args.Length==1)
+if(args.Length==2 && args[0]=="--roumen")
+{
+    // Data integration only. No sockets, no client, no authentication provider.
+    string shine=args[1];
+    var rm=await MobCatalog.LoadAsync(shine);
+    var rw=await MobWeaponCatalog.LoadAsync(shine,rm);
+    var npc=await NpcPortalCatalog.LoadAsync(Path.Combine(shine,"MapInfo.shn"),Path.Combine(shine,"World","NPC.txt"));
+    var fc=FieldCatalog.Load(Path.Combine(shine,"World","Field.txt"),npc.Maps);
+    int town=fc.ResolveOrdinary("RouN") ?? throw new InvalidDataException("Missing starter");
+    int forest=fc.ResolveOrdinary("RouCos01") ?? throw new InvalidDataException("Missing adjacent field");
+    var rs=new FieldPopulationSource(Path.Combine(shine,"MobRegen"),fc,rm,rw);
+    var gates=fc.PlanPortals(npc,100,30);
+    var outbound=gates.Portals.Single(p=>p.Id==npc.Gates.Single(g=>g.Npc.Map=="RouN" && g.Npc.Argument=="GateRou2").Npc.RowId);
+    var inbound=gates.Portals.Single(p=>p.Id==npc.Gates.Single(g=>g.Npc.Map=="RouCos01" && g.Npc.Argument=="GateRouCos011").Npc.RowId);
+    Check(outbound.SourceMapId==town && outbound.DestinationMapId==forest &&
+        inbound.SourceMapId==forest && inbound.DestinationMapId==town,"original bidirectional gate bindings");
+    var loaded=new Dictionary<int,CatalogCombatMap>();
+    var results=new Dictionary<int,NavigablePopulationResult>();
+    var geometry=new Dictionary<int,EmuZoneBlockNavigation>();
+    foreach(var field in fc.Ordinary.Where(f=>f.RuntimeId==town || f.RuntimeId==forest))
+        geometry.Add(field.RuntimeId,EmuZoneBlockNavigation.Load(field.RuntimeId,
+            Path.Combine(shine,"BlockInfo",field.ClientMap+".shbd")));
+    var prepared=rs.CreateNavigableWorld(field=>
+    {
+        int id=field.RuntimeId;
+        var grid=geometry[id];
+        // Local provisional fixture rules, not a reconstruction of original combat.
+        var map=new CatalogCombatMap(id,64,rm,rw,grid,grid.CanTraverse,
+            _=>new PlayerAttackRules(500,5,1000),_=>new(60,300,400,400),
+            _=>new(60,150,120),(_,w)=>new(300,w.Range,new(3,10,5),new(2,5),1,true,999),500);
+        loaded[id]=map;return map;
+    },gates,[town,forest],(field,p,result)=>
+    {
+        int excluded=p.Exclusions.Sum(e=>e.Count);
+        Check(result.Spawned+result.Failures.Count+excluded==p.DeclaredPopulation,"complete accounting "+field.ClientMap);
+        Console.WriteLine($"REAL {field.ClientMap}: declared={p.DeclaredPopulation} spawned={result.Spawned} excluded={excluded} blocked={result.Failures.Count}");
+        foreach(var failure in result.Failures)
+            Console.WriteLine($"Unplaced: {failure.Id} {failure.GroupIndex} {failure.MobName}");
+        results[field.RuntimeId]=result;
+    });
+    var w=prepared.World;
+    Check(w.RegisteredCount==2 && w.LoadedCount==0,"real scenario maps registered lazily");
+    // Begin at the original gate for a focused portal test; not a replay of walking from spawn.
+    Check(w.Join(1,town,1,outbound.Source,1000)==Outcome.Ok,"real gate point admits offline test character");
+    w.Tick(0);
+    var tr=w.RouteOf(1)!.Value;
+    var request=w.BeginPortal(tr,outbound.Id,_=>new PortalAccessProfile(1,false));
+    Check(request.Outcome==Outcome.Ok && w.ConfirmPortal(tr,request.Prompt!.Value.Id,true,_=>new PortalAccessProfile(1,false))==Outcome.Ok,
+        "real portal transfers to original arrival");
+    var fr=w.RouteOf(1)!.Value;
+    Check(fr.MapId==forest && w.Capture(fr).Position==outbound.Arrival && w.LoadedCount==2 &&
+        results[town].Spawned==0 && results[forest].Spawned>0 &&
+        loaded[forest].MobCount==results[forest].Spawned,"real forest is populated on entry");
+    Check(w.Leave(fr) && w.PlayerCount==0,"offline character exits cleanly");
+    Console.WriteLine("Original-data field integration complete; fixture combat parameters, no client validation.");
+}
+else if(args.Length==1)
 {
     string shine=args[0];
     var realMobs=await MobCatalog.LoadAsync(shine);
