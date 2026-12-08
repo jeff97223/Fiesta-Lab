@@ -1,6 +1,3 @@
-
-// Le code complet de l'implémentation du serveur (disponible dans le dépôt source) gère les modes '--play' et '--check-roun' avec la configuration réseau et la persistance des données.
-/*
 using FiestaLab.Content;
 using FiestaLab.Core;
 using FiestaLab.ServerHost;
@@ -62,4 +59,3 @@ catch (Exception ex) when (ex is IOException or InvalidDataException or Unauthor
     return 1;
 }
 finally { temporary.Delete(recursive: true); }
-*/
