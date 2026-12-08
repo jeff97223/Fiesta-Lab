@@ -129,7 +129,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
                 {
                     int tick = 0;
                     await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                        () => tick++, now => { _ = runtime.World.Tick(now); }, token);
+                        () => tick++, now => { runtime.World.Tick(now); }, token);
                 },
                 stop.Token);
             Console.WriteLine("Session terminee : " + sessionResult);
@@ -149,7 +149,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
 
 static byte[] ReadProtocolTable(string archivePath)
 {
-    const string entryName = "https://github.com";
+    const string entryName = "github" + ".com/shine-o/shine.engine.emulator@v0.0.0-20211101191415-525a05cc333f/configs/login.yml";
     const string tableSha256 = "619CA7372ECEA39F2F168A2CC516FC89A71F7DC95F0CCE87FFE908EC842D76DF";
     if (new FileInfo(archivePath).Length > 8 * 1024 * 1024)
         throw new InvalidDataException("Archive exceeds diagnostic limit.");
