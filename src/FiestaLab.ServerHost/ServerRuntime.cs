@@ -40,7 +40,7 @@ public sealed class ServerRuntime
         if (worldPort == 0 || sightRadius <= 0) throw new ArgumentOutOfRangeException(nameof(worldPort));
 
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
-            new JsonCombatCharacterStore(persistenceDirectory), data.Experience, classStats: data.ClassStats);
+            new JsonCombatCharacterStore(persistenceDirectory), data.Experience, classStats: data.ClassStats, combatSkills: data.CombatSkills);
         var fieldNames = data.Fields.Ordinary.ToDictionary(f => f.RuntimeId, f => f.ClientMap);
         string? MapName(int mapId) => fieldNames.GetValueOrDefault(mapId);
         int? MapId(string name) => data.Fields.ResolveOrdinary(name) is int id && world.IsRegistered(id)

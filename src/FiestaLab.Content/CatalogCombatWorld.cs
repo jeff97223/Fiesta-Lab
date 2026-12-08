@@ -25,6 +25,7 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int, CharacterInventory> inventories = new();
     private readonly Dictionary<int, CharacterSpirit> spirits = new();
     private readonly Dictionary<int, byte> levels = new();
+    private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly Dictionary<int, int> lastMove = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly Dictionary<int, PortalPrompt> prompts = new();
@@ -175,6 +176,7 @@ public sealed class CatalogCombatWorld
             Inventory = CaptureInventory(route),
             Spirit = p.Spirit,
             Level = p.Level,
+            SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
             Eligible = p.State.Eligible,
             RemainingCooldown = Math.Max(0, p.State.NextAttack - NowTenths)
         };
@@ -198,6 +200,8 @@ public sealed class CatalogCombatWorld
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
+        if (snapshot.SkillCooldowns is { Count: > 0 } delays)
+            skillCooldowns.Add(snapshot.CharacterId,delays.ToDictionary(k=>k.Key,k=>checked(k.Value+NowTenths)));
         generation = identity.Session;
         return Outcome.Ok;
     }
@@ -235,6 +239,7 @@ public sealed class CatalogCombatWorld
         inventories.Remove(route.CharacterId);
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
+        skillCooldowns.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);
         prompts.Remove(route.CharacterId);
         return true;
@@ -327,6 +332,38 @@ public sealed class CatalogCombatWorld
         if (result.Outcome == Outcome.Ok) lastEvent = nowTenths;
         return result;
     }
+    private Dictionary<int,long>? CaptureSkillCooldowns(int id)
+    {
+        if (!skillCooldowns.TryGetValue(id,out var delays)) return null;
+        var remaining = delays.Where(k=>k.Value>NowTenths).ToDictionary(k=>k.Key,k=>k.Value-NowTenths);
+        return remaining.Count == 0 ? null : remaining;
+    }
+
+    internal PlayerAttackAttempt CastMagic(CombatRoute route,int mobId,int nowTenths,InstantMagicSkill skill,
+        CharacterClassStats stats,MagicWeaponPower weapon)
+    {
+        OutsideTick();
+        if (!Current(route) || !spirits.TryGetValue(route.CharacterId,out var spirit)) return new(Outcome.Missing,null);
+        if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent || skill.Sp > spirit.Current)
+            return new(Outcome.Invalid,null);
+        int groupKey = 65536 + skill.CooldownGroup;
+        if (skillCooldowns.TryGetValue(route.CharacterId,out var delays) &&
+            (delays.GetValueOrDefault(skill.Id)>nowTenths ||
+             (skill.CooldownGroup != 0 && delays.GetValueOrDefault(groupKey)>nowTenths)))
+            return new(Outcome.Cooldown,null);
+        var result = loaded[route.MapId].CastMagic(route.Identity,mobId,nowTenths,skill,stats,weapon);
+        if (result.Outcome != Outcome.Ok) return result;
+        // The serialized owner has already validated SP. Spend exactly once, including a resolved miss.
+        spirits[route.CharacterId] = spirit with {Current=spirit.Current-skill.Sp};
+        if (delays is null) skillCooldowns.Add(route.CharacterId,delays=new());
+        foreach (int key in delays.Where(k=>k.Value<=nowTenths).Select(k=>k.Key).ToArray()) delays.Remove(key);
+        if (skill.CooldownMs>0) delays[skill.Id]=(long)nowTenths+(skill.CooldownMs+99L)/100;
+        if (skill.CooldownGroup!=0 && skill.GroupCooldownMs>0)
+            delays[groupKey]=(long)nowTenths+(skill.GroupCooldownMs+99L)/100;
+        lastEvent = nowTenths;
+        return result;
+    }
+
     public Outcome Loot(CombatRoute route, long dropId, int range)
     {
         OutsideTick();

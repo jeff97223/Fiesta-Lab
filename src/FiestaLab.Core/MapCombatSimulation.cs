@@ -22,6 +22,7 @@ public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth He
 {
     public int ExperienceAwarded { get; init; }
     public long? DropId { get; init; }
+    public bool Missed { get; init; }
 }
 public readonly record struct MapMobTick(int MobId, MobStrikeTick Result);
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
@@ -162,6 +163,31 @@ public sealed class MapCombatSimulation
         var hit = ApplyPlayerHit(mobId, attacker, damage, rules.ThreatRatePermille, nowTenths);
         Roster.SetNextAttack(attacker, next);
         return new(Outcome.Ok, hit);
+    }
+
+    // Same map-owned hit/reward path for an immediate skill; the caller owns its SP and per-skill/group cooldown.
+    // A null damage result means the trusted skill resolver lacks required data; zero is a resolved miss.
+    public PlayerAttackAttempt TryPlayerSkill(TargetIdentity attacker, int mobId, int nowTenths,
+        PlayerAttackRules rules, Func<int?> resolveDamage)
+    {
+        OutsideTick();
+        if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent ||
+            rules.Range is < 0 or > 1_000_000 || rules.CooldownTenths <= 0 || rules.ThreatRatePermille < 0)
+            return new(Outcome.Invalid, null);
+        if (Roster.Find(attacker) is not TargetCandidate c || !c.Alive || !c.Eligible ||
+            !mobs.TryGetValue(mobId, out var entry) || !entry.Health.Alive)
+            return new(Outcome.Missing, null);
+        var position = entry.Actor.Position;
+        long dx = (long)c.X - position.X, dy = (long)c.Y - position.Y;
+        if (dx * dx + dy * dy > (long)rules.Range * rules.Range) return new(Outcome.OutOfRange, null);
+        if (nowTenths < Roster.NextAttack(attacker)) return new(Outcome.Cooldown, null);
+        if (!visible(MapId,new(c.X,c.Y),position)) return new(Outcome.Blocked,null);
+        if (resolveDamage() is not int damage || damage < 0) return new(Outcome.Invalid,null);
+        var hit = damage == 0 ? new PlayerHitResult(0,entry.Health,false){Missed=true} :
+            ApplyPlayerHit(mobId,attacker,damage,rules.ThreatRatePermille,nowTenths);
+        Roster.SetNextAttack(attacker,(long)nowTenths+rules.CooldownTenths);
+        lastEvent = nowTenths;
+        return new(Outcome.Ok,hit);
     }
 
     // Trusted resolver only: the hit has already been validated and calculated.

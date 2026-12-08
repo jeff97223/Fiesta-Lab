@@ -415,6 +415,70 @@ try
           "curve edit does not retroactively downgrade an earned level");
     Check(editedRoster.Disconnect(910,1,editedRoute!.Value)==Outcome.Ok,"edited-curve session saves normally");
 
+    // Real NA2016 starter skill and equipped staff, exercised on a small owned fixture map.
+    var combatSkillCatalog=await CombatSkillCatalog.LoadAsync(fixtureDirectory,defaults);
+    var missile=combatSkillCatalog.Find(6000);
+    Check(missile is {IndexName:"MagicMissile01",Sp:3,Range:400,CooldownMs:1800,GroupCooldownMs:1800,
+          Minimum:5,Maximum:7,HitRate:1000,AggroRate:375,SwingTimeMs:833,HitTimeMs:333} &&
+          combatSkillCatalog.CanUse(missile,16,1) && !combatSkillCatalog.CanUse(missile,1,1) &&
+          combatSkillCatalog.Weapon(1750)==new MagicWeaponPower(1,2), "original starter skill and weapon data joined");
+    var mageKit=starterCatalog.Find(16) ?? throw new Exception("Missing original mage kit");
+    var spellInfo=Info(0,"SpellFixture",200);spellInfo["Level"]=1u;
+    var spellServer=Server(0,"SpellFixture",2,2,17);spellServer["Men"]=2u;spellServer["MR"]=2u;
+    var spellMobs=MobCatalog.FromTables(Make("MobInfo",ic,spellInfo),
+        Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
+    var spellWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),spellMobs);
+    CatalogCombatWorld SpellWorld()
+    {
+        var w=new CatalogCombatWorld(id=>{
+            var map=new CatalogCombatMap(id,64,spellMobs,spellWeapons,nav,(_,_,_)=>true,
+                _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
+                (_,attack)=>new(1,attack.Range,new(3,10,5),new(2,5),1),500);
+            map.Spawn(1,"SpellFixture",new(0,0));
+            return map;
+        });
+        w.Register(1);w.Register(2);return w;
+    }
+    var spellRoot=Path.Combine(root,"spell");
+    var spellStore=new JsonCombatCharacterStore(spellRoot);
+    var spellWorld=SpellWorld();
+    var spellRoster=new AccountCharacterRoster(spellRoot,spellWorld,spellStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var mageAppearance=basicAppearance with {Class=16};
+    Check(spellRoster.Create(920,1,0,92,"MageSkill",1,new(10,0),42,mageAppearance,mageKit)==Outcome.Ok,
+        "mage starter character created");
+    spellStore.Save(spellStore.Load(92)! with {Spirit=new CharacterSpirit(6,46)});
+    Check(spellRoster.Connect(920,1,0,93,out var spellEntry)==Outcome.Ok,"mage joins with saved SP");
+    var spellRoute=spellEntry!.Value;
+    Check(spellRoster.CastOwnedSkill(921,1,spellRoute,6000,1,0).Outcome==Outcome.Missing &&
+          spellRoster.CastOwnedSkill(920,1,spellRoute,120,1,0).Outcome==Outcome.Invalid &&
+          spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==6,
+          "unowned and unlearned skill requests do not spend SP");
+    var firstSpell=spellRoster.CastOwnedSkill(920,1,spellRoute,6000,1,0);
+    Check(firstSpell is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,Missed:false}} &&
+          spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==3 &&
+          spellWorld.Health(1,1).Hp==200-firstSpell.Hit!.Value.AppliedDamage,
+          "learned magic strike uses real damage and spends actual SP");
+    Check(spellRoster.CastOwnedSkill(920,1,spellRoute,6000,1,9).Outcome==Outcome.Cooldown &&
+          spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==3,
+          "own cooldown exceeds animation and blocks duplicate cast");
+    Check(spellRoster.Transfer(920,1,spellRoute,2,new(10,0),out var spellNext)==Outcome.Ok &&
+          spellRoster.CastOwnedSkill(920,1,spellNext!.Value,6000,1,9).Outcome==Outcome.Cooldown &&
+          spellRoster.Disconnect(920,1,spellNext!.Value)==Outcome.Ok &&
+          spellStore.Load(92)!.SkillCooldowns is {Count:2}, "map transfer preserves and saves skill/group cooldowns");
+    var spellRestartWorld=SpellWorld();
+    var spellRestart=new AccountCharacterRoster(spellRoot,spellRestartWorld,spellStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    Check(spellRestart.Connect(920,1,0,94,out var spellReload)==Outcome.Ok &&
+          spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,0).Outcome==Outcome.Cooldown,
+          "reconnection cannot reset cooldown");
+    var secondSpell=spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,18);
+    Check(secondSpell.Outcome==Outcome.Ok &&
+          spellRestart.CaptureOwned(920,1,spellReload!.Value)!.Value.Spirit!.Value.Current==0 &&
+          spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,36).Outcome==Outcome.Invalid &&
+          spellRestart.Disconnect(920,1,spellReload!.Value)==Outcome.Ok &&
+          spellStore.Load(92)!.Spirit is {Current:0}, "second cast uses remaining SP; insufficient SP is not refilled");
+
     var integrity=ZoneDataIntegrity.Load(fixtureDirectory);
     var admittedSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
         throw new Exception("Missing Zone admission session");
@@ -1274,7 +1338,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=190) throw new Exception("Unexpected check count");
+if(count!=199) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -42,3 +42,11 @@ creation_rows = [
 with ThreadPoolExecutor(max_workers=4) as pool:
     list(pool.map(fetch, creation_rows))
 print("4 reviewed creation policy data fixtures verified")
+
+# Server-only combat skill inputs are not part of the 49 client data checks.
+with ThreadPoolExecutor(max_workers=2) as pool:
+    list(pool.map(fetch, [
+        "8372be77e6913a3f9619f27225a64f4c7b2c7151 224396 ActiveSkillInfoServer.shn",
+        "4f46316c08020b1f1149069e7a386fa15b82ff6d 2907 UseClassTypeInfo.shn",
+    ]))
+print("2 reviewed combat skill data fixtures verified")

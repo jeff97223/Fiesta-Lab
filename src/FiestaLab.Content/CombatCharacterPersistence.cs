@@ -23,6 +23,8 @@ public sealed record CombatCharacterSnapshot
     public CharacterSpirit? Spirit { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public byte? Level { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<int,long>? SkillCooldowns { get; init; }
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -34,6 +36,8 @@ public sealed record CombatCharacterSnapshot
             Items is < 0 or > 10 || RemainingCooldown is < 0 or > int.MaxValue)
             throw new InvalidDataException("Invalid combat character snapshot");
         Inventory?.Validate();
+        if (SkillCooldowns is { } delays && (delays.Count>512 || delays.Any(k=>k.Key<0 || k.Key>131071 || k.Value<=0 || k.Value>int.MaxValue)))
+            throw new InvalidDataException("Invalid persisted skill cooldown");
         if (Level is 0) throw new InvalidDataException("Invalid persisted level");
         if (Spirit is CharacterSpirit spirit && !spirit.IsValid)
             throw new InvalidDataException("Invalid persisted SP");

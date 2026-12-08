@@ -257,7 +257,28 @@ public sealed class CatalogCombatMap
 
     public PlayerAttackAttempt Attack(TargetIdentity attacker, int id, int nowTenths)
     {
-        var result = map.TryPlayerAttack(attacker, id, nowTenths);
+        return RegisterKill(id,nowTenths,map.TryPlayerAttack(attacker,id,nowTenths));
+    }
+
+    internal PlayerAttackAttempt CastMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill,
+        CharacterClassStats stats,MagicWeaponPower weapon)
+    {
+        int? Resolve()
+        {
+            if (!instances.TryGetValue(id,out var slot) ||
+                slot.Definition.MentalPower is not int men || slot.Definition.MagicResistance is not int mr)
+                return null;
+            return EmuZoneDamage.ResolveMagicSkill(stats.Level,stats.Intelligence,weapon.Minimum,weapon.Maximum,
+                slot.Definition.Level,men,mr,skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,
+                skill.HitRate,roll);
+        }
+        int swing = (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100);
+        return RegisterKill(id,nowTenths,map.TryPlayerSkill(attacker,id,nowTenths,
+            new PlayerAttackRules(skill.Range,swing,skill.AggroRate),Resolve));
+    }
+
+    private PlayerAttackAttempt RegisterKill(int id,int nowTenths,PlayerAttackAttempt result)
+    {
         if (result.Hit?.Killed == true && instances[id].Rules.RespawnDelayTenths > 0)
         {
             long due = (long)nowTenths + instances[id].Rules.RespawnDelayTenths;

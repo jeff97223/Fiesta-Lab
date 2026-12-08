@@ -116,3 +116,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-08 P1 progression, persistent spirit and inventory projection 4f5f5b994cc4bf3872a249b3ab6ecad1daee7231
 
 2026-12-08 P1 acquired level, editable class parameters and level-up notification
+
+2026-12-08 P1 data-driven starter magical skill, SP and persisted cooldowns

@@ -16,6 +16,8 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     public int? WalkSpeed { get; init; }
     public int? RunSpeed { get; init; }
     public int? TurnSpeed { get; init; }
+    public int? MentalPower { get; init; }
+    public int? MagicResistance { get; init; }
     public int TypeCode { get; init; }
     public int DetectCode { get; init; }
     public MobTargetingProfile Targeting { get; init; }
@@ -112,7 +114,7 @@ public sealed class MobCatalog
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
                 { TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
                   WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
-                  TurnSpeed = OptionalSpeed(sr, "TurnSpeed") }))
+                  TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))
                 throw new InvalidDataException("Duplicate mob name");
         }
         if (names.Count == 0 || seen.Count != serverById.Count) throw new InvalidDataException("Unmatched mob tables");

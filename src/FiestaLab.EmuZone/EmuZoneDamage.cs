@@ -26,6 +26,24 @@ public sealed class EmuZoneDamage : IAttackDamage
         return ResolvePhysical(attacks(attackerId), defences(defenderId), rollPermille);
     }
 
+    // First magic skill slice: use upstream magical rules and actual base/equipped stats.
+    // The existing map-supplied roll remains deterministic until the general random policy is wired.
+    public static int ResolveMagicSkill(int level,int intelligence,int minWeapon,int maxWeapon,
+        int targetLevel,int mentalPower,int resistance,int minFlat,int maxFlat,int minRate,int maxRate,
+        int hitRate,int rollPermille)
+    {
+        var source = Combatant.FromBaseStats(level,
+            [new(Stat.Int,intelligence),new(Stat.MAmin,minWeapon),new(Stat.MAmax,maxWeapon)]);
+        var target = Combatant.FromBaseStats(targetLevel,[new(Stat.Men,mentalPower),new(Stat.MR,resistance)]);
+        var accuracy = new Fiesta.Emu.Zone.Skill.ActiveSkillInfoServer((uint)hitRate,
+            Fiesta.Emu.Zone.Skill.SkillHitType.ByLevelRatio);
+        if (rollPermille >= DamageCalculator.SkillHitRate(source,target,accuracy)) return 0;
+        var skill = new Fiesta.Emu.Zone.Skill.ActiveSkillInfo((uint)minFlat,(uint)minRate,(uint)maxFlat,(uint)maxRate);
+        return DamageCalculator.ResolveDamage(source,target,
+            new AttackModifiers {RollPermille=rollPermille,ForceCritical=false,Skill=skill},
+            rule: EngagementRule.MagicalSkill);
+    }
+
     public static int ResolvePhysical(PhysicalAttackProfile a, PhysicalDefenseProfile d, int rollPermille)
     {
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));

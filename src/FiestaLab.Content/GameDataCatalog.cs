@@ -9,6 +9,7 @@ public sealed class GameDataCatalog
     public StarterSkillCatalog Skills { get; }
     public CharacterExperienceCatalog? Experience { get; }
     public CharacterClassCatalog? ClassStats { get; }
+    public CombatSkillCatalog? CombatSkills { get; }
     public MobCatalog Mobs { get; }
     public MobWeaponCatalog Weapons { get; }
     public NpcPortalCatalog Npcs { get; }
@@ -18,7 +19,7 @@ public sealed class GameDataCatalog
     private GameDataCatalog(CharacterStarterCatalog characters, CharacterCreationPolicy policy,
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
         NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
-        CharacterClassCatalog? classStats)
+        CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -29,6 +30,7 @@ public sealed class GameDataCatalog
         Fields = fields;
         Experience = experience;
         ClassStats = classStats;
+        CombatSkills = combatSkills;
 
         // Report missing links rather than replacing original data with guessed values.
         var statuses = new List<StarterDataStatus>();
@@ -73,7 +75,9 @@ public sealed class GameDataCatalog
         var experience = File.Exists(xpPath) ? CharacterExperienceCatalog.Load(xpPath) : null;
         var classStats = Directory.EnumerateFiles(At("World"), "Param*Server.txt").Any()
             ? await CharacterClassCatalog.LoadAsync(root) : null;
-        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats);
+        var combatSkills = File.Exists(At("ActiveSkillInfoServer.shn")) && File.Exists(At("UseClassTypeInfo.shn")) &&
+            File.Exists(At("View/ActiveSkillView.shn")) ? await CombatSkillCatalog.LoadAsync(root,defaults) : null;
+        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills);
     }
 }
 

@@ -30,6 +30,7 @@ public sealed class AccountCharacterRoster
     private readonly ICombatCharacterStore store;
     private readonly CharacterExperienceCatalog? experience;
     private readonly CharacterClassCatalog? classStats;
+    private readonly CombatSkillCatalog? combatSkills;
     private readonly int experienceCeiling;
     private readonly string filename;
     private readonly List<OwnedCharacter> entries;
@@ -44,12 +45,13 @@ public sealed class AccountCharacterRoster
 
     public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store,
         CharacterExperienceCatalog? experience = null, int? experienceCeiling = null,
-        CharacterClassCatalog? classStats = null)
+        CharacterClassCatalog? classStats = null, CombatSkillCatalog? combatSkills = null)
     {
         this.world = world;
         this.store = store;
         this.experience = experience;
         this.classStats = classStats;
+        this.combatSkills = combatSkills;
         this.experienceCeiling = experienceCeiling ?? (int?)experience?.ConfiguredLevelLimit ?? 0;
         if (experience is not null) _ = experience.At(this.experienceCeiling);
         sessions = new CombatCharacterSessions(world, store);
@@ -216,11 +218,39 @@ public sealed class AccountCharacterRoster
         var before = CaptureOwned(accountId, worldNumber, route);
         if (before is null) return new(Outcome.Missing, null);
         var result = world.Attack(route, mobId, nowTenths);
+        AdvanceAfterReward(route,before.Value,result);
+        return result;
+    }
+
+    public PlayerAttackAttempt CastOwnedSkill(long accountId,byte worldNumber,CombatRoute route,
+        ushort skillId,int mobId,int nowTenths)
+    {
+        var before = CaptureOwned(accountId,worldNumber,route);
+        if (before is null) return new(Outcome.Missing,null);
+        var character = entries.Single(c=>c.CharacterId==route.CharacterId);
+        if (combatSkills?.Find(skillId) is not InstantMagicSkill skill ||
+            character.Appearance is not { } appearance || character.StarterKit is not { } kit ||
+            !kit.SkillIds.Contains(skillId) || before.Value.ClassStats is not { } stats ||
+            !combatSkills.CanUse(skill,appearance.Class,stats.Level))
+            return new(Outcome.Invalid,null);
+        var inventory = world.CaptureInventory(route);
+        if (inventory is null) return new(Outcome.Invalid,null);
+        var worn = inventory.Cells.Where(c=>c.Box==8).ToArray();
+        if (worn.Length>1) return new(Outcome.Invalid,null);
+        MagicWeaponPower? weapon = worn.Length==0 ? new MagicWeaponPower(0,0) : combatSkills.Weapon(worn[0].ItemId);
+        if (weapon is not MagicWeaponPower power) return new(Outcome.Invalid,null);
+        var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power);
+        AdvanceAfterReward(route,before.Value,result);
+        return result;
+    }
+
+    private void AdvanceAfterReward(CombatRoute route,CombatCharacterState before,PlayerAttackAttempt result)
+    {
         if (result.Hit is { ExperienceAwarded: > 0 } && experience is not null)
         {
             var after = world.Capture(route);
             byte next = experience.Resolve(after.State.Progress.Experience, experienceCeiling).Level;
-            byte old = before.Value.ExperienceBand?.Level ?? (byte)1;
+            byte old = before.ExperienceBand?.Level ?? (byte)1;
             if (next > old)
             {
                 var entry = entries.Single(c => c.CharacterId == route.CharacterId);
@@ -228,7 +258,6 @@ public sealed class AccountCharacterRoster
                 world.AdvanceLevel(route, next, stats);
             }
         }
-        return result;
     }
 
     // The existing world owns the movement budget, clock and navigation checks.
