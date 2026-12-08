@@ -103,3 +103,5 @@ M026 | full | 2026-12-07 | unified runtime composition and regression
 M026 | full | 2026-12-07 | final unified runtime and original NPC orientation correction
 
 2026-12-08 offline field gameplay regression
+
+2026-12-08 P1 J04/J05 persistent inventory cd9b30151e89a2ac7c4eb48cd2bbc1c0f5e3d41e
