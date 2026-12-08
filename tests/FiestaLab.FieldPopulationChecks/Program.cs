@@ -134,6 +134,54 @@ try
     var prompt=world.BeginPortal(route,1,_=>null).Prompt!.Value;
     Check(world.ConfirmPortal(route,prompt.Id,true,_=>null)==Outcome.Ok &&
         world.RouteOf(1)!.Value.MapId==2 && world.LoadedCount==2 && factoryCalls==2,"valid gate lazily loads empty destination");
+    // One continuous offline scenario: empty starter, populated destination, combat and reload.
+    var twoWay=new FieldPortalPlan([new CombatPortal(3,2,new(0,0),1,new(10,0),5,10),
+        new CombatPortal(4,1,new(10,0),2,new(0,0),5,10),portals.Portals[1]],[]);
+    var reports=new Dictionary<int,(MobRegenPlan Plan,NavigablePopulationResult Result)>();
+    FieldWorldAssembly Scenario()=>source.CreateNavigableWorld(f=>Map(f.RuntimeId),twoWay,[1,2],
+        (field,p,result)=>reports[field.RuntimeId]=(p,result));
+    Check(Reject<ArgumentException>(()=>source.CreateNavigableWorld(f=>Map(f.RuntimeId),twoWay,[1,3],(_,_,_)=>{})),
+        "scenario rejects fields without explicit data");
+    Check(Reject<ArgumentException>(()=>source.CreateNavigableWorld(f=>Map(f.RuntimeId),twoWay,[1,1],(_,_,_)=>{})),
+        "scenario rejects duplicate field selection");
+    var scenario=Scenario(); var sw=scenario.World;
+    Check(sw.RegisteredCount==2 && sw.LoadedCount==0 && reports.Count==0 && scenario.Exclusions.Count==1,
+        "selected fields remain lazy; out-of-scenario portal reported");
+    var store=new JsonCombatCharacterStore(Path.Combine(root,"scenario-save"));
+    var sessions=new CombatCharacterSessions(sw,store);
+    Check(sessions.Create(50,2,new(0,0),1000)==Outcome.Ok && sessions.Connect(50,20)==Outcome.Ok &&
+        reports[2].Result.Spawned==0 && sw.LoadedCount==1,"start in explicit empty field");
+    sw.Tick(0);
+    var initial=sw.RouteOf(50)!.Value;
+    var enter=sw.BeginPortal(initial,3,_=>null);
+    Check(enter.Outcome==Outcome.Ok && sw.ConfirmPortal(initial,enter.Prompt!.Value.Id,true,_=>null)==Outcome.Ok,
+        "ordinary gate connects starter to populated field");
+    var combat=sw.RouteOf(50)!.Value;
+    var report=reports[1];
+    Check(combat.MapId==1 && sw.LoadedCount==2 && report.Result.Spawned==3 &&
+        report.Result.Failures.Count==0 && report.Plan.DeclaredPopulation==3,"destination population accounted");
+    var firstHit=sw.Attack(combat,1,0);
+    sw.Tick(1);
+    var kill=sw.Attack(combat,1,5).Hit ?? throw new Exception("Missing scenario kill");
+    Check(firstHit.Hit?.AppliedDamage==158 && kill.Killed && kill.DropId.HasValue,"two attacks kill a loaded monster");
+    Check(sw.Loot(combat,kill.DropId!.Value,20)==Outcome.Ok &&
+        sw.Capture(combat).State.Progress==new MapPlayerProgress(17,1),"reward collected by character");
+    sw.Tick(5);
+    var back=sw.BeginPortal(combat,4,_=>null);
+    Check(back.Outcome==Outcome.Ok && sw.ConfirmPortal(combat,back.Prompt!.Value.Id,true,_=>null)==Outcome.Ok,
+        "return gate preserves combat state");
+    var returnRoute=sw.RouteOf(50)!.Value;
+    Check(sessions.Disconnect(returnRoute)==Outcome.Ok && sw.PlayerCount==0 &&
+        store.Load(50) is {MapId:2,Experience:17,Items:1},"save after returning from combat");
+    reports.Clear();
+    var restarted=Scenario().World;
+    var resumed=new CombatCharacterSessions(restarted,new JsonCombatCharacterStore(Path.Combine(root,"scenario-save")));
+    Check(resumed.Connect(50,21)==Outcome.Ok && restarted.LoadedCount==1 && reports.ContainsKey(2),
+        "reconnect reloads saved map only");
+    var restored=restarted.RouteOf(50)!.Value;
+    Check(restarted.Capture(restored).State.Progress==new MapPlayerProgress(17,1) &&
+        resumed.Connect(50,22)==Outcome.Invalid && resumed.Disconnect(restored)==Outcome.Ok,
+        "progress retained without duplicated character");
     File.WriteAllText(Path.Combine(regenFolder,"A.txt"),full);
     if(Directory.EnumerateFiles(regenFolder).Count(x=>Path.GetFileName(x).Equals("a.txt",StringComparison.OrdinalIgnoreCase))==2)
         Check(Reject<InvalidDataException>(()=>new FieldPopulationSource(regenFolder,fields,mobs,weapons)),"ambiguous case aliases rejected");
@@ -142,7 +190,7 @@ try
 }
 finally{Directory.Delete(root,true);}
 Console.WriteLine($"{count} field population checks passed");
-if(count!=20)throw new Exception("Unexpected count");
+if(count!=32)throw new Exception("Unexpected count");
 if(args.Length==1)
 {
     string shine=args[0];
