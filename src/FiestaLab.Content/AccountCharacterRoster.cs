@@ -171,6 +171,14 @@ public sealed class AccountCharacterRoster
         return world.ChangeEquipment(route, inventory => inventory.UnequipWeapon(source, destination));
     }
 
+    public Outcome LootOwnedItem(long accountId, byte worldNumber, CombatRoute route, long dropId,
+        int range, InventoryItemCatalog catalog, int bagCapacity)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        return world.LootItem(route, dropId, range, catalog, bagCapacity);
+    }
+
     public IReadOnlyList<VisibleMob>? CaptureOwnedVisibleMobs(long accountId, byte worldNumber,
         CombatRoute route, int radius)
     {

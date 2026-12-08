@@ -4,9 +4,20 @@ public readonly record struct MapMobHealth(int Hp, int MaxHp)
 {
     public bool Alive => Hp > 0;
 }
-// Base solo XP and an optional synthetic loot token. No retail drop table or party policy.
-public readonly record struct MapMobReward(int Experience, bool DropToken);
-public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Owner, PursuitPoint Position);
+// Base solo XP and an optional typed item OR legacy synthetic token.
+// The trusted host supplies the chosen reward; no retail probability claim.
+public readonly record struct MapItemReward(ushort ItemId, int Lot)
+{
+    public bool IsValid => ItemId != ushort.MaxValue && Lot > 0;
+}
+public readonly record struct MapMobReward(int Experience, bool DropToken)
+{
+    public MapItemReward? Item { get; init; }
+}
+public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Owner, PursuitPoint Position)
+{
+    public MapItemReward? Item { get; init; }
+}
 public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth Health, bool Killed)
 {
     public int ExperienceAwarded { get; init; }
@@ -69,7 +80,7 @@ public sealed class MapCombatSimulation
         OutsideTick();
         ArgumentNullException.ThrowIfNull(actor);
         Facing(facing);
-        if (id <= 0 || maxHp <= 0 || reward.Experience < 0 || actor.MapId != MapId || mobs.ContainsKey(id) || owned.Contains(actor))
+        if (id <= 0 || maxHp <= 0 || reward.Experience < 0 || (reward.Item is { } item && (!item.IsValid || reward.DropToken)) || actor.MapId != MapId || mobs.ContainsKey(id) || owned.Contains(actor))
             throw new ArgumentException("Invalid or duplicate actor");
         var strike = new MobStrikeActor(actor, timing, damage, impactPolicy);
         mobs.Add(id, (actor, strike, facing, new(maxHp, maxHp), reward));
@@ -170,13 +181,13 @@ public sealed class MapCombatSimulation
         // Check reward arithmetic before mutating HP or threat.
         int xp = health.Alive ? 0 : entry.Reward.Experience;
         long nextXp = checked(Roster.Progress(attacker).Experience + xp);
-        long? dropId = !health.Alive && entry.Reward.DropToken ? checked(lastDropId + 1) : null;
+        long? dropId = !health.Alive && (entry.Reward.DropToken || entry.Reward.Item.HasValue) ? checked(lastDropId + 1) : null;
         entry.Actor.ObserveDamage(attacker, applied, ratePermille, nowTenths);
         mobs[mobId] = (entry.Actor, entry.Strike, entry.Facing, health, entry.Reward);
         if (xp > 0) Roster.SetExperience(attacker, nextXp);
         if (dropId is long id)
         {
-            drops.Add(id, new(id, mobId, attacker, entry.Actor.Position));
+            drops.Add(id, new(id, mobId, attacker, entry.Actor.Position) { Item = entry.Reward.Item });
             lastDropId = id;
         }
         settledEmpty = false;
@@ -187,7 +198,18 @@ public sealed class MapCombatSimulation
     public MapLootDrop? FindDrop(long id) => drops.TryGetValue(id, out var d) ? d : null;
 
     // Range is supplied by the trusted host; there is no client-facing endpoint yet.
-    public Outcome TryLoot(long dropId, TargetIdentity collector, int range)
+    public Outcome TryLoot(long dropId, TargetIdentity collector, int range) =>
+        CollectDrop(dropId, collector, range, null);
+
+    // Trusted serial world owner supplies a non-reentrant inventory acceptance callback.
+    // Failed acceptance leaves the drop intact; item drops never increment the token counter.
+    public Outcome TryLootItem(long dropId, TargetIdentity collector, int range, Func<MapItemReward, Outcome> accept)
+    {
+        ArgumentNullException.ThrowIfNull(accept);
+        return CollectDrop(dropId, collector, range, accept);
+    }
+
+    private Outcome CollectDrop(long dropId, TargetIdentity collector, int range, Func<MapItemReward, Outcome>? accept)
     {
         OutsideTick();
         if (range is < 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(range));
@@ -198,7 +220,17 @@ public sealed class MapCombatSimulation
         long dx = (long)c.X - drop.Position.X, dy = (long)c.Y - drop.Position.Y;
         if (dx * dx + dy * dy > (long)range * range) return Outcome.OutOfRange;
         if (!visible(MapId, new(c.X, c.Y), drop.Position)) return Outcome.Blocked;
-        if (!Roster.CollectToken(collector)) return Outcome.Full;
+        if (drop.Item is { } item)
+        {
+            if (accept is null) return Outcome.Invalid;
+            var result = accept(item);
+            if (result != Outcome.Ok) return result;
+        }
+        else
+        {
+            if (accept is not null) return Outcome.Invalid;
+            if (!Roster.CollectToken(collector)) return Outcome.Full;
+        }
         drops.Remove(dropId);
         return Outcome.Ok;
     }

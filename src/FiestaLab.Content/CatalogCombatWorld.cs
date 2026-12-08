@@ -279,6 +279,24 @@ public sealed class CatalogCombatWorld
         OutsideTick();
         return Current(route) ? loaded[route.MapId].TryLoot(dropId, route.Identity, range) : Outcome.Missing;
     }
+    // The host supplies the catalogue, pickup range and currently available bag capacity.
+    // No item identifier or lot is accepted from a pickup command.
+    internal Outcome LootItem(CombatRoute route, long dropId, int range, InventoryItemCatalog catalog, int bagCapacity)
+    {
+        OutsideTick();
+        if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
+            return Outcome.Missing;
+        if (bagCapacity is < 1 or > 1024) return Outcome.Invalid;
+        return loaded[route.MapId].TryLootItem(dropId, route.Identity, range, item =>
+        {
+            if (catalog.Find(item.ItemId) is null || !item.IsValid) return Outcome.Invalid;
+            var next = inventory.AddDrop(item, bagCapacity);
+            if (next is null) return Outcome.Full;
+            inventories[route.CharacterId] = next;
+            return Outcome.Ok;
+        });
+    }
+
     public MapMobHealth Health(int mapId, int mobId) => loaded[mapId].Health(mobId);
     public IReadOnlyList<MapCombatTick> Tick(int nowTenths)
     {

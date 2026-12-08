@@ -62,6 +62,17 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
             ? c with { Box = 9, Slot = destination } : c).ToArray()).Copy();
     }
 
+    // No stack merges until stack limits are read from the reference data.
+    internal CharacterInventory? AddDrop(MapItemReward item, int bagCapacity)
+    {
+        if (!item.IsValid || bagCapacity is < 1 or > 1024) return null;
+        var occupied = Cells.Where(c => c.Box == 9).Select(c => (int)c.Slot).ToHashSet();
+        for (int slot = 0; slot < bagCapacity; slot++)
+            if (!occupied.Contains(slot))
+                return new CharacterInventory(Cells.Append(new CharacterItemCell(9, (ushort)slot, item.ItemId, item.Lot)).ToArray()).Copy();
+        return null;
+    }
+
     // First domain operation: move a whole stack to an empty bag cell.
     // No implicit merge, grant, deletion, or equipment policy.
     internal CharacterInventory? MoveBagStack(ushort source, ushort destination)

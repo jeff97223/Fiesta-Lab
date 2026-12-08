@@ -68,12 +68,13 @@ var mobs = MobCatalog.FromTables(Make("MobInfo", ic, info), Make("MobInfoServer"
 var weapons = MobWeaponCatalog.FromTable(Table("MobWeapon", cols, weapon), mobs);
 var nav = new ToggleNavigation();
 int created = 0;
-CatalogCombatMap Map(int id)
+CatalogCombatMap Map(int id) => MapWithReward(id, null);
+CatalogCombatMap MapWithReward(int id, MapItemReward? reward)
 {
     created++;
     var map = new CatalogCombatMap(id,64,mobs,weapons,nav,(_,_,_) => true,
         _ => new PlayerAttackRules(50,5,1000), _ => new(60,300,400,400),
-        _ => new(60,150,120), (_,w) => new(300,w.Range,new(3,10,5),new(2,5),1,true,10),500);
+        _ => new(60,150,120), (_,w) => new MobRuntimeRules(300,w.Range,new(3,10,5),new(2,5),1,reward is null,10) { ItemDrop=reward },500);
     map.Spawn(1,"RespawnFixture",new(0,0));
     return map;
 }
@@ -244,10 +245,46 @@ try
         equipmentRestart.CaptureOwnedInventory(404,1,equipmentRoute!.Value)!.Cells.Single(x=>x.Box==8).ItemId==101,
         "changed equipment survives restart without duplication");
 
+    // A configured item reward, not a reconstruction of NA2016 drop probabilities.
+    var lootWorld=new CatalogCombatWorld(id=>MapWithReward(id,new MapItemReward(101,1)));
+    lootWorld.Register(1);lootWorld.Register(2);
+    var lootRoster=new AccountCharacterRoster(root,lootWorld,new JsonCombatCharacterStore(root));
+    Check(lootRoster.Create(505,1,0,30,"Loot",1,new(10,0),1000,
+        new CharacterAppearance(0,1,0,0,0,0),kit)==Outcome.Ok &&
+        lootRoster.Create(606,1,0,31,"Other",1,new(10,0),1000,
+        new CharacterAppearance(0,1,0,0,0,0),kit)==Outcome.Ok, "typed loot characters created");
+    Check(lootRoster.Connect(505,1,0,30,out var lootRoute)==Outcome.Ok &&
+        lootRoster.Connect(606,1,0,31,out _)==Outcome.Ok, "typed loot characters connected");
+    var lr=lootRoute!.Value;
+    var other=lootWorld.RouteOf(31)!.Value;
+    lootRoster.AttackOwned(505,1,lr,1,0);
+    var itemKill=lootRoster.AttackOwned(505,1,lr,1,5).Hit ?? throw new Exception("Missing typed kill");
+    Check(itemKill.Killed && itemKill.DropId.HasValue && itemKill.ExperienceAwarded==17, "monster kill generates typed reward and XP");
+    long itemDrop=itemKill.DropId!.Value;
+    Check(lootWorld.Loot(lr,itemDrop,10)==Outcome.Invalid &&
+        lootRoster.LootOwnedItem(606,1,lr,itemDrop,10,equipment,4)==Outcome.Missing &&
+        lootRoster.LootOwnedItem(606,1,other,itemDrop,10,equipment,4)==Outcome.NotOwner, "typed reward cannot be collected as token or by another owner");
+    Check(lootRoster.LootOwnedItem(505,1,lr,itemDrop,0,equipment,4)==Outcome.OutOfRange &&
+        lootRoster.LootOwnedItem(505,1,lr,itemDrop,10,equipment,2)==Outcome.Full, "range and full bag preserve reward");
+    Check(lootRoster.LootOwnedItem(505,1,lr,itemDrop,10,equipment,4)==Outcome.Ok &&
+        lootRoster.CaptureOwnedInventory(505,1,lr)!.Cells.Single(x=>x.ItemId==101).Slot==2 &&
+        lootWorld.Capture(lr).State.Progress.Items==0, "picked up item ID and lot, not a token");
+    Check(lootRoster.LootOwnedItem(505,1,lr,itemDrop,10,equipment,4)==Outcome.Missing &&
+        lootRoster.CaptureOwnedInventory(505,1,lr)!.Cells.Count==4, "duplicate pickup rejected");
+    Check(lootRoster.EquipOwnedWeapon(505,1,lr,2,equipment,1)==Outcome.Ok &&
+        lootRoster.Transfer(505,1,lr,2,new(10,0),out var lootNext)==Outcome.Ok &&
+        lootRoster.Disconnect(505,1,lootNext!.Value)==Outcome.Ok, "looted weapon equipped, transferred and saved");
+    var lootRestartWorld=World();
+    var lootRestart=new AccountCharacterRoster(root,lootRestartWorld,new JsonCombatCharacterStore(root));
+    Check(lootRestart.Connect(505,1,0,32,out var lootRestored)==Outcome.Ok &&
+        lootRestart.CaptureOwnedInventory(505,1,lootRestored!.Value)!.Cells.Single(x=>x.Box==8).ItemId==101 &&
+        lootRestart.CaptureOwnedInventory(505,1,lootRestored!.Value)!.Cells.Count==4 &&
+        lootRestartWorld.Capture(lootRestored!.Value).State.Progress.Experience==17, "looted weapon and experience restored");
+
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=61) throw new Exception("Unexpected check count");
+if(count!=70) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

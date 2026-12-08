@@ -5,7 +5,10 @@ namespace FiestaLab.Content;
 
 // Explicit host conversion policy. No silent guess about NA2016 units or strength.
 public readonly record struct MobRuntimeRules(int Strength, int AttackRange, MobStepBudget Steps,
-    MobStrikeTiming Timing, int InitialThreat, bool DropSyntheticToken = false, int RespawnDelayTenths = 0);
+    MobStrikeTiming Timing, int InitialThreat, bool DropSyntheticToken = false, int RespawnDelayTenths = 0)
+{
+    public MapItemReward? ItemDrop { get; init; }
+}
 
 // Single-owner composition of the immutable SHN catalogues and the newer map combat simulation.
 // Keep definitions shared; create independent runtime state for each spawn.
@@ -93,7 +96,7 @@ public sealed class CatalogCombatMap
             throw new ArgumentException("Blocked spawn position");
         var strike = new EmuZonePhysicalStrike(profile, playerDefense, roll);
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
-            new MapMobReward(mob.Experience, rules.DropSyntheticToken), impactPolicy);
+            new MapMobReward(mob.Experience, rules.DropSyntheticToken) { Item = rules.ItemDrop }, impactPolicy);
         instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
     }
 
@@ -265,6 +268,8 @@ public sealed class CatalogCombatMap
     }
     public MapLootDrop? FindDrop(long id) => map.FindDrop(id);
     public Outcome TryLoot(long id, TargetIdentity collector, int range) => map.TryLoot(id, collector, range);
+    internal Outcome TryLootItem(long id, TargetIdentity collector, int range, Func<MapItemReward, Outcome> accept)
+        => map.TryLootItem(id, collector, range, accept);
     public bool ExpireDrop(long id) => map.ExpireDrop(id);
     public bool RemoveMob(int id)
     {
