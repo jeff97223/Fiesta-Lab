@@ -15,6 +15,7 @@ public sealed class InventoryItemCatalog
     private readonly Dictionary<int, HashSet<int>> allowed;
     private readonly HashSet<int> classes;
     private readonly HashSet<ushort> ambiguous;
+    private readonly Dictionary<string, InventoryItemDefinition> byIndex;
     public int Count => items.Count;
     public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
     public int ClassCount => classes.Count;
@@ -23,10 +24,14 @@ public sealed class InventoryItemCatalog
         Dictionary<int, HashSet<int>> allowed, HashSet<int> classes, HashSet<ushort> ambiguous)
     {
         this.items = items; this.allowed = allowed; this.classes = classes; this.ambiguous = ambiguous;
+        byIndex = items.Values.GroupBy(i => i.IndexName, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single(), StringComparer.OrdinalIgnoreCase);
     }
 
     public InventoryItemDefinition? Find(ushort id) =>
         ambiguous.Contains(id) ? null : items.GetValueOrDefault(id);
+
+    public InventoryItemDefinition? FindByIndex(string index) => byIndex.GetValueOrDefault(index);
 
     public bool CanEquip(ushort id, int classId, int level) =>
         Find(id) is { } item && item.EquipCode > 0 && level > 0 &&

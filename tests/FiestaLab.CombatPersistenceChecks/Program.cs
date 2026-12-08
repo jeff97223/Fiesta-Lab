@@ -245,8 +245,29 @@ try
         equipmentRestart.CaptureOwnedInventory(404,1,equipmentRoute!.Value)!.Cells.Single(x=>x.Box==8).ItemId==101,
         "changed equipment survives restart without duplication");
 
+
+    // Exercise the same original table shape and group membership join used by DataCheck.
+    string[] gh = ["ItemGroupIdx","ItemID","MinQtty","MaxQtty",..Enumerable.Range(0,16).Select(i=>$"Upgrade{i:D2}"),"CheckSum"];
+    string[] gv = ["WeaponGroup","WeaponGroup","1","1","1000",..Enumerable.Repeat("0",15),"1002"];
+    string[] dh = ["MapArea","MobId","MinLevel","MaxLevel",..Enumerable.Range(1,45).SelectMany(i=>
+        new[]{$"DrItem{i}",$"DrItem{i}R",$"UpGradeMin{i:D2}",$"UpGradeMax{i:D2}",$"Rule{i}",$"Num{i}"})];
+    string[] dv = ["-","RespawnFixture","1","60","WeaponGroup","1000","0","0","r","-1",
+        ..Enumerable.Range(2,44).SelectMany(_=>new[]{"-","0","0","0","-","0"})];
+    string DropText(string name,string[] h,string[] v) => "#TABLE\t"+name+"\n#COLUMNNAME\t"+
+        string.Join("\t",h)+"\n#RECORD\t"+string.Join("\t",v)+"\n";
+    var serverItems=Table("ItemInfoServer",new[]{Num("ID"),Text(),Col("DropGroupA",9,40),Col("DropGroupB",9,40)},
+        new Dictionary<string,object?> {["ID"]=101u,["InxName"]="Item101",["DropGroupA"]="WeaponGroup",["DropGroupB"]="-"} );
+    var dropCatalog=MonsterDropCatalog.FromData(equipment,serverItems,DropText("ItemDropGroup",gh,gv),
+        DropText("ItemGroup",dh,dv));
+    var candidates=dropCatalog.Candidates("RespawnFixture","Map1");
+    Check(dropCatalog.GroupCount==1 && dropCatalog.MobRowCount==1 && candidates.Count==1 &&
+        candidates[0].Item.Id==101 && candidates[0].Rule.RawRate==1000, "original-style symbolic group joined to item ID");
+    Check(MonsterDropCatalog.PlainReward(candidates[0],2)==null &&
+        MonsterDropCatalog.PlainReward(candidates[0],1)==new MapItemReward(101,1), "explicit plain loot candidate respects source lot");
+    var chosenReward=MonsterDropCatalog.PlainReward(candidates[0],1)!.Value;
+
     // A configured item reward, not a reconstruction of NA2016 drop probabilities.
-    var lootWorld=new CatalogCombatWorld(id=>MapWithReward(id,new MapItemReward(101,1)));
+    var lootWorld=new CatalogCombatWorld(id=>MapWithReward(id,chosenReward));
     lootWorld.Register(1);lootWorld.Register(2);
     var lootRoster=new AccountCharacterRoster(root,lootWorld,new JsonCombatCharacterStore(root));
     Check(lootRoster.Create(505,1,0,30,"Loot",1,new(10,0),1000,
@@ -284,7 +305,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=70) throw new Exception("Unexpected check count");
+if(count!=72) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

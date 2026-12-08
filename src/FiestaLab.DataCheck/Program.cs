@@ -27,6 +27,21 @@ try
             Console.WriteLine($"Starter class {kit.Class}: item IDs and weapon eligibility verified");
         }
     }
+    if (args.Length == 2)
+    {
+        var itemCatalog = await InventoryItemCatalog.LoadAsync(args[0]);
+        var drops = await MonsterDropCatalog.LoadAsync(args[0],itemCatalog);
+        Console.WriteLine($"Drop groups: {drops.GroupCount}, group rows: {drops.GroupRowCount}, mob rows: {drops.MobRowCount}");
+        Console.WriteLine($"Item membership groups: {drops.MembershipGroupCount}");
+        Console.WriteLine($"Unresolved drop groups: {drops.UnresolvedGroups.Count}; unresolved item references: {drops.UnresolvedItemReferences.Count}");
+        var slime = drops.Candidates("Slime","RouCos01");
+        var potions = slime.Where(x => x.Rule.Group == "Potion01").Select(x => x.Item.Id).Distinct().Order().ToArray();
+        var arms = slime.Where(x => x.Rule.Group == "NamedWeapon2").Select(x => x.Item.Id).Distinct().Order().ToArray();
+        Console.WriteLine($"Slime: Potion01 IDs {string.Join(",",potions)}, NamedWeapon2 candidates {arms.Length}");
+        if (!potions.SequenceEqual(new ushort[]{3500,3505}) || arms.Length != 35 ||
+            !slime.Any(x => MonsterDropCatalog.PlainReward(x,1).HasValue))
+            throw new InvalidDataException("Unexpected Slime drop candidate join");
+    }
     Console.WriteLine($"Character definitions: {data.Characters.Defaults.Starts.Count}");
     Console.WriteLine($"Mob definitions: {data.Mobs.Count}");
     Console.WriteLine($"Mob attack definitions: {data.Weapons.AttackCount}");
