@@ -107,3 +107,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-08 P1 J04/J05 persistent inventory cd9b30151e89a2ac7c4eb48cd2bbc1c0f5e3d41e
 
 2026-12-08 P1 J04 item catalogue and equipment regression 14029a32eb402268c2b38c9cd03ecb81c756e52b
+
+2026-12-08 P1 J04 typed item pickup regression 823fc81bd68af42d36c1c0b2fe2c51c5131bc374
