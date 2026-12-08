@@ -53,15 +53,42 @@ public sealed class FieldPopulationSource
         return plan;
     }
 
-    // Register only fields with explicit files (including deliberately empty tables).
-    // A map with invalid data fails construction before it is published by the world.
-    // Host still supplies navigation, combat conversions and access policy.
+    // Existing strict population path; preserve its behavior for current callers.
     public FieldWorldAssembly CreateWorld(Func<FieldDefinition,CatalogCombatMap> factory,
-        FieldPortalPlan portalPlan,uint seed=1,int firstId=1,int maxPopulation=10000)
+        FieldPortalPlan portalPlan,uint seed=1,int firstId=1,int maxPopulation=10000) =>
+        CreateWorldCore(factory,portalPlan,null,(_,map,plan)=>map.Populate(plan),seed,firstId,maxPopulation);
+
+    // Explicit scenario selection. Real navigation may reject sampled positions;
+    // report every exclusion/failure, never silently replace the original population.
+    public FieldWorldAssembly CreateNavigableWorld(Func<FieldDefinition,CatalogCombatMap> factory,
+        FieldPortalPlan portalPlan,IReadOnlyCollection<int> fieldIds,
+        Action<FieldDefinition,MobRegenPlan,NavigablePopulationResult> report,
+        uint seed=1,int firstId=1,int maxPopulation=10000,int maxAttempts=32)
+    {
+        ArgumentNullException.ThrowIfNull(fieldIds);
+        ArgumentNullException.ThrowIfNull(report);
+        if(fieldIds.Count==0 || fieldIds.Distinct().Count()!=fieldIds.Count)
+            throw new ArgumentException("Empty or duplicate scenario fields");
+        if(maxAttempts is <1 or >256)throw new ArgumentOutOfRangeException(nameof(maxAttempts));
+        var selected=fieldIds.ToHashSet();
+        if(selected.Any(id=>!byId.TryGetValue(id,out var b) || b.Filename is null))
+            throw new ArgumentException("Scenario requires explicit regeneration files");
+        return CreateWorldCore(factory,portalPlan,selected,(field,map,plan)=>
+        {
+            var result=map.PopulateNavigable(plan,maxAttempts);
+            report(field,plan,result);
+        },seed,firstId,maxPopulation);
+    }
+
+    private FieldWorldAssembly CreateWorldCore(Func<FieldDefinition,CatalogCombatMap> factory,
+        FieldPortalPlan portalPlan,HashSet<int>? selected,
+        Action<FieldDefinition,CatalogCombatMap,MobRegenPlan> populate,
+        uint seed,int firstId,int maxPopulation)
     {
         ArgumentNullException.ThrowIfNull(factory);ArgumentNullException.ThrowIfNull(portalPlan);
         if(firstId<=0 || maxPopulation is <1 or >100000)throw new ArgumentException("Invalid population limits");
-        var available=Bindings.Where(b=>b.Filename is not null).ToDictionary(b=>b.Field.RuntimeId);
+        var available=Bindings.Where(b=>b.Filename is not null &&
+            (selected is null || selected.Contains(b.Field.RuntimeId))).ToDictionary(b=>b.Field.RuntimeId);
         var world=new CatalogCombatWorld(id=>
         {
             var binding=available[id];
@@ -69,7 +96,7 @@ public sealed class FieldPopulationSource
             var map=factory(binding.Field) ?? throw new InvalidOperationException("Null field factory result");
             if(map.MapId!=id || map.MobCount!=0 || map.Roster.Count!=0 || map.DropCount!=0)
                 throw new InvalidOperationException("Field factory must provide empty matching map");
-            map.Populate(plan);
+            populate(binding.Field,map,plan);
             return map;
         });
         foreach(int id in available.Keys.OrderBy(x=>x))world.Register(id);
@@ -78,7 +105,8 @@ public sealed class FieldPopulationSource
         {
             if(!available.ContainsKey(portal.SourceMapId) || !available.ContainsKey(portal.DestinationMapId))
             {
-                excluded.Add(new(portal.Id,"No explicit MobRegen file for field"));continue;
+                string reason=selected is null?"No explicit MobRegen file for field":"Field outside prepared scenario";
+                excluded.Add(new(portal.Id,reason));continue;
             }
             world.RegisterPortal(portal);
         }
