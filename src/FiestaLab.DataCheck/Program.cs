@@ -33,6 +33,7 @@ try
         var drops = await MonsterDropCatalog.LoadAsync(args[0],itemCatalog);
         Console.WriteLine($"Drop groups: {drops.GroupCount}, group rows: {drops.GroupRowCount}, mob rows: {drops.MobRowCount}");
         Console.WriteLine($"Item membership groups: {drops.MembershipGroupCount}");
+        Console.WriteLine($"Item index mismatches: {string.Join(",",drops.NameMismatchIds)}");
         Console.WriteLine($"Unresolved drop groups: {drops.UnresolvedGroups.Count}; unresolved item references: {drops.UnresolvedItemReferences.Count}");
         var slime = drops.Candidates("Slime","RouCos01");
         var potions = slime.Where(x => x.Rule.Group == "Potion01").Select(x => x.Item.Id).Distinct().Order().ToArray();

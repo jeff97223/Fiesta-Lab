@@ -28,12 +28,14 @@ public sealed class MonsterDropCatalog
     public int MembershipGroupCount => members.Count;
     public IReadOnlyList<string> UnresolvedGroups { get; }
     public IReadOnlyList<string> UnresolvedItemReferences { get; }
+    public IReadOnlyList<ushort> NameMismatchIds { get; }
 
     private MonsterDropCatalog(Dictionary<string, DropGroupRow[]> groups,
         Dictionary<string, InventoryItemDefinition[]> members, Dictionary<string, MobDropRow[]> mobs,
-        InventoryItemCatalog items)
+        InventoryItemCatalog items, HashSet<ushort> mismatches)
     {
         this.groups = groups; this.members = members; this.mobs = mobs; this.items = items;
+        NameMismatchIds = Array.AsReadOnly(mismatches.Order().ToArray());
         UnresolvedGroups = mobs.Values.SelectMany(x => x).SelectMany(x => x.Rules)
             .Where(x => x.RawRate > 0 && !groups.ContainsKey(x.Group)).Select(x => x.Group)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -50,7 +52,7 @@ public sealed class MonsterDropCatalog
         var found = new Dictionary<ushort, InventoryItemDefinition>();
         if (members.TryGetValue(reference, out var group))
             foreach (var item in group) found[item.Id] = item;
-        if (items.FindByIndex(reference) is { } exact) found[exact.Id] = exact;
+        if (items.FindByIndex(reference) is { } exact && !NameMismatchIds.Contains(exact.Id)) found[exact.Id] = exact;
         return Array.AsReadOnly(found.Values.OrderBy(x => x.Id).ToArray());
     }
 
@@ -109,14 +111,21 @@ public sealed class MonsterDropCatalog
             throw new InvalidDataException("Unexpected item server table");
         var membership = new Dictionary<string, Dictionary<ushort, InventoryItemDefinition>>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<int>();
+        var mismatches = new HashSet<ushort>();
         foreach (var row in server.Rows)
         {
             int id = MobCatalog.Number(row, "ID");
             if (!ids.Add(id)) throw new InvalidDataException("Duplicate ItemInfoServer ID");
             if (id < 0 || id >= ushort.MaxValue || items.Find((ushort)id) is not { } item) continue;
-            if (!row.TryGetValue("InxName", out var name) || name is not string index ||
-                !index.Equals(item.IndexName, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("ItemInfoServer name join mismatch");
+            if (!row.TryGetValue("InxName", out var name) || name is not string index)
+                throw new InvalidDataException("Missing ItemInfoServer index");
+            // NA2016 contains one known divergence (9157). Report all mismatches;
+            // do not infer server group membership for an uncertain join.
+            if (!index.Equals(item.IndexName, StringComparison.OrdinalIgnoreCase))
+            {
+                mismatches.Add((ushort)id);
+                continue;
+            }
             foreach (string column in new[] {"DropGroupA","DropGroupB"})
             {
                 if (!row.TryGetValue(column, out var raw) || raw is not string group)
@@ -191,6 +200,6 @@ public sealed class MonsterDropCatalog
             .ToDictionary(g => g.Key,g => g.ToArray(),StringComparer.OrdinalIgnoreCase),
             membership.ToDictionary(x => x.Key,x => x.Value.Values.OrderBy(i => i.Id).ToArray(),StringComparer.OrdinalIgnoreCase),
             mobRows.GroupBy(x => x.Mob,StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key,g => g.ToArray(),StringComparer.OrdinalIgnoreCase),items);
+                .ToDictionary(g => g.Key,g => g.ToArray(),StringComparer.OrdinalIgnoreCase),items,mismatches);
     }
 }
