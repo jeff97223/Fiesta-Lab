@@ -109,6 +109,28 @@ jobs:
         run: dotnet run --project tests/FiestaLab.FieldChecks/FiestaLab.FieldChecks.csproj -c Release
       - name: Field population checks
         run: dotnet run --project tests/FiestaLab.FieldPopulationChecks/FiestaLab.FieldPopulationChecks.csproj -c Release
+      - name: Verify original-data offline field scenario
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=.upstream/roumen-fields
+          mkdir -p "$root"/{World,BlockInfo,MobRegen}
+          while read -r file hash; do
+            curl --fail --location --max-time 60 --max-filesize 4194304 --output "$root/$file" "https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/$file"
+            test "$(git hash-object "$root/$file")" = "$hash"
+          done <<'EOF'
+          MobInfo.shn 690a7c19c424b839bcca0510c18d301fcf06a7b7
+          MobInfoServer.shn 52eb36866a909c6996f7a8083706e62b77004a22
+          MobWeapon.shn 9e58638e9a7c77a3490ce6479f3c70c5b169406f
+          MapInfo.shn 2d1c7f3216b853bdf2a0d85e920c104ce803555c
+          World/NPC.txt 14bd2afd93551de5ee5c53f0cedf43b4a54b52f2
+          World/Field.txt e2bba06526b734cb7a7293cdb0bae13a9ff3581e
+          BlockInfo/RouN.shbd ae2c57d7a6cc2dc4f58ce42c470a7503ce5fbfbc
+          BlockInfo/RouCos01.shbd 767a78d8b0643b07823533542ba9984056916448
+          MobRegen/RouN.txt 1782b057afb4867a8d9e385b0dc0e5b1c016abdb
+          MobRegen/RouCos01.txt 88f22adc7428f11a624c7859e2854084dfedf23f
+          EOF
+          dotnet run --project tests/FiestaLab.FieldPopulationChecks/FiestaLab.FieldPopulationChecks.csproj -c Release -- --roumen "$root"
       - name: Block navigation checks
         run: dotnet run --project tests/FiestaLab.BlockNavigationChecks/FiestaLab.BlockNavigationChecks.csproj -c Release
       - name: Navigable population checks
