@@ -111,3 +111,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-08 P1 J04 typed item pickup regression 823fc81bd68af42d36c1c0b2fe2c51c5131bc374
 
 2026-12-08 P1 J04 original drop catalog ba71611093817f7dff672b4a273bf4f844a0dc0b
+
+2026-12-08 P1 Roumen original item scenario afb8c06518912ebf2193cc1df0a5ce14ad8f6db7
