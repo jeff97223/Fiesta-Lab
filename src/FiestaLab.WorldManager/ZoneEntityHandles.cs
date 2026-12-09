@@ -9,6 +9,18 @@ public sealed class ZoneEntityHandles
     private readonly Dictionary<ushort, int> reverseMobs = new();
     private readonly Dictionary<ushort, int> reverseNpcs = new();
 
+    private readonly Dictionary<long, ushort> itemDrops = new();
+
+    public ushort? Drop(long runtimeId)
+    {
+        if (runtimeId <= 0) return null;
+        if (itemDrops.TryGetValue(runtimeId, out ushort handle)) return handle;
+        int next = 10500 + itemDrops.Count;
+        if (next > 13499) return null;
+        itemDrops.Add(runtimeId, (ushort)next);
+        return (ushort)next;
+    }
+
     public ushort? Mob(int runtimeId) => Allocate(runtimeId, mobs, reverseMobs, 1, 7999);
     public ushort? Npc(int rowId) => Allocate(rowId, npcs, reverseNpcs, 17084, 17339);
     public int? ResolveMob(ushort handle) => reverseMobs.TryGetValue(handle, out int id) ? id : null;
