@@ -172,6 +172,12 @@ try
         SpellAt(1,definition.Level,stats.Dexterity,staff.Aim.Value,definition.Evasion.Value,500)>0 &&
         SpellAt(1,definition.Level,stats.Dexterity,staff.Aim.Value,10000,500)==0,
         "NA2016 magical normal hit type responds to actual DEX/TH/TB, not only relative level");
+    var mobWeapon=rt.Data.Weapons.NormalAgainstPlayer(definition.Name) ?? throw new InvalidDataException("Missing original mob weapon");
+    var mobTiming=MobTimingProfiles.Create(mobWeapon);
+    Console.WriteLine($"Original profiles: mage HP={before.State.Hp}, Dex={stats.Dexterity}, Con={stats.Constitution}, staff={staff.Id}, " +
+        $"staff interval={combat.NormalAttackSpeed(rt.Data.InventoryItems)}, magic range={skill.Range}, swing={skill.SwingTimeMs}, cooldown={skill.CooldownMs}/{skill.GroupCooldownMs}; " +
+        $"mob WC={mobWeapon.MinPhysical}/{mobWeapon.MaxPhysical}, TH={mobWeapon.PhysicalHit}, range={mobWeapon.Range}, " +
+        $"windup={mobTiming.WindupTenths}, period={mobTiming.PeriodTenths}, starting distance squared={Distance(before.Position,candidate.Position)}");
     int now=1, nextMagic=1;
     var killPackets=new List<FiestaPacket>();
     bool killed=false, castHit=false, spentSpirit=false;
@@ -181,7 +187,14 @@ try
         {
             var frame=rt.World.Tick(now).Single(t=>t.MapId==forest);
             _=combat.SyncMobSight(10000,frame);
-            if(rt.World.Capture(combatRoute.Value).State.Hp==0) break;
+            var live=rt.World.Capture(combatRoute.Value);
+            foreach(var entry in frame.Mobs)
+            {
+                var strike=entry.Result;
+                if(strike.Victim==combatRoute.Value.Identity && (strike.Event is MobStrikeEvent.Started or MobStrikeEvent.Impact or MobStrikeEvent.Cancelled))
+                    Console.WriteLine($"Original incoming tick={now}: mob={entry.MobId}, selected={entry.MobId==candidate.RuntimeId}, event={strike.Event}, damage={strike.AppliedDamage}, distance squared={Distance(live.Position,strike.Motion.Position)}, player HP after frame={live.State.Hp}");
+            }
+            if(live.State.Hp==0) break;
         }
         var previous=rt.World.Health(forest,candidate.RuntimeId);
         bool cast=false;
@@ -210,12 +223,14 @@ try
         {
             var hit=combat.TickNormalAttack(10000,now,combat.NormalAttackSpeed(rt.Data.InventoryItems) ?? 1000,out var packets);
             killPackets.AddRange(packets);
+            if(hit.Hit is { } normal)
+                Console.WriteLine($"Original normal tick={now}: damage={normal.AppliedDamage}, missed={normal.Missed}, mobHP={normal.Health.Hp}");
             killed=hit.Hit?.Killed==true;
         }
     }
     Check(castHit && spentSpirit,"original Magic Missile damages real spawned mob and consumes real SP");
     var afterKill=rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value;
-    Console.WriteLine($"Original combat: {definitions[candidate.DefinitionId].Name} HP={candidate.Health.Hp}; " +
+    Console.WriteLine($"Original combat: {definitions[candidate.DefinitionId].Name} initialHP={candidate.Health.Hp}; remainingHP={rt.World.Health(forest,candidate.RuntimeId).Hp}; " +
         $"player HP={afterKill.State.Hp}; XP={afterKill.State.Progress.Experience}; killed={killed}");
     Check(killed && killPackets.Any(p=>p.Opcode==0x240B) &&
         afterKill.State.Progress.Experience>before.State.Progress.Experience,
