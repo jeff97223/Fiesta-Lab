@@ -1,0 +1,69 @@
+using System.Buffers.Binary;
+using FiestaLab.Core;
+using FiestaLibReloaded.Networking;
+
+namespace FiestaLab.WorldManager;
+
+// NA2016 ACT/SWING layouts. Motion uses actual server step endpoints;
+// speed is derived from the existing P1 100ms simulation, not a new physics rule.
+public static class ZoneMobMotionCodec
+{
+    private static void Point(Span<byte> body, PursuitPoint p)
+    {
+        if (p.X < 0 || p.Y < 0) throw new InvalidDataException("Negative wire position");
+        BinaryPrimitives.WriteUInt32LittleEndian(body,(uint)p.X);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[4..],(uint)p.Y);
+    }
+
+    public static FiestaPacket Move(ushort handle, PursuitPoint from, PursuitPoint to, bool running)
+    {
+        var body = new byte[22];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+        Point(body.AsSpan(2),from);
+        Point(body.AsSpan(10),to);
+        double dx=(double)to.X-from.X,dy=(double)to.Y-from.Y;
+        ushort speed=(ushort)Math.Clamp(Math.Round(Math.Sqrt(dx*dx+dy*dy)*10),1,ushort.MaxValue);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(18),speed);
+        return new FiestaPacket(running?(ushort)0x201A:(ushort)0x2018,body);
+    }
+
+    public static FiestaPacket Stop(ushort handle, PursuitPoint at)
+    {
+        var body=new byte[10];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+        Point(body.AsSpan(2),at);
+        return new FiestaPacket(0x2013,body);
+    }
+
+    public static FiestaPacket Swing(ushort mob, ushort victim, ushort speed, byte index)
+    {
+        var body=new byte[9];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,mob);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),victim);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(5),speed);
+        body[7]=index;
+        return new FiestaPacket(0x2447,body);
+    }
+
+    public static FiestaPacket Impact(ushort mob,ushort victim,int damage,int hp,ushort order,byte index)
+    {
+        if(damage<0 || hp<0 || order==0) throw new InvalidDataException("Invalid mob impact");
+        var body=new byte[16];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,mob);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),victim);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(6),(ushort)Math.Min(damage,ushort.MaxValue));
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),(uint)hp);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(12),order);
+        body[14]=index;
+        return new FiestaPacket(0x2448,body);
+    }
+
+    public static FiestaPacket Health(int hp,ushort order)
+    {
+        if(hp<0 || order==0) throw new InvalidDataException("Invalid player HP");
+        var body=new byte[6];
+        BinaryPrimitives.WriteUInt32LittleEndian(body,(uint)hp);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),order);
+        return new FiestaPacket(0x240E,body);
+    }
+}
