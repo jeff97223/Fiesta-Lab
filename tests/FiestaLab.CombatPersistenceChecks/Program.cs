@@ -184,10 +184,19 @@ try
         rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==200).Lot==3, "equipped starter and bag lots restored");
     Check(rosterRestart.MoveOwnedBagStack(101,1,ir,0,5)==Outcome.Missing &&
         rosterRestart.CaptureOwnedInventory(101,1,ir)==null, "inventory ownership enforced");
-    Check(rosterRestart.MoveOwnedBagStack(303,1,ir,0,1)==Outcome.Invalid &&
-        rosterRestart.MoveOwnedBagStack(303,1,ir,9,5)==Outcome.Invalid, "occupied destination and missing source unchanged");
-    Check(rosterRestart.MoveOwnedBagStack(303,1,ir,0,5)==Outcome.Ok &&
-        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==200).Slot==5, "whole stack moves without duplication");
+    Check(rosterRestart.MoveOwnedBagStack(303,1,ir,0,1)==Outcome.Ok &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Count==3 &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==200) is {Box:9, Slot:1, Lot:3} &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==201) is {Box:9, Slot:0, Lot:2},
+        "occupied distinct stacks exchange slots and preserve lots without duplication");
+    var beforeMissing=rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.ToArray();
+    Check(rosterRestart.MoveOwnedBagStack(303,1,ir,9,5)==Outcome.Invalid &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.SequenceEqual(beforeMissing),
+        "missing source leaves inventory unchanged");
+    Check(rosterRestart.MoveOwnedBagStack(303,1,ir,1,5)==Outcome.Ok &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==200) is {Box:9, Slot:5, Lot:3} &&
+        rosterRestart.CaptureOwnedInventory(303,1,ir)!.Cells.Single(c=>c.ItemId==201) is {Box:9, Slot:0, Lot:2},
+        "whole stack moves without duplication");
     Check(rosterRestart.Transfer(303,1,ir,2,new(10,0),out var invNext)==Outcome.Ok &&
         rosterRestart.MoveOwnedBagStack(303,1,ir,5,6)==Outcome.Missing, "transfer invalidates stale inventory route");
     Check(rosterRestart.Disconnect(303,1,invNext!.Value)==Outcome.Ok &&
