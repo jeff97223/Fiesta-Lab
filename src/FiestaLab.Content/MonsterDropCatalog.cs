@@ -18,13 +18,18 @@ public sealed record MobDropRow(string Map, string Mob, int MinLevel, int MaxLev
 public sealed record ResolvedDropCandidate(MobDropRow Row, MobDropRule Rule, DropGroupRow Group,
     InventoryItemDefinition Item);
 
-/// <summary>Original symbolic drop data. This resolves names, not original random selection semantics.</summary>
+public sealed record PlainDropRoll(IReadOnlyList<MapItemReward> Rewards, int UnsupportedSelections);
+
+/// <summary>Original drop data and ordinary, plain-item rule evaluation. Not full retail attribute or RNG parity.</summary>
 public sealed class MonsterDropCatalog
 {
     private readonly Dictionary<string, DropGroupRow[]> groups;
     private readonly Dictionary<string, InventoryItemDefinition[]> members;
     private readonly Dictionary<string, MobDropRow[]> mobs;
     private readonly InventoryItemCatalog items;
+    // Zone-owned table counters, shared across spawns of the same species/state.
+    // The original decrements the finite count after both rate gates, before item construction.
+    private readonly Dictionary<(MobDropRow Row,int Index),int> remaining = new();
     public int GroupCount => groups.Count;
     public int GroupRowCount => groups.Values.Sum(g => g.Length);
     public int MobRowCount => mobs.Values.Sum(g => g.Length);
@@ -94,6 +99,60 @@ public sealed class MonsterDropCatalog
         long levelThreshold=(diff<0 ? 1000 : (10-diff)*100)+chargedBonus;
         long rateThreshold=checked((long)fieldBonus+chargedBonus+abstateBonus)*rule.RawRate/1000;
         return levelRoll<levelThreshold && rateRoll<rateThreshold;
+    }
+
+    // Zone.c WordLot/DwrdLot/ByteLot use a thousand-scale inclusive quantity calculation.
+    public static int RollQuantity(DropGroupRow group,int roll)
+    {
+        if (roll is <0 or >=1000 || group.MinLot<=0 || group.MaxLot<group.MinLot)
+            throw new ArgumentOutOfRangeException(nameof(roll));
+        return checked((int)(group.MinLot+((long)group.MaxLot-group.MinLot+1)*roll/1000));
+    }
+
+    // Ordinary solo, state-zero P1 slice. A selection that needs attributes not
+    // represented in the current inventory is reported, not rerolled or replaced.
+    // Group index draws use an independent uniform index; the original uses a
+    // pre-shuffled RandomBox sequence, so this is not exact RNG sequence parity.
+    public PlainDropRoll RollPlain(string mob,string? breederGroup,int playerLevel,int mobLevel,
+        Func<int,int> draw,Func<MapItemReward,bool> encodable,int fieldBonus=1000)
+    {
+        ArgumentNullException.ThrowIfNull(draw);
+        ArgumentNullException.ThrowIfNull(encodable);
+        int Next(int limit)
+        {
+            int value=draw(limit);
+            if(value<0 || value>=limit) throw new InvalidOperationException("Drop draw outside range");
+            return value;
+        }
+        var rewards=new List<MapItemReward>();
+        int unsupported=0;
+        foreach(var row in MatchingRows(mob,breederGroup,0))
+        {
+            for(int index=0;index<row.Rules.Count;index++)
+            {
+                var rule=row.Rules[index];
+                if(rule.Rule!="r" || rule.RawRate<=0 || rule.Num==0) continue;
+                var key=(row,index);
+                bool unlimited=rule.Num is -1 or 65535;
+                int left=remaining.GetValueOrDefault(key,rule.Num);
+                if(!unlimited && left<=0) continue;
+                if(!PassRateGate(rule,playerLevel,mobLevel,Next(1000),Next(1000000),fieldBonus)) continue;
+                if(!unlimited) remaining[key]=left-1;
+                if(!groups.TryGetValue(rule.Group,out var entries)) { unsupported++; continue; }
+                var pool=entries.SelectMany(group=>ResolveItems(group.ItemReference)
+                    .Select(item=>new ResolvedDropCandidate(row,rule,group,item))).ToArray();
+                if(pool.Length==0) { unsupported++; continue; }
+                var chosen=pool[Next(pool.Length)];
+                int rawLot=RollQuantity(chosen.Group,Next(1000));
+                if(PlainReward(chosen,rawLot) is not MapItemReward plain)
+                { unsupported++; continue; }
+                if(chosen.Item.MaxLot is int maxLot && maxLot>0)
+                    plain=plain with { Lot=Math.Min(plain.Lot,maxLot) };
+                if(!encodable(plain)) { unsupported++; continue; }
+                rewards.Add(plain);
+            }
+        }
+        return new(rewards.AsReadOnly(),unsupported);
     }
 
     // Only the plain (unupgraded) item path currently has a representation in the inventory.
