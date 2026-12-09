@@ -947,6 +947,46 @@ try
           "failed third cast leaves exhausted SP persisted on close");
     Check(!wireMageSession.TryHandleStanceCommand(normalStance,out var closedStance) && closedStance.Count==0,
           "closed session cannot change stance");
+    // Timed cast protocol on a loaded owned session, using the edited in-memory SHN row.
+    var wireTimedRoot=Path.Combine(root,"wire-timed");
+    var wireTimedWorld=SpellWorld(movementEnabled:true);
+    var wireTimedStore=new JsonCombatCharacterStore(wireTimedRoot);
+    var wireTimedRoster=new AccountCharacterRoster(wireTimedRoot,wireTimedWorld,wireTimedStore,xpBands,
+        classStats:classCatalog,combatSkills:timedCatalog);
+    var wireTimedManager=new WorldSessions(transfers,wireTimedRoster,1);
+    Check(wireTimedRoster.Create(932,1,0,96,"WireTimed",1,new(10,0),42,mageAppearance,mageKit)==Outcome.Ok,
+        "timed wire fixture creates owned mage");
+    var wireTimed=wireTimedManager.Open(transfers.Issue(new WorldTransferIdentity(932,"wiretimed",1)),"wiretimed")!;
+    if(wireTimed.Select(0,out var wireTimedRoute)!=Outcome.Ok || wireTimedRoute is null)
+        throw new Exception("Missing timed route");
+    _=wireTimed.PrepareInitialZoneBurst(_=>"RouN",starterSkills,
+        cell=>Na2016PlainStarterAttributes.Resolve(starterCatalog,cell));
+    Check(wireTimed.MarkZoneLoadSent(wireTimedRoute.Value) && wireTimed.CompleteZoneLoad(mapComplete) &&
+        wireTimed.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs).Count==1 &&
+        wireTimed.ResolveVisibleMob(1,1000)==1,"timed wire fixture reaches loaded Zone");
+    int wireTimedSp=wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current;
+    Check(wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var timedMoving,moving:true) &&
+        timedMoving.Count==1 && timedMoving[0].Opcode==0x2434 &&
+        wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var timedStart) &&
+        timedStart.Count==1 && timedStart[0].Opcode==0x244E && wireTimed.TickObjectSkill(9).Count==0,
+        "timed wire sends start only and refuses an incantation while already moving");
+    Check(wireTimed.TryHandleSkillAbort(new FiestaLibReloaded.Networking.FiestaPacket(0x2437,Array.Empty<byte>()),out var timedAbort) &&
+        timedAbort.Count==1 && timedAbort[0].Opcode==0x2438 && wireTimed.TickObjectSkill(10).Count==0 &&
+        wireTimedWorld.Health(1,1).Hp==200,
+        "explicit wire abort sends cast-cut without damage");
+    Check(wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,10,out var timedSecond) &&
+        timedSecond.Count==1 && timedSecond[0].Opcode==0x244E,"wire incantation can restart after abort");
+    wireTimedWorld.Tick(11);
+    Check(wireTimed.MoveZoneStep(new(11,0))==Outcome.Ok &&
+        wireTimed.TickObjectSkill(11).Single().Opcode==0x2438 &&
+        wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp,
+        "owned movement produces a cast-cut packet with unchanged SP");
+    Check(wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,11,out var timedThird) &&
+        timedThird.Count==1 && wireTimed.TickObjectSkill(20).Count==0 &&
+        wireTimed.TickObjectSkill(21).Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x2457,0x2452}) &&
+        wireTimedWorld.Health(1,1).Hp<200 && wireTimed.TickObjectSkill(21).Count==0 &&
+        wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp-3 &&
+        wireTimed.Close()==Outcome.Ok,"completed wire incantation resolves exactly once at deadline");
     // Real simulation tick, not synthetic damage packets. A passive mob is provoked
     // by the owned player's physical attack from outside its own weapon reach.
     var mobSyncRoot=Path.Combine(root,"mob-sync");
@@ -1766,7 +1806,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=267) throw new Exception("Unexpected check count");
+if(count!=274) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
