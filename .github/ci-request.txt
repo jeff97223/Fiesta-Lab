@@ -182,3 +182,5 @@ M026-persistent-wallet 19080613b1dafc6717ea7d72cef6215e7e58d2da
 M026-native-merchant-tables d78610ce4b324199b1fef4ec4b4f38873489fa5a
 
 M026-merchant-session 81e4b035b95c47d2b58a0cc845ca06f1374bfb0b
+
+M026-merchant-sale 964bb2ace97ec781d8c48de4671fee1ecc1eb3de
