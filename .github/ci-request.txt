@@ -128,3 +128,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-08 P1 combat stance and gameplay routing 223 checks
 
 2026-12-08 P1 plain starter attributes and mage entry burst 228 checks
+
+2026-12-08 P1 owned inventory movement and weapon equipment 234 checks
