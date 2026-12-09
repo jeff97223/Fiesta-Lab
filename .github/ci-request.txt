@@ -174,3 +174,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 retry skill learning after definite-assignment fix d64c6497
 
 M026-2026-12-09-skill-scroll-network cf7970d8794f7ebe4cf4967347411d789e17d900
+
+M026-scroll-fixture-order 2b338a69e9e5a5f104a218a0da713d2753519d80
