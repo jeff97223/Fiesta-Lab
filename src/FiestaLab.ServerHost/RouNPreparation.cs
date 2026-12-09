@@ -45,7 +45,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         world.Register(map);
         var runtime = ServerRuntime.Compose(data, integrity, world, persistenceDirectory,
             new LoginWorld(1, "FiestaLab", 6), worldPort,
-            id => id == map ? zonePort : null, cell => Na2016PlainStarterAttributes.Resolve(data.Characters, cell), 10000);
+            id => id == map ? zonePort : null, cell => data.InventoryItems is { } items
+                ? Na2016PlainStarterAttributes.Resolve(items, cell)
+                : Na2016PlainStarterAttributes.Resolve(data.Characters, cell), 10000);
         return new(runtime, map, nav, population);
     }
 }
