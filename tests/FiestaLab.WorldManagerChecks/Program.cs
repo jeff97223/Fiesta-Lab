@@ -488,6 +488,22 @@ try
           killWire.Payload.Span[11]==1 && killWire.Payload.Span[12]==1 &&
           blastWire.Opcode==0x2457 && blastWire.Payload.Span.SequenceEqual(new byte[]{9,0,0x40,0x1F,0x70,0x17}),
           "miss, lethal flag and blast use separate wire fields");
+    var skillDamage2016=ZoneMagicSkillCodec.EncodeDamageNa2016(8000,skillWire,7,1,resolvedSpell);
+    var bytes2016=skillDamage2016.Payload.Span;
+    Check(skillDamage2016.Opcode==0x2452 && bytes2016.Length==19 &&
+          bytes2016[..5].SequenceEqual(skillBytes.AsSpan(0,5)) &&
+          bytes2016[5..].SequenceEqual(skillBytes.AsSpan(9)),
+          "NA2016 uses five-byte header and the same fourteen-byte target");
+    var skillMiss2016=ZoneMagicSkillCodec.EncodeDamageNa2016(8000,skillWire,8,2,new PlayerHitResult(0,new MapMobHealth(200,200),false){Missed=true});
+    var skillKill2016=ZoneMagicSkillCodec.EncodeDamageNa2016(8000,skillWire,9,3,new PlayerHitResult(20,new MapMobHealth(0,200),true));
+    Check(skillMiss2016.Payload.Span[7]==4 && skillMiss2016.Payload.Span[8]==0 &&
+          skillKill2016.Payload.Span[7]==1 && skillKill2016.Payload.Span[8]==1,
+          "NA2016 miss and death flags retain their target-relative offsets");
+    var skillAck=ZoneMagicSkillCodec.EncodeCastSuccess();
+    var skillFailure=ZoneMagicSkillCodec.EncodeCastFailure(0xFC6);
+    Check(skillAck.Opcode==0x2435 && skillAck.Payload.IsEmpty &&
+          skillFailure.Opcode==0x2434 && skillFailure.Payload.Span.SequenceEqual(new byte[]{0xC6,0x0F}),
+          "cast success is empty and cast failure carries the reference ushort error");
     Check(spellRoster.CastOwnedSkill(920,1,spellRoute,6000,1,9).Outcome==Outcome.Cooldown &&
           spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==3,
           "own cooldown exceeds animation and blocks duplicate cast");
@@ -1367,7 +1383,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=205) throw new Exception("Unexpected check count");
+if(count!=208) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
