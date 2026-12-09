@@ -40,6 +40,9 @@ public static class ZoneGameplayTransport
         Task<bool>? tick = null;
         try
         {
+            if (inventorySettings is not null)
+                foreach (var response in session.SyncItemSight(sightRadius))
+                    await zone.WritePacketAsync(response, token);
             worldRead = world.ReadPacketAsync(token).AsTask();
             zoneRead = zone.ReadPacketAsync(token).AsTask();
             tick = timer.WaitForNextTickAsync(token).AsTask();
@@ -72,6 +75,10 @@ public static class ZoneGameplayTransport
                         case 0x3C02:
                             if (portals is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
                             accepted = portals.TryHandle(packet, out reply, out transition);
+                            break;
+                        case 0x3009:
+                            if (inventorySettings is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
+                            accepted = session.TryHandlePickupCommand(packet, inventorySettings, sightRadius, out reply);
                             break;
                         case 0x300B:
                         case 0x300F:
@@ -146,6 +153,9 @@ public static class ZoneGameplayTransport
                                 portalSettings!, sightRadius, token))
                             return new(GameplayTransportEnd.ZoneNotLoaded);
                     }
+                    if (inventorySettings is not null)
+                        foreach (var response in session.SyncItemSight(sightRadius))
+                            await zone.WritePacketAsync(response, token);
                     zoneRead = zone.ReadPacketAsync(token).AsTask();
                 }
                 if (tick.IsCompleted)
@@ -164,6 +174,9 @@ public static class ZoneGameplayTransport
                         _ = session.TickNormalAttack(sightRadius, now, attackSpeedMs, out var replies);
                         foreach (var response in replies)
                             await zone.WritePacketAsync(response, token);
+                        if (inventorySettings is not null)
+                            foreach (var response in session.SyncItemSight(sightRadius))
+                                await zone.WritePacketAsync(response, token);
                     }
                     tick = timer.WaitForNextTickAsync(token).AsTask();
                 }
