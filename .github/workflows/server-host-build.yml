@@ -40,7 +40,7 @@ jobs:
           done
           test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
-      - name: Retrieve seventeen reviewed startup data files
+      - name: Retrieve reviewed startup and two-map data files
         shell: bash
         run: |
           python - <<'PY'
@@ -62,8 +62,18 @@ jobs:
               "14bd2afd93551de5ee5c53f0cedf43b4a54b52f2 91194 World/NPC.txt",
               "1782b057afb4867a8d9e385b0dc0e5b1c016abdb 1389 MobRegen/RouN.txt",
               "ae2c57d7a6cc2dc4f58ce42c470a7503ce5fbfbc 524296 BlockInfo/RouN.shbd",
+              "767a78d8b0643b07823533542ba9984056916448 2097160 BlockInfo/RouCos01.shbd",
+              "88f22adc7428f11a624c7859e2854084dfedf23f 32142 MobRegen/RouCos01.txt",
+              "9e2a598da3484545b5681eb154ca824b136b8d7b 3360780 ItemInfoServer.shn",
+              "a8bdfb364664b80b74300f4983a78e94d41b2a2f 81513 World/ItemDropGroup.txt",
+              "462403f5361bc449d15ebe2eb7390ed99e3b52d9 1372458 World/ItemDropTable.txt",
+              "cf131634f7d889fef32ce74a0f2944866877a070 22379 World/ParamFighterServer.txt",
+              "e8a17606ac720329f1fcb9a1f1a8efc7c210e0f5 22276 World/ParamClericServer.txt",
+              "d5078d85d7bd7b4b60422a4ebd44172c4e03bd5a 17025 World/ParamArcherServer.txt",
+              "4eb8b7d5b9f9c0125566dbf1c5abdfef8fdb4caa 22230 World/ParamMageServer.txt",
+              "1ffb30e12bbc1803e8cdeb67ce349246617dd90c 22487 World/ParamJokerServer.txt",
           ]
-          assert len(rows) == 17
+          assert len(rows) == 27
           for row in rows:
               digest, length, name = row.split()
               size = int(length)
