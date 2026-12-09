@@ -30,7 +30,7 @@ public sealed class EmuZoneDamage : IAttackDamage
     // The existing map-supplied roll remains deterministic until the general random policy is wired.
     public static int ResolveMagicSkill(int level,int intelligence,int minWeapon,int maxWeapon,
         int targetLevel,int mentalPower,int resistance,int minFlat,int maxFlat,int minRate,int maxRate,
-        int hitRate,int rollPermille)
+        int hitRate,int rollPermille,int? damageRollPermille=null)
     {
         var source = Combatant.FromBaseStats(level,
             [new(Stat.Int,intelligence),new(Stat.MAmin,minWeapon),new(Stat.MAmax,maxWeapon)]);
@@ -40,7 +40,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         if (rollPermille >= DamageCalculator.SkillHitRate(source,target,accuracy)) return 0;
         var skill = new Fiesta.Emu.Zone.Skill.ActiveSkillInfo((uint)minFlat,(uint)minRate,(uint)maxFlat,(uint)maxRate);
         return DamageCalculator.ResolveDamage(source,target,
-            new AttackModifiers {RollPermille=rollPermille,ForceCritical=false,Skill=skill},
+            new AttackModifiers {RollPermille=damageRollPermille ?? rollPermille,ForceCritical=false,Skill=skill},
             rule: EngagementRule.MagicalSkill);
     }
 
