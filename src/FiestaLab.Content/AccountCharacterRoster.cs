@@ -204,6 +204,13 @@ public sealed class AccountCharacterRoster
         return world.LootItem(route, dropId, range, catalog, bagCapacity);
     }
 
+    public IReadOnlyList<MapLootDrop>? CaptureOwnedVisibleItemDrops(long accountId, byte worldNumber,
+        CombatRoute route, int radius)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return null;
+        return world.CaptureVisibleItemDrops(route, radius);
+    }
+
     public IReadOnlyList<VisibleMob>? CaptureOwnedVisibleMobs(long accountId, byte worldNumber,
         CombatRoute route, int radius)
     {
