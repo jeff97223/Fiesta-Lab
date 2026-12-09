@@ -136,3 +136,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 unified original two-map runtime and combat profile data
 
 2026-12-09 P1 authoritative mob motion and incoming damage 251 world checks
+
+2026-12-09 P1 ordinary player resurrection and persistence 257 World checks
