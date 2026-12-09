@@ -55,6 +55,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private int lastMobFrame = -1;
         private bool normalAttackActive;
         private ZoneObjectSkillRequest? pendingSkillRequest;
+        private sealed record OpenMerchant(CombatRoute Route,NpcPlacement Npc,PursuitPoint Origin);
+        private OpenMerchant? openMerchant;
         private sealed record PendingScroll(byte Slot,ushort ItemId,ushort SkillId,long Due);
         private PendingScroll? pendingScroll;
         private long nextScrollUseTick;
@@ -660,6 +662,84 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             IsZoneLoaded && selected is CombatRoute route
                 ? owner.HandlesFor(route.MapId).ResolveNpc(handle) : null;
 
+        private static bool WithinMerchantRange(PursuitPoint a,PursuitPoint b)
+        {
+            long dx=(long)a.X-b.X,dy=(long)a.Y-b.Y;
+            return dx*dx+dy*dy<=1_000_000;
+        }
+
+        public void CloseMerchant() => openMerchant=null;
+
+        // Only a loaded character can open a merchant by a map-local NPC handle.
+        // Native opening range is 1000; subsequent menu actions use the opening position.
+        public bool TryOpenMerchant(FiestaPacket packet,ZonePortalSettings settings,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                packet.Opcode!=0x200A || packet.Payload.Length!=2) return false;
+            CloseMerchant();
+            ushort handle=BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span);
+            int? row=ResolveZoneNpc(handle);
+            string? map=settings.ResolveMapName(route.MapId);
+            var npc=settings.Catalog.Npcs.SingleOrDefault(n=>n.RowId==row &&
+                string.Equals(n.Map,map,StringComparison.OrdinalIgnoreCase));
+            if(npc is null || !NpcMerchantCatalog.IsSkillMerchant(npc)) return false;
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            var offers=settings.Merchants?.Find(npc.MobName);
+            if(state is null || state.Value.State.Hp==0 || !state.Value.State.Eligible ||
+                offers is null || !WithinMerchantRange(state.Value.Position,npc.Position)) return true;
+            var menu=ZoneMerchantCodec.SkillShop(handle,offers);
+            openMerchant=new(route,npc,state.Value.Position);
+            reply=new[]{menu};
+            return true;
+        }
+
+        // Resolve prices and item identity from the server-owned catalogue.
+        // Build projections before committing the atomic inventory/money snapshot.
+        public bool TryHandleMerchantPurchase(FiestaPacket packet,ZonePortalSettings settings,
+            ZoneInventorySettings inventorySettings,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                !ZoneMerchantCodec.TryReadPurchase(packet,out var itemId,out var lot)) return false;
+            IReadOnlyList<FiestaPacket> Refuse(ushort code)=>new[]{ZoneInventoryCodec.Ack(0x3004,code)};
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            if(openMerchant is not { } menu || menu.Route!=route || state is null ||
+                state.Value.State.Hp==0 || !state.Value.State.Eligible ||
+                !WithinMerchantRange(state.Value.Position,menu.Origin))
+            {
+                CloseMerchant();
+                reply=Refuse(0x204);return true;
+            }
+            if(settings.Merchants?.Offers(menu.Npc.MobName,itemId)!=true ||
+                inventorySettings.Catalog is not { } catalog ||
+                catalog.Find(itemId) is not {ItemClass:11,ItemType:1,MaxLot:1,BuyPrice:>0,BuyDemandLevel:>=0} item ||
+                lot!=1 || inventorySettings.BagCapacity is <1 or >1024)
+            {
+                reply=Refuse(0x203);return true;
+            }
+            if(state.Value.ClassStats is not { } stats || stats.Level<item.BuyDemandLevel.Value)
+            {reply=Refuse(0x211);return true;}
+            if(state.Value.Money is not long balance || balance<item.BuyPrice.Value)
+            {reply=Refuse(0x20B);return true;}
+            var inventory=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route);
+            if(inventory is null){reply=Refuse(0x203);return true;}
+            var used=inventory.Cells.Where(c=>c.Box==9).Select(c=>(int)c.Slot).ToHashSet();
+            int slot=Enumerable.Range(0,inventorySettings.BagCapacity).FirstOrDefault(i=>!used.Contains(i),-1);
+            if(slot<0){reply=Refuse(0x20A);return true;}
+            var cell=new CharacterItemCell(9,(ushort)slot,itemId,1);
+            var address=new ZoneItemAddress(9,(ushort)slot);
+            var delta=ZoneInventoryCodec.Cell(address,address,cell,inventorySettings.Attributes);
+            if(delta is null){reply=Refuse(0x203);return true;}
+            var result=owner.Roster.PurchaseOwnedMerchantScroll(AccountId,WorldNumber,route,itemId,
+                catalog,inventorySettings.BagCapacity,out var acquired);
+            if(result!=Outcome.Ok){reply=Refuse(result==Outcome.Full?(ushort)0x20A:(ushort)0x203);return true;}
+            if(acquired!=cell) throw new InvalidOperationException("Merchant cell allocation invariant broken");
+            reply=new[]{delta,ZoneMerchantCodec.Balance(balance-item.BuyPrice.Value),ZoneInventoryCodec.Ack(0x3004,0x201)};
+            return true;
+        }
+
         internal PortalRequest BeginZonePortal(int portalId, Func<int, PortalAccessProfile?> access) =>
             IsZoneLoaded && selected is CombatRoute route
                 ? owner.Roster.BeginOwnedPortal(AccountId, WorldNumber, route, portalId, access)
@@ -1185,6 +1265,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         private void ResetZoneLoad()
         {
+            CloseMerchant();
             pendingScroll=null;
             pendingSkillRequest=null;
             preparedLoad = null;

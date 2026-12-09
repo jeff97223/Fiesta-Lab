@@ -146,7 +146,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 ? new PortalAccessProfile(loadout.Stats.Level,false) : null;
         var portals = new ZonePortalSettings(data.Npcs,data.Mobs,runtime.Settings.ResolveMapName,
             runtime.Settings.ResolveMapId,(a,b)=>a!=b && world.IsRegistered(a) && world.IsRegistered(b),Access,
-            RevivePoint: id=>data.Fields.OrdinaryRevivePoint(id) is { } p && world.IsRegistered(p.MapId) ? p : null);
+            RevivePoint: id=>data.Fields.OrdinaryRevivePoint(id) is { } p && world.IsRegistered(p.MapId) ? p : null,
+            Merchants: NpcMerchantCatalog.Load(Path.Combine(root,"NPCItemList"),data.Npcs.Npcs,itemsCatalog));
         return new(runtime,town,nav,population) { ForestMapId=forest,Portals=portals,PlacementReports=reports };
     }
 }

@@ -81,6 +81,16 @@ public static class ZoneGameplayTransport
                             if (portals is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
                             accepted = portals.TryHandle(packet, out reply, out transition);
                             break;
+                        case 0x200B:
+                            accepted=packet.Payload.IsEmpty;
+                            if(accepted) session.CloseMerchant();
+                            reply=Array.Empty<FiestaPacket>();
+                            break;
+                        case 0x3003:
+                            if(portalSettings is null || inventorySettings is null)
+                                return new(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
+                            accepted=session.TryHandleMerchantPurchase(packet,portalSettings,inventorySettings,out reply);
+                            break;
                         case 0x104E:
                             if (portalSettings?.RevivePoint is null)
                                 return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);

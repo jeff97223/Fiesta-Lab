@@ -1171,6 +1171,65 @@ try
     ushort mappedNpc=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(typed[0].Payload.Span[150..]);
     Check(initialSession.Handle is >=8000 and <=9499 && mappedMob is >=1 and <=7999 &&
           mappedNpc is >=17084 and <=17339,"NA2016 typed handle ranges do not overlap");
+    // Real merchant table and price; synthetic NPC placement/definition for isolated wire tests.
+    var shopFixture=Path.Combine(root,"wire-merchant-npc.txt");
+    File.WriteAllText(shopFixture,string.Join("\n",new[]{
+        "#delimiter\\t\\x20".Replace("\\t","\t"),
+        "#Table ShineNPC","#ColumnName MobName Map Coord-X Coord-Y Direct NPCMenu Role RoleArg0",
+        "#Table LinkTable","#ColumnName argument MapServer MapClient Coord-X Coord-Y Direct Party",
+        "#recordin ShineNPC RouSkillRubi RouN 10 0 0 1 Merchant Skill","#End"}));
+    var shopNpcs=NpcPortalCatalog.FromTables(npcMapTable,Fiesta.Emu.Zone.Data.ShineTable.ParseFile(shopFixture));
+    var shopMobs=MobCatalog.FromTables(Make("MobInfo",ic,Info(100,"RouSkillRubi",100,1)),Make("MobInfoServer",sc,Server(100,"RouSkillRubi",0,0)));
+    var shopWorld=SpellWorld();
+    var shopRoot=Path.Combine(root,"wire-merchant");
+    var shopStore=new JsonCombatCharacterStore(shopRoot);
+    var shopRoster=new AccountCharacterRoster(shopRoot,shopWorld,shopStore,xpBands,classStats:classCatalog,combatSkills:combatSkillCatalog);
+    if(shopRoster.Create(939,1,0,102,"ShopArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
+        throw new Exception("Missing merchant character");
+    shopStore.Save(shopStore.Load(102)! with {Money=100,Level=3,Experience=xpBands.At(3).PreviousExperience,
+        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp)});
+    var shopManager=new WorldSessions(transfers,shopRoster,1);
+    var shopSession=shopManager.Open(transfers.Issue(new WorldTransferIdentity(939,"shoparcher",1)),"shoparcher")
+        ?? throw new Exception("Missing shop session");
+    var shopReservation=shopSession.PrepareZoneEntry(0) ?? throw new Exception("Missing shop reservation");
+    if(shopSession.RedeemZoneEntry(shopReservation,1,out var shopRoute)!=Outcome.Ok || shopRoute is null)
+        throw new Exception("Missing shop route");
+    _=shopSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    if(!shopSession.MarkZoneLoadSent(shopRoute.Value) || !shopSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing shop load");
+    _=shopSession.BuildInitialSight(10000,_=>"RouN",shopNpcs,shopMobs);
+    var merchantSettings=new ZonePortalSettings(shopNpcs,shopMobs,_=>"RouN",_=>1,(_,_)=>false,_=>null,Merchants:merchants);
+    var clickShop=new FiestaLibReloaded.Networking.FiestaPacket(0x200A,new byte[]{0xBC,0x42});
+    var buyAim=new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x38,0x18,1,0,0,0});
+    Check(shopSession.TryHandleMerchantPurchase(buyAim,merchantSettings,scrollSettings,out var noShop) &&
+        noShop.Single().Payload.Span.SequenceEqual(new byte[]{4,2}) && shopStore.Load(102)!.Money==100,
+        "purchase without an open merchant is refused");
+    Check(shopSession.TryOpenMerchant(clickShop,merchantSettings,out var shopOpen) &&
+        shopOpen.Single().Opcode==0x3C0A && shopOpen.Single().Payload.Span.SequenceEqual(ZoneMerchantCodec.SkillShop(17084,rubi).Payload.Span),
+        "NPC click opens its original skill-shop list");
+    Check(shopSession.TryHandleMerchantPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x38,0x18,2,0,0,0}),
+        merchantSettings,scrollSettings,out var badLot) && badLot.Single().Payload.Span.SequenceEqual(new byte[]{3,2}) &&
+        shopStore.Load(102)!.Money==100,"unsupported multi-scroll request cannot debit funds");
+    Check(shopSession.TryHandleMerchantPurchase(buyAim,merchantSettings,scrollSettings,out var bought) &&
+        bought.Select(x=>(int)x.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3004}) &&
+        bought[1].Payload.Span.SequenceEqual(new byte[]{59,0,0,0,0,0,0,0}) &&
+        bought[2].Payload.Span.SequenceEqual(new byte[]{1,2}) &&
+        shopStore.Load(102)!.Money==59 && shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.ItemId==6200),
+        "wire purchase commits original price, item, balance and success ack");
+    Check(shopSession.TryHandleMerchantPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x4C,0x18,1,0,0,0}),
+        merchantSettings,scrollSettings,out var tooDear) && tooDear.Single().Payload.Span.SequenceEqual(new byte[]{11,2}) &&
+        shopStore.Load(102)!.Money==59,"merchant keeps funds on insufficient balance");
+    shopSession.CloseMerchant();
+    Check(shopSession.TryHandleMerchantPurchase(buyAim,merchantSettings,scrollSettings,out var closedShop) &&
+        closedShop.Single().Payload.Span.SequenceEqual(new byte[]{4,2}) && shopStore.Load(102)!.Money==59,
+        "closing shop invalidates later purchase requests");
+    ushort boughtSlot=shopStore.Load(102)!.Inventory!.Cells.Single(c=>c.ItemId==6200).Slot;
+    Check(shopSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{(byte)boughtSlot,9}),scrollSettings,0,out _) &&
+        shopSession.TickSkillScroll(scrollSettings,scrollDue).Any(x=>x.Opcode==0x4804) &&
+        shopStore.Load(102)!.LearnedSkills!.Contains((ushort)4000) &&
+        !shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.ItemId==6200) && shopStore.Load(102)!.Money==59,
+        "naturally purchased scroll is learned and consumed without fixture injection");
+    Check(shopSession.Close()==Outcome.Ok,"merchant scenario saves on disconnect");
     // Exercise the real session-owned skill dispatcher, not a second damage implementation.
     var wireMageRoot=Path.Combine(root,"wire-mage");
     var wireMageWorld=SpellWorld();
@@ -2108,7 +2167,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=319) throw new Exception("Unexpected check count");
+if(count!=327) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

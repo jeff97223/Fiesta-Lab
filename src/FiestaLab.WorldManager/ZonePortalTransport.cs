@@ -14,7 +14,8 @@ public sealed record ZonePortalSettings(
     Func<int, int, bool> CanReloadOnCurrentZone,
     Func<int, PortalAccessProfile?> Access,
     CrossZoneSettings? CrossZone = null,
-    Func<int,(int MapId,PursuitPoint Position)?>? RevivePoint = null);
+    Func<int,(int MapId,PursuitPoint Position)?>? RevivePoint = null,
+    NpcMerchantCatalog? Merchants = null);
 
 // The provider must independently authenticate and authorize the replacement peer for
 // the exact account/session and destination route. No address-only or checksum-only fallback.
@@ -45,6 +46,7 @@ internal sealed class ZonePortalTransport(WorldSessions.Session session, ZonePor
         {
             if (packet.Payload.Length != 2) return false;
             Cancel();
+            if(session.TryOpenMerchant(packet,settings,out reply)) return true;
             ushort handle = BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span);
             int? row = session.ResolveZoneNpc(handle);
             string? sourceName = settings.ResolveMapName(source);
