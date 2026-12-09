@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FiestaLab.Content;
 
-// The first executable family is a single-enemy magical strike (instant or timed cast).
+// Executable P1 family: simple single-enemy strikes (magical and reviewed physical).
 // Unsupported effects are not reinterpreted as damage. All numeric gameplay values come from files.
 public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLevel, int UseClass,
     int Sp, int Range, int CooldownMs, int CooldownGroup, int GroupCooldownMs,
@@ -14,6 +14,7 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
 {
     public int CastTimeMs { get; init; }
     public bool IsMovingSkill { get; init; }
+    public bool IsPhysical { get; init; }
 }
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
@@ -23,18 +24,22 @@ public sealed class CombatSkillCatalog
     private readonly Dictionary<ushort, InstantMagicSkill> skills;
     private readonly Dictionary<int, HashSet<int>> classes;
     private readonly Dictionary<ushort, MagicWeaponPower> weapons;
+    private readonly Dictionary<ushort, MagicWeaponPower> physicalWeapons;
     private CombatSkillCatalog(Dictionary<ushort, InstantMagicSkill> skills,
-        Dictionary<int, HashSet<int>> classes, Dictionary<ushort, MagicWeaponPower> weapons)
+        Dictionary<int, HashSet<int>> classes, Dictionary<ushort, MagicWeaponPower> weapons,
+        Dictionary<ushort,MagicWeaponPower> physicalWeapons)
     {
         this.skills = skills;
         this.classes = classes;
         this.weapons = weapons;
+        this.physicalWeapons=physicalWeapons;
     }
 
     public InstantMagicSkill? Find(ushort id) => skills.GetValueOrDefault(id);
     public bool CanUse(InstantMagicSkill skill, int characterClass, int level) =>
         level >= skill.DemandLevel && classes.TryGetValue(skill.UseClass, out var set) && set.Contains(characterClass);
     public MagicWeaponPower? Weapon(ushort id) => weapons.TryGetValue(id, out var value) ? value : null;
+    public MagicWeaponPower? PhysicalWeapon(ushort id) => physicalWeapons.TryGetValue(id,out var value) ? value : null;
 
     public static async Task<CombatSkillCatalog> LoadAsync(string directory, CharacterCreationCatalog defaults)
     {
@@ -71,47 +76,62 @@ public sealed class CombatSkillCatalog
         var activeRows = Unique(active);
         var serverRows = Unique(server);
         var viewRows = Unique(view);
+        var columns = matrix.Schema.Columns.Where(c => c.Name != "UseClass").Select(c => c.Name).ToArray();
+        var allows = matrix.Rows.ToDictionary(r => N(r,"UseClass"),
+            r => columns.Select((name,i) => (name,id:i+1)).Where(x => N(r,x.name) != 0).Select(x => x.id).ToHashSet());
+        // Load the ordinary archer physical family even though its combat skills
+        // are learned later, not granted to a newly created archer. Runtime
+        // ownership/class/level gates below the catalogue are unchanged.
+        var archerGroups=allows.Where(pair=>pair.Value.Contains(11) && pair.Value.Count<columns.Length)
+            .Select(pair=>pair.Key).ToHashSet();
         var definitions = new Dictionary<ushort, InstantMagicSkill>();
-        foreach (int id in wanted)
+        foreach (int id in wanted.Concat(activeRows.Where(pair=>archerGroups.Contains(N(pair.Value,"UseClass")))
+                     .Select(pair=>pair.Key)).Distinct())
         {
             if (!activeRows.TryGetValue(id, out var a) || !serverRows.TryGetValue(id, out var s) ||
                 !viewRows.TryGetValue(id, out var v)) continue;
+            if(id<0 || id>=ushort.MaxValue) continue;
             string name = S(a, "InxName");
             if (name != S(s, "InxName") || name != S(v, "InxName")) continue;
+            bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0 && archerGroups.Contains(N(a,"UseClass"));
+            bool magical=wanted.Contains(id) && N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
+            if(!physical && !magical) continue;
             // Do not turn heals, buffs, item skills or field/area casts into a single-target strike.
-            if (N(s,"SkillHitType") != 1 || N(a,"First") != 0 || N(a,"Last") != 0 ||
-                N(a,"EffectType") != 1 || N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
+            if (N(a,"First") != 0 || N(a,"Last") != 0 ||
+                N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
                 N(a,"Range") <= 0 ||
                 N(a,"HP") != 0 || N(a,"HPRate") != 0 || N(a,"LP") != 0 || N(a,"SPRate") != 0 ||
                 N(a,"UseItem") != 0 || N(a,"DemandItem1") != 0 || N(a,"DemandItem2") != 0 ||
                 N(a,"DemandSoul") != 0 || N(a,"HitID") != 0 ||
-                N(a,"MinWC") != 0 || N(a,"MaxWC") != 0 || N(a,"MinWCRate") != 0 || N(a,"MaxWCRate") != 0 ||
+                (magical && (N(a,"MinWC") != 0 || N(a,"MaxWC") != 0 || N(a,"MinWCRate") != 0 || N(a,"MaxWCRate") != 0)) ||
+                (physical && (N(a,"MinMA") != 0 || N(a,"MaxMA") != 0 || N(a,"MinMARate") != 0 || N(a,"MaxMARate") != 0)) ||
                 new[]{"A","B","C","D"}.Any(k => S(a,"StaName"+k) != "-" && S(a,"StaName"+k) != "") ||
                 new[]{"A","B","C","D","E"}.Any(k => N(a,"SpecialIndex"+k) != 0)) continue;
-            int demand = N(v,"uiDemandLv"), min = N(a,"MinMA"), max = N(a,"MaxMA");
-            int minRate = N(a,"MinMARate"), maxRate = N(a,"MaxMARate");
+            string power=physical?"WC":"MA";
+            int demand = N(v,"uiDemandLv"), min = N(a,"Min"+power), max = N(a,"Max"+power);
+            int minRate = N(a,"Min"+power+"Rate"), maxRate = N(a,"Max"+power+"Rate");
             if (demand <= 0 || min < 0 || max < min || minRate < 0 || maxRate < 0 ||
                 (max == 0 && maxRate == 0)) continue;
             var skill = new InstantMagicSkill((ushort)id,name,demand,N(a,"UseClass"),N(a,"SP"),N(a,"Range"),
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
-                N(s,"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
-                { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0 };
+                N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
+                { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
                 skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)
-                throw new InvalidDataException("Invalid instant magic skill: " + name);
+                throw new InvalidDataException("Invalid simple combat skill: " + name);
             definitions.Add(skill.Id, skill);
         }
-        var columns = matrix.Schema.Columns.Where(c => c.Name != "UseClass").Select(c => c.Name).ToArray();
-        var allows = matrix.Rows.ToDictionary(r => N(r,"UseClass"),
-            r => columns.Select((name,i) => (name,id:i+1)).Where(x => N(r,x.name) != 0).Select(x => x.id).ToHashSet());
         var powers = new Dictionary<ushort, MagicWeaponPower>();
+        var physicalPowers=new Dictionary<ushort,MagicWeaponPower>();
         foreach (var (id,row) in Unique(items))
         {
             if (id < 0 || id >= ushort.MaxValue || N(row,"Class") != 5) continue;
             int min = N(row,"MinMA"), max = N(row,"MaxMA");
             if (min >= 0 && max >= min) powers.Add((ushort)id,new(min,max));
+            min=N(row,"MinWC");max=N(row,"MaxWC");
+            if(min>=0 && max>=min) physicalPowers.Add((ushort)id,new(min,max));
         }
-        return new(definitions,allows,powers);
+        return new(definitions,allows,powers,physicalPowers);
     }
 }

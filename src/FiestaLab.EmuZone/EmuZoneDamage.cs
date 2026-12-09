@@ -66,6 +66,26 @@ public sealed class EmuZoneDamage : IAttackDamage
             rule: EngagementRule.MagicalSkill);
     }
 
+    // NA2016 physical-skill rule (SkillHitType=0): the skill row's flat/rate
+    // weapon bonuses and its own SkilPyHitRate, not the normal-swing 850.
+    public static int ResolvePhysicalSkill(PhysicalAttackProfile a,PhysicalDefenseProfile d,
+        int minFlat,int maxFlat,int minRate,int maxRate,int hitRate,int accuracyRoll,int damageRoll)
+    {
+        if(accuracyRoll is <0 or >1000 || damageRoll is <0 or >1000 ||
+            minFlat<0 || maxFlat<minFlat || minRate<0 || maxRate<0 || hitRate<0)
+            throw new ArgumentOutOfRangeException(nameof(accuracyRoll));
+        var source=Combatant.FromBaseStats(a.Level,[new(Stat.Str,a.Strength),new(Stat.Dex,a.Dexterity)]);
+        var item=source.Parameters.Plus(StatModifier.Item);
+        item[Stat.WCmin]=a.Minimum; item[Stat.WCmax]=a.Maximum; item[Stat.TH]=a.Aim;
+        var target=Combatant.FromBaseStats(d.Level,[new(Stat.Con,d.Constitution),new(Stat.AC,d.Armour),
+            new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        var accuracy=new Fiesta.Emu.Zone.Skill.ActiveSkillInfoServer((uint)hitRate,Fiesta.Emu.Zone.Skill.SkillHitType.AsNormal);
+        if(accuracyRoll>=DamageCalculator.SkillHitRate(source,target,accuracy)) return 0;
+        var skill=new Fiesta.Emu.Zone.Skill.ActiveSkillInfo((uint)minFlat,(uint)minRate,(uint)maxFlat,(uint)maxRate);
+        return DamageCalculator.ResolveDamage(source,target,
+            new AttackModifiers {RollPermille=damageRoll,ForceCritical=false,Skill=skill},rule:EngagementRule.PhysicalSkill);
+    }
+
     // NA2016 normal physical branch: 850 * TH/TB before special modifiers.
     // Reuse the reviewed calculator for the same neutral-stat result.
     public static double NormalAccuracyPermille(PhysicalAttackProfile a,PhysicalDefenseProfile d)

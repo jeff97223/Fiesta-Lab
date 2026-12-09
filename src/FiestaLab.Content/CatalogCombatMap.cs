@@ -290,9 +290,13 @@ public sealed class CatalogCombatMap
     {
         int? Resolve()
         {
-            if (!instances.TryGetValue(id,out var slot) ||
-                slot.Definition.MentalPower is not int men || slot.Definition.MagicResistance is not int mr)
-                return null;
+            if (!instances.TryGetValue(id,out var slot)) return null;
+            if(skill.IsPhysical)
+                return EmuZoneDamage.ResolvePhysicalSkill(new PhysicalAttackProfile(stats.Level,stats.Strength,weapon.Minimum,weapon.Maximum)
+                    {Dexterity=stats.Dexterity,Aim=playerAttack(attacker).Aim},slot.Definition.Defense,
+                    skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,skill.HitRate,
+                    physicalRoll?.Invoke() ?? roll,physicalRoll?.Invoke() ?? roll);
+            if(slot.Definition.MentalPower is not int men || slot.Definition.MagicResistance is not int mr) return null;
             return EmuZoneDamage.ResolveMagicSkill(stats.Level,stats.Intelligence,weapon.Minimum,weapon.Maximum,
                 slot.Definition.Level,men,mr,skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,
                 skill.HitRate,magicRoll?.Invoke() ?? roll,magicRoll?.Invoke(),

@@ -255,7 +255,8 @@ public sealed class AccountCharacterRoster
         if (inventory is null) return new(Outcome.Invalid,null);
         var worn = inventory.Cells.Where(c=>c.Box==8).ToArray();
         if (worn.Length>1) return new(Outcome.Invalid,null);
-        MagicWeaponPower? weapon = worn.Length==0 ? new MagicWeaponPower(0,0) : combatSkills.Weapon(worn[0].ItemId);
+        MagicWeaponPower? weapon = worn.Length==0 ? new MagicWeaponPower(0,0) :
+            skill.IsPhysical ? combatSkills.PhysicalWeapon(worn[0].ItemId) : combatSkills.Weapon(worn[0].ItemId);
         if (weapon is not MagicWeaponPower power) return new(Outcome.Invalid,null);
         var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving);
         AdvanceAfterReward(route,before.Value,result);

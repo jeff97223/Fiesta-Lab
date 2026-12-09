@@ -658,6 +658,55 @@ try
         movingRoster.CaptureOwned(933,1,movingRoute)!.Value.Spirit!.Value.Current==movingSp-3 &&
         movingRoster.CompleteOwnedSkill(933,1,movingRoute,1)?.Outcome==Outcome.Missing,
         "real movement after launch preserves the committed impact and spends SP once");
+    var aiming=combatSkillCatalog.Find(4000);
+    var powerShot=combatSkillCatalog.Find(4020);
+    var archerKit=starterCatalog.Find(11) ?? throw new Exception("Missing original Archer kit");
+    Check(aiming is {IndexName:"AimingShot01",IsPhysical:true,DemandLevel:3,CastTimeMs:100,IsMovingSkill:false,
+        Sp:5,Range:450,CooldownMs:7000,Minimum:126,Maximum:144,HitRate:905,SwingTimeMs:533,HitTimeMs:233} &&
+        powerShot is {IndexName:"PowerShot01",IsPhysical:true,DemandLevel:5,CastTimeMs:100,Minimum:207,Maximum:237} &&
+        combatSkillCatalog.Find(4060)==null && combatSkillCatalog.Find(4120)==null,
+        "original archer direct-strike rows retained; stateful shots are not converted to plain damage");
+    Check(archerKit.WeaponId==1250 && !archerKit.SkillIds.Contains((ushort)4000) &&
+        combatSkillCatalog.CanUse(aiming!,11,3) && !combatSkillCatalog.CanUse(aiming!,11,2) &&
+        !combatSkillCatalog.CanUse(aiming!,16,3) && combatSkillCatalog.PhysicalWeapon(1250) is {Maximum:>0},
+        "real archer bow and class/level gates; new characters are not granted learned skills");
+    var archerRoot=Path.Combine(root,"archer-aiming");
+    var archerWorld=SpellWorld(targetHp:500,movementEnabled:true);
+    var archerStore=new JsonCombatCharacterStore(archerRoot);
+    var archerRoster=new AccountCharacterRoster(archerRoot,archerWorld,archerStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var archerStats=classCatalog.Find(11,3) ?? throw new Exception("Missing original Archer level 3");
+    // Isolated trusted test setup: represent a previously learned Aiming Shot.
+    // No original defaults or production learning flow changed.
+    var learnedArcher=archerKit with {SkillIds=archerKit.SkillIds.Append((ushort)4000).ToArray()};
+    Check(archerRoster.Create(935,1,0,99,"AimArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},learnedArcher)==Outcome.Ok,
+        "learned-skill archer fixture created without editing starter tables");
+    archerStore.Save(archerStore.Load(99)! with {Level=3,Experience=xpBands.At(3).PreviousExperience,
+        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp)});
+    if(archerRoster.Connect(935,1,0,99,out var archerEntry)!=Outcome.Ok || archerEntry is null)
+        throw new Exception("Missing archer route");
+    var archerRoute=archerEntry.Value;
+    int archerSp=archerRoster.CaptureOwned(935,1,archerRoute)!.Value.Spirit!.Value.Current;
+    Check(archerRoster.CastOwnedSkill(935,1,archerRoute,4020,1,0).Outcome==Outcome.Invalid &&
+        archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,0,moving:true).Outcome==Outcome.Cooldown &&
+        archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,0) is {Outcome:Outcome.Ok,Hit:null},
+        "actual Aiming Shot requires stationary cast and does not grant Power Shot");
+    archerWorld.Tick(1);
+    Check(archerRoster.MoveOwned(935,1,archerRoute,new(11,0))==Outcome.Ok &&
+        archerRoster.CompleteOwnedSkill(935,1,archerRoute,1)?.Outcome==Outcome.Missing &&
+        archerWorld.Health(1,1).Hp==500 &&
+        archerRoster.CaptureOwned(935,1,archerRoute)!.Value.Spirit!.Value.Current==archerSp,
+        "actual archer incantation interrupted by movement without damage or SP");
+    var bowPower=combatSkillCatalog.PhysicalWeapon(1250)!.Value;
+    int expectedAim=EmuZoneDamage.ResolvePhysicalSkill(new PhysicalAttackProfile(3,archerStats.Strength,bowPower.Minimum,bowPower.Maximum)
+        {Dexterity=archerStats.Dexterity},spellMobs.Get("SpellFixture").Defense,126,144,0,0,905,500,500);
+    Check(expectedAim>0 && archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,1) is {Outcome:Outcome.Ok,Hit:null} &&
+        archerRoster.CompleteOwnedSkill(935,1,archerRoute,4)==null &&
+        archerRoster.CompleteOwnedSkill(935,1,archerRoute,5) is {Outcome:Outcome.Ok,SkillLaunched:true,Hit:{AppliedDamage:>0}} &&
+        archerWorld.Health(1,1).Hp==500-expectedAim &&
+        archerRoster.CaptureOwned(935,1,archerRoute)!.Value.Spirit!.Value.Current==archerSp-5 &&
+        archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,6).Outcome==Outcome.Cooldown,
+        "Aiming Shot uses real physical coefficients and timed launch, spends SP once and starts cooldown");
     var abortPacket=ZoneMagicSkillCodec.EncodeAbort(0x1234);
     Check(abortPacket.Opcode==0x2438 && abortPacket.Payload.Span.SequenceEqual(new byte[]{0x34,0x12}),
         "original abort broadcast carries the caster handle");
@@ -1883,7 +1932,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=283) throw new Exception("Unexpected check count");
+if(count!=289) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
