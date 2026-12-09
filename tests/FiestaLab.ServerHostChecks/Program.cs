@@ -56,6 +56,9 @@ try
     Check(rt.World.RegisteredCount==2 && rt.World.LoadedCount==0 && two.Portals is not null &&
           rt.Settings.ResolveMapId("RouCos01")==forest && rt.Settings.ResolveZonePort(forest)==9011,
           "executable preparation registers real forest lazily on the same Zone");
+    Check(two.Portals?.RevivePoint?.Invoke(two.MapId)==(two.MapId,new PursuitPoint(4700,5748)) &&
+          two.Portals?.RevivePoint?.Invoke(forest)==(forest,new PursuitPoint(8839,13139)),
+          "original FieldList regeneration points are used by both registered maps");
     var gate = rt.Data.Npcs.Gates.Single(g=>g.Npc.Map=="RouN" && g.Npc.Argument=="GateRou2");
     var backGate = rt.Data.Npcs.Gates.Single(g=>g.Npc.Map=="RouCos01" && g.Npc.Argument=="GateRouCos011");
     var kit = rt.Data.Characters.Find(1)!;
@@ -90,7 +93,7 @@ try
           rt.Roster.Disconnect(800,1,reentered.Value)==Outcome.Ok,
           "reconnection can restore a character in the populated map");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 30) throw new InvalidOperationException("Unexpected check count");
+    if (count != 31) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
