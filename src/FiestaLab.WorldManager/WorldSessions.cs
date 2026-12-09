@@ -648,9 +648,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (!advertisedDrops.TryGetValue(handle, out long dropId)) return true;
             var drops = owner.Roster.CaptureOwnedVisibleItemDrops(AccountId, WorldNumber, route, sightRadius);
             var drop = drops?.FirstOrDefault(d => d.Id == dropId);
-            if (drop is not { Id: > 0, Item: { IsValid: true } item }) return true;
+            if (drop is not MapLootDrop found || found.Id <= 0 ||
+                found.Item is not MapItemReward item || !item.IsValid) return true;
             reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x345) });
-            if (drop.Value.Owner != route.Identity) return true;
+            if (found.Owner != route.Identity) return true;
             reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x343) });
             var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route);
             if (settings.Catalog is not { } catalog || catalog.Find(item.ItemId) is null || inventory is null)
