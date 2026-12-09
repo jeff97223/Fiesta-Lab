@@ -27,11 +27,14 @@ public sealed class EmuZoneDamage : IAttackDamage
     }
 
     // First magic skill slice: use upstream magical rules and actual base/equipped stats.
-    // The existing map-supplied roll remains deterministic until the general random policy is wired.
+    // Legacy deterministic callers use one roll; the populated host supplies independent
+    // accuracy and damage rolls without changing the source skill/class parameters.
     public static int ResolveMagicSkill(int level,int intelligence,int minWeapon,int maxWeapon,
         int targetLevel,int mentalPower,int resistance,int minFlat,int maxFlat,int minRate,int maxRate,
         int hitRate,int rollPermille,int? damageRollPermille=null)
     {
+        if (rollPermille is < 0 or > 1000 || damageRollPermille is < 0 or > 1000)
+            throw new ArgumentOutOfRangeException(nameof(rollPermille));
         var source = Combatant.FromBaseStats(level,
             [new(Stat.Int,intelligence),new(Stat.MAmin,minWeapon),new(Stat.MAmax,maxWeapon)]);
         var target = Combatant.FromBaseStats(targetLevel,[new(Stat.Men,mentalPower),new(Stat.MR,resistance)]);
