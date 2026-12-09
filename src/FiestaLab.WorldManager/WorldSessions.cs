@@ -614,7 +614,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             // Semantic refusal is silent in the reference; do not terminate a loaded peer.
             if (requested is not (1 or 2) || state is null || state.Value.State.Hp <= 0) return true;
-            bool stop = stance != requested && requested == 1 && normalAttackActive;
+            bool stop = requested == 1 && normalAttackActive;
             stance = requested;
             if (stance == 1) normalAttackActive = false;
             var body = new byte[3];
