@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Fiesta.Collab.Shn.Crypto;
 using FiestaLab.Core;
+using FiestaLab.Content;
 using FiestaLab.Login;
 using FiestaLab.ServerHost;
 using FiestaLab.WorldManager;
@@ -45,8 +46,51 @@ try
         Check(firstId == deniedId && firstId == invalidDataId && firstId == secondId,
             "restart and refused admissions retain identity; subsequent valid connection succeeds on same host");
     }
+    // Same preparation method as the executable's two-map scenario, no network
+    // admission or artificial combat statistics. Start at the original gate
+    // to isolate portal/population composition from walking across RouN.
+    var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
+        9110,9011,includeForest:true);
+    var rt = two.Runtime;
+    int forest = two.ForestMapId ?? throw new Exception("Missing forest");
+    Check(rt.World.RegisteredCount==2 && rt.World.LoadedCount==0 && two.Portals is not null &&
+          rt.Settings.ResolveMapId("RouCos01")==forest && rt.Settings.ResolveZonePort(forest)==9011,
+          "executable preparation registers real forest lazily on the same Zone");
+    var gate = rt.Data.Npcs.Gates.Single(g=>g.Npc.Map=="RouN" && g.Npc.Argument=="GateRou2");
+    var backGate = rt.Data.Npcs.Gates.Single(g=>g.Npc.Map=="RouCos01" && g.Npc.Argument=="GateRouCos011");
+    var kit = rt.Data.Characters.Find(1)!;
+    var start = rt.Data.Characters.Defaults.Find(1)!;
+    var policy = rt.Data.CreationPolicy;
+    var look = new CharacterAppearance(0,1,1,policy.FreeHair[0],policy.FreeColors[0],policy.FreeFaces[0]);
+    string name = Enumerable.Range(1,100).Select(i=>"LabHero"+i).First(policy.AllowsName);
+    int id = rt.Roster.AllocateCharacterId();
+    Check(rt.Roster.Create(800,1,0,id,name,two.MapId,gate.Npc.Position,start.Hp,look,kit,0)==Outcome.Ok &&
+          rt.Roster.Connect(800,1,0,1,out _)==Outcome.Ok && two.PlacementReports[two.MapId].Spawned==0,
+          "assembled town accepts actual starting stats and kit at original gate");
+    var townRoute = rt.World.RouteOf(id)!.Value;
+    rt.World.Tick(0);
+    var prompt = rt.Roster.BeginOwnedPortal(800,1,townRoute,gate.Npc.RowId,two.Portals!.Access);
+    Check(prompt.Outcome==Outcome.Ok && rt.Roster.ConfirmOwnedPortal(800,1,townRoute,
+          prompt.Prompt!.Value.Id,true,two.Portals.Access,out _)==Outcome.Ok,
+          "assembled gate uses original portal and authoritative access");
+    var forestRoute = rt.World.RouteOf(id)!.Value;
+    Check(forestRoute.MapId==forest && rt.World.Capture(forestRoute).Position==gate.Link.Arrival &&
+          two.PlacementReports[forest].Spawned==660 && two.PlacementReports[forest].Failures.Count==0,
+          "actual forest loaded with all 660 supported original monsters");
+    var mobs = rt.Roster.CaptureOwnedVisibleMobs(800,1,forestRoute,10000)!;
+    Check(mobs.Count>0 && rt.Roster.CombatLoadout(forestRoute.Identity) is { } loadout &&
+          loadout.Stats.Level==1 && loadout.Inventory.Cells.Any(c=>c.ItemId==kit.WeaponId && c.Box==8) &&
+          rt.Data.InventoryItems!.Find(kit.WeaponId) is {MinPhysical:>=0,MaxPhysical:>=0},
+          "visible monsters and current original class/weapon profile are available");
+    Check(rt.Roster.Disconnect(800,1,forestRoute)==Outcome.Ok && rt.World.PlayerCount==0 &&
+          rt.Roster.SavedCharacter(800,1,0) is { } forestSave && forestSave.MapId==forest,
+          "actual destination and original inventory persist");
+    Check(rt.Roster.Connect(800,1,0,2,out var reentered)==Outcome.Ok &&
+          reentered!.Value.MapId==forest && rt.Roster.CombatLoadout(reentered.Value.Identity) is not null &&
+          rt.Roster.Disconnect(800,1,reentered.Value)==Outcome.Ok,
+          "reconnection can restore a character in the populated map");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 23) throw new InvalidOperationException("Unexpected check count");
+    if (count != 30) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
