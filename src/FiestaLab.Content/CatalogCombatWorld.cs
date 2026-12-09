@@ -104,6 +104,13 @@ public sealed class CatalogCombatWorld
         return loaded[route.MapId].CaptureVisibleMobs(route.Identity, radius);
     }
 
+    internal IReadOnlyList<MapLootDrop> CaptureVisibleItemDrops(CombatRoute route, int radius)
+    {
+        OutsideTick();
+        if (!Current(route)) throw new KeyNotFoundException("Stale or absent character route");
+        return loaded[route.MapId].CaptureVisibleItemDrops(route.Identity, radius);
+    }
+
     internal CharacterInventory? CaptureInventory(CombatRoute route)
     {
         OutsideTick();
