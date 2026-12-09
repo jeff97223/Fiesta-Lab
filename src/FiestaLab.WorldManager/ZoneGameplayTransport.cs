@@ -72,6 +72,9 @@ public static class ZoneGameplayTransport
                             if (portals is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
                             accepted = portals.TryHandle(packet, out reply, out transition);
                             break;
+                        case 0x2008:
+                            accepted = session.TryHandleStanceCommand(packet, out reply);
+                            break;
                         case 0x2401:
                             accepted = session.TryHandleTargetRequest(packet, sightRadius, out reply);
                             break;
