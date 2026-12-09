@@ -50,3 +50,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         "4f46316c08020b1f1149069e7a386fa15b82ff6d 2907 UseClassTypeInfo.shn",
     ]))
 print("2 reviewed combat skill data fixtures verified")
+
+# Additional server-side inventory class mapping, not a client checksum.
+fetch("4c1a926aff7dcdb9e5297c6a75af923522e59e18 1816 ClassName.shn")
+print("Reviewed inventory class mapping verified")
