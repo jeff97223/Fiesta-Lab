@@ -11,6 +11,7 @@ Ce guide organise le travail des assistants sur le dépôt Fiesta Lab (C# / .NET
 ## Règles d'exécution
 - **Priorité aux phases :** Respecter P1 (jouabilité réelle) → P2 (fidélité 1:1) → P3 (améliorations). Changement de phase uniquement sur accord explicite du propriétaire.
 - **Périmètre P1 :** PDB et Ghidra restent en standby, sauf exception précise conforme à ROADMAP-001.
+- **Sources prioritaires NA2016 :** Consulter d'abord les exécutables originaux pertinents, leurs exports H/C déjà disponibles et les SHN/TXT/INI correspondants. Les [exports Zone](https://drive.google.com/drive/folders/1lGEFtE2JWiriVmh03Us6LYc7S_RSJbFA) proviennent de notre Zone NA2016 (confirmation propriétaire du 9 décembre). Lire et comparer les émulateurs tiers ; si divergence établie, le comportement original prime. Consulter ROADMAP-001, règle du 9 décembre, pour le périmètre P1 et la traçabilité.
 - **Clarté technique :** Lire les sources existantes avant d'implémenter. Distinguer clairement les tests réels avec client, les tests synthétiques, les résultats de CI et l'analyse statique.
 - **Autonomie et sobriété :** Préférer des actions courtes, compilables et vérifiables (`dotnet build` / `dotnet test`). Ne pas créer de nouveaux dossiers ou scripts de pilotage sans besoin démontré. Aucune dépense ni prise de contact externe (ROADMAP-001 §7).
 
