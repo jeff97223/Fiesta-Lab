@@ -93,8 +93,8 @@ try
           rt.Roster.Disconnect(800,1,reentered.Value)==Outcome.Ok,
           "reconnection can restore a character in the populated map");
     // Same production composition, real spawn/catalogue data and ordinary starter
-    // stats. A test-owned session starts at an existing low-level mob position
-    // to isolate combat from the unvalidated walk from the town.
+    // stats. A test-owned session starts at a navigable spell-range position
+    // near an existing low-level mob, isolating combat from the town journey.
     var originalDrops = await MonsterDropCatalog.LoadAsync(dataDirectory,rt.Data.InventoryItems!);
     var originalPopulation=new FieldPopulationSource(Path.Combine(dataDirectory,"MobRegen"),
         rt.Data.Fields,rt.Data.Mobs,rt.Data.Weapons).LoadPlan(forest);
@@ -125,11 +125,26 @@ try
     var mageKit=rt.Data.Characters.Find(16) ?? throw new InvalidDataException("Missing Mage starter");
     var mageStart=rt.Data.Characters.Defaults.Find(16) ?? throw new InvalidDataException("Missing Mage default");
     var mageLook=look with {Class=16};
+    var skill=rt.Data.CombatSkills!.Find(6000) ?? throw new InvalidDataException("Missing original Magic Missile");
+    var forestGrid=FiestaLab.EmuZone.EmuZoneBlockNavigation.Load(forest,
+        Path.Combine(dataDirectory,"BlockInfo","RouCos01.shbd"));
+    var originalWeapon=rt.Data.Weapons.NormalAgainstPlayer(definitions[candidate.DefinitionId].Name)
+        ?? throw new InvalidDataException("Missing original mob weapon");
+    // Select a reachable point within the actual spell range, not a boosted
+    // character or a modified monster. Prefer maximum distance from this mob.
+    var startPoint=(from radius in new[]{skill.Range,skill.Range*3/4,skill.Range/2}
+        from direction in new[]{(1,0),(-1,0),(0,1),(0,-1)}
+        let p=new PursuitPoint(candidate.Position.X+radius*direction.Item1,
+            candidate.Position.Y+radius*direction.Item2)
+        where Distance(p,candidate.Position)>(long)originalWeapon.Range*originalWeapon.Range &&
+            forestGrid.CanTraverse(forest,p,candidate.Position)
+        orderby Distance(p,candidate.Position) descending
+        select p).First();
     const long combatAccount=801;
     int combatId=rt.Roster.AllocateCharacterId();
     string combatName=Enumerable.Range(1,100).Select(i=>"LabMage"+i).First(policy.AllowsName);
-    Check(rt.Roster.Create(combatAccount,1,0,combatId,combatName,forest,candidate.Position,mageStart.Hp,mageLook,mageKit,2)==Outcome.Ok,
-        "real low-level mob and original mage kit selected without boosted stats");
+    Check(rt.Roster.Create(combatAccount,1,0,combatId,combatName,forest,startPoint,mageStart.Hp,mageLook,mageKit,2)==Outcome.Ok,
+        "real low-level mob and original mage kit selected at traversable spell range without boosted stats");
     var tickets=new WorldTransferStore();
     var manager=new WorldSessions(tickets,rt.Roster,1);
     var combat=manager.Open(tickets.Issue(new WorldTransferIdentity(combatAccount,"combatfixture",1)),"combatfixture")!;
@@ -153,7 +168,6 @@ try
         "actual spawned original monster is advertised and targetable");
     var before=rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value;
     var inventoryBefore=rt.Roster.CaptureOwnedInventory(combatAccount,1,combatRoute.Value)!;
-    var skill=rt.Data.CombatSkills!.Find(6000) ?? throw new InvalidDataException("Missing original Magic Missile");
     byte[] requestBody=new byte[4];
     BinaryPrimitives.WriteUInt16LittleEndian(requestBody,skill.Id);
     BinaryPrimitives.WriteUInt16LittleEndian(requestBody.AsSpan(2),target);
@@ -181,7 +195,7 @@ try
     int now=1, nextMagic=1;
     var killPackets=new List<FiestaPacket>();
     bool killed=false, castHit=false, spentSpirit=false;
-    for(;now<=100 && !killed;now++)
+    for(;now<=150 && !killed;now++)
     {
         if(now>1)
         {
@@ -197,7 +211,6 @@ try
             if(live.State.Hp==0) break;
         }
         var previous=rt.World.Health(forest,candidate.RuntimeId);
-        bool cast=false;
         if(now>=nextMagic)
         {
             int spBefore=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
@@ -205,7 +218,6 @@ try
                 throw new InvalidOperationException("Malformed original spell request");
             if(packets.Any(p=>p.Opcode==0x2435))
             {
-                cast=true;
                 killPackets.AddRange(packets);
                 var hpAfter=rt.World.Health(forest,candidate.RuntimeId);
                 int spAfter=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
@@ -218,15 +230,8 @@ try
             else if(now==1)
                 Console.WriteLine("Original first cast reply: "+string.Join(",",packets.Select(p=>$"{p.Opcode:X4}:{Convert.ToHexString(p.Payload.Span)}")));
         }
-        if(!killed && !cast && now+5<nextMagic &&
-            combat.TryHandleNormalAttackCommand(new FiestaPacket(0x242B,Array.Empty<byte>()),10000,out _))
-        {
-            var hit=combat.TickNormalAttack(10000,now,combat.NormalAttackSpeed(rt.Data.InventoryItems) ?? 1000,out var packets);
-            killPackets.AddRange(packets);
-            if(hit.Hit is { } normal)
-                Console.WriteLine($"Original normal tick={now}: damage={normal.AppliedDamage}, missed={normal.Missed}, mobHP={normal.Health.Hp}");
-            killed=hit.Hit?.Killed==true;
-        }
+        // Use the ordinary ranged spell on its real cooldown. Repeated staff
+        // melee attacks would require entering range and can delay the next cast.
     }
     Check(castHit && spentSpirit,"original Magic Missile damages real spawned mob and consumes real SP");
     var afterKill=rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value;
@@ -240,6 +245,18 @@ try
     Check(ground.Item is MapItemReward reward && rewardCandidates[candidate.DefinitionId].Contains(reward),
         "actual loot matches an encodable original ItemDropGroup/Table candidate");
     var groundReward=ground.Item!.Value;
+    // A ranged kill need not occur within pickup range. Walk to the drop using
+    // the same owned movement step/budget instead of teleporting the character.
+    for(int step=0;step<80 && Distance(rt.World.Capture(combatRoute.Value).Position,ground.Position)>100L*100;step++,now++)
+    {
+        var frame=rt.World.Tick(now).Single(t=>t.MapId==forest);
+        _=combat.SyncMobSight(10000,frame);
+        var position=rt.World.Capture(combatRoute.Value).Position;
+        var next=new PursuitPoint(position.X+Math.Clamp(ground.Position.X-position.X,-8,8),
+            position.Y+Math.Clamp(ground.Position.Y-position.Y,-8,8));
+        if(combat.MoveZoneStep(next)!=Outcome.Ok)
+            throw new InvalidOperationException("Original loot approach failed");
+    }
     var dropsOnWire=combat.SyncItemSight(10000);
     var dropPacket=dropsOnWire.Single(p=>p.Opcode==0x1C0B);
     byte[] dropHandle=dropPacket.Payload.Slice(1,2).ToArray();
