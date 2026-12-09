@@ -242,6 +242,24 @@ try
     Check(new byte[]{1,6,11,16,21}.All(id=>starterCatalog.Find(id) is not null) &&
           starterCatalog.Find(26) is null && starterCatalog.Find(16)!.SkillIds.Contains((ushort)6000),
           "ordinary class kits and initial mage skill resolved");
+    var plainSword=Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(8,12,250,1));
+    Check(plainSword is {Length:65} && plainSword.SequenceEqual(
+          Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(8,12,250,1))!),
+          "structured plain weapon attributes match all observed sword bytes");
+    Check(new byte[]{1,6,11,16,21}.All(id=>{
+        var kit=starterCatalog.Find(id)!;
+        return starterCatalog.FindItemDefinition(kit.WeaponId) is {Class:5} &&
+            ZoneStarterInventoryCodec.Cells(kit).All(cell=>Na2016PlainStarterAttributes.Resolve(starterCatalog,cell) is not null);
+    }),"all five ordinary original starter kits have candidate attributes without per-weapon IDs");
+    Check(Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(9,4,1750,1)) is {Length:65} &&
+          Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(8,12,1750,2)) is null &&
+          Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(9,0,ushort.MaxValue,1)) is null &&
+          Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(8,11,250,1)) is null,
+          "plain weapon bag relocation works but invalid quantity, ID or worn slot cannot encode");
+    var freshSword=Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(8,12,250,1))!;
+    freshSword[0]=12;
+    Check(Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(8,12,250,1))![0]==0,
+          "attribute results do not share mutable buffers across characters");
     var starter=manager.Open(transfers.Issue(new WorldTransferIdentity(404,"starter",1)),"starter") ??
         throw new Exception("Missing starter session");
     var basicAppearance=new CharacterAppearance(0,1,1,7,8,9);
@@ -834,7 +852,14 @@ try
     var normalStance=new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[]{1});
     Check(!wireMageSession.TryHandleStanceCommand(combatStance,out var earlyStance) && earlyStance.Count==0,
           "stance is unavailable before owned Zone load");
-    _=wireMageSession.PrepareZoneLoadAck();
+    var mageBurst=wireMageSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,
+        cell=>Na2016PlainStarterAttributes.Resolve(starterCatalog,cell));
+    var mageWeaponPacket=mageBurst.Single(p=>p.Opcode==0x1047 && p.Payload.Span[1]==8);
+    Check(mageBurst.Count==18 && mageWeaponPacket.Payload.Length==73 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(mageWeaponPacket.Payload.Span[6..])==1750 &&
+          mageWeaponPacket.Payload.Span[8..].SequenceEqual(plainSword!),
+          "mage complete initial burst uses original staff ID and structured plain attributes");
+
     Check(wireMageSession.MarkZoneLoadSent(wireMageRoute!.Value) && wireMageSession.CompleteZoneLoad(mapComplete) &&
           wireMageSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs).Count==1 &&
           wireMageSession.ResolveVisibleMob(1,1000)==1,"wire skill uses owned loaded map handle");
@@ -1481,7 +1506,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=223) throw new Exception("Unexpected check count");
+if(count!=228) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
