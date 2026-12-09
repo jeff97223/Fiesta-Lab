@@ -221,6 +221,22 @@ public sealed class MapCombatSimulation
         return new(applied, health, !health.Alive) { ExperienceAwarded = xp, DropId = dropId };
     }
 
+    // Snapshot of actual item drops in the viewer's radius; tokens remain internal.
+    public IReadOnlyList<MapLootDrop> CaptureVisibleItemDrops(TargetIdentity viewer, int radius)
+    {
+        OutsideTick();
+        if (radius is <= 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(radius));
+        if (Roster.Find(viewer) is not TargetCandidate p || !p.Alive || !p.Eligible)
+            return Array.Empty<MapLootDrop>();
+        long limit = (long)radius * radius;
+        return Array.AsReadOnly(drops.Values.Where(d =>
+        {
+            long dx = (long)d.Position.X - p.X, dy = (long)d.Position.Y - p.Y;
+            return d.Item.HasValue && Math.Abs(dx) <= radius && Math.Abs(dy) <= radius &&
+                dx * dx + dy * dy <= limit;
+        }).OrderBy(d => d.Id).ToArray());
+    }
+
     public MapLootDrop? FindDrop(long id) => drops.TryGetValue(id, out var d) ? d : null;
 
     // Range is supplied by the trusted host; there is no client-facing endpoint yet.
