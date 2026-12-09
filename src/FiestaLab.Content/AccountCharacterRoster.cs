@@ -310,6 +310,20 @@ public sealed class AccountCharacterRoster
         return result;
     }
 
+    public Outcome ReviveOwned(long accountId,byte worldNumber,CombatRoute route,
+        int destinationId,PursuitPoint arrival,out CombatRoute? next)
+    {
+        next=null;
+        if(CaptureOwned(accountId,worldNumber,route) is not { } state) return Outcome.Missing;
+        if(state.State.Hp!=0) return Outcome.Invalid;
+        var saved=sessions.Checkpoint(route);
+        if(saved!=Outcome.Ok) return saved;
+        var result=world.Revive(route,destinationId,arrival);
+        if(result==Outcome.Ok)
+            next=world.RouteOf(route.CharacterId) ?? throw new InvalidOperationException("Missing revived route");
+        return result;
+    }
+
     // Server-owned route operations; never expose arbitrary route selection to a client.
     public Outcome Transfer(long accountId, byte worldNumber, CombatRoute route, int destinationId,
         PursuitPoint arrival, out CombatRoute? next)
