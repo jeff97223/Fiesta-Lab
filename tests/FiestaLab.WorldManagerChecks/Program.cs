@@ -708,9 +708,10 @@ try
         archerRoster.LearnOwnedSkillScroll(935,1,archerRoute,11,itemCatalog,out _)==Outcome.Invalid &&
         archerRoster.CaptureOwnedInventory(935,1,archerRoute)!.Cells.Any(c=>c.Box==9 && c.Slot==11 && c.ItemId==6200),
         "repeated learning does not consume second copy or duplicate skill");
-    Check(archerRoster.Disconnect(935,1,archerRoute)==Outcome.Ok &&
-        archerRoster.Connect(935,1,0,100,out var learnedRoute)==Outcome.Ok &&
-        archerRoster.CaptureOwned(935,1,learnedRoute!.Value)!.Value.LearnedSkills!.Count(id=>id==4000)==1 &&
+    if(archerRoster.Disconnect(935,1,archerRoute)!=Outcome.Ok ||
+        archerRoster.Connect(935,1,0,100,out var learnedRoute)!=Outcome.Ok || learnedRoute is null)
+        throw new Exception("Missing learned archer route after reconnect");
+    Check(archerRoster.CaptureOwned(935,1,learnedRoute.Value)!.Value.LearnedSkills!.Count(id=>id==4000)==1 &&
         !archerRoster.CaptureOwnedInventory(935,1,learnedRoute.Value)!.Cells.Any(c=>c.Box==9 && c.Slot==10) &&
         !archerRoster.List(935,1).Single().StarterKit!.SkillIds.Contains((ushort)4000),
         "reconnection restores learned skill and consumed scroll without changing creation defaults");
