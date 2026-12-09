@@ -348,7 +348,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=79) throw new Exception("Unexpected check count");
+if(count!=80) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
