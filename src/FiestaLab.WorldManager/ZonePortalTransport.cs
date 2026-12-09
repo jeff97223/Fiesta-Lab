@@ -24,7 +24,7 @@ public sealed record CrossZoneSettings(
     ZoneDataIntegrity Integrity, StarterSkillCatalog Skills,
     Func<InitialItemCell, byte[]?> Attributes);
 
-internal sealed record ZonePortalTransition(CombatRoute Route, FiestaPacket Command, bool Reconnect);
+public sealed record ZonePortalTransition(CombatRoute Route, FiestaPacket Command, bool Reconnect);
 
 /// <summary>Ordinary registered Gate NPCs only. This initial adapter supports the
 /// reference same-Zone reload on an already authenticated connection.
