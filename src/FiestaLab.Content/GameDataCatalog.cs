@@ -10,6 +10,7 @@ public sealed class GameDataCatalog
     public CharacterExperienceCatalog? Experience { get; }
     public CharacterClassCatalog? ClassStats { get; }
     public CombatSkillCatalog? CombatSkills { get; }
+    public InventoryItemCatalog? InventoryItems { get; }
     public MobCatalog Mobs { get; }
     public MobWeaponCatalog Weapons { get; }
     public NpcPortalCatalog Npcs { get; }
@@ -19,7 +20,7 @@ public sealed class GameDataCatalog
     private GameDataCatalog(CharacterStarterCatalog characters, CharacterCreationPolicy policy,
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
         NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
-        CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills)
+        CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -31,6 +32,7 @@ public sealed class GameDataCatalog
         Experience = experience;
         ClassStats = classStats;
         CombatSkills = combatSkills;
+        InventoryItems = inventoryItems;
 
         // Report missing links rather than replacing original data with guessed values.
         var statuses = new List<StarterDataStatus>();
@@ -77,7 +79,9 @@ public sealed class GameDataCatalog
             ? await CharacterClassCatalog.LoadAsync(root) : null;
         var combatSkills = File.Exists(At("ActiveSkillInfoServer.shn")) && File.Exists(At("UseClassTypeInfo.shn")) &&
             File.Exists(At("View/ActiveSkillView.shn")) ? await CombatSkillCatalog.LoadAsync(root,defaults) : null;
-        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills);
+        var inventoryItems = File.Exists(At("ClassName.shn")) && File.Exists(At("UseClassTypeInfo.shn"))
+            ? await InventoryItemCatalog.LoadAsync(root) : null;
+        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems);
     }
 }
 
