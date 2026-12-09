@@ -16,6 +16,7 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? Aim { get; init; }
     public int? Evasion { get; init; }
     public int? AttackSpeed { get; init; }
+    public int? MaxLot { get; init; }
 }
 
 public sealed class InventoryItemCatalog
@@ -118,7 +119,8 @@ public sealed class InventoryItemCatalog
             int? ReadOptional(string key) => row.ContainsKey(key) ? MobCatalog.Number(row,key) : null;
             def = def with { MinPhysical = ReadOptional("MinWC"), MaxPhysical = ReadOptional("MaxWC"),
                 PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range"),
-                Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed") };
+                Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),
+                MaxLot=ReadOptional("MaxLot") };
             if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
         }
         foreach (ushort id in ambiguous) items.Remove(id);
