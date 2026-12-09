@@ -160,8 +160,10 @@ public sealed class MapCombatSimulation
         int damage = playerAttacks.Calculate(attacker, mobId);
         if (damage < 0) throw new InvalidOperationException("Negative resolver damage");
         long next = (long)nowTenths + rules.CooldownTenths;
-        var hit = ApplyPlayerHit(mobId, attacker, damage, rules.ThreatRatePermille, nowTenths);
+        var hit = damage==0 ? new PlayerHitResult(0,entry.Health,false){Missed=true} :
+            ApplyPlayerHit(mobId, attacker, damage, rules.ThreatRatePermille, nowTenths);
         Roster.SetNextAttack(attacker, next);
+        lastEvent=nowTenths;
         return new(Outcome.Ok, hit);
     }
 

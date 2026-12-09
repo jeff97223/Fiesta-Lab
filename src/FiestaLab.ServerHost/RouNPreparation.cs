@@ -76,7 +76,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         // for reproducible integration tests; the normal runtime uses fresh draws.
         var magicRandom = combatSeed is int seed ? new Random(seed) : Random.Shared;
         AccountCharacterRoster? roster = null;
-        (CharacterClassStats Stats, CharacterInventory Inventory) Loadout(TargetIdentity id) =>
+        (CharacterClassStats Stats, CharacterInventory Inventory, byte Class) Loadout(TargetIdentity id) =>
             roster?.CombatLoadout(id) ?? throw new InvalidDataException("Missing authoritative combat loadout");
         InventoryItemDefinition? WornWeapon(CharacterInventory inventory) =>
             inventory.Cells.Where(c=>c.Box==8).Select(c=>itemsCatalog.Find(c.ItemId))
@@ -86,23 +86,28 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         PlayerAttackRules? Rules(TargetIdentity id)
         {
             if (roster?.CombatLoadout(id) is not { } loadout) return null;
-            var weapon = WornWeapon(loadout.Inventory);
-            int range = weapon?.AttackRange is > 0 and <= 1000000 ? weapon.AttackRange.Value : 125;
-            return new PlayerAttackRules(range, 5, 1000);
+            // Zone.c so_AttackRange: Archer base class 11 -> 450; others -> 100.
+            // P1 owns only the five ordinary starting classes, not job changes.
+            int range=loadout.Class==11 ? 450 : 100;
+            return new PlayerAttackRules(range,(itemsCatalog.NormalAttackIntervalMs(loadout.Inventory)+99)/100,1000);
         }
         PhysicalAttackProfile Attack(TargetIdentity id)
         {
             var loadout = Loadout(id);
             var weapon = WornWeapon(loadout.Inventory);
             int min = Math.Max(0,weapon?.MinPhysical ?? 0);
-            return new(loadout.Stats.Level,loadout.Stats.Strength,min,Math.Max(min,weapon?.MaxPhysical ?? min));
+            return new(loadout.Stats.Level,loadout.Stats.Strength,min,Math.Max(min,weapon?.MaxPhysical ?? min))
+                { Dexterity=loadout.Stats.Dexterity, Aim=loadout.Inventory.Cells.Where(c=>c.Box==8)
+                    .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Aim ?? 0)) };
         }
         PhysicalDefenseProfile Defense(TargetIdentity id)
         {
             var loadout = Loadout(id);
             int armour = loadout.Inventory.Cells.Where(c=>c.Box==8)
                 .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.PhysicalArmour ?? 0));
-            return new(loadout.Stats.Level,loadout.Stats.Constitution,armour);
+            return new(loadout.Stats.Level,loadout.Stats.Constitution,armour)
+                { Dexterity=loadout.Stats.Dexterity, Evasion=loadout.Inventory.Cells.Where(c=>c.Box==8)
+                    .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Evasion ?? 0)) };
         }
         MapItemReward? Reward(FieldDefinition field, MobDefinition mob)
         {
@@ -124,7 +129,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,grid,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
                     new(3,10,5),new(2,5),1) { ItemDrop=Reward(field,mob) },
-                500,playerStepBudget:_=>12,magicRoll:()=>magicRandom.Next(1000));
+                500,playerStepBudget:_=>12,useDataAttackTiming:true,
+                magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000));
         },portalPlan,[town,forest],(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)

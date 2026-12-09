@@ -162,10 +162,16 @@ try
     var power=rt.Data.CombatSkills.Weapon(mageKit.WeaponId) ?? throw new InvalidDataException("Missing original staff power");
     Console.WriteLine($"Original target {definition.Name}: Lv={definition.Level}, HP={definition.MaxHp}, " +
         $"Men={definition.MentalPower}, MR={definition.MagicResistance}, mage SP={before.Spirit!.Value.Current}");
-    Check(definition.Level>=2 && FiestaLab.EmuZone.EmuZoneDamage.ResolveMagicSkill(stats.Level,stats.Intelligence,
-        power.Minimum,power.Maximum,definition.Level,definition.MentalPower!.Value,definition.MagicResistance!.Value,
-        skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,skill.HitRate,500)==0,
-        "regression: previous fixed roll prevents level-one Mage hitting original level-two-or-higher mobs");
+    var staff=rt.Data.InventoryItems!.Find(mageKit.WeaponId)!;
+    int SpellAt(int attackerLevel,int targetLevel,int dex,int aim,int evasion,int roll) =>
+        FiestaLab.EmuZone.EmuZoneDamage.ResolveMagicSkill(attackerLevel,stats.Intelligence,
+        power.Minimum,power.Maximum,targetLevel,definition.MentalPower!.Value,definition.MagicResistance!.Value,
+        skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,skill.HitRate,roll,500,
+        dex,aim,definition.Dexterity!.Value,evasion);
+    Check(definition.Dexterity is >0 && definition.Evasion is >=0 && staff.Aim is >0 && staff.AttackSpeed is >0 &&
+        SpellAt(1,definition.Level,stats.Dexterity,staff.Aim.Value,definition.Evasion.Value,500)>0 &&
+        SpellAt(1,definition.Level,stats.Dexterity,staff.Aim.Value,10000,500)==0,
+        "NA2016 magical normal hit type responds to actual DEX/TH/TB, not only relative level");
     int now=1, nextMagic=1;
     var killPackets=new List<FiestaPacket>();
     bool killed=false, castHit=false, spentSpirit=false;
@@ -202,7 +208,7 @@ try
         if(!killed && !cast && now+5<nextMagic &&
             combat.TryHandleNormalAttackCommand(new FiestaPacket(0x242B,Array.Empty<byte>()),10000,out _))
         {
-            var hit=combat.TickNormalAttack(10000,now,500,out var packets);
+            var hit=combat.TickNormalAttack(10000,now,combat.NormalAttackSpeed(rt.Data.InventoryItems) ?? 1000,out var packets);
             killPackets.AddRange(packets);
             killed=hit.Hit?.Killed==true;
         }

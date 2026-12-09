@@ -192,7 +192,8 @@ public static class ZoneGameplayTransport
                                 await zone.WritePacketAsync(response, token);
                         foreach (var response in movement.Tick())
                             await zone.WritePacketAsync(response, token);
-                        _ = session.TickNormalAttack(sightRadius, now, attackSpeedMs, out var replies);
+                        _ = session.TickNormalAttack(sightRadius, now,
+                            session.NormalAttackSpeed(inventorySettings?.Catalog) ?? attackSpeedMs, out var replies);
                         foreach (var response in replies)
                             await zone.WritePacketAsync(response, token);
                         if (combatFrames is not null)

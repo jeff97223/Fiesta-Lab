@@ -155,14 +155,14 @@ public sealed class AccountCharacterRoster
     }
 
     // Trusted combat callback: exact generation-qualified identity, immutable snapshot.
-    public (CharacterClassStats Stats, CharacterInventory Inventory)? CombatLoadout(TargetIdentity identity)
+    public (CharacterClassStats Stats, CharacterInventory Inventory, byte Class)? CombatLoadout(TargetIdentity identity)
     {
         if (world.CombatInputs(identity) is not { } inputs || inputs.Inventory is null)
             return null;
         var character = entries.SingleOrDefault(c => c.CharacterId == inputs.CharacterId);
         if (character?.Appearance is not { } appearance ||
             classStats?.Find(appearance.Class, inputs.Level) is not { } stats) return null;
-        return (stats, inputs.Inventory);
+        return (stats, inputs.Inventory, appearance.Class);
     }
 
     public CharacterExperienceBand? ResolveExperience(long totalExperience, byte? savedLevel = null) =>

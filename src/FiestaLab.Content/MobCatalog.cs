@@ -17,13 +17,15 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     public int? RunSpeed { get; init; }
     public int? TurnSpeed { get; init; }
     public int? Strength { get; init; }
+    public int? Dexterity { get; init; }
+    public int? Evasion { get; init; }
     public int? MentalPower { get; init; }
     public int? MagicResistance { get; init; }
     public int TypeCode { get; init; }
     public int DetectCode { get; init; }
     public MobTargetingProfile Targeting { get; init; }
     public MobPursuitProfile Pursuit { get; init; }
-    public PhysicalDefenseProfile Defense => new(Level, Constitution, Armour);
+    public PhysicalDefenseProfile Defense => new(Level, Constitution, Armour) { Dexterity=Dexterity ?? 0, Evasion=Evasion ?? 0 };
 }
 public sealed class MobCatalog
 {
@@ -115,7 +117,7 @@ public sealed class MobCatalog
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
                 { TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
                   WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
-                  TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), Strength = OptionalSpeed(sr, "Str"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))
+                  TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), Strength = OptionalSpeed(sr, "Str"), Dexterity = OptionalSpeed(sr, "Dex"), Evasion = OptionalSpeed(sr, "TB"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))
                 throw new InvalidDataException("Duplicate mob name");
         }
         if (names.Count == 0 || seen.Count != serverById.Count) throw new InvalidDataException("Unmatched mob tables");

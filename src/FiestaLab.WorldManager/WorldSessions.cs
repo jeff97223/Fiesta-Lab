@@ -729,6 +729,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return result;
         }
 
+        // Presentation uses the same original equipped weapon interval as the
+        // host's authoritative normal-attack cooldown.
+        public ushort? NormalAttackSpeed(InventoryItemCatalog? catalog)
+            => catalog is not null && selected is CombatRoute route &&
+               owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route) is { } inventory
+                ? catalog.NormalAttackIntervalMs(inventory) : null;
+
         // Wire-facing overload: only a successful server tick yields damage packets.
         // Animation duration is a trusted host profile, not a client input or cooldown override.
         public PlayerAttackAttempt TickNormalAttack(int radius, int nowTenths, ushort attackSpeedMs,
@@ -1040,6 +1047,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             packets.Add(ZoneMagicSkillCodec.EncodeBlast(Handle, request.SkillId, skillSequence));
             packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,
                 skillSequence, targetHpOrder, hit));
+            // Zone.c really-dead mob broadcast (0x244A) applies to skill kills too.
+            if(hit.Killed) packets.Add(ZoneNormalAttackCodec.EncodeDeath(Handle,request.TargetHandle));
             reply = packets.AsReadOnly();
             return true;
         }

@@ -13,6 +13,9 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? MaxPhysical { get; init; }
     public int? PhysicalArmour { get; init; }
     public int? AttackRange { get; init; }
+    public int? Aim { get; init; }
+    public int? Evasion { get; init; }
+    public int? AttackSpeed { get; init; }
 }
 
 public sealed class InventoryItemCatalog
@@ -38,6 +41,17 @@ public sealed class InventoryItemCatalog
         ambiguous.Contains(id) ? null : items.GetValueOrDefault(id);
 
     public InventoryItemDefinition? FindByIndex(string index) => byIndex.GetValueOrDefault(index);
+
+    // Zone.c so_ply_WeaponSpeedSet chooses slot 12 before slot 10 and
+    // uses ItemInfo.AtkSpeed; the original bare-hand default is 1000 ms.
+    public ushort NormalAttackIntervalMs(CharacterInventory inventory)
+    {
+        foreach(var cell in inventory.Cells.Where(c=>c.Box==8 && c.Slot is 10 or 12)
+                     .OrderByDescending(c=>c.Slot))
+            if(Find(cell.ItemId) is {ItemClass:5,AttackSpeed: >0 and <=ushort.MaxValue} item)
+                return (ushort)item.AttackSpeed.Value;
+        return 1000;
+    }
 
     public bool CanEquip(ushort id, int classId, int level) =>
         Find(id) is { } item && item.EquipCode > 0 && level > 0 &&
@@ -103,7 +117,8 @@ public sealed class InventoryItemCatalog
                 MobCatalog.Number(row, "Equip"), MobCatalog.Number(row, "UseClass"), MobCatalog.Number(row, "DemandLv"));
             int? ReadOptional(string key) => row.ContainsKey(key) ? MobCatalog.Number(row,key) : null;
             def = def with { MinPhysical = ReadOptional("MinWC"), MaxPhysical = ReadOptional("MaxWC"),
-                PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range") };
+                PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range"),
+                Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed") };
             if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
         }
         foreach (ushort id in ambiguous) items.Remove(id);

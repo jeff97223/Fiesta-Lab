@@ -6,8 +6,16 @@ namespace FiestaLab.EmuZone;
 
 // Original Fiesta Lab adapter to IkaronClaude's Apache-2.0 port.
 // This narrow first slice resolves an already-landed physical hit, not a full swing.
-public readonly record struct PhysicalAttackProfile(int Level, int Strength, int Minimum, int Maximum);
-public readonly record struct PhysicalDefenseProfile(int Level, int Constitution, int Armour);
+public readonly record struct PhysicalAttackProfile(int Level, int Strength, int Minimum, int Maximum)
+{
+    public int Dexterity { get; init; }
+    public int Aim { get; init; }
+}
+public readonly record struct PhysicalDefenseProfile(int Level, int Constitution, int Armour)
+{
+    public int Dexterity { get; init; }
+    public int Evasion { get; init; }
+}
 
 public sealed class EmuZoneDamage : IAttackDamage
 {
@@ -31,20 +39,47 @@ public sealed class EmuZoneDamage : IAttackDamage
     // accuracy and damage rolls without changing the source skill/class parameters.
     public static int ResolveMagicSkill(int level,int intelligence,int minWeapon,int maxWeapon,
         int targetLevel,int mentalPower,int resistance,int minFlat,int maxFlat,int minRate,int maxRate,
-        int hitRate,int rollPermille,int? damageRollPermille=null)
+        int hitRate,int rollPermille,int? damageRollPermille=null,
+        int attackerDexterity=0,int attackerAim=0,int targetDexterity=0,int targetEvasion=0)
     {
         if (rollPermille is < 0 or > 1000 || damageRollPermille is < 0 or > 1000)
             throw new ArgumentOutOfRangeException(nameof(rollPermille));
         var source = Combatant.FromBaseStats(level,
-            [new(Stat.Int,intelligence),new(Stat.MAmin,minWeapon),new(Stat.MAmax,maxWeapon)]);
-        var target = Combatant.FromBaseStats(targetLevel,[new(Stat.Men,mentalPower),new(Stat.MR,resistance)]);
+            [new(Stat.Int,intelligence),new(Stat.Dex,attackerDexterity)]);
+        // Zone.c roe_MinMA/roe_MaxMA read the weapon's Item.Plus layer,
+        // including its separate scaled contribution. It is not pure class MA.
+        var item = source.Parameters.Plus(StatModifier.Item);
+        item[Stat.MAmin]=minWeapon;
+        item[Stat.MAmax]=maxWeapon;
+        item[Stat.TH]=attackerAim;
+        var target = Combatant.FromBaseStats(targetLevel,[new(Stat.Men,mentalPower),new(Stat.MR,resistance),
+            new(Stat.Dex,targetDexterity),new(Stat.TB,targetEvasion)]);
+        // NA2016 Zone.h SHT_FROM_MA_NORMAL_HITRATE = 1; Zone.c magical
+        // roe_HitRate explicitly uses TH/TB for this branch. The third-party
+        // enum's AsNormal value is a formula selector, NOT our SHN type value.
         var accuracy = new Fiesta.Emu.Zone.Skill.ActiveSkillInfoServer((uint)hitRate,
-            Fiesta.Emu.Zone.Skill.SkillHitType.ByLevelRatio);
+            Fiesta.Emu.Zone.Skill.SkillHitType.AsNormal);
         if (rollPermille >= DamageCalculator.SkillHitRate(source,target,accuracy)) return 0;
         var skill = new Fiesta.Emu.Zone.Skill.ActiveSkillInfo((uint)minFlat,(uint)minRate,(uint)maxFlat,(uint)maxRate);
         return DamageCalculator.ResolveDamage(source,target,
             new AttackModifiers {RollPermille=damageRollPermille ?? rollPermille,ForceCritical=false,Skill=skill},
             rule: EngagementRule.MagicalSkill);
+    }
+
+    // NA2016 normal physical branch: 850 * TH/TB before special modifiers.
+    // Reuse the reviewed calculator for the same neutral-stat result.
+    public static double NormalAccuracyPermille(PhysicalAttackProfile a,PhysicalDefenseProfile d)
+    {
+        var source=Combatant.FromBaseStats(a.Level,[new(Stat.Dex,a.Dexterity),new(Stat.TH,a.Aim)]);
+        var target=Combatant.FromBaseStats(d.Level,[new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        return DamageCalculator.HitRate(source,target);
+    }
+    public static int ResolvePhysicalWithAccuracy(PhysicalAttackProfile a,PhysicalDefenseProfile d,
+        int accuracyRoll,int damageRoll)
+    {
+        if(accuracyRoll is <0 or >999 || damageRoll is <0 or >1000)
+            throw new ArgumentOutOfRangeException(nameof(accuracyRoll));
+        return accuracyRoll>=NormalAccuracyPermille(a,d) ? 0 : ResolvePhysical(a,d,damageRoll);
     }
 
     public static int ResolvePhysical(PhysicalAttackProfile a, PhysicalDefenseProfile d, int rollPermille)

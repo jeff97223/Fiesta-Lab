@@ -1000,8 +1000,8 @@ try
         throw new Exception("Missing lethal mage load");
     _=lethalMageSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
     Check(lethalMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var lethalPackets) &&
-          lethalPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x240B,0x240C,0x2457,0x2452}) &&
-          lethalPackets[^1].Payload.Span[8]==1 && lethalMageWorld.Health(1,1).Hp==0 &&
+          lethalPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x240B,0x240C,0x2457,0x2452,0x244A}) &&
+          lethalPackets[^2].Payload.Span[8]==1 && lethalPackets[^1].Payload.Span.SequenceEqual(new byte[]{1,0,64,31}) && lethalMageWorld.Health(1,1).Hp==0 &&
           lethalMageRoster.CaptureOwned(931,1,lethalMageRoute.Value) is {ExperienceBand:{Level:2}},
           "lethal skill uses actual XP, level and death flag without duplicating reward");
     var deadSight=lethalMageSession.SyncMobSight(1000);
@@ -1189,6 +1189,10 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(impact.AsSpan(8))==actualHit.Hit!.Value.Health.Hp &&
           swing[7]==impact[14] && swing[8]==impact[15],
           "wire swing and damage reflect one committed engine hit");
+    var missedSwing=ZoneNormalAttackCodec.EncodeHit(8000,1,new PlayerHitResult(0,new(200,200),false){Missed=true},500,3,1,1);
+    Check(missedSwing.Count==2 && missedSwing[1].Payload.Span[4]==4 &&
+          ZoneMobMotionCodec.Impact(1,8000,0,42,1,1).Payload.Span[4]==4,
+          "Zone.h miss bit is projected for both normal attack directions");
     var killPackets=ZoneNormalAttackCodec.EncodeHit(8000,1,new PlayerHitResult(20,new(0,200),true){ExperienceAwarded=17},500,3,1,1);
     Check(killPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2447,0x240B,0x2448,0x244A,0x243D}) &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(killPackets[1].Payload.Span)==17 &&
@@ -1694,7 +1698,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=257) throw new Exception("Unexpected check count");
+if(count!=258) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

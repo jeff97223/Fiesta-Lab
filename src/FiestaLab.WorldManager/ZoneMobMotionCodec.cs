@@ -51,6 +51,7 @@ public static class ZoneMobMotionCodec
         var body=new byte[16];
         BinaryPrimitives.WriteUInt16LittleEndian(body,mob);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),victim);
+        if(damage==0) body[4]=4; // resolved ordinary miss, not a cancellation
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(6),(ushort)Math.Min(damage,ushort.MaxValue));
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),(uint)hp);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(12),order);

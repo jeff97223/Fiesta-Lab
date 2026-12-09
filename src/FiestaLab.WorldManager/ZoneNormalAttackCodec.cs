@@ -14,6 +14,13 @@ public static class ZoneNormalAttackCodec
         return new FiestaPacket(0x243D, body);
     }
 
+    public static FiestaPacket EncodeDeath(ushort attacker,ushort defender)
+    {
+        var death=new byte[4];
+        BinaryPrimitives.WriteUInt16LittleEndian(death,defender);
+        BinaryPrimitives.WriteUInt16LittleEndian(death.AsSpan(2),attacker);
+        return new FiestaPacket(0x244A,death);
+    }
     public static IReadOnlyList<FiestaPacket> EncodeHit(ushort attacker, ushort defender,
         PlayerHitResult hit, ushort attackSpeedMs, ushort hpOrder, byte damageIndex, byte sequence)
     {
@@ -40,6 +47,8 @@ public static class ZoneNormalAttackCodec
         var damage = new byte[16];
         BinaryPrimitives.WriteUInt16LittleEndian(damage, attacker);
         BinaryPrimitives.WriteUInt16LittleEndian(damage.AsSpan(2), defender);
+        // Zone.h PROTO_NC_BAT_SWING_DAMAGE_CMD flag bit 2 is ismissed.
+        if(hit.Missed) damage[4]=4;
         // Only the displayed damage is bounded by the wire field; HP remains exact.
         BinaryPrimitives.WriteUInt16LittleEndian(damage.AsSpan(6), (ushort)Math.Min(hit.AppliedDamage, ushort.MaxValue));
         BinaryPrimitives.WriteUInt32LittleEndian(damage.AsSpan(8), (uint)hit.Health.Hp);
@@ -49,10 +58,7 @@ public static class ZoneNormalAttackCodec
         packets.Add(new FiestaPacket(0x2448, damage));
         if (hit.Killed)
         {
-            var death = new byte[4];
-            BinaryPrimitives.WriteUInt16LittleEndian(death, defender);
-            BinaryPrimitives.WriteUInt16LittleEndian(death.AsSpan(2), attacker);
-            packets.Add(new FiestaPacket(0x244A, death));
+            packets.Add(EncodeDeath(attacker,defender));
             packets.Add(EncodeStop(attacker));
         }
         return packets.AsReadOnly();
