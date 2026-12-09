@@ -13,7 +13,8 @@ public sealed record ZonePortalSettings(
     Func<int, string?> ResolveMapName, Func<string, int?> ResolveMapId,
     Func<int, int, bool> CanReloadOnCurrentZone,
     Func<int, PortalAccessProfile?> Access,
-    CrossZoneSettings? CrossZone = null);
+    CrossZoneSettings? CrossZone = null,
+    Func<int,(int MapId,PursuitPoint Position)?>? RevivePoint = null);
 
 // The provider must independently authenticate and authorize the replacement peer for
 // the exact account/session and destination route. No address-only or checksum-only fallback.
