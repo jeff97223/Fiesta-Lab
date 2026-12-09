@@ -46,6 +46,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
+        private readonly Dictionary<ushort, long> advertisedDrops = new();
         private bool normalAttackActive;
         private byte stance = 1;
         private byte attackSequence, damageIndex;
@@ -605,6 +606,88 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         // Only the existing persistent plain-item operations are exposed. A response
         // is prepared before committing, so an unencodable item cannot be moved on wire.
+        // Publish only physical item drops in the current authoritative map view.
+        // ITEMONFIELD adds an already existing object without waiting on a death animation.
+        public IReadOnlyList<FiestaPacket> SyncItemSight(int radius)
+        {
+            if (!IsZoneLoaded || selected is not CombatRoute route)
+                return Array.Empty<FiestaPacket>();
+            var drops = owner.Roster.CaptureOwnedVisibleItemDrops(AccountId, WorldNumber, route, radius);
+            if (drops is null) return Array.Empty<FiestaPacket>();
+            var handles = owner.HandlesFor(route.MapId);
+            var current = new Dictionary<ushort, long>();
+            var additions = new List<byte[]>();
+            foreach (var drop in drops)
+            {
+                if (drop.Position.X < 0 || drop.Position.Y < 0 ||
+                    handles.Drop(drop.Id) is not ushort handle || handles.Mob(drop.MobId) is not ushort mobHandle)
+                    continue;
+                current.Add(handle, drop.Id);
+                if (!advertisedDrops.TryGetValue(handle, out long previous) || previous != drop.Id)
+                    additions.Add(ZoneLootCodec.EncodeRecord(handle, drop, mobHandle, drop.Owner == route.Identity));
+            }
+            var replies = advertisedDrops.Where(kv => !current.TryGetValue(kv.Key, out long id) || id != kv.Value)
+                .Select(kv => ZoneLootCodec.Remove(kv.Key)).ToList();
+            foreach (var batch in additions.Chunk(255))
+                replies.Add(ZoneLootCodec.OnField(batch));
+            advertisedDrops.Clear();
+            foreach (var pair in current) advertisedDrops.Add(pair.Key, pair.Value);
+            return replies.AsReadOnly();
+        }
+
+        public bool TryHandlePickupCommand(FiestaPacket packet, ZoneInventorySettings settings,
+            int sightRadius, out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (!IsZoneLoaded || selected is not CombatRoute route ||
+                packet.Opcode != 0x3009 || packet.Payload.Length != 2 ||
+                settings.BagCapacity is < 1 or > 1024 || settings.PickupRange is < 1 or > 1_000_000)
+                return false;
+            ushort handle = BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span);
+            reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x34B, missingHandle: handle) });
+            if (!advertisedDrops.TryGetValue(handle, out long dropId)) return true;
+            var drops = owner.Roster.CaptureOwnedVisibleItemDrops(AccountId, WorldNumber, route, sightRadius);
+            var drop = drops?.FirstOrDefault(d => d.Id == dropId);
+            if (drop is not { Id: > 0, Item: { IsValid: true } item }) return true;
+            reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x345) });
+            if (drop.Value.Owner != route.Identity) return true;
+            reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x343) });
+            var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route);
+            if (settings.Catalog is not { } catalog || catalog.Find(item.ItemId) is null || inventory is null)
+                return true;
+            var used = inventory.Cells.Where(c => c.Box == 9).Select(c => (int)c.Slot).ToHashSet();
+            int slot = Enumerable.Range(0, settings.BagCapacity).FirstOrDefault(i => !used.Contains(i), -1);
+            if (slot < 0)
+            {
+                reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x346) });
+                return true;
+            }
+            var address = new ZoneItemAddress(9, (ushort)slot);
+            var delta = ZoneInventoryCodec.Cell(address, address,
+                new CharacterItemCell(9, (ushort)slot, item.ItemId, item.Lot), settings.Attributes);
+            if (delta is null) return true;
+            // The serial domain rechecks current owner, life, range, line of sight,
+            // catalog and capacity, then transfers the real lot exactly once.
+            var result = owner.Roster.LootOwnedItem(AccountId, WorldNumber, route, dropId,
+                settings.PickupRange, catalog, settings.BagCapacity);
+            if (result != Outcome.Ok)
+            {
+                ushort error = result switch
+                {
+                    Outcome.Missing => 0x34B, Outcome.NotOwner => 0x345,
+                    Outcome.OutOfRange => 0x344, Outcome.Full => 0x346, _ => 0x343
+                };
+                reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(error,
+                    missingHandle: error == 0x34B ? handle : ushort.MaxValue) });
+                return true;
+            }
+            advertisedDrops.Remove(handle);
+            owner.HandlesFor(route.MapId).RetireDrop(dropId);
+            reply = Array.AsReadOnly(new[] { delta, ZoneLootCodec.Remove(handle),
+                ZoneLootCodec.PickupAck(0x341, item) });
+            return true;
+        }
+
         public bool TryHandleInventoryCommand(FiestaPacket packet, ZoneInventorySettings settings,
             out IReadOnlyList<FiestaPacket> reply)
         {
@@ -796,6 +879,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private void ResetZoneLoad()
         {
             preparedLoad = null;
+            advertisedDrops.Clear();
             loadSent = false;
             loadCompleted = false;
             selectedTarget = null;
