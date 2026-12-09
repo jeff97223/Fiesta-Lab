@@ -37,10 +37,23 @@ public static class Na2016PlainStarterAttributes
     public static byte[]? Resolve(CharacterStarterCatalog catalog, InitialItemCell cell)
     {
         ArgumentNullException.ThrowIfNull(catalog);
-        if (cell.Lot != 1 || catalog.FindItemDefinition(cell.ItemId) is not { } item)
-            return null;
-        if (item.Class == 5 && (cell.Box == 9 ||
-            (cell.Box == 8 && item.Equip == cell.Slot)))
+        if (catalog.FindItemDefinition(cell.ItemId) is not { } item) return null;
+        return ResolvePlain(cell, item.Class, item.Equip);
+    }
+
+    // General plain-item layout from the same authoritative ItemInfo data.
+    public static byte[]? Resolve(InventoryItemCatalog catalog, InitialItemCell cell)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        return catalog.Find(cell.ItemId) is { } item
+            ? ResolvePlain(cell, item.ItemClass, item.EquipCode) : null;
+    }
+
+    private static byte[]? ResolvePlain(InitialItemCell cell, int itemClass, int equip)
+    {
+        if (cell.Lot <= 0) return null;
+        if (itemClass == 5 && cell.Lot == 1 && (cell.Box == 9 ||
+            (cell.Box == 8 && equip == cell.Slot)))
         {
             var bytes = new byte[65];
             // Three empty monster-licence entries, each ushort ID + uint kill count.
@@ -54,6 +67,11 @@ public static class Na2016PlainStarterAttributes
         }
         // Keep the observed starter vault profile until its class initializer
         // is independently established. Do not assign weapon fields to other items.
-        return cell.ItemId == 46003 && item.Class != 5 ? Na2016CapturedStarterAttributes.Resolve(cell) : null;
+        if (cell.ItemId == 46003 && itemClass != 5)
+            return Na2016CapturedStarterAttributes.Resolve(cell);
+        // Z24: classes BYTELOT and UPSOURCE share the one-byte lot writer.
+        if (cell.Box == 9 && itemClass is 0 or 14 && cell.Lot <= byte.MaxValue)
+            return new[] { (byte)cell.Lot };
+        return null;
     }
 }
