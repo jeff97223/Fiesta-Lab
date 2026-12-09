@@ -12,7 +12,7 @@ public static class ZoneLootCodec
 
     public static byte[] EncodeRecord(ushort handle, MapLootDrop drop, ushort mobHandle, bool canLoot)
     {
-        if (handle is < 10500 or > 13499 || drop.Item is not { IsValid: true } item ||
+        if (handle is < 10500 or > 13499 || drop.Item is not MapItemReward item || !item.IsValid ||
             drop.Position.X < 0 || drop.Position.Y < 0)
             throw new InvalidDataException("Invalid visible item drop");
         var body = new byte[ElementSize];
