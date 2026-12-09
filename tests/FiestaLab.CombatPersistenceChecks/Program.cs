@@ -336,6 +336,27 @@ try
         !MonsterDropCatalog.PassRateGate(rateRule with {Num=0},1,2,0,0) &&
         !MonsterDropCatalog.PassRateGate(rateRule with {Rule="x"},1,2,0,0),
         "field bonus scales rate and exhausted or non-rate rows do not drop");
+    var quantityGroup=candidates[0].Group with {MinLot=2,MaxLot=5};
+    Check(MonsterDropCatalog.RollQuantity(quantityGroup,0)==2 &&
+        MonsterDropCatalog.RollQuantity(quantityGroup,249)==2 &&
+        MonsterDropCatalog.RollQuantity(quantityGroup,250)==3 &&
+        MonsterDropCatalog.RollQuantity(quantityGroup,999)==5,
+        "original thousand-scale quantity calculation includes both bounds");
+    string[] finiteRolls=[..dv];
+    finiteRolls[9]="1";
+    var finiteCatalog=MonsterDropCatalog.FromData(equipment,serverItems,DropText("ItemDropGroup",gh,gv),
+        DropText("ItemGroup",dh,finiteRolls));
+    Check(finiteCatalog.RollPlain("RespawnFixture",null,1,2,_=>0,_=>true).Rewards
+            .SequenceEqual(new[]{new MapItemReward(101,1)}) &&
+        finiteCatalog.RollPlain("RespawnFixture",null,1,2,_=>0,_=>true).Rewards.Count==0,
+        "finite original drop count is consumed once across separate kills");
+    Check(dropCatalog.RollPlain("RespawnFixture",null,1,2,limit=>limit-1,_=>true).Rewards.Count==0 &&
+        dropCatalog.RollPlain("RespawnFixture",null,1,2,_=>0,_=>true).Rewards.Count==1 &&
+        dropCatalog.RollPlain("RespawnFixture",null,1,2,_=>0,_=>true).Rewards.Count==1,
+        "failed probability and unlimited count behave independently of kill count");
+    var rejected=dropCatalog.RollPlain("RespawnFixture",null,1,2,_=>0,_=>false);
+    Check(rejected.Rewards.Count==0 && rejected.UnsupportedSelections==1,
+        "unrepresentable selection is reported rather than silently substituted");
     var chosenReward=MonsterDropCatalog.PlainReward(candidates[0],1)!.Value;
 
     // A configured item reward, not a reconstruction of NA2016 drop probabilities.
@@ -377,7 +398,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=85) throw new Exception("Unexpected check count");
+if(count!=89) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
