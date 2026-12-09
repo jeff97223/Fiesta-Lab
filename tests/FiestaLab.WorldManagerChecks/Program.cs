@@ -1263,6 +1263,84 @@ try
         replaySale.Single().Opcode==0x3005 && shopStore.Load(102)!.Money==7,
         "repeated sale of empty cell cannot duplicate money");
     Check(shopSession.Close()==Outcome.Ok && shopStore.Load(102)!.Money==7,"merchant scenario saves on disconnect");
+    // One connected session earns its scroll funding through combat and actual ground pickup.
+    // The monster HP, eight-potion reward and nearby NPC placement are controlled fixtures;
+    // item IDs, sale/buy prices, class stats and skill data remain original NA2016.
+    var earnedRoot=Path.Combine(root,"earned-scroll");
+    var earnedWorld=SpellWorld(1,new MapItemReward(3500,8));
+    var earnedStore=new JsonCombatCharacterStore(earnedRoot);
+    var earnedRoster=new AccountCharacterRoster(earnedRoot,earnedWorld,earnedStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    if(earnedRoster.Create(940,1,0,103,"EarnedArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
+        throw new Exception("Missing earned-scroll character");
+    var earnedBefore=earnedStore.Load(103)!;
+    earnedStore.Save(earnedBefore with {Money=0,Level=3,Experience=xpBands.At(3).PreviousExperience,
+        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp)});
+    var earnedManager=new WorldSessions(transfers,earnedRoster,1);
+    var earnedSession=earnedManager.Open(transfers.Issue(new WorldTransferIdentity(940,"earnedarcher",1)),"earnedarcher")!;
+    if(earnedSession.Select(0,out var earnedRoute)!=Outcome.Ok || earnedRoute is null)
+        throw new Exception("Missing earned-scroll route");
+    _=earnedSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    if(!earnedSession.MarkZoneLoadSent(earnedRoute.Value) || !earnedSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing earned-scroll load");
+    _=earnedSession.BuildInitialSight(1000,_=>"RouN",shopNpcs,shopMobs);
+    Check(earnedStore.Load(103)!.Money==0 &&
+        !earnedRoster.CaptureOwned(940,1,earnedRoute.Value)!.Value.LearnedSkills!.Contains((ushort)4000) &&
+        earnedRoster.CaptureOwnedInventory(940,1,earnedRoute.Value)!.Cells.SequenceEqual(earnedBefore.Inventory!.Cells),
+        "earned-scroll scenario starts with no injected money, loot or learned Aiming Shot");
+    Check(earnedSession.TryHandleTargetRequest(TargetRequest(1),1000,out _) &&
+        earnedSession.TryHandleNormalAttackCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x242B,Array.Empty<byte>()),1000) &&
+        earnedSession.TickNormalAttack(1000,0) is {Outcome:Outcome.Ok,Hit:{Killed:true}} &&
+        earnedWorld.Health(1,1).Hp==0,"normal attack actually kills the funding monster");
+    var earnedDrop=earnedSession.SyncItemSight(1000).Single(p=>p.Opcode==0x1C0B);
+    var earnedPickup=new FiestaLibReloaded.Networking.FiestaPacket(0x3009,earnedDrop.Payload.Span.Slice(1,2).ToArray());
+    Check(earnedSession.TryHandlePickupCommand(earnedPickup,scrollSettings,1000,out var earnedPicked) &&
+        earnedPicked.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1805,0x300A}) &&
+        earnedSession.TryHandlePickupCommand(earnedPickup,scrollSettings,1000,out var earnedReplay) &&
+        earnedReplay.Count==1 && earnedReplay[0].Opcode==0x300A &&
+        earnedSession.SyncItemSight(1000).Count==0,"actual combat drop enters inventory exactly once");
+    var earnedLot=earnedRoster.CaptureOwnedInventory(940,1,earnedRoute.Value)!.Cells.Single(c=>
+        c.Box==9 && c.ItemId==3500 && c.Lot==8 && !earnedBefore.Inventory!.Cells.Any(b=>b.Box==c.Box && b.Slot==c.Slot));
+    Check(earnedSession.TryOpenMerchant(clickShop,merchantSettings,out _) &&
+        earnedSession.TryHandleMerchantSale(new FiestaLibReloaded.Networking.FiestaPacket(0x3006,new byte[]{(byte)earnedLot.Slot,7,0,0,0}),
+            merchantSettings,scrollSettings,out var earnedSale) &&
+        earnedSale.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3005}) &&
+        earnedStore.Load(103)!.Money==42 &&
+        earnedSession.TryHandleMerchantPurchase(buyAim,merchantSettings,scrollSettings,out var earnedPurchase) &&
+        earnedPurchase.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3004}) &&
+        earnedStore.Load(103)!.Money==1,"earned loot pays original merchant price without credit or grant");
+    earnedSession.CloseMerchant();
+    var earnedScroll=earnedStore.Load(103)!.Inventory!.Cells.Single(c=>c.ItemId==6200);
+    Check(earnedSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{(byte)earnedScroll.Slot,9}),
+        scrollSettings,1,out _) &&
+        earnedSession.TickSkillScroll(scrollSettings,1+scrollDue).Any(p=>p.Opcode==0x4804) &&
+        earnedStore.Load(103)!.LearnedSkills!.Count(id=>id==4000)==1 &&
+        !earnedStore.Load(103)!.Inventory!.Cells.Any(c=>c.ItemId==6200),"earned scroll becomes a usable learned skill");
+    _=earnedSession.SyncMobSight(1000);
+    _=earnedSession.SyncMobSight(1000,earnedWorld.Tick(10).Single(f=>f.MapId==1));
+    var earnedAim=new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[]{0xA0,0x0F,1,0});
+    int earnedSp=earnedRoster.CaptureOwned(940,1,earnedRoute.Value)!.Value.Spirit!.Value.Current;
+    Check(earnedWorld.Health(1,1).Hp==1 &&
+        earnedSession.TryHandleObjectSkillCommand(earnedAim,1000,30,out var earnedCast) &&
+        earnedCast.Single().Opcode==0x244E &&
+        earnedSession.TickObjectSkill(34).Any(p=>p.Opcode==0x2452) &&
+        earnedWorld.Health(1,1).Hp==0 &&
+        earnedRoster.CaptureOwned(940,1,earnedRoute.Value)!.Value.Spirit!.Value.Current==earnedSp-5,
+        "learned Aiming Shot kills respawned target and spends original SP");
+    Check(earnedSession.Close()==Outcome.Ok && earnedStore.Load(103) is {Money:1} earnedSaved &&
+        earnedSaved.Experience>xpBands.At(3).PreviousExperience &&
+        earnedSaved.LearnedSkills!.Count(id=>id==4000)==1 &&
+        earnedSaved.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==earnedLot.Slot && c.ItemId==3500 && c.Lot==1),
+        "earned XP, remaining loot, balance and learned skill survive disconnect");
+    var earnedReloadWorld=SpellWorld();
+    var earnedReloadRoster=new AccountCharacterRoster(earnedRoot,earnedReloadWorld,earnedStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    if(earnedReloadRoster.Connect(940,1,0,104,out var earnedReloadRoute)!=Outcome.Ok || earnedReloadRoute is null)
+        throw new Exception("Missing earned-scroll reconnect");
+    Check(earnedReloadRoster.CaptureOwned(940,1,earnedReloadRoute.Value)!.Value.LearnedSkills!.Count(id=>id==4000)==1 &&
+        earnedReloadRoster.CaptureOwnedInventory(940,1,earnedReloadRoute.Value)!.Cells.SequenceEqual(earnedStore.Load(103)!.Inventory!.Cells) &&
+        earnedReloadRoster.Disconnect(940,1,earnedReloadRoute.Value)==Outcome.Ok &&
+        earnedStore.Load(103)!.Money==1,"reconnection restores earned progression without duplicating money or items");
     // Exercise the real session-owned skill dispatcher, not a second damage implementation.
     var wireMageRoot=Path.Combine(root,"wire-mage");
     var wireMageWorld=SpellWorld();
@@ -2200,7 +2278,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=333) throw new Exception("Unexpected check count");
+if(count!=341) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
