@@ -27,6 +27,9 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int, byte> levels = new();
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly Dictionary<int, int> lastMove = new();
+    private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
+        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due);
+    private readonly Dictionary<int,PendingMagic> pendingMagic=new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly Dictionary<int, PortalPrompt> prompts = new();
     private long promptSequence;
@@ -242,6 +245,7 @@ public sealed class CatalogCombatWorld
             throw new InvalidOperationException("Source route invariant broken");
         }
         if (!exists) loaded.Add(destinationId, destination);
+        pendingMagic.Remove(route.CharacterId);
         routes[route.CharacterId] = new(route.CharacterId, destinationId, identity);
         prompts.Remove(route.CharacterId);
         generation = identity.Session;
@@ -274,6 +278,7 @@ public sealed class CatalogCombatWorld
             if(!exists) loaded.Add(destinationId,destination);
         }
         if(result!=Outcome.Ok) return result;
+        pendingMagic.Remove(route.CharacterId);
         routes[route.CharacterId]=new(route.CharacterId,destinationId,next);
         prompts.Remove(route.CharacterId);
         generation=next.Session;
@@ -291,6 +296,7 @@ public sealed class CatalogCombatWorld
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
         skillCooldowns.Remove(route.CharacterId);
+        pendingMagic.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);
         prompts.Remove(route.CharacterId);
         return true;
@@ -307,6 +313,7 @@ public sealed class CatalogCombatWorld
         var result = loaded[route.MapId].TryMove(route.Identity, target);
         if (result == Outcome.Ok)
         {
+            pendingMagic.Remove(route.CharacterId);
             lastMove[route.CharacterId] = lastTick;
             lastEvent = lastTick;
         }
@@ -379,6 +386,7 @@ public sealed class CatalogCombatWorld
         if (!Current(route)) return new(Outcome.Missing, null);
         if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent)
             return new(Outcome.Invalid, null);
+        if(pendingMagic.ContainsKey(route.CharacterId)) return new(Outcome.Cooldown,null);
         var result = loaded[route.MapId].Attack(route.Identity, mobId, nowTenths);
         if (result.Outcome == Outcome.Ok) lastEvent = nowTenths;
         return result;
@@ -390,8 +398,27 @@ public sealed class CatalogCombatWorld
         return remaining.Count == 0 ? null : remaining;
     }
 
+    internal bool CancelMagic(CombatRoute route) => Current(route) && pendingMagic.Remove(route.CharacterId);
+
+    internal PlayerAttackAttempt? CompleteMagic(CombatRoute route,int nowTenths)
+    {
+        OutsideTick();
+        if(!Current(route) || !pendingMagic.TryGetValue(route.CharacterId,out var cast) || cast.Route!=route)
+            return new PlayerAttackAttempt(Outcome.Missing,null);
+        if(nowTenths<lastTick || nowTenths<lastEvent) return new PlayerAttackAttempt(Outcome.Invalid,null);
+        if(Capture(route).State.Hp==0 || !ReferenceEquals(loaded[route.MapId].SkillTargetToken(cast.MobId),cast.Target)
+            || !loaded[route.MapId].Health(cast.MobId).Alive)
+        {
+            pendingMagic.Remove(route.CharacterId);
+            return new PlayerAttackAttempt(Outcome.Missing,null);
+        }
+        if(nowTenths<cast.Due) return null;
+        pendingMagic.Remove(route.CharacterId);
+        return CastMagic(route,cast.MobId,nowTenths,cast.Skill with {CastTimeMs=0},cast.Stats,cast.Weapon);
+    }
+
     internal PlayerAttackAttempt CastMagic(CombatRoute route,int mobId,int nowTenths,InstantMagicSkill skill,
-        CharacterClassStats stats,MagicWeaponPower weapon)
+        CharacterClassStats stats,MagicWeaponPower weapon,bool moving=false)
     {
         OutsideTick();
         if (!Current(route) || !spirits.TryGetValue(route.CharacterId,out var spirit)) return new(Outcome.Missing,null);
@@ -402,6 +429,19 @@ public sealed class CatalogCombatWorld
             (delays.GetValueOrDefault(skill.Id)>nowTenths ||
              (skill.CooldownGroup != 0 && delays.GetValueOrDefault(groupKey)>nowTenths)))
             return new(Outcome.Cooldown,null);
+        if(pendingMagic.ContainsKey(route.CharacterId)) return new(Outcome.Cooldown,null);
+        if(skill.CastTimeMs>0)
+        {
+            if(moving) return new(Outcome.Cooldown,null);
+            var validation=loaded[route.MapId].CheckMagic(route.Identity,mobId,nowTenths,skill);
+            if(validation!=Outcome.Ok) return new(validation,null);
+            if(loaded[route.MapId].SkillTargetToken(mobId) is not object target) return new(Outcome.Missing,null);
+            // Native cast clock uses tenths, truncating milliseconds; one tick minimum for a nonzero cast in P1.
+            pendingMagic.Add(route.CharacterId,new(route,mobId,target,skill,stats,weapon,
+                (long)nowTenths+Math.Max(1L,skill.CastTimeMs/100L)));
+            lastEvent=nowTenths;
+            return new(Outcome.Ok,null);
+        }
         var result = loaded[route.MapId].CastMagic(route.Identity,mobId,nowTenths,skill,stats,weapon);
         if (result.Outcome != Outcome.Ok) return result;
         // The serialized owner has already validated SP. Spend exactly once, including a resolved miss.

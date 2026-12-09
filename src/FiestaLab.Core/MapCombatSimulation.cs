@@ -172,21 +172,30 @@ public sealed class MapCombatSimulation
 
     // Same map-owned hit/reward path for an immediate skill; the caller owns its SP and per-skill/group cooldown.
     // A null damage result means the trusted skill resolver lacks required data; zero is a resolved miss.
-    public PlayerAttackAttempt TryPlayerSkill(TargetIdentity attacker, int mobId, int nowTenths,
-        PlayerAttackRules rules, Func<int?> resolveDamage)
+    public Outcome CheckPlayerSkill(TargetIdentity attacker, int mobId, int nowTenths,
+        PlayerAttackRules rules)
     {
         OutsideTick();
         if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent ||
             rules.Range is < 0 or > 1_000_000 || rules.CooldownTenths <= 0 || rules.ThreatRatePermille < 0)
-            return new(Outcome.Invalid, null);
+            return Outcome.Invalid;
         if (Roster.Find(attacker) is not TargetCandidate c || !c.Alive || !c.Eligible ||
             !mobs.TryGetValue(mobId, out var entry) || !entry.Health.Alive)
-            return new(Outcome.Missing, null);
+            return Outcome.Missing;
         var position = entry.Actor.Position;
         long dx = (long)c.X - position.X, dy = (long)c.Y - position.Y;
-        if (dx * dx + dy * dy > (long)rules.Range * rules.Range) return new(Outcome.OutOfRange, null);
-        if (nowTenths < Roster.NextAttack(attacker)) return new(Outcome.Cooldown, null);
-        if (!visible(MapId,new(c.X,c.Y),position)) return new(Outcome.Blocked,null);
+        if (dx * dx + dy * dy > (long)rules.Range * rules.Range) return Outcome.OutOfRange;
+        if (nowTenths < Roster.NextAttack(attacker)) return Outcome.Cooldown;
+        if (!visible(MapId,new(c.X,c.Y),position)) return Outcome.Blocked;
+        return Outcome.Ok;
+    }
+
+    public PlayerAttackAttempt TryPlayerSkill(TargetIdentity attacker, int mobId, int nowTenths,
+        PlayerAttackRules rules, Func<int?> resolveDamage)
+    {
+        var validation=CheckPlayerSkill(attacker,mobId,nowTenths,rules);
+        if(validation!=Outcome.Ok) return new(validation,null);
+        var entry=mobs[mobId];
         if (resolveDamage() is not int damage || damage < 0) return new(Outcome.Invalid,null);
         var hit = damage == 0 ? new PlayerHitResult(0,entry.Health,false){Missed=true} :
             ApplyPlayerHit(mobId,attacker,damage,rules.ThreatRatePermille,nowTenths);

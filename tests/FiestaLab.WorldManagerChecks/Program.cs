@@ -437,7 +437,7 @@ try
     // Real NA2016 starter skill and equipped staff, exercised on a small owned fixture map.
     var combatSkillCatalog=await CombatSkillCatalog.LoadAsync(fixtureDirectory,defaults);
     var missile=combatSkillCatalog.Find(6000);
-    Check(missile is {IndexName:"MagicMissile01",Sp:3,Range:400,CooldownMs:1800,GroupCooldownMs:1800,
+    Check(missile is {IndexName:"MagicMissile01",CastTimeMs:0,Sp:3,Range:400,CooldownMs:1800,GroupCooldownMs:1800,
           Minimum:5,Maximum:7,HitRate:1000,AggroRate:375,SwingTimeMs:833,HitTimeMs:333} &&
           combatSkillCatalog.CanUse(missile,16,1) && !combatSkillCatalog.CanUse(missile,1,1) &&
           combatSkillCatalog.Weapon(1750)==new MagicWeaponPower(1,2), "original starter skill and weapon data joined");
@@ -549,6 +549,46 @@ try
           spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,36).Outcome==Outcome.Invalid &&
           spellRestart.Disconnect(920,1,spellReload!.Value)==Outcome.Ok &&
           spellStore.Load(92)!.Spirit is {Current:0}, "second cast uses remaining SP; insufficient SP is not refilled");
+
+    // Editable copy of the original table: give only this fixture a 1000ms cast.
+    // The production NA2016 files and previously validated instantaneous spell stay unchanged.
+    var castParser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
+    async Task<TableEntry> CastTable(string name) =>
+        (await castParser.ReadAsync(Path.Combine(fixtureDirectory,name+".shn"))).Single();
+    var timedActive=await CastTable("ActiveSkill");
+    timedActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==6000)["CastTime"]=1000u;
+    var timedCatalog=CombatSkillCatalog.FromTables(defaults,timedActive,await CastTable("ActiveSkillInfoServer"),
+        await CastTable("View/ActiveSkillView"),await CastTable("UseClassTypeInfo"),await CastTable("ItemInfo"));
+    var timedWorld=SpellWorld();
+    var timedRoot=Path.Combine(root,"timed-cast");
+    var timedStore=new JsonCombatCharacterStore(timedRoot);
+    var timedRoster=new AccountCharacterRoster(timedRoot,timedWorld,timedStore,xpBands,
+        classStats:classCatalog,combatSkills:timedCatalog);
+    Check(timedCatalog.Find(6000)?.CastTimeMs==1000 &&
+        timedRoster.Create(931,1,0,95,"TimedMage",1,new(10,0),42,mageAppearance,mageKit)==Outcome.Ok &&
+        timedRoster.Connect(931,1,0,95,out var timedEntry)==Outcome.Ok,
+        "edited source cast time is loaded without recompiling the gameplay rule");
+    var timedRoute=timedWorld.RouteOf(95)!.Value;
+    int timedSp=timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current;
+    Check(timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,0,moving:true).Outcome==Outcome.Cooldown &&
+        timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,0) is {Outcome:Outcome.Ok,Hit:null} &&
+        timedWorld.Health(1,1).Hp==200 && timedRoster.CompleteOwnedSkill(931,1,timedRoute,9)==null,
+        "nonzero cast cannot start while moving and does not hit before its deadline");
+    Check(timedRoster.CancelOwnedSkill(931,1,timedRoute) &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,10)?.Outcome==Outcome.Missing &&
+        timedWorld.Health(1,1).Hp==200 &&
+        timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp,
+        "aborted incantation does not apply damage or consume SP");
+    Check(timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,10) is {Outcome:Outcome.Ok,Hit:null} &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,19)==null &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,20) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
+        timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp-3 &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,20)?.Outcome==Outcome.Missing &&
+        timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,21).Outcome==Outcome.Cooldown,
+        "completed cast applies damage and SP once and starts cooldown at completion");
+    var abortPacket=ZoneMagicSkillCodec.EncodeAbort(0x1234);
+    Check(abortPacket.Opcode==0x2438 && abortPacket.Payload.Span.SequenceEqual(new byte[]{0x34,0x12}),
+        "original abort broadcast carries the caster handle");
 
     var integrity=ZoneDataIntegrity.Load(fixtureDirectory);
     var admittedSession=zoneManager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
@@ -1717,7 +1757,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=260) throw new Exception("Unexpected check count");
+if(count!=265) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

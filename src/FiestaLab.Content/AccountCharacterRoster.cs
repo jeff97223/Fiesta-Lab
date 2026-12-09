@@ -241,7 +241,7 @@ public sealed class AccountCharacterRoster
     }
 
     public PlayerAttackAttempt CastOwnedSkill(long accountId,byte worldNumber,CombatRoute route,
-        ushort skillId,int mobId,int nowTenths)
+        ushort skillId,int mobId,int nowTenths,bool moving=false)
     {
         var before = CaptureOwned(accountId,worldNumber,route);
         if (before is null) return new(Outcome.Missing,null);
@@ -257,8 +257,20 @@ public sealed class AccountCharacterRoster
         if (worn.Length>1) return new(Outcome.Invalid,null);
         MagicWeaponPower? weapon = worn.Length==0 ? new MagicWeaponPower(0,0) : combatSkills.Weapon(worn[0].ItemId);
         if (weapon is not MagicWeaponPower power) return new(Outcome.Invalid,null);
-        var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power);
+        var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving);
         AdvanceAfterReward(route,before.Value,result);
+        return result;
+    }
+
+    public bool CancelOwnedSkill(long accountId,byte worldNumber,CombatRoute route) =>
+        CaptureOwned(accountId,worldNumber,route) is not null && world.CancelMagic(route);
+
+    public PlayerAttackAttempt? CompleteOwnedSkill(long accountId,byte worldNumber,CombatRoute route,int nowTenths)
+    {
+        var before=CaptureOwned(accountId,worldNumber,route);
+        if(before is null) return new PlayerAttackAttempt(Outcome.Missing,null);
+        var result=world.CompleteMagic(route,nowTenths);
+        if(result is PlayerAttackAttempt resolved) AdvanceAfterReward(route,before.Value,resolved);
         return result;
     }
 

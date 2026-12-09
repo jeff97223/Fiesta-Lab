@@ -54,6 +54,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool deathMenuSent;
         private int lastMobFrame = -1;
         private bool normalAttackActive;
+        private ZoneObjectSkillRequest? pendingSkillRequest;
         private byte stance = 1;
         private byte attackSequence, damageIndex;
         private ushort targetHpOrder, skillSequence;
@@ -1006,12 +1007,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         // NA2016 candidate: dispatch the existing immediate single-target skill domain
         // only for a loaded owned character. Refusals are normal gameplay responses.
         public bool TryHandleObjectSkillCommand(FiestaPacket packet, int radius, int nowTenths,
-            out IReadOnlyList<FiestaPacket> reply)
+            out IReadOnlyList<FiestaPacket> reply,bool moving=false)
         {
             reply = Array.Empty<FiestaPacket>();
             if (!IsZoneLoaded || selected is not CombatRoute route || radius <= 0 ||
                 nowTenths < 0 || !ZoneMagicSkillCodec.TryReadRequest(packet, out var request))
                 return false;
+            if (pendingSkillRequest.HasValue)
+            {
+                reply=new[]{ZoneMagicSkillCodec.EncodeCastFailure(0xFC8)};
+                return true;
+            }
             if (ResolveVisibleMob(request.TargetHandle, radius) is not int mobId)
             {
                 reply = Array.AsReadOnly(new[] { ZoneMagicSkillCodec.EncodeCastFailure(0xFCB) });
@@ -1019,7 +1025,15 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             var before = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             var result = owner.Roster.CastOwnedSkill(AccountId, WorldNumber, route,
-                request.SkillId, mobId, nowTenths);
+                request.SkillId, mobId, nowTenths,moving);
+            if(result.Outcome==Outcome.Ok && result.Hit is null)
+            {
+                pendingSkillRequest=request;
+                skillSequence=skillSequence==ushort.MaxValue ? (ushort)1 : (ushort)(skillSequence+1);
+                normalAttackActive=false;
+                reply=new[]{ZoneMagicSkillCodec.EncodeStart(request,skillSequence)};
+                return true;
+            }
             if (result.Outcome != Outcome.Ok || result.Hit is not PlayerHitResult hit)
             {
                 // Invalid currently merges several causes (unknown skill, SP, equipment);
@@ -1034,19 +1048,47 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 reply = Array.AsReadOnly(new[] { ZoneMagicSkillCodec.EncodeCastFailure(error) });
                 return true;
             }
+            reply=BuildSkillResult(route,request,before,hit,true);
+            return true;
+        }
+
+        public IReadOnlyList<FiestaPacket> TickObjectSkill(int nowTenths)
+        {
+            if(pendingSkillRequest is not ZoneObjectSkillRequest request || selected is not CombatRoute route)
+                return Array.Empty<FiestaPacket>();
+            var before=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            var result=owner.Roster.CompleteOwnedSkill(AccountId,WorldNumber,route,nowTenths);
+            if(result is null) return Array.Empty<FiestaPacket>();
+            pendingSkillRequest=null;
+            return result.Value.Hit is PlayerHitResult hit ? BuildSkillResult(route,request,before,hit,false)
+                : new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
+        }
+
+        public bool TryHandleSkillAbort(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || selected is not CombatRoute route || packet.Opcode!=0x2437 || !packet.Payload.IsEmpty)
+                return false;
+            owner.Roster.CancelOwnedSkill(AccountId,WorldNumber,route);
+            pendingSkillRequest=null;
+            reply=new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
+            return true;
+        }
+
+        private IReadOnlyList<FiestaPacket> BuildSkillResult(CombatRoute route,ZoneObjectSkillRequest request,
+            CombatCharacterState? before,PlayerHitResult hit,bool includeStart)
+        {
             var after = owner.Roster.CaptureOwned(AccountId, WorldNumber, route)
                 ?? throw new InvalidOperationException("Missing post-cast character state");
             var spirit = after.Spirit ?? throw new InvalidOperationException("Missing post-cast SP");
-            skillSequence = skillSequence == ushort.MaxValue ? (ushort)1 : (ushort)(skillSequence + 1);
+            if(includeStart) skillSequence = skillSequence == ushort.MaxValue ? (ushort)1 : (ushort)(skillSequence + 1);
             targetHpOrder = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
             normalAttackActive = false;
             if (hit.Killed && selectedTarget == request.TargetHandle) selectedTarget = null;
-            var packets = new List<FiestaPacket>
-            {
-                ZoneMagicSkillCodec.EncodeStart(request, skillSequence),
-                ZoneMagicSkillCodec.EncodeCastSuccess(),
-                ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current)
-            };
+            var packets = new List<FiestaPacket>();
+            if(includeStart) packets.Add(ZoneMagicSkillCodec.EncodeStart(request,skillSequence));
+            packets.Add(ZoneMagicSkillCodec.EncodeCastSuccess());
+            packets.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current));
             if (hit.ExperienceAwarded > 0)
             {
                 var xp = new byte[6];
@@ -1067,12 +1109,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 skillSequence, targetHpOrder, hit));
             // Zone.c really-dead mob broadcast (0x244A) applies to skill kills too.
             if(hit.Killed) packets.Add(ZoneNormalAttackCodec.EncodeDeath(Handle,request.TargetHandle));
-            reply = packets.AsReadOnly();
-            return true;
+            return packets.AsReadOnly();
         }
 
         private void ResetZoneLoad()
         {
+            pendingSkillRequest=null;
             preparedLoad = null;
             advertisedDrops.Clear();
             advertisedMobs.Clear();

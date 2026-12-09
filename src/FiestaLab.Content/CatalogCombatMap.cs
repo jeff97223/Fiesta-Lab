@@ -275,6 +275,12 @@ public sealed class CatalogCombatMap
         return RegisterKill(id,nowTenths,map.TryPlayerAttack(attacker,id,nowTenths));
     }
 
+    internal object? SkillTargetToken(int id) => instances.TryGetValue(id,out var slot) ? slot.Actor : null;
+
+    internal Outcome CheckMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill) =>
+        map.CheckPlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
+            (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100),skill.AggroRate));
+
     internal PlayerAttackAttempt CastMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill,
         CharacterClassStats stats,MagicWeaponPower weapon)
     {

@@ -30,6 +30,13 @@ public static class ZoneMagicSkillCodec
         return new FiestaPacket(0x244E, body);
     }
 
+    public static FiestaPacket EncodeAbort(ushort caster)
+    {
+        var body=new byte[2];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,caster);
+        return new FiestaPacket(0x2438,body);
+    }
+
     public static FiestaPacket EncodeCastSuccess() => new FiestaPacket(0x2435, Array.Empty<byte>());
 
     // Error selected by the trusted server; the protocol carries a ushort, not a local Outcome enum.

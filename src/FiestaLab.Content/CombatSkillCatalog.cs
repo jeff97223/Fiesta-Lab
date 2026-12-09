@@ -5,12 +5,16 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FiestaLab.Content;
 
-// The first executable family is an immediate, single-enemy magical strike.
+// The first executable family is a single-enemy magical strike (instant or timed cast).
 // Unsupported effects are not reinterpreted as damage. All numeric gameplay values come from files.
 public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLevel, int UseClass,
     int Sp, int Range, int CooldownMs, int CooldownGroup, int GroupCooldownMs,
     int Minimum, int Maximum, int MinimumRate, int MaximumRate,
-    int HitRate, int AggroRate, int SwingTimeMs, int HitTimeMs);
+    int HitRate, int AggroRate, int SwingTimeMs, int HitTimeMs)
+{
+    public int CastTimeMs { get; init; }
+    public bool IsMovingSkill { get; init; }
+}
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
 
@@ -50,6 +54,12 @@ public sealed class CombatSkillCatalog
         var view = await Read("View/ActiveSkillView");
         var matrix = await Read("UseClassTypeInfo");
         var items = await Read("ItemInfo");
+        return FromTables(defaults,active,server,view,matrix,items);
+    }
+
+    public static CombatSkillCatalog FromTables(CharacterCreationCatalog defaults,TableEntry active,
+        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items)
+    {
         var wanted = defaults.Skills.Select(s => (int)s.SkillId).ToHashSet();
         static int N(Dictionary<string, object?> row, string name) => MobCatalog.Number(row, name);
         static string S(Dictionary<string, object?> row, string name) =>
@@ -68,10 +78,10 @@ public sealed class CombatSkillCatalog
                 !viewRows.TryGetValue(id, out var v)) continue;
             string name = S(a, "InxName");
             if (name != S(s, "InxName") || name != S(v, "InxName")) continue;
-            // Do not turn heals, buffs, item skills, field/area casts or nonzero cast times into a direct strike.
+            // Do not turn heals, buffs, item skills or field/area casts into a single-target strike.
             if (N(s,"SkillHitType") != 1 || N(a,"First") != 0 || N(a,"Last") != 0 ||
                 N(a,"EffectType") != 1 || N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
-                N(a,"CastTime") != 0 || N(a,"Range") <= 0 ||
+                N(a,"Range") <= 0 ||
                 N(a,"HP") != 0 || N(a,"HPRate") != 0 || N(a,"LP") != 0 || N(a,"SPRate") != 0 ||
                 N(a,"UseItem") != 0 || N(a,"DemandItem1") != 0 || N(a,"DemandItem2") != 0 ||
                 N(a,"DemandSoul") != 0 || N(a,"HitID") != 0 ||
@@ -84,8 +94,9 @@ public sealed class CombatSkillCatalog
                 (max == 0 && maxRate == 0)) continue;
             var skill = new InstantMagicSkill((ushort)id,name,demand,N(a,"UseClass"),N(a,"SP"),N(a,"Range"),
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
-                N(s,"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"));
-            if (skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
+                N(s,"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
+                { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0 };
+            if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
                 skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)
                 throw new InvalidDataException("Invalid instant magic skill: " + name);

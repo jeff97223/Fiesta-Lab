@@ -11,6 +11,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
 {
     private PursuitPoint? destination;
     private int stepSize;
+    public bool IsMoving => destination.HasValue;
 
     public bool TryHandle(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
     {
