@@ -933,6 +933,58 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(observed.Last(p=>p.Opcode==0x240E).Payload.Span)==
             mobSyncWorld.Capture(mobSyncRoute.Value).State.Hp &&
           mobSyncSession.Close()==Outcome.Ok,"frame replay does not repeat damage and reported HP equals authoritative HP");
+    // Real combat death followed by the ordinary empty revive request.
+    var reviveRoot=Path.Combine(root,"revive-player");
+    var reviveWorld=SpellWorld();
+    var reviveStore=new JsonCombatCharacterStore(reviveRoot);
+    var reviveRoster=new AccountCharacterRoster(reviveRoot,reviveWorld,reviveStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var reviveManager=new WorldSessions(transfers,reviveRoster,1);
+    if(reviveRoster.Create(933,1,0,96,"ReviveMage",1,new(10,0),42,mageAppearance,mageKit)!=Outcome.Ok)
+        throw new Exception("Missing revive fixture");
+    reviveStore.Save(reviveStore.Load(96)! with {Hp=1});
+    var reviveSession=reviveManager.Open(transfers.Issue(new WorldTransferIdentity(933,"revivemage",1)),"revivemage")!;
+    if(reviveSession.Select(0,out var deadRoute)!=Outcome.Ok) throw new Exception("Missing revive route");
+    _=reviveSession.PrepareZoneLoadAck();
+    if(!reviveSession.MarkZoneLoadSent(deadRoute!.Value) || !reviveSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing revive load");
+    _=reviveSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
+    var reviveSettings=new ZonePortalSettings(npcCatalog,mobs,_=>"RouN",_=>1,(a,b)=>a==b,
+        _=>new PortalAccessProfile(1,false),RevivePoint:_=>(1,new PursuitPoint(50,50)));
+    var reviveRequest=new FiestaLibReloaded.Networking.FiestaPacket(0x104E,Array.Empty<byte>());
+    Check(reviveSession.TryHandleRevive(reviveRequest,reviveSettings,out var prematureRevive) &&
+          prematureRevive is null && reviveSession.SyncDeathMenu().Count==0,
+          "living character cannot use ordinary resurrection");
+    var beforeDeath=reviveRoster.CaptureOwnedInventory(933,1,deadRoute.Value)!;
+    if(reviveRoster.AttackOwned(933,1,deadRoute.Value,1,0).Outcome!=Outcome.Ok)
+        throw new Exception("Failed to provoke revive fixture");
+    for(int clock=0;clock<60 && reviveWorld.Capture(deadRoute.Value).State.Hp>0;clock++)
+        _=reviveSession.SyncMobSight(1000,reviveWorld.Tick(clock).Single());
+    Check(reviveWorld.Capture(deadRoute.Value).State.Hp==0,"actual incoming mob damage can kill character");
+    var deathMenu=reviveSession.SyncDeathMenu();
+    Check(deathMenu.Count==1 && deathMenu[0].Opcode==0x104D &&
+          deathMenu[0].Payload.Span.SequenceEqual(Convert.FromHexString("B40000003200000000")) &&
+          reviveSession.SyncDeathMenu().Count==0,"dead menu appears once per life");
+    Check(!reviveSession.TryHandleRevive(new FiestaLibReloaded.Networking.FiestaPacket(0x104E,new byte[]{1}),
+          reviveSettings,out _) &&
+          reviveSession.TryHandleRevive(reviveRequest,reviveSettings with {RevivePoint=_=>null},out var unavailable) &&
+          unavailable is null && reviveWorld.Capture(deadRoute.Value).State.Hp==0,
+          "malformed request or unavailable configured point cannot revive");
+    Check(reviveSession.TryHandleRevive(reviveRequest,reviveSettings,out var revived) &&
+          revived is {Reconnect:false} && revived.Command.Opcode==0x104F && revived.Command.Payload.Length==10 &&
+          revived.Route.Identity.Session>deadRoute.Value.Identity.Session && !reviveSession.IsZoneLoaded &&
+          reviveWorld.Capture(revived.Route).Position==new PursuitPoint(50,50) &&
+          reviveWorld.Capture(revived.Route).State.Hp==12 &&
+          reviveRoster.CaptureOwnedInventory(933,1,revived.Route)!.Cells.SequenceEqual(beforeDeath.Cells) &&
+          reviveRoster.CaptureOwned(933,1,deadRoute.Value) is null,
+          "revive reload uses actual configured destination, restored HP, inventory and fresh life identity");
+    var currentLife=reviveWorld.RouteOf(96)!.Value;
+    _=reviveSession.PrepareZoneLoadAck();
+    Check(reviveSession.MarkZoneLoadSent(currentLife) && reviveSession.CompleteZoneLoad(mapComplete) &&
+          reviveSession.SyncDeathMenu().Count==0 &&
+          reviveSession.TryHandleRevive(reviveRequest,reviveSettings,out var duplicateRevive) && duplicateRevive is null &&
+          reviveSession.Close()==Outcome.Ok && reviveStore.Load(96) is {Hp:12,X:50,Y:50,Level:1},
+          "revived character reloads, rejects duplicate revive and saves restored life");
     var lethalMageRoot=Path.Combine(root,"lethal-mage");
     var lethalMageWorld=SpellWorld(1,new MapItemReward(3500,2));
     var lethalMageStore=new JsonCombatCharacterStore(lethalMageRoot);
@@ -1642,7 +1694,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=251) throw new Exception("Unexpected check count");
+if(count!=257) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
