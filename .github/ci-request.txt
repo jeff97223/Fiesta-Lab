@@ -160,3 +160,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 loaded Zone timed skill packet checks 18737bae
 
 2026-12-09 P1 skill shift and committed impact plus moving flag e423e8d2
+
+2026-12-09 P1 delayed-death respawn and native Magic Missile movement boundaries 8930bd05
