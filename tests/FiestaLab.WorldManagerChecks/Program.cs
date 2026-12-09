@@ -447,7 +447,7 @@ try
     var spellMobs=MobCatalog.FromTables(Make("MobInfo",ic,spellInfo),
         Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
     var spellWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),spellMobs);
-    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null)
+    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null, bool movementEnabled=false)
     {
         var localMobs=spellMobs;
         if(targetHp is int hp)
@@ -459,7 +459,8 @@ try
         var w=new CatalogCombatWorld(id=>{
             var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,nav,(_,_,_)=>true,
                 _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
-                (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1,RespawnDelayTenths:10) { ItemDrop=itemDrop },500);
+                (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1,RespawnDelayTenths:10) { ItemDrop=itemDrop },500,
+                playerStepBudget:movementEnabled ? _=>12 : null);
             map.Spawn(1,"SpellFixture",new(0,0));
             return map;
         });
@@ -559,7 +560,7 @@ try
     timedActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==6000)["CastTime"]=1000u;
     var timedCatalog=CombatSkillCatalog.FromTables(defaults,timedActive,await CastTable("ActiveSkillInfoServer"),
         await CastTable("View/ActiveSkillView"),await CastTable("UseClassTypeInfo"),await CastTable("ItemInfo"));
-    var timedWorld=SpellWorld();
+    var timedWorld=SpellWorld(movementEnabled:true);
     var timedRoot=Path.Combine(root,"timed-cast");
     var timedStore=new JsonCombatCharacterStore(timedRoot);
     var timedRoster=new AccountCharacterRoster(timedRoot,timedWorld,timedStore,xpBands,
@@ -579,12 +580,20 @@ try
         timedWorld.Health(1,1).Hp==200 &&
         timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp,
         "aborted incantation does not apply damage or consume SP");
-    Check(timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,10) is {Outcome:Outcome.Ok,Hit:null} &&
-        timedRoster.CompleteOwnedSkill(931,1,timedRoute,19)==null &&
-        timedRoster.CompleteOwnedSkill(931,1,timedRoute,20) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
+    Check(timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,10) is {Outcome:Outcome.Ok,Hit:null},
+        "cast can restart after cancellation without a new cooldown");
+    timedWorld.Tick(11);
+    Check(timedRoster.MoveOwned(931,1,timedRoute,new(11,0))==Outcome.Ok &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,11)?.Outcome==Outcome.Missing &&
+        timedWorld.Health(1,1).Hp==200 &&
+        timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp,
+        "an accepted movement step cancels the cast without damage or SP cost");
+    Check(timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,11) is {Outcome:Outcome.Ok,Hit:null} &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,20)==null &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,21) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
         timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp-3 &&
-        timedRoster.CompleteOwnedSkill(931,1,timedRoute,20)?.Outcome==Outcome.Missing &&
-        timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,21).Outcome==Outcome.Cooldown,
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,21)?.Outcome==Outcome.Missing &&
+        timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,22).Outcome==Outcome.Cooldown,
         "completed cast applies damage and SP once and starts cooldown at completion");
     var abortPacket=ZoneMagicSkillCodec.EncodeAbort(0x1234);
     Check(abortPacket.Opcode==0x2438 && abortPacket.Payload.Span.SequenceEqual(new byte[]{0x34,0x12}),
@@ -919,7 +928,7 @@ try
           absentSkill.Count==1 && absentSkill[0].Opcode==0x2434 && absentSkill[0].Payload.Span.SequenceEqual(new byte[]{0xCB,0x0F}) &&
           wireMageRoster.CaptureOwned(930,1,wireMageRoute.Value)!.Value.Spirit!.Value.Current==6,
           "malformed and missing-target skill cannot spend SP");
-    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var castPackets) &&
+    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var castPackets,moving:true) &&
           castPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x2457,0x2452}) &&
           castPackets[2].Payload.Span.SequenceEqual(new byte[]{3,0,0,0}) && castPackets[4].Payload.Length==19 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(castPackets[4].Payload.Span[13..])==wireMageWorld.Health(1,1).Hp &&
@@ -1757,7 +1766,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=265) throw new Exception("Unexpected check count");
+if(count!=267) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
