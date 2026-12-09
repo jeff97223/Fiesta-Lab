@@ -144,3 +144,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 independent magic hit and damage draws regression
 
 2026-12-09 NA2016 source-first combat reconciliation and regression
+
+2026-12-09 native untarget and inventory exchange regression
