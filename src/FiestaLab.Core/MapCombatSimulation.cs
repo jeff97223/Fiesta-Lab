@@ -13,6 +13,9 @@ public readonly record struct MapItemReward(ushort ItemId, int Lot)
 public readonly record struct MapMobReward(int Experience, bool DropToken)
 {
     public MapItemReward? Item { get; init; }
+    // Called exactly once on a lethal hit by the single map owner. A result may
+    // contain zero or several independent drops, including identical item IDs.
+    public Func<TargetIdentity, IReadOnlyList<MapItemReward>>? RollItems { get; init; }
 }
 public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Owner, PursuitPoint Position)
 {
@@ -81,7 +84,7 @@ public sealed class MapCombatSimulation
         OutsideTick();
         ArgumentNullException.ThrowIfNull(actor);
         Facing(facing);
-        if (id <= 0 || maxHp <= 0 || reward.Experience < 0 || (reward.Item is { } item && (!item.IsValid || reward.DropToken)) || actor.MapId != MapId || mobs.ContainsKey(id) || owned.Contains(actor))
+        if (id <= 0 || maxHp <= 0 || reward.Experience < 0 || (reward.Item is { } item && (!item.IsValid || reward.DropToken || reward.RollItems is not null)) || (reward.DropToken && reward.RollItems is not null) || actor.MapId != MapId || mobs.ContainsKey(id) || owned.Contains(actor))
             throw new ArgumentException("Invalid or duplicate actor");
         var strike = new MobStrikeActor(actor, timing, damage, impactPolicy);
         mobs.Add(id, (actor, strike, facing, new(maxHp, maxHp), reward));
@@ -209,14 +212,20 @@ public sealed class MapCombatSimulation
         // Check reward arithmetic before mutating HP or threat.
         int xp = health.Alive ? 0 : entry.Reward.Experience;
         long nextXp = checked(Roster.Progress(attacker).Experience + xp);
-        long? dropId = !health.Alive && (entry.Reward.DropToken || entry.Reward.Item.HasValue) ? checked(lastDropId + 1) : null;
+        MapItemReward?[] rewards = health.Alive ? [] :
+            entry.Reward.RollItems is { } roller ? roller(attacker).Select(item => (MapItemReward?)item).ToArray() :
+            entry.Reward.Item is { } item ? [item] : entry.Reward.DropToken ? [null] : [];
+        if (rewards.Any(item => item is { IsValid: false }))
+            throw new InvalidOperationException("Invalid rolled item reward");
+        _ = checked(lastDropId + rewards.Length);
+        long? dropId = rewards.Length == 0 ? null : lastDropId + 1;
         entry.Actor.ObserveDamage(attacker, applied, ratePermille, nowTenths);
         mobs[mobId] = (entry.Actor, entry.Strike, entry.Facing, health, entry.Reward);
         if (xp > 0) Roster.SetExperience(attacker, nextXp);
-        if (dropId is long id)
+        foreach (var itemReward in rewards)
         {
-            drops.Add(id, new(id, mobId, attacker, entry.Actor.Position) { Item = entry.Reward.Item });
-            lastDropId = id;
+            long id = ++lastDropId;
+            drops.Add(id, new(id, mobId, attacker, entry.Actor.Position) { Item = itemReward });
         }
         settledEmpty = false;
         lastEvent = nowTenths;
