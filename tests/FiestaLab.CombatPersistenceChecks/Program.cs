@@ -307,6 +307,35 @@ try
     var isolated=MonsterDropCatalog.FromData(equipment,mismatched,DropText("ItemDropGroup",gh,gv),DropText("ItemGroup",dh,dv));
     Check(isolated.NameMismatchIds.SequenceEqual(new ushort[]{101}) && isolated.Candidates("RespawnFixture","Map1").Count==0 &&
         equipment.Find(101)!=null, "mismatched name reported without removing item definition");
+    // Exact index takes priority over DropGroupA/B with the same spelling.
+    var collision=Table("ItemInfoServer",new[]{Num("ID"),Text(),Col("DropGroupA",9,40),Col("DropGroupB",9,40)},
+        new Dictionary<string,object?> {["ID"]=101u,["InxName"]="Item101",["DropGroupA"]="-",["DropGroupB"]="-"},
+        new Dictionary<string,object?> {["ID"]=102u,["InxName"]="Item102",["DropGroupA"]="Item101",["DropGroupB"]="-"} );
+    var namedCatalog=MonsterDropCatalog.FromData(equipment,collision,DropText("ItemDropGroup",gh,gv),
+        DropText("ItemGroup",dh,dv));
+    Check(namedCatalog.ResolveItems("Item101").Select(i=>i.Id).SequenceEqual(new ushort[]{101}),
+        "original direct item index precedes an identically named membership group");
+    string[] stateHeader=[..dh.Take(4),"AbStateCnt",..dh.Skip(4)];
+    string[] stateValues=["BreederA",..dv.Skip(1).Take(3),"2",..dv.Skip(4)];
+    var stateCatalog=MonsterDropCatalog.FromData(equipment,serverItems,DropText("ItemDropGroup",gh,gv),
+        DropText("ItemGroup",stateHeader,stateValues));
+    Check(stateCatalog.MatchingRows("RespawnFixture","BreederA",2).Count==1 &&
+        stateCatalog.MatchingRows("RespawnFixture","Map1",2).Count==0 &&
+        stateCatalog.MatchingRows("RespawnFixture","BreederA",0).Count==0,
+        "drop table selection matches breeder group and boss state, not field name");
+    var rateRule=candidates[0].Rule;
+    Check(MonsterDropCatalog.PassRateGate(rateRule,1,2,999,999) &&
+        !MonsterDropCatalog.PassRateGate(rateRule,1,2,999,1000),
+        "raw rate uses independent million-scale draw with strict threshold");
+    Check(MonsterDropCatalog.PassRateGate(rateRule,7,2,499,999) &&
+        !MonsterDropCatalog.PassRateGate(rateRule,7,2,500,0) &&
+        !MonsterDropCatalog.PassRateGate(rateRule,12,2,0,0),
+        "level difference gate follows original integer threshold");
+    Check(MonsterDropCatalog.PassRateGate(rateRule,1,2,999,1499,fieldBonus:1500) &&
+        !MonsterDropCatalog.PassRateGate(rateRule,1,2,999,1500,fieldBonus:1500) &&
+        !MonsterDropCatalog.PassRateGate(rateRule with {Num=0},1,2,0,0) &&
+        !MonsterDropCatalog.PassRateGate(rateRule with {Rule="x"},1,2,0,0),
+        "field bonus scales rate and exhausted or non-rate rows do not drop");
     var chosenReward=MonsterDropCatalog.PlainReward(candidates[0],1)!.Value;
 
     // A configured item reward, not a reconstruction of NA2016 drop probabilities.
@@ -348,7 +377,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=80) throw new Exception("Unexpected check count");
+if(count!=85) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
