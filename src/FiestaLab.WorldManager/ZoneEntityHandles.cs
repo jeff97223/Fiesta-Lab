@@ -10,15 +10,28 @@ public sealed class ZoneEntityHandles
     private readonly Dictionary<ushort, int> reverseNpcs = new();
 
     private readonly Dictionary<long, ushort> itemDrops = new();
+    private readonly HashSet<ushort> usedDrops = new();
+    private int nextDrop = 10500;
 
     public ushort? Drop(long runtimeId)
     {
         if (runtimeId <= 0) return null;
         if (itemDrops.TryGetValue(runtimeId, out ushort handle)) return handle;
-        int next = 10500 + itemDrops.Count;
-        if (next > 13499) return null;
-        itemDrops.Add(runtimeId, (ushort)next);
-        return (ushort)next;
+        // Prefer unused handles in protocol order; recycle only retired drops.
+        for (int i = 0; i < 3000; i++)
+        {
+            ushort next = (ushort)nextDrop;
+            nextDrop = nextDrop == 13499 ? 10500 : nextDrop + 1;
+            if (!usedDrops.Add(next)) continue;
+            itemDrops.Add(runtimeId, next);
+            return next;
+        }
+        return null;
+    }
+
+    public void RetireDrop(long runtimeId)
+    {
+        if (itemDrops.Remove(runtimeId, out ushort handle)) usedDrops.Remove(handle);
     }
 
     public ushort? Mob(int runtimeId) => Allocate(runtimeId, mobs, reverseMobs, 1, 7999);
