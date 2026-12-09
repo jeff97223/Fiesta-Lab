@@ -737,70 +737,6 @@ try
         archerRoster.CaptureOwned(935,1,archerRoute)!.Value.Spirit!.Value.Current==archerSp-5 &&
         archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,6).Outcome==Outcome.Cooldown,
         "Aiming Shot uses real physical coefficients and timed launch, spends SP once and starts cooldown");
-    var scrollTiming=combatSkillCatalog.ScrollUseTiming ?? throw new Exception("Missing original UseSkill row");
-    Console.WriteLine($"UseSkill {scrollTiming.Id}: cast={scrollTiming.CastTimeMs}ms cooldown={scrollTiming.CooldownMs}ms moving={scrollTiming.IsMovingSkill}");
-    Check(Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(9,10,6200,1))
-        is {Length:1} scrollAttr && scrollAttr[0]==0,
-        "native skill-scroll has one padding byte, not a weapon or quantity layout");
-    var scrollRoot=Path.Combine(root,"archer-wire-scroll");
-    var scrollWorld=SpellWorld(targetHp:500,movementEnabled:true);
-    var scrollStore=new JsonCombatCharacterStore(scrollRoot);
-    var scrollRoster=new AccountCharacterRoster(scrollRoot,scrollWorld,scrollStore,xpBands,
-        classStats:classCatalog,combatSkills:combatSkillCatalog);
-    if(scrollRoster.Create(937,1,0,101,"ScrollArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
-        throw new Exception("Missing wire scroll archer");
-    var scrollSaved=scrollStore.Load(101)!;
-    scrollStore.Save(scrollSaved with {Level=3,Experience=xpBands.At(3).PreviousExperience,
-        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp),
-        Inventory=new CharacterInventory(scrollSaved.Inventory!.Cells.Concat(new[]{
-            new CharacterItemCell(9,10,6200,1),new CharacterItemCell(9,11,6200,1),
-            new CharacterItemCell(9,12,6220,1)}).ToArray())});
-    var scrollManager=new WorldSessions(transfers,scrollRoster,1);
-    var scrollSession=scrollManager.Open(transfers.Issue(new WorldTransferIdentity(937,"scrollarcher",1)),"scrollarcher")
-        ?? throw new Exception("Missing scroll session");
-    var scrollReservation=scrollSession.PrepareZoneEntry(0) ?? throw new Exception("Missing scroll reservation");
-    if(scrollSession.RedeemZoneEntry(scrollReservation,1,out var scrollRoute)!=Outcome.Ok || scrollRoute is null)
-        throw new Exception("Missing scroll route");
-    var scrollSettings=new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(itemCatalog,cell),itemCatalog);
-    _=scrollSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
-    if(!scrollSession.MarkZoneLoadSent(scrollRoute.Value) || !scrollSession.CompleteZoneLoad(mapComplete))
-        throw new Exception("Missing loaded scroll session");
-    var scrollReq=new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{10,9});
-    int scrollDue=scrollTiming.CastTimeMs/100;
-    Check(!scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{10}),scrollSettings,0,out _) &&
-        scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{10,8}),scrollSettings,0,out var wrongBox) &&
-        wrongBox.Single().Payload.Span.SequenceEqual(new byte[]{2,7,255,255,8}),
-        "item use has exact two-byte request and semantic invalid-box response");
-    Check(scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{12,9}),scrollSettings,0,out var wrongLevel) &&
-        wrongLevel.Single().Opcode==0x3016 && wrongLevel.Single().Payload.Span.SequenceEqual(new byte[]{8,7,0x4C,0x18,9}),
-        "original item level refusal preserves the item and native five-byte ack");
-    Check(scrollSession.TryHandleSkillScrollUse(scrollReq,scrollSettings,0,out var scrollStart) && scrollStart.Count==0 &&
-        (scrollDue==0 || scrollSession.TickSkillScroll(scrollSettings,scrollDue-1).Count==0) &&
-        scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10),
-        "UseSkill data controls delay; no learning or consumption at request");
-    Check(scrollSession.TryHandleItemUseAbort(new FiestaLibReloaded.Networking.FiestaPacket(0x3019,Array.Empty<byte>()),out var scrollAbort) &&
-        scrollAbort.Count==0 && scrollSession.TickSkillScroll(scrollSettings,scrollDue).Count==0 &&
-        scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10),
-        "native item-use abort cancels the pending scroll without consuming it");
-    Check(scrollSession.TryHandleSkillScrollUse(scrollReq,scrollSettings,0,out _) &&
-        scrollSession.TryHandleSkillScrollUse(scrollReq,scrollSettings,0,out var scrollBusy) &&
-        scrollBusy.Single().Payload.Span.SequenceEqual(new byte[]{14,7,0x38,0x18,9}),
-        "repeated in-flight item use is refused without replacing the reservation");
-    var scrollReplies=scrollSession.TickSkillScroll(scrollSettings,scrollDue);
-    Check(scrollReplies.Select(x=>(int)x.Opcode).SequenceEqual(new[]{0x301A,0x3001,0x3016,0x4804}) &&
-        scrollReplies[0].Payload.IsEmpty &&
-        scrollReplies[1].Payload.Span.SequenceEqual(new byte[]{10,36,10,36,255,255}) &&
-        scrollReplies[2].Payload.Span.SequenceEqual(new byte[]{0,7,0x38,0x18,9}) &&
-        scrollReplies[3].Payload.Span.SequenceEqual(new byte[]{0xA0,0x0F,0}),
-        "scroll completion emits exact native completion, cell clear, item ack and active skill learned");
-    Check(scrollStore.Load(101)!.LearnedSkills!.Count(id=>id==4000)==1 &&
-        !scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10) &&
-        scrollSession.TickSkillScroll(scrollSettings,scrollDue).Count==0 &&
-        scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{11,9}),scrollSettings,scrollDue,out var duplicateScroll) &&
-        duplicateScroll.Single().Payload.Span.SequenceEqual(new byte[]{11,7,0x38,0x18,9}) &&
-        scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==11),
-        "wire learning persists both changes exactly once and duplicate refusal preserves second scroll");
-    Check(scrollSession.Close()==Outcome.Ok,"wire scroll session closes durably");
     var abortPacket=ZoneMagicSkillCodec.EncodeAbort(0x1234);
     Check(abortPacket.Opcode==0x2438 && abortPacket.Payload.Span.SequenceEqual(new byte[]{0x34,0x12}),
         "original abort broadcast carries the caster handle");
@@ -956,6 +892,70 @@ try
     Check(itemPackets[2].Payload.Span.SequenceEqual(new byte[]{0,12,1}) &&
           itemPackets[3].Payload.Span.SequenceEqual(new byte[]{0,15,1}),"inactive inventory boxes empty");
     var mapComplete=new FiestaLibReloaded.Networking.FiestaPacket(0x1803,Array.Empty<byte>());
+    var scrollTiming=combatSkillCatalog.ScrollUseTiming ?? throw new Exception("Missing original UseSkill row");
+    Console.WriteLine($"UseSkill {scrollTiming.Id}: cast={scrollTiming.CastTimeMs}ms cooldown={scrollTiming.CooldownMs}ms moving={scrollTiming.IsMovingSkill}");
+    Check(Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(9,10,6200,1))
+        is {Length:1} scrollAttr && scrollAttr[0]==0,
+        "native skill-scroll has one padding byte, not a weapon or quantity layout");
+    var scrollRoot=Path.Combine(root,"archer-wire-scroll");
+    var scrollWorld=SpellWorld(targetHp:500,movementEnabled:true);
+    var scrollStore=new JsonCombatCharacterStore(scrollRoot);
+    var scrollRoster=new AccountCharacterRoster(scrollRoot,scrollWorld,scrollStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    if(scrollRoster.Create(937,1,0,101,"ScrollArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
+        throw new Exception("Missing wire scroll archer");
+    var scrollSaved=scrollStore.Load(101)!;
+    scrollStore.Save(scrollSaved with {Level=3,Experience=xpBands.At(3).PreviousExperience,
+        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp),
+        Inventory=new CharacterInventory(scrollSaved.Inventory!.Cells.Concat(new[]{
+            new CharacterItemCell(9,10,6200,1),new CharacterItemCell(9,11,6200,1),
+            new CharacterItemCell(9,12,6220,1)}).ToArray())});
+    var scrollManager=new WorldSessions(transfers,scrollRoster,1);
+    var scrollSession=scrollManager.Open(transfers.Issue(new WorldTransferIdentity(937,"scrollarcher",1)),"scrollarcher")
+        ?? throw new Exception("Missing scroll session");
+    var scrollReservation=scrollSession.PrepareZoneEntry(0) ?? throw new Exception("Missing scroll reservation");
+    if(scrollSession.RedeemZoneEntry(scrollReservation,1,out var scrollRoute)!=Outcome.Ok || scrollRoute is null)
+        throw new Exception("Missing scroll route");
+    var scrollSettings=new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(itemCatalog,cell),itemCatalog);
+    _=scrollSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    if(!scrollSession.MarkZoneLoadSent(scrollRoute.Value) || !scrollSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing loaded scroll session");
+    var scrollReq=new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{10,9});
+    int scrollDue=scrollTiming.CastTimeMs/100;
+    Check(!scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{10}),scrollSettings,0,out _) &&
+        scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{10,8}),scrollSettings,0,out var wrongBox) &&
+        wrongBox.Single().Payload.Span.SequenceEqual(new byte[]{2,7,255,255,8}),
+        "item use has exact two-byte request and semantic invalid-box response");
+    Check(scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{12,9}),scrollSettings,0,out var wrongLevel) &&
+        wrongLevel.Single().Opcode==0x3016 && wrongLevel.Single().Payload.Span.SequenceEqual(new byte[]{8,7,0x4C,0x18,9}),
+        "original item level refusal preserves the item and native five-byte ack");
+    Check(scrollSession.TryHandleSkillScrollUse(scrollReq,scrollSettings,0,out var scrollStart) && scrollStart.Count==0 &&
+        (scrollDue==0 || scrollSession.TickSkillScroll(scrollSettings,scrollDue-1).Count==0) &&
+        scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10),
+        "UseSkill data controls delay; no learning or consumption at request");
+    Check(scrollSession.TryHandleItemUseAbort(new FiestaLibReloaded.Networking.FiestaPacket(0x3019,Array.Empty<byte>()),out var scrollAbort) &&
+        scrollAbort.Count==0 && scrollSession.TickSkillScroll(scrollSettings,scrollDue).Count==0 &&
+        scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10),
+        "native item-use abort cancels the pending scroll without consuming it");
+    Check(scrollSession.TryHandleSkillScrollUse(scrollReq,scrollSettings,0,out _) &&
+        scrollSession.TryHandleSkillScrollUse(scrollReq,scrollSettings,0,out var scrollBusy) &&
+        scrollBusy.Single().Payload.Span.SequenceEqual(new byte[]{14,7,0x38,0x18,9}),
+        "repeated in-flight item use is refused without replacing the reservation");
+    var scrollReplies=scrollSession.TickSkillScroll(scrollSettings,scrollDue);
+    Check(scrollReplies.Select(x=>(int)x.Opcode).SequenceEqual(new[]{0x301A,0x3001,0x3016,0x4804}) &&
+        scrollReplies[0].Payload.IsEmpty &&
+        scrollReplies[1].Payload.Span.SequenceEqual(new byte[]{10,36,10,36,255,255}) &&
+        scrollReplies[2].Payload.Span.SequenceEqual(new byte[]{0,7,0x38,0x18,9}) &&
+        scrollReplies[3].Payload.Span.SequenceEqual(new byte[]{0xA0,0x0F,0}),
+        "scroll completion emits exact native completion, cell clear, item ack and active skill learned");
+    Check(scrollStore.Load(101)!.LearnedSkills!.Count(id=>id==4000)==1 &&
+        !scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10) &&
+        scrollSession.TickSkillScroll(scrollSettings,scrollDue).Count==0 &&
+        scrollSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{11,9}),scrollSettings,scrollDue,out var duplicateScroll) &&
+        duplicateScroll.Single().Payload.Span.SequenceEqual(new byte[]{11,7,0x38,0x18,9}) &&
+        scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==11),
+        "wire learning persists both changes exactly once and duplicate refusal preserves second scroll");
+    Check(scrollSession.Close()==Outcome.Ok,"wire scroll session closes durably");
     Check(!initialSession.IsZoneLoaded && !initialSession.CompleteZoneLoad(mapComplete),
           "early map completion rejected");
     bool incompleteBurst=false;
