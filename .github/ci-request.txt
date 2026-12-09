@@ -154,3 +154,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 multiple drop foundation and NA2016 rate rules 1b02a3c
 
 2026-12-09 P1 original plain drop selector finite counters and quantity regression 2c5e3f49
+
+2026-12-09 P1 J03/J04 timed cast and movement interruption regression ca600192
