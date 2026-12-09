@@ -173,6 +173,12 @@ public sealed class CatalogCombatMap
         return Roster.AcceptTransfer(id, arrival, state);
     }
 
+    internal Outcome RevivePlayer(TargetIdentity old,TargetIdentity next,PursuitPoint arrival,int hp)
+    {
+        if(!navigation.CanTraverse(MapId,arrival,arrival)) return Outcome.Blocked;
+        return Roster.Revive(old,next,arrival,hp);
+    }
+
     // A single authoritative step. The world owner controls cadence and the clock.
     internal bool PortalVisible(PursuitPoint from, PursuitPoint to) => portalVisibility(MapId,from,to);
 
