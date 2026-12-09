@@ -92,8 +92,125 @@ try
           reentered!.Value.MapId==forest && rt.Roster.CombatLoadout(reentered.Value.Identity) is not null &&
           rt.Roster.Disconnect(800,1,reentered.Value)==Outcome.Ok,
           "reconnection can restore a character in the populated map");
+    // Same production composition, real spawn/catalogue data and ordinary starter
+    // stats. A test-owned session starts at an existing low-level mob position
+    // to isolate combat from the unvalidated walk from the town.
+    var originalDrops = await MonsterDropCatalog.LoadAsync(dataDirectory,rt.Data.InventoryItems!);
+    var definitions = new[]{"MushRoom","SpeedySlime","SlowSlime","Crab","Imp","Honeying","SpeedyHoneying",
+        "FireMushRoom","BlueCrab","HungryWolf","LittleHob","MiniGreenky","KingCrab","AngryWolf",
+        "MaraCrew","MaraSailor","SpeedyBoogy","MaraElite"}.Select(rt.Data.Mobs.Get).ToDictionary(m=>m.Id);
+    var rewardCandidates = definitions.Values.ToDictionary(m=>m.Id,m=>originalDrops.Candidates(m.Name,"RouCos01")
+        .Select(c=>MonsterDropCatalog.PlainReward(c,c.Group.MinLot))
+        .Where(r=>r is MapItemReward item && rt.Settings.Attributes(new InitialItemCell(9,0,item.ItemId,item.Lot)) is not null)
+        .Select(r=>r!.Value).Distinct().ToArray());
+    long Distance(PursuitPoint a,PursuitPoint b)
+    {
+        long dx=(long)a.X-b.X,dy=(long)a.Y-b.Y;
+        return dx*dx+dy*dy;
+    }
+    // Query the live population, not coordinates or IDs fabricated for a fixture.
+    if(rt.Roster.Connect(800,1,0,2,out var scouting)!=Outcome.Ok || scouting is null)
+        throw new InvalidOperationException("Missing population observation route");
+    var population=rt.Roster.CaptureOwnedVisibleMobs(800,1,scouting.Value,1_000_000)!;
+    var candidate=population.Where(m=>definitions.ContainsKey(m.DefinitionId) &&
+        rewardCandidates[m.DefinitionId].Length>0 && definitions[m.DefinitionId].DetectCode==0)
+        .OrderBy(m=>m.Level).ThenBy(m=>m.Health.Hp)
+        .ThenByDescending(m=>population.Where(n=>n.Level>m.Level || n.RuntimeId!=m.RuntimeId &&
+             definitions.TryGetValue(n.DefinitionId,out var other) && other.DetectCode==1)
+            .Select(n=>Distance(n.Position,m.Position)).DefaultIfEmpty(long.MaxValue).Min())
+        .ThenBy(m=>m.RuntimeId).First();
+    if(rt.Roster.Disconnect(800,1,scouting.Value)!=Outcome.Ok)
+        throw new InvalidOperationException("Failed to close observation route");
+    var mageKit=rt.Data.Characters.Find(16) ?? throw new InvalidDataException("Missing Mage starter");
+    var mageStart=rt.Data.Characters.Defaults.Find(16) ?? throw new InvalidDataException("Missing Mage default");
+    var mageLook=look with {Class=16};
+    const long combatAccount=801;
+    int combatId=rt.Roster.AllocateCharacterId();
+    string combatName=Enumerable.Range(1,100).Select(i=>"LabMage"+i).First(policy.AllowsName);
+    Check(rt.Roster.Create(combatAccount,1,0,combatId,combatName,forest,candidate.Position,mageStart.Hp,mageLook,mageKit,2)==Outcome.Ok,
+        "real low-level mob and original mage kit selected without boosted stats");
+    var tickets=new WorldTransferStore();
+    var manager=new WorldSessions(tickets,rt.Roster,1);
+    var combat=manager.Open(tickets.Issue(new WorldTransferIdentity(combatAccount,"combatfixture",1)),"combatfixture")!;
+    if(combat.Select(0,out var combatRoute)!=Outcome.Ok || combatRoute is null)
+        throw new InvalidOperationException("Missing combat route");
+    _=combat.PrepareZoneLoadAck();
+    if(!combat.MarkZoneLoadSent(combatRoute.Value) ||
+        !combat.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidOperationException("Missing combat zone load");
+    var sight=combat.BuildInitialSight(10000,rt.Settings.ResolveMapName,rt.Data.Npcs,rt.Data.Mobs);
+    ushort target=0;
+    foreach(var packet in sight.Where(p=>p.Opcode==0x1C09))
+        for(int i=0;i<packet.Payload.Span[0];i++)
+        {
+            ushort handle=BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[(1+i*ZoneSightCodec.ElementSize)..]);
+            if(combat.ResolveVisibleMob(handle,10000)==candidate.RuntimeId) target=handle;
+        }
+    byte[] targetBody=new byte[2];
+    BinaryPrimitives.WriteUInt16LittleEndian(targetBody,target);
+    Check(target!=0 && combat.TryHandleTargetRequest(new FiestaPacket(0x2401,targetBody),10000,out _),
+        "actual spawned original monster is advertised and targetable");
+    var before=rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value;
+    var inventoryBefore=rt.Roster.CaptureOwnedInventory(combatAccount,1,combatRoute.Value)!;
+    var skill=rt.Data.CombatSkills!.Find(6000) ?? throw new InvalidDataException("Missing original Magic Missile");
+    byte[] requestBody=new byte[4];
+    BinaryPrimitives.WriteUInt16LittleEndian(requestBody,6000);
+    BinaryPrimitives.WriteUInt16LittleEndian(requestBody.AsSpan(2),target);
+    int now=1;
+    Check(combat.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,requestBody),10000,now,out var firstCast) &&
+        firstCast.Any(p=>p.Opcode==0x2452) && rt.World.Health(forest,candidate.RuntimeId).Hp<candidate.Health.Hp &&
+        rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value.Spirit!.Value.Current<before.Spirit!.Value.Current,
+        "original Magic Missile damages real spawned mob and consumes real SP");
+    var killPackets=firstCast.ToList();
+    bool killed=!rt.World.Health(forest,candidate.RuntimeId).Alive;
+    if(!killed)
+    {
+        if(!combat.TryHandleTargetRequest(new FiestaPacket(0x2401,targetBody),10000,out _) ||
+            !combat.TryHandleNormalAttackCommand(new FiestaPacket(0x242B,Array.Empty<byte>()),10000,out _))
+            throw new InvalidOperationException("Cannot begin normal attack");
+        for(;now<=100 && !killed;now++)
+        {
+            var frame=rt.World.Tick(now).Single(t=>t.MapId==forest);
+            _=combat.SyncMobSight(10000,frame);
+            if(rt.World.Capture(combatRoute.Value).State.Hp==0) break;
+            var hit=combat.TickNormalAttack(10000,now,500,out var packets);
+            killPackets.AddRange(packets);
+            killed=hit.Hit?.Killed==true;
+        }
+    }
+    var afterKill=rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value;
+    Console.WriteLine($"Original combat: {definitions[candidate.DefinitionId].Name} HP={candidate.Health.Hp}; " +
+        $"player HP={afterKill.State.Hp}; XP={afterKill.State.Progress.Experience}; killed={killed}");
+    Check(killed && killPackets.Any(p=>p.Opcode==0x240B) &&
+        afterKill.State.Progress.Experience>before.State.Progress.Experience,
+        "actual original mob dies and grants original XP");
+    var ground=rt.Roster.CaptureOwnedVisibleItemDrops(combatAccount,1,combatRoute.Value,10000)!
+        .Single(d=>d.MobId==candidate.RuntimeId && d.Owner==combatRoute.Value.Identity);
+    Check(ground.Item is MapItemReward reward && rewardCandidates[candidate.DefinitionId].Contains(reward),
+        "actual loot matches an encodable original ItemDropGroup/Table candidate");
+    var groundReward=ground.Item!.Value;
+    var dropsOnWire=combat.SyncItemSight(10000);
+    var dropPacket=dropsOnWire.Single(p=>p.Opcode==0x1C0B);
+    byte[] dropHandle=dropPacket.Payload.Slice(1,2).ToArray();
+    var inventorySettings=new ZoneInventorySettings(rt.Settings.Attributes,rt.Data.InventoryItems);
+    Check(combat.TryHandlePickupCommand(new FiestaPacket(0x3009,dropHandle),inventorySettings,10000,out var pickup) &&
+        pickup.Any(p=>p.Opcode==0x300A && BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[6..])==0x341),
+        "actual original loot is picked up through inventory network command");
+    var inventoryAfter=rt.Roster.CaptureOwnedInventory(combatAccount,1,combatRoute.Value)!;
+    Check(inventoryAfter.Cells.Where(c=>c.ItemId==groundReward.ItemId).Sum(c=>c.Lot)==
+        inventoryBefore.Cells.Where(c=>c.ItemId==groundReward.ItemId).Sum(c=>c.Lot)+groundReward.Lot &&
+        combat.TryHandlePickupCommand(new FiestaPacket(0x3009,dropHandle),inventorySettings,10000,out var repeatPickup) &&
+        repeatPickup.Count==1 && BinaryPrimitives.ReadUInt16LittleEndian(repeatPickup[0].Payload.Span[6..])==0x34B,
+        "real loot changes inventory once and duplicate pickup is rejected");
+    Check(combat.Close()==Outcome.Ok &&
+        rt.Roster.Connect(combatAccount,1,0,3,out var restoredCombat)==Outcome.Ok && restoredCombat is not null &&
+        rt.Roster.CaptureOwnedInventory(combatAccount,1,restoredCombat.Value)!.Cells.SequenceEqual(inventoryAfter.Cells) &&
+        rt.World.Capture(restoredCombat.Value).State.Progress.Experience==afterKill.State.Progress.Experience &&
+        rt.Roster.Disconnect(combatAccount,1,restoredCombat.Value)==Outcome.Ok,
+        "original combat XP and loot persist after reconnection");
+    Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 31) throw new InvalidOperationException("Unexpected check count");
+    if (count != 39) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
