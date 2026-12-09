@@ -54,6 +54,6 @@ public static class Na2016PlainStarterAttributes
         }
         // Keep the observed starter vault profile until its class initializer
         // is independently established. Do not assign weapon fields to other items.
-        return Na2016CapturedStarterAttributes.Resolve(cell);
+        return cell.ItemId == 46003 && item.Class != 5 ? Na2016CapturedStarterAttributes.Resolve(cell) : null;
     }
 }
