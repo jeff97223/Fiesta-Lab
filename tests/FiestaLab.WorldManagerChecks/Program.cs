@@ -958,8 +958,8 @@ try
     var beforeDeath=reviveRoster.CaptureOwnedInventory(933,1,deadRoute.Value)!;
     if(reviveRoster.AttackOwned(933,1,deadRoute.Value,1,0).Outcome!=Outcome.Ok)
         throw new Exception("Failed to provoke revive fixture");
-    for(int clock=0;clock<60 && reviveWorld.Capture(deadRoute.Value).State.Hp>0;clock++)
-        _=reviveSession.SyncMobSight(1000,reviveWorld.Tick(clock).Single());
+    for(int reviveTick=0;reviveTick<60 && reviveWorld.Capture(deadRoute.Value).State.Hp>0;reviveTick++)
+        _=reviveSession.SyncMobSight(1000,reviveWorld.Tick(reviveTick).Single());
     Check(reviveWorld.Capture(deadRoute.Value).State.Hp==0,"actual incoming mob damage can kill character");
     var deathMenu=reviveSession.SyncDeathMenu();
     Check(deathMenu.Count==1 && deathMenu[0].Opcode==0x104D &&
