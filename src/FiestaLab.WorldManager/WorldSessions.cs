@@ -47,6 +47,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
         private readonly Dictionary<ushort, long> advertisedDrops = new();
+        private readonly Dictionary<int, VisibleMob> advertisedMobs = new();
+        private readonly HashSet<int> movingMobs = new();
+        private readonly Dictionary<int, byte> mobSwingIndices = new();
+        private ushort playerHpOrder;
+        private int lastMobFrame = -1;
         private bool normalAttackActive;
         private byte stance = 1;
         private byte attackSequence, damageIndex;
@@ -417,7 +422,111 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (!IsZoneLoaded || selected is not CombatRoute route)
                 throw new InvalidOperationException("Zone load is not complete");
             var handles = owner.HandlesFor(route.MapId);
-            return BuildInitialSight(radius, resolveMap, catalog, definitions, handles.Mob, handles.Npc);
+            var packets = BuildInitialSight(radius, resolveMap, catalog, definitions, handles.Mob, handles.Npc);
+            var mobs = owner.Roster.CaptureOwnedVisibleMobs(AccountId, WorldNumber, route, radius)
+                ?? throw new InvalidDataException("Missing owned map state");
+            advertisedMobs.Clear();
+            foreach (var mob in mobs) advertisedMobs.Add(mob.RuntimeId,mob);
+            movingMobs.Clear();
+            mobSwingIndices.Clear();
+            lastMobFrame = -1;
+            return packets;
+        }
+
+        // Differential view. Initial sight was already sent by ZoneInitialTransport.
+        // No new AI decisions are made here. Re-entering/respawned mobs get a fresh brief record.
+        public IReadOnlyList<FiestaPacket> SyncMobSight(int radius, MapCombatTick? frame = null,
+            ushort mobSwingSpeedMs = 500)
+        {
+            if (!IsZoneLoaded || selected is not CombatRoute route)
+                return Array.Empty<FiestaPacket>();
+            if (frame is not null && (frame.MapId != route.MapId || frame.TimeTenths <= lastMobFrame))
+                return Array.Empty<FiestaPacket>();
+            var current = owner.Roster.CaptureOwnedVisibleMobs(AccountId, WorldNumber, route, radius);
+            if (current is null) return Array.Empty<FiestaPacket>();
+            var handles = owner.HandlesFor(route.MapId);
+            var next = current.ToDictionary(m=>m.RuntimeId);
+            var packets = new List<FiestaPacket>();
+            var respawned = frame?.RespawnedMobIds.ToHashSet() ?? new HashSet<int>();
+            // Remove stale handles before reusing them for a fresh incarnation.
+            foreach (var old in advertisedMobs.Values)
+                if ((!next.ContainsKey(old.RuntimeId) || respawned.Contains(old.RuntimeId)) &&
+                    handles.Mob(old.RuntimeId) is ushort handle)
+                {
+                    // For a dead viewer the visibility snapshot is empty; emit impact first below.
+                    if (frame is null || owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp > 0)
+                        packets.Add(ZoneLootCodec.Remove(handle));
+                    movingMobs.Remove(old.RuntimeId);
+                    mobSwingIndices.Remove(old.RuntimeId);
+                }
+            var additions = current.Where(m=>!advertisedMobs.ContainsKey(m.RuntimeId) ||
+                respawned.Contains(m.RuntimeId)).ToArray();
+            packets.AddRange(ZoneSightCodec.EncodeMobs(additions,route.Identity.Handle,handles.Mob));
+            var motion = frame?.Mobs.ToDictionary(m=>m.MobId);
+            foreach (var mob in current)
+            {
+                if (!advertisedMobs.TryGetValue(mob.RuntimeId,out var old) || respawned.Contains(mob.RuntimeId) ||
+                    handles.Mob(mob.RuntimeId) is not ushort handle) continue;
+                if (old.Position != mob.Position)
+                {
+                    bool running = motion is not null && motion.TryGetValue(mob.RuntimeId,out var entry) &&
+                        entry.Result.Motion.Decision.Action is PursuitAction.RunToward or PursuitAction.ReturnHome;
+                    packets.Add(ZoneMobMotionCodec.Move(handle,old.Position,mob.Position,running));
+                    movingMobs.Add(mob.RuntimeId);
+                }
+                else if (frame is not null && movingMobs.Remove(mob.RuntimeId))
+                    packets.Add(ZoneMobMotionCodec.Stop(handle,mob.Position));
+            }
+            if (frame is not null)
+            {
+                lastMobFrame=frame.TimeTenths;
+                // Reconstruct per-impact HP from final authoritative HP plus the remaining
+                // applied damage in this ordered frame. Never apply damage a second time.
+                var events = new List<(int MobId,MobStrikeOutcome Hit)>();
+                foreach (var entry in frame.Mobs)
+                {
+                    if (entry.Result.Events.Count>0)
+                    {
+                        foreach (var ev in entry.Result.Events)
+                            if (ev.Victim==route.Identity) events.Add((entry.MobId,ev));
+                    }
+                    else if (entry.Result.Victim==route.Identity && entry.Result.Event!=MobStrikeEvent.None)
+                        events.Add((entry.MobId,new MobStrikeOutcome(entry.Result.Event,route.Identity,entry.Result.AppliedDamage)));
+                }
+                int hp=owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp ?? 0;
+                long remaining=(long)hp+events.Where(e=>e.Hit.Event==MobStrikeEvent.Impact).Sum(e=>(long)e.Hit.AppliedDamage);
+                foreach(var (id,hit) in events)
+                {
+                    if(hit.Event==MobStrikeEvent.Impact) remaining-=hit.AppliedDamage;
+                    if(!advertisedMobs.ContainsKey(id) && !next.ContainsKey(id)) continue;
+                    if(handles.Mob(id) is not ushort handle) continue;
+                    byte index=mobSwingIndices.GetValueOrDefault(id);
+                    if(hit.Event==MobStrikeEvent.Started || (hit.Event==MobStrikeEvent.Impact && index==0))
+                    {
+                        index=unchecked((byte)(index+1));
+                        if(index==0) index=1;
+                        mobSwingIndices[id]=index;
+                        packets.Add(ZoneMobMotionCodec.Swing(handle,Handle,mobSwingSpeedMs,index));
+                    }
+                    if(hit.Event==MobStrikeEvent.Impact)
+                    {
+                        playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                        packets.Add(ZoneMobMotionCodec.Impact(handle,Handle,hit.AppliedDamage,
+                            checked((int)remaining),playerHpOrder,index));
+                    }
+                    else if(hit.Event==MobStrikeEvent.Cancelled)
+                        packets.Add(ZoneNormalAttackCodec.EncodeStop(handle));
+                }
+                if(events.Any(e=>e.Hit.Event==MobStrikeEvent.Impact))
+                {
+                    playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                    packets.Add(ZoneMobMotionCodec.Health(hp,playerHpOrder));
+                    if(hp==0) normalAttackActive=false;
+                }
+            }
+            advertisedMobs.Clear();
+            foreach(var pair in next) advertisedMobs.Add(pair.Key,pair.Value);
+            return packets.AsReadOnly();
         }
 
         // Resolve only currently living nearby monsters on the owned route.
@@ -881,6 +990,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             preparedLoad = null;
             advertisedDrops.Clear();
+            advertisedMobs.Clear();
+            movingMobs.Clear();
+            mobSwingIndices.Clear();
+            playerHpOrder=0;
+            lastMobFrame=-1;
             loadSent = false;
             loadCompleted = false;
             selectedTarget = null;
