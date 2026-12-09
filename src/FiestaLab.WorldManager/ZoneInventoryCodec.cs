@@ -7,7 +7,7 @@ namespace FiestaLab.WorldManager;
 // Server-owned profile. 48 is the base client capacity without expansion effects
 // (existing C export Inventory::GetEmptySlotCount); callers may supply a different capacity.
 public sealed record ZoneInventorySettings(Func<InitialItemCell, byte[]?> Attributes,
-    InventoryItemCatalog? Catalog = null, int BagCapacity = 48);
+    InventoryItemCatalog? Catalog = null, int BagCapacity = 48, int PickupRange = 125);
 
 public readonly record struct ZoneItemAddress(byte Box, ushort Slot)
 {
