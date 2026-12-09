@@ -116,6 +116,24 @@ public sealed class FieldCatalog
 
     public int? ResolveOrdinary(string name)=>ordinaryIds.TryGetValue(name,out int id)?id:null;
 
+    // Ordinary maps with a single configured first regeneration point.
+    // FieldList is authoritative for this P1 selection; other spawn schemes
+    // are not interpreted as if they were the same.
+    public (int MapId, PursuitPoint Position)? OrdinaryRevivePoint(int sourceMapId)
+    {
+        var source=Ordinary.SingleOrDefault(f=>f.RuntimeId==sourceMapId);
+        if(source is null || ResolveOrdinary(source.RegenCity) is not int destination) return null;
+        var field=Ordinary.Single(f=>f.RuntimeId==destination);
+        var table=Tables.Single(t=>t.Name.Equals("FieldList",StringComparison.OrdinalIgnoreCase));
+        var row=table.Rows.Single(r=>r[0].Equals(field.ClientMap,StringComparison.OrdinalIgnoreCase) &&
+            r[1]=="-" && r[2]=="-" && int.TryParse(r[3],out int serial) && serial==field.Serial);
+        if(!int.TryParse(row[32],NumberStyles.Integer,CultureInfo.InvariantCulture,out int spot) || spot!=1 ||
+           !int.TryParse(row[24],NumberStyles.Integer,CultureInfo.InvariantCulture,out int x) ||
+           !int.TryParse(row[25],NumberStyles.Integer,CultureInfo.InvariantCulture,out int y) ||
+           x<0 || y<0 || x>1_000_000 || y>1_000_000 || (x==0 && y==0)) return null;
+        return (destination,new PursuitPoint(x,y));
+    }
+
     // Build only; host registers maps and explicitly chooses interaction radius/time.
     // Do not infer access policy from raw LinkIN/LinkOut, Party or other flags.
     public FieldPortalPlan PlanPortals(NpcPortalCatalog npc,int radius,int window)
