@@ -603,6 +603,38 @@ try
         timedRoster.CompleteOwnedSkill(931,1,timedRoute,25)?.Outcome==Outcome.Missing &&
         timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,26).Outcome==Outcome.Cooldown,
         "cast, shift, launch cooldown and impact SP are distinct and resolve once");
+    // Unmodified NA2016 Magic Missile: even a zero CastTime skill can have
+    // an interruptible three-tick preparation. Verify both sides of launch.
+    var shiftWorld=SpellWorld(movementEnabled:true);
+    var shiftRoot=Path.Combine(root,"native-shift");
+    var shiftRoster=new AccountCharacterRoster(shiftRoot,shiftWorld,new JsonCombatCharacterStore(shiftRoot),xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    Check(combatSkillCatalog.Find(6000) is {CastTimeMs:0,IsMovingSkill:false,HitTimeMs:333} &&
+        shiftRoster.Create(934,1,0,98,"ShiftMage",1,new(10,0),42,mageAppearance,mageKit)==Outcome.Ok &&
+        shiftRoster.Connect(934,1,0,98,out _)==Outcome.Ok,"unmodified NA2016 zero-cast nonmoving skill fixture");
+    var shiftRoute=shiftWorld.RouteOf(98)!.Value;
+    int shiftSp=shiftRoster.CaptureOwned(934,1,shiftRoute)!.Value.Spirit!.Value.Current;
+    Check(shiftRoster.CastOwnedSkill(934,1,shiftRoute,6000,1,0) is {Outcome:Outcome.Ok,SkillLaunched:false,Hit:null} &&
+        shiftRoster.CompleteOwnedSkill(934,1,shiftRoute,1)==null,
+        "zero-cast Magic Missile has an interruptible preparation before launch");
+    shiftWorld.Tick(2);
+    Check(shiftRoster.MoveOwned(934,1,shiftRoute,new(11,0))==Outcome.Ok &&
+        shiftRoster.CompleteOwnedSkill(934,1,shiftRoute,3)?.Outcome==Outcome.Missing &&
+        shiftWorld.Health(1,1).Hp==200 &&
+        shiftRoster.CaptureOwned(934,1,shiftRoute)!.Value.Spirit!.Value.Current==shiftSp,
+        "movement before native zero-cast launch cancels shift, damage and SP");
+    Check(shiftRoster.CastOwnedSkill(934,1,shiftRoute,6000,1,3) is {Outcome:Outcome.Ok,Hit:null} &&
+        shiftRoster.CompleteOwnedSkill(934,1,shiftRoute,5)==null &&
+        shiftRoster.CompleteOwnedSkill(934,1,shiftRoute,6) is {SkillLaunched:true,Hit:null} &&
+        shiftWorld.Health(1,1).Hp==200 && !shiftRoster.CancelOwnedSkill(934,1,shiftRoute),
+        "native shift launches only at deadline and cannot be recalled after launch");
+    shiftWorld.Tick(7);
+    Check(shiftRoster.MoveOwned(934,1,shiftRoute,new(12,0))==Outcome.Ok &&
+        shiftRoster.CompleteOwnedSkill(934,1,shiftRoute,7) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
+        shiftRoster.CaptureOwned(934,1,shiftRoute)!.Value.Spirit!.Value.Current==shiftSp-3 &&
+        shiftRoster.CompleteOwnedSkill(934,1,shiftRoute,7)?.Outcome==Outcome.Missing &&
+        shiftRoster.CastOwnedSkill(934,1,shiftRoute,6000,1,8).Outcome==Outcome.Cooldown,
+        "movement after original Magic Missile launch preserves impact, SP and cooldown");
     // The original moving flag removes the three-tick shift, not a positive cast time.
     var movingActive=await CastTable("ActiveSkill");
     movingActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==6000)["IsMovingSkill"]=1u;
@@ -1851,7 +1883,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=278) throw new Exception("Unexpected check count");
+if(count!=283) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
