@@ -166,3 +166,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 original archer physical skill and learned fixture 80495524
 
 2026-12-09 P1 retry Archer with original class table 379dc3f7
+
+2026-12-09 P1 skill scroll acquisition and persistent learned list dbf9af88
