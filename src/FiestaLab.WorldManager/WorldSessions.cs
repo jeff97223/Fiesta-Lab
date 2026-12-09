@@ -48,7 +48,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private ushort? selectedTarget;
         private bool normalAttackActive;
         private byte attackSequence, damageIndex;
-        private ushort targetHpOrder;
+        private ushort targetHpOrder, skillSequence;
         private ZoneReservation? pending;
         private OwnedCharacter? tutorialQuestion;
         private long preparedAt;
@@ -602,13 +602,79 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // NA2016 candidate: dispatch the existing immediate single-target skill domain
+        // only for a loaded owned character. Refusals are normal gameplay responses.
+        public bool TryHandleObjectSkillCommand(FiestaPacket packet, int radius, int nowTenths,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (!IsZoneLoaded || selected is not CombatRoute route || radius <= 0 ||
+                nowTenths < 0 || !ZoneMagicSkillCodec.TryReadRequest(packet, out var request))
+                return false;
+            if (ResolveVisibleMob(request.TargetHandle, radius) is not int mobId)
+            {
+                reply = Array.AsReadOnly(new[] { ZoneMagicSkillCodec.EncodeCastFailure(0xFCB) });
+                return true;
+            }
+            var before = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            var result = owner.Roster.CastOwnedSkill(AccountId, WorldNumber, route,
+                request.SkillId, mobId, nowTenths);
+            if (result.Outcome != Outcome.Ok || result.Hit is not PlayerHitResult hit)
+            {
+                // Invalid currently merges several causes (unknown skill, SP, equipment);
+                // use the documented generic cast failure rather than mislabeling a refusal.
+                ushort error = result.Outcome switch
+                {
+                    Outcome.Cooldown => 0xFC8,
+                    Outcome.OutOfRange => 0xFCA,
+                    Outcome.Missing => 0xFCB,
+                    _ => 0xFCD
+                };
+                reply = Array.AsReadOnly(new[] { ZoneMagicSkillCodec.EncodeCastFailure(error) });
+                return true;
+            }
+            var after = owner.Roster.CaptureOwned(AccountId, WorldNumber, route)
+                ?? throw new InvalidOperationException("Missing post-cast character state");
+            var spirit = after.Spirit ?? throw new InvalidOperationException("Missing post-cast SP");
+            skillSequence = skillSequence == ushort.MaxValue ? (ushort)1 : (ushort)(skillSequence + 1);
+            targetHpOrder = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
+            normalAttackActive = false;
+            if (hit.Killed && selectedTarget == request.TargetHandle) selectedTarget = null;
+            var packets = new List<FiestaPacket>
+            {
+                ZoneMagicSkillCodec.EncodeStart(request, skillSequence),
+                ZoneMagicSkillCodec.EncodeCastSuccess(),
+                ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current)
+            };
+            if (hit.ExperienceAwarded > 0)
+            {
+                var xp = new byte[6];
+                BinaryPrimitives.WriteUInt32LittleEndian(xp, (uint)hit.ExperienceAwarded);
+                BinaryPrimitives.WriteUInt16LittleEndian(xp.AsSpan(4), request.TargetHandle);
+                packets.Add(new FiestaPacket(0x240B, xp));
+                if (before?.ExperienceBand is CharacterExperienceBand oldBand &&
+                    after.ExperienceBand is CharacterExperienceBand newBand && newBand.Level > oldBand.Level)
+                {
+                    var character = ListCharacters().Single(c => c.CharacterId == route.CharacterId);
+                    packets.Add(ZoneMapLoadCodec.EncodeLevelUp(character, after, request.TargetHandle));
+                }
+            }
+            // Original 2016 analysis places blast before the eventual damage result.
+            // P1 resolves immediately; animation scheduling and multi-viewer broadcasts remain separate.
+            packets.Add(ZoneMagicSkillCodec.EncodeBlast(Handle, request.SkillId, skillSequence));
+            packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,
+                skillSequence, targetHpOrder, hit));
+            reply = packets.AsReadOnly();
+            return true;
+        }
+
         private void ResetZoneLoad()
         {
             preparedLoad = null;
             loadSent = false;
             loadCompleted = false;
             selectedTarget = null;
-            targetHpOrder = 0;
+            targetHpOrder = skillSequence = 0;
             attackSequence = damageIndex = 0;
             normalAttackActive = false;
         }
