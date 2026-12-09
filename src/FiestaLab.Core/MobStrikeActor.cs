@@ -59,6 +59,21 @@ public sealed class MapCombatRoster
         return Outcome.Ok;
     }
 
+    // Same-map resurrection replaces the admission and identity atomically.
+    // Previous committed swings cannot hit the new life.
+    public Outcome Revive(TargetIdentity old,TargetIdentity next,PursuitPoint arrival,int hp)
+    {
+        if(!players.TryGetValue(old,out var entry)) return Outcome.Missing;
+        if(entry.Hp!=0 || hp<=0 || hp>entry.MaxHp || next.Handle!=old.Handle ||
+            next.Session<=old.Session || players.ContainsKey(next)) return Outcome.Invalid;
+        ValidatePoint(arrival.X,arrival.Y);
+        var fresh=entry with { Candidate=entry.Candidate with { Id=next,X=arrival.X,Y=arrival.Y,Alive=true },
+            Hp=hp,Admission=checked(++nextAdmission) };
+        players.Remove(old);
+        players.Add(next,fresh);
+        return Outcome.Ok;
+    }
+
     public bool Remove(TargetIdentity id)
     {
         if (!players.Remove(id)) return false;
