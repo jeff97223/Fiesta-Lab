@@ -120,3 +120,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-08 P1 data-driven starter magical skill, SP and persisted cooldowns
 
 2026-12-08 P1 candidate skill projection and 205 world checks
+
+2026-12-08 P1 NA2016 vs extended skill packet and cast ACK regression 208 checks
