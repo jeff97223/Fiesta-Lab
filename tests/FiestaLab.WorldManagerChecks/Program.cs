@@ -459,7 +459,7 @@ try
         var w=new CatalogCombatWorld(id=>{
             var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,nav,(_,_,_)=>true,
                 _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
-                (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1) { ItemDrop=itemDrop },500);
+                (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1,RespawnDelayTenths:10) { ItemDrop=itemDrop },500);
             map.Spawn(1,"SpellFixture",new(0,0));
             return map;
         });
@@ -898,6 +898,41 @@ try
           "failed third cast leaves exhausted SP persisted on close");
     Check(!wireMageSession.TryHandleStanceCommand(normalStance,out var closedStance) && closedStance.Count==0,
           "closed session cannot change stance");
+    // Real simulation tick, not synthetic damage packets. A passive mob is provoked
+    // by the owned player's physical attack from outside its own weapon reach.
+    var mobSyncRoot=Path.Combine(root,"mob-sync");
+    var mobSyncWorld=SpellWorld();
+    var mobSyncRoster=new AccountCharacterRoster(mobSyncRoot,mobSyncWorld,new JsonCombatCharacterStore(mobSyncRoot),
+        xpBands,classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var mobSyncManager=new WorldSessions(transfers,mobSyncRoster,1);
+    if(mobSyncRoster.Create(932,1,0,95,"MobSync",1,new(40,0),42,mageAppearance,mageKit)!=Outcome.Ok)
+        throw new Exception("Missing mob sync fixture");
+    var mobSyncSession=mobSyncManager.Open(transfers.Issue(new WorldTransferIdentity(932,"mobsync",1)),"mobsync")!;
+    if(mobSyncSession.Select(0,out var mobSyncRoute)!=Outcome.Ok) throw new Exception("Missing mob sync route");
+    _=mobSyncSession.PrepareZoneLoadAck();
+    if(!mobSyncSession.MarkZoneLoadSent(mobSyncRoute!.Value) || !mobSyncSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing mob sync load");
+    _=mobSyncSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
+    Check(mobSyncSession.SyncMobSight(1000).Count==0,"initial living mob is not advertised twice");
+    Check(mobSyncRoster.AttackOwned(932,1,mobSyncRoute.Value,1,0).Outcome==Outcome.Ok,
+        "real owned physical attack provokes passive mob outside its weapon reach");
+    var observed=new List<FiestaLibReloaded.Networking.FiestaPacket>();
+    bool noDuplicate=true;
+    for(int tick=0;tick<20;tick++)
+    {
+        var frame=mobSyncWorld.Tick(tick).Single(f=>f.MapId==1);
+        observed.AddRange(mobSyncSession.SyncMobSight(1000,frame));
+        noDuplicate &= mobSyncSession.SyncMobSight(1000,frame).Count==0;
+    }
+    Check(observed.Any(p=>p.Opcode is 0x2018 or 0x201A) && observed.Any(p=>p.Opcode==0x2013),
+        "actual pursuit step and stop become movement packets");
+    Check(observed.Any(p=>p.Opcode==0x2447) && observed.Any(p=>p.Opcode==0x2448) &&
+          observed.Any(p=>p.Opcode==0x240E),
+        "actual mob swing and impact reach owned player's transport");
+    Check(noDuplicate && observed.Last(p=>p.Opcode==0x240E).Payload.Length==6 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(observed.Last(p=>p.Opcode==0x240E).Payload.Span)==
+            mobSyncWorld.Capture(mobSyncRoute.Value).State.Hp &&
+          mobSyncSession.Close()==Outcome.Ok,"frame replay does not repeat damage and reported HP equals authoritative HP");
     var lethalMageRoot=Path.Combine(root,"lethal-mage");
     var lethalMageWorld=SpellWorld(1,new MapItemReward(3500,2));
     var lethalMageStore=new JsonCombatCharacterStore(lethalMageRoot);
@@ -917,6 +952,11 @@ try
           lethalPackets[^1].Payload.Span[8]==1 && lethalMageWorld.Health(1,1).Hp==0 &&
           lethalMageRoster.CaptureOwned(931,1,lethalMageRoute.Value) is {ExperienceBand:{Level:2}},
           "lethal skill uses actual XP, level and death flag without duplicating reward");
+    var deadSight=lethalMageSession.SyncMobSight(1000);
+    Check(deadSight.Count==1 && deadSight[0].Opcode==0x1805 &&
+          deadSight[0].Payload.Span.SequenceEqual(new byte[]{1,0}) &&
+          lethalMageSession.SyncMobSight(1000).Count==0,
+          "dead monster is removed once after its actual killing blow");
     var lootSettings=new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(itemCatalog,cell),itemCatalog);
     Check(lootSettings.Attributes(new InitialItemCell(9,1,3500,2)) is byte[] lotBytes &&
           lotBytes.SequenceEqual(new byte[]{2}),"original plain stack item has the real one-byte lot attribute");
@@ -947,6 +987,14 @@ try
     Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings,1000,out var repeatedPick) &&
           repeatedPick.Count==1 && repeatedPick[0].Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004B030429")),
           "stale pickup handle cannot grant a duplicate");
+    var respawnFrame=lethalMageWorld.Tick(10).Single(f=>f.MapId==1);
+    var respawnSight=lethalMageSession.SyncMobSight(1000,respawnFrame);
+    Check(respawnFrame.RespawnedMobIds.SequenceEqual(new[]{1}) &&
+          respawnSight.Count==1 && respawnSight[0].Opcode==0x1C09 &&
+          respawnSight[0].Payload.Span[0]==1 &&
+          lethalMageWorld.Health(1,1).Hp==1 &&
+          lethalMageSession.SyncMobSight(1000,respawnFrame).Count==0,
+          "actual scheduled respawn advertises same stable handle with full health once");
     Check(lethalMageSession.Close()==Outcome.Ok && lethalMageStore.Load(94) is {Level:2,Experience:17} savedLoot &&
           savedLoot.Inventory!.Cells.Count(c=>c.ItemId==3500 && c.Box==9 && c.Slot==1 && c.Lot==2)==1,
           "real item lot and earned level persist after session close");
@@ -1594,7 +1642,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=244) throw new Exception("Unexpected check count");
+if(count!=251) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
