@@ -211,24 +211,26 @@ try
             if(live.State.Hp==0) break;
         }
         var previous=rt.World.Health(forest,candidate.RuntimeId);
-        if(now>=nextMagic)
+        int spBefore=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
+        var packets=combat.TickObjectSkill(now).ToList();
+        if(now>=nextMagic && packets.Count==0)
         {
-            int spBefore=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
-            if(!combat.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,requestBody),10000,now,out var packets))
+            if(!combat.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,requestBody),10000,now,out var requested))
                 throw new InvalidOperationException("Malformed original spell request");
-            if(packets.Any(p=>p.Opcode==0x2435))
-            {
-                killPackets.AddRange(packets);
-                var hpAfter=rt.World.Health(forest,candidate.RuntimeId);
-                int spAfter=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
-                Console.WriteLine($"Original cast tick={now}: mobHP={previous.Hp}->{hpAfter.Hp}; SP={spBefore}->{spAfter}");
-                spentSpirit |= spBefore-spAfter==skill.Sp;
-                castHit |= hpAfter.Hp<previous.Hp && packets.Any(p=>p.Opcode==0x2452);
-                killed=!hpAfter.Alive;
-                nextMagic=now+Math.Max(1,(Math.Max(skill.CooldownMs,skill.GroupCooldownMs)+99)/100);
-            }
-            else if(now==1)
-                Console.WriteLine("Original first cast reply: "+string.Join(",",packets.Select(p=>$"{p.Opcode:X4}:{Convert.ToHexString(p.Payload.Span)}")));
+            packets.AddRange(requested);
+            if(requested.Any(p=>p.Opcode==0x244E)) nextMagic=now+Math.Max(1,skill.CastTimeMs/100+(skill.IsMovingSkill?0:3));
+        }
+        if(packets.Any(p=>p.Opcode==0x2457))
+            nextMagic=now+Math.Max(1,(Math.Max(skill.CooldownMs,skill.GroupCooldownMs)+99)/100);
+        killPackets.AddRange(packets);
+        if(packets.Any(p=>p.Opcode==0x2452))
+        {
+            var hpAfter=rt.World.Health(forest,candidate.RuntimeId);
+            int spAfter=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
+            Console.WriteLine($"Original impact tick={now}: mobHP={previous.Hp}->{hpAfter.Hp}; SP={spBefore}->{spAfter}");
+            spentSpirit |= spBefore-spAfter==skill.Sp;
+            castHit |= hpAfter.Hp<previous.Hp;
+            killed=!hpAfter.Alive;
         }
         // Use the ordinary ranged spell on its real cooldown. Repeated staff
         // melee attacks would require entering range and can delay the next cast.

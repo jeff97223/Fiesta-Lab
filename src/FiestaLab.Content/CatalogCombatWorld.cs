@@ -28,7 +28,7 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly Dictionary<int, int> lastMove = new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
-        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due);
+        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false);
     private readonly Dictionary<int,PendingMagic> pendingMagic=new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly Dictionary<int, PortalPrompt> prompts = new();
@@ -313,7 +313,7 @@ public sealed class CatalogCombatWorld
         var result = loaded[route.MapId].TryMove(route.Identity, target);
         if (result == Outcome.Ok)
         {
-            pendingMagic.Remove(route.CharacterId);
+            CancelMagic(route);
             lastMove[route.CharacterId] = lastTick;
             lastEvent = lastTick;
         }
@@ -386,7 +386,7 @@ public sealed class CatalogCombatWorld
         if (!Current(route)) return new(Outcome.Missing, null);
         if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent)
             return new(Outcome.Invalid, null);
-        if(pendingMagic.ContainsKey(route.CharacterId)) return new(Outcome.Cooldown,null);
+        if(pendingMagic.TryGetValue(route.CharacterId,out var cast) && !cast.Launched) return new(Outcome.Cooldown,null);
         var result = loaded[route.MapId].Attack(route.Identity, mobId, nowTenths);
         if (result.Outcome == Outcome.Ok) lastEvent = nowTenths;
         return result;
@@ -398,7 +398,8 @@ public sealed class CatalogCombatWorld
         return remaining.Count == 0 ? null : remaining;
     }
 
-    internal bool CancelMagic(CombatRoute route) => Current(route) && pendingMagic.Remove(route.CharacterId);
+    internal bool CancelMagic(CombatRoute route) => Current(route) &&
+        pendingMagic.TryGetValue(route.CharacterId,out var cast) && !cast.Launched && pendingMagic.Remove(route.CharacterId);
 
     internal PlayerAttackAttempt? CompleteMagic(CombatRoute route,int nowTenths)
     {
@@ -414,7 +415,7 @@ public sealed class CatalogCombatWorld
         }
         if(nowTenths<cast.Due) return null;
         pendingMagic.Remove(route.CharacterId);
-        return CastMagic(route,cast.MobId,nowTenths,cast.Skill with {CastTimeMs=0},cast.Stats,cast.Weapon);
+        return cast.Launched ? ImpactMagic(cast,nowTenths) : LaunchMagic(cast,nowTenths);
     }
 
     internal PlayerAttackAttempt CastMagic(CombatRoute route,int mobId,int nowTenths,InstantMagicSkill skill,
@@ -430,28 +431,55 @@ public sealed class CatalogCombatWorld
              (skill.CooldownGroup != 0 && delays.GetValueOrDefault(groupKey)>nowTenths)))
             return new(Outcome.Cooldown,null);
         if(pendingMagic.ContainsKey(route.CharacterId)) return new(Outcome.Cooldown,null);
-        if(skill.CastTimeMs>0)
+        if(skill.CastTimeMs>0 && moving) return new(Outcome.Cooldown,null);
+        var validation=loaded[route.MapId].CheckMagic(route.Identity,mobId,nowTenths,skill);
+        if(validation!=Outcome.Ok) return new(validation,null);
+        if(loaded[route.MapId].SkillTargetToken(mobId) is not object target) return new(Outcome.Missing,null);
+        // Zone.c 305850: three-tick shift for ordinary non-moving object skill.
+        long delay=(skill.CastTimeMs>0 ? Math.Max(1,skill.CastTimeMs/100) : 0)+(skill.IsMovingSkill?0:3);
+        var cast=new PendingMagic(route,mobId,target,skill,stats,weapon,(long)nowTenths+delay);
+        if(delay==0) return LaunchMagic(cast,nowTenths);
+        pendingMagic.Add(route.CharacterId,cast);
+        lastEvent=nowTenths;
+        return new(Outcome.Ok,null);
+    }
+
+    private PlayerAttackAttempt LaunchMagic(PendingMagic cast,int nowTenths)
+    {
+        var route=cast.Route;
+        var skill=cast.Skill;
+        if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<skill.Sp)
+            return new(Outcome.Invalid,null);
+        var accepted=loaded[route.MapId].ReserveMagic(route.Identity,cast.MobId,nowTenths,skill);
+        if(accepted!=Outcome.Ok) return new(accepted,null);
+        if(!skillCooldowns.TryGetValue(route.CharacterId,out var delays))
+            skillCooldowns.Add(route.CharacterId,delays=new());
+        foreach(int key in delays.Where(k=>k.Value<=nowTenths).Select(k=>k.Key).ToArray()) delays.Remove(key);
+        if(skill.CooldownMs>0) delays[skill.Id]=(long)nowTenths+(skill.CooldownMs+99L)/100;
+        if(skill.CooldownGroup!=0 && skill.GroupCooldownMs>0)
+            delays[65536+skill.CooldownGroup]=(long)nowTenths+(skill.GroupCooldownMs+99L)/100;
+        lastEvent=nowTenths;
+        // Zone.c 41926 + 44151: floor(HitTime/100) minus two ticks, ordinary
+        // single target without RandomTargetNumber. Clamp past-due to current tick.
+        long hitDelay=Math.Max(0,skill.HitTimeMs/100-2);
+        cast=cast with {Launched=true,Due=(long)nowTenths+hitDelay};
+        if(hitDelay==0) return ImpactMagic(cast,nowTenths) with {SkillLaunched=true};
+        pendingMagic.Add(route.CharacterId,cast);
+        return new PlayerAttackAttempt(Outcome.Ok,null){SkillLaunched=true};
+    }
+
+    private PlayerAttackAttempt ImpactMagic(PendingMagic cast,int nowTenths)
+    {
+        var route=cast.Route;
+        if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<cast.Skill.Sp)
+            return new(Outcome.Invalid,null);
+        var result=loaded[route.MapId].CastMagic(route.Identity,cast.MobId,nowTenths,cast.Skill,cast.Stats,cast.Weapon);
+        if(result.Outcome==Outcome.Ok)
         {
-            if(moving) return new(Outcome.Cooldown,null);
-            var validation=loaded[route.MapId].CheckMagic(route.Identity,mobId,nowTenths,skill);
-            if(validation!=Outcome.Ok) return new(validation,null);
-            if(loaded[route.MapId].SkillTargetToken(mobId) is not object target) return new(Outcome.Missing,null);
-            // Native cast clock uses tenths, truncating milliseconds; one tick minimum for a nonzero cast in P1.
-            pendingMagic.Add(route.CharacterId,new(route,mobId,target,skill,stats,weapon,
-                (long)nowTenths+Math.Max(1L,skill.CastTimeMs/100L)));
+            // Zone.c sbe_BlastObject consumes on first valid impact, not at shift.
+            spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
             lastEvent=nowTenths;
-            return new(Outcome.Ok,null);
         }
-        var result = loaded[route.MapId].CastMagic(route.Identity,mobId,nowTenths,skill,stats,weapon);
-        if (result.Outcome != Outcome.Ok) return result;
-        // The serialized owner has already validated SP. Spend exactly once, including a resolved miss.
-        spirits[route.CharacterId] = spirit with {Current=spirit.Current-skill.Sp};
-        if (delays is null) skillCooldowns.Add(route.CharacterId,delays=new());
-        foreach (int key in delays.Where(k=>k.Value<=nowTenths).Select(k=>k.Key).ToArray()) delays.Remove(key);
-        if (skill.CooldownMs>0) delays[skill.Id]=(long)nowTenths+(skill.CooldownMs+99L)/100;
-        if (skill.CooldownGroup!=0 && skill.GroupCooldownMs>0)
-            delays[groupKey]=(long)nowTenths+(skill.GroupCooldownMs+99L)/100;
-        lastEvent = nowTenths;
         return result;
     }
 

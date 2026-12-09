@@ -1031,7 +1031,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 pendingSkillRequest=request;
                 skillSequence=skillSequence==ushort.MaxValue ? (ushort)1 : (ushort)(skillSequence+1);
                 normalAttackActive=false;
-                reply=new[]{ZoneMagicSkillCodec.EncodeStart(request,skillSequence)};
+                reply=result.SkillLaunched
+                    ? new[]{ZoneMagicSkillCodec.EncodeStart(request,skillSequence),ZoneMagicSkillCodec.EncodeBlast(Handle,request.SkillId,skillSequence)}
+                    : new[]{ZoneMagicSkillCodec.EncodeStart(request,skillSequence)};
                 return true;
             }
             if (result.Outcome != Outcome.Ok || result.Hit is not PlayerHitResult hit)
@@ -1048,7 +1050,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 reply = Array.AsReadOnly(new[] { ZoneMagicSkillCodec.EncodeCastFailure(error) });
                 return true;
             }
-            reply=BuildSkillResult(route,request,before,hit,true);
+            reply=BuildSkillResult(route,request,before,hit,true,result.SkillLaunched);
             return true;
         }
 
@@ -1059,8 +1061,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var before=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
             var result=owner.Roster.CompleteOwnedSkill(AccountId,WorldNumber,route,nowTenths);
             if(result is null) return Array.Empty<FiestaPacket>();
+            if(result.Value is {Outcome:Outcome.Ok,Hit:null,SkillLaunched:true})
+                return new[]{ZoneMagicSkillCodec.EncodeBlast(Handle,request.SkillId,skillSequence)};
             pendingSkillRequest=null;
-            return result.Value.Hit is PlayerHitResult hit ? BuildSkillResult(route,request,before,hit,false)
+            return result.Value.Hit is PlayerHitResult hit ? BuildSkillResult(route,request,before,hit,false,result.Value.SkillLaunched)
                 : new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
         }
 
@@ -1069,14 +1073,16 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             reply=Array.Empty<FiestaPacket>();
             if(!IsZoneLoaded || selected is not CombatRoute route || packet.Opcode!=0x2437 || !packet.Payload.IsEmpty)
                 return false;
-            owner.Roster.CancelOwnedSkill(AccountId,WorldNumber,route);
-            pendingSkillRequest=null;
-            reply=new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
+            if(owner.Roster.CancelOwnedSkill(AccountId,WorldNumber,route))
+            {
+                pendingSkillRequest=null;
+                reply=new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
+            }
             return true;
         }
 
         private IReadOnlyList<FiestaPacket> BuildSkillResult(CombatRoute route,ZoneObjectSkillRequest request,
-            CombatCharacterState? before,PlayerHitResult hit,bool includeStart)
+            CombatCharacterState? before,PlayerHitResult hit,bool includeStart,bool includeBlast)
         {
             var after = owner.Roster.CaptureOwned(AccountId, WorldNumber, route)
                 ?? throw new InvalidOperationException("Missing post-cast character state");
@@ -1087,6 +1093,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (hit.Killed && selectedTarget == request.TargetHandle) selectedTarget = null;
             var packets = new List<FiestaPacket>();
             if(includeStart) packets.Add(ZoneMagicSkillCodec.EncodeStart(request,skillSequence));
+            if(includeBlast) packets.Add(ZoneMagicSkillCodec.EncodeBlast(Handle,request.SkillId,skillSequence));
             packets.Add(ZoneMagicSkillCodec.EncodeCastSuccess());
             packets.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current));
             if (hit.ExperienceAwarded > 0)
@@ -1102,9 +1109,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     packets.Add(ZoneMapLoadCodec.EncodeLevelUp(character, after, request.TargetHandle));
                 }
             }
-            // Original 2016 analysis places blast before the eventual damage result.
-            // P1 resolves immediately; animation scheduling and multi-viewer broadcasts remain separate.
-            packets.Add(ZoneMagicSkillCodec.EncodeBlast(Handle, request.SkillId, skillSequence));
+            // Blast was sent at launch, before this authoritative damage result.
             packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,
                 skillSequence, targetHpOrder, hit));
             // Zone.c really-dead mob broadcast (0x244A) applies to skill kills too.

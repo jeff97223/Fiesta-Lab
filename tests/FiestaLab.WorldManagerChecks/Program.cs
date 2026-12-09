@@ -481,8 +481,11 @@ try
           spellRoster.CastOwnedSkill(920,1,spellRoute,120,1,0).Outcome==Outcome.Invalid &&
           spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==6,
           "unowned and unlearned skill requests do not spend SP");
-    var firstSpell=spellRoster.CastOwnedSkill(920,1,spellRoute,6000,1,0);
-    Check(firstSpell is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,Missed:false}} &&
+    var firstStart=spellRoster.CastOwnedSkill(920,1,spellRoute,6000,1,0);
+    var firstLaunch=spellRoster.CompleteOwnedSkill(920,1,spellRoute,3);
+    var firstSpell=spellRoster.CompleteOwnedSkill(920,1,spellRoute,4)!.Value;
+    Check(firstStart is {Outcome:Outcome.Ok,Hit:null,SkillLaunched:false} && firstLaunch is {SkillLaunched:true,Hit:null} &&
+          firstSpell is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,Missed:false}} &&
           spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==3 &&
           spellWorld.Health(1,1).Hp==200-firstSpell.Hit!.Value.AppliedDamage,
           "learned magic strike uses real damage and spends actual SP");
@@ -544,8 +547,10 @@ try
     Check(spellRestart.Connect(920,1,0,94,out var spellReload)==Outcome.Ok &&
           spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,0).Outcome==Outcome.Cooldown,
           "reconnection cannot reset cooldown");
-    var secondSpell=spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,18);
-    Check(secondSpell.Outcome==Outcome.Ok &&
+    var secondStart=spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,18);
+    var secondLaunch=spellRestart.CompleteOwnedSkill(920,1,spellReload!.Value,21);
+    var secondSpell=spellRestart.CompleteOwnedSkill(920,1,spellReload!.Value,22)!.Value;
+    Check(secondStart.Outcome==Outcome.Ok && secondLaunch is {SkillLaunched:true} && secondSpell.Outcome==Outcome.Ok &&
           spellRestart.CaptureOwned(920,1,spellReload!.Value)!.Value.Spirit!.Value.Current==0 &&
           spellRestart.CastOwnedSkill(920,1,spellReload!.Value,6000,1,36).Outcome==Outcome.Invalid &&
           spellRestart.Disconnect(920,1,spellReload!.Value)==Outcome.Ok &&
@@ -590,11 +595,14 @@ try
         "an accepted movement step cancels the cast without damage or SP cost");
     Check(timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,11) is {Outcome:Outcome.Ok,Hit:null} &&
         timedRoster.CompleteOwnedSkill(931,1,timedRoute,20)==null &&
-        timedRoster.CompleteOwnedSkill(931,1,timedRoute,21) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,21)==null &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,24) is {SkillLaunched:true,Hit:null} &&
+        timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp &&
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,25) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
         timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp-3 &&
-        timedRoster.CompleteOwnedSkill(931,1,timedRoute,21)?.Outcome==Outcome.Missing &&
-        timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,22).Outcome==Outcome.Cooldown,
-        "completed cast applies damage and SP once and starts cooldown at completion");
+        timedRoster.CompleteOwnedSkill(931,1,timedRoute,25)?.Outcome==Outcome.Missing &&
+        timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,26).Outcome==Outcome.Cooldown,
+        "cast, shift, launch cooldown and impact SP are distinct and resolve once");
     var abortPacket=ZoneMagicSkillCodec.EncodeAbort(0x1234);
     Check(abortPacket.Opcode==0x2438 && abortPacket.Payload.Span.SequenceEqual(new byte[]{0x34,0x12}),
         "original abort broadcast carries the caster handle");
@@ -929,19 +937,23 @@ try
           wireMageRoster.CaptureOwned(930,1,wireMageRoute.Value)!.Value.Spirit!.Value.Current==6,
           "malformed and missing-target skill cannot spend SP");
     Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var castPackets,moving:true) &&
-          castPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x2457,0x2452}) &&
-          castPackets[2].Payload.Span.SequenceEqual(new byte[]{3,0,0,0}) && castPackets[4].Payload.Length==19 &&
-          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(castPackets[4].Payload.Span[13..])==wireMageWorld.Health(1,1).Hp &&
+          castPackets.Single().Opcode==0x244E && wireMageSession.TickObjectSkill(2).Count==0 &&
+          wireMageSession.TickObjectSkill(3).Single().Opcode==0x2457 &&
+          wireMageWorld.Health(1,1).Hp==200 &&
+          wireMageSession.TickObjectSkill(4) is var impactPackets &&
+          impactPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x2452}) &&
+          impactPackets[1].Payload.Span.SequenceEqual(new byte[]{3,0,0,0}) && impactPackets[2].Payload.Length==19 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(impactPackets[2].Payload.Span[13..])==wireMageWorld.Health(1,1).Hp &&
           wireMageWorld.Health(1,1).Hp<200,"wire skill projects real damage and SP in 2016 format");
     Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,9,out var cooldownSkill) &&
           cooldownSkill.Count==1 && cooldownSkill[0].Payload.Span.SequenceEqual(new byte[]{0xC8,0x0F}) &&
           wireMageRoster.CaptureOwned(930,1,wireMageRoute.Value)!.Value.Spirit!.Value.Current==3,
           "cooldown refusal does not disconnect or spend SP");
-    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,18,out var secondCastPackets) &&
-          secondCastPackets[2].Payload.Span.SequenceEqual(new byte[4]) &&
-          secondCastPackets[0].Payload.Span[4]==2,
+    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,21,out var secondCastPackets) &&
+          secondCastPackets.Single().Payload.Span[4]==2 && wireMageSession.TickObjectSkill(24).Single().Opcode==0x2457 &&
+          wireMageSession.TickObjectSkill(25)[1].Payload.Span.SequenceEqual(new byte[4]),
           "next legitimate cast uses new sequence and remaining SP");
-    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,36,out var emptySpiritSkill) &&
+    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,42,out var emptySpiritSkill) &&
           emptySpiritSkill.Count==1 && emptySpiritSkill[0].Opcode==0x2434 &&
           wireMageSession.Close()==Outcome.Ok && wireMageStore.Load(93)!.Spirit is {Current:0},
           "failed third cast leaves exhausted SP persisted on close");
@@ -983,8 +995,10 @@ try
         "owned movement produces a cast-cut packet with unchanged SP");
     Check(wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,11,out var timedThird) &&
         timedThird.Count==1 && wireTimed.TickObjectSkill(20).Count==0 &&
-        wireTimed.TickObjectSkill(21).Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x2457,0x2452}) &&
-        wireTimedWorld.Health(1,1).Hp<200 && wireTimed.TickObjectSkill(21).Count==0 &&
+        wireTimed.TickObjectSkill(21).Count==0 && wireTimed.TickObjectSkill(24).Single().Opcode==0x2457 &&
+        wireTimedWorld.Health(1,1).Hp==200 &&
+        wireTimed.TickObjectSkill(25).Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x2452}) &&
+        wireTimedWorld.Health(1,1).Hp<200 && wireTimed.TickObjectSkill(25).Count==0 &&
         wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp-3 &&
         wireTimed.Close()==Outcome.Ok,"completed wire incantation resolves exactly once at deadline");
     // Real simulation tick, not synthetic damage packets. A passive mob is provoked
@@ -1088,8 +1102,10 @@ try
     if(!lethalMageSession.MarkZoneLoadSent(lethalMageRoute!.Value) || !lethalMageSession.CompleteZoneLoad(mapComplete))
         throw new Exception("Missing lethal mage load");
     _=lethalMageSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
-    Check(lethalMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var lethalPackets) &&
-          lethalPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x240B,0x240C,0x2457,0x2452,0x244A}) &&
+    Check(lethalMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var lethalStart) &&
+          lethalStart.Single().Opcode==0x244E && lethalMageSession.TickObjectSkill(3).Single().Opcode==0x2457 &&
+          lethalMageSession.TickObjectSkill(4) is var lethalPackets &&
+          lethalPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x240B,0x240C,0x2452,0x244A}) &&
           lethalPackets[^2].Payload.Span[8]==1 && lethalPackets[^1].Payload.Span.SequenceEqual(new byte[]{1,0,64,31}) && lethalMageWorld.Health(1,1).Hp==0 &&
           lethalMageRoster.CaptureOwned(931,1,lethalMageRoute.Value) is {ExperienceBand:{Level:2}},
           "lethal skill uses actual XP, level and death flag without duplicating reward");

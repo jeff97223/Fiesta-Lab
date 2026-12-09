@@ -204,6 +204,33 @@ public sealed class MapCombatSimulation
         return new(Outcome.Ok,hit);
     }
 
+    // A validated launch reserves swing time without applying HP changes.
+    public Outcome ReservePlayerSkill(TargetIdentity attacker,int mobId,int nowTenths,PlayerAttackRules rules)
+    {
+        var validation=CheckPlayerSkill(attacker,mobId,nowTenths,rules);
+        if(validation!=Outcome.Ok) return validation;
+        Roster.SetNextAttack(attacker,(long)nowTenths+rules.CooldownTenths);
+        lastEvent=nowTenths;
+        return Outcome.Ok;
+    }
+
+    // Already launched object skill: no second range or swing gate. The host
+    // verifies the same target generation, and this map checks both actors.
+    public PlayerAttackAttempt ResolvePlayerSkillImpact(TargetIdentity attacker,int mobId,int nowTenths,
+        int threatRate,Func<int?> resolveDamage)
+    {
+        OutsideTick();
+        if(nowTenths<0 || nowTenths<lastTick || nowTenths<lastEvent || threatRate<0)
+            return new(Outcome.Invalid,null);
+        if(Roster.Find(attacker) is not TargetCandidate p || !p.Alive || !p.Eligible ||
+            !mobs.TryGetValue(mobId,out var entry) || !entry.Health.Alive) return new(Outcome.Missing,null);
+        if(resolveDamage() is not int damage || damage<0) return new(Outcome.Invalid,null);
+        var hit=damage==0 ? new PlayerHitResult(0,entry.Health,false){Missed=true} :
+            ApplyPlayerHit(mobId,attacker,damage,threatRate,nowTenths);
+        lastEvent=nowTenths;
+        return new(Outcome.Ok,hit);
+    }
+
     // Trusted resolver only: the hit has already been validated and calculated.
     // Not a client command: range, visibility, cooldown and hit roll belong to the resolver.
     public PlayerHitResult ApplyPlayerHit(int mobId, TargetIdentity attacker, int resolvedDamage,

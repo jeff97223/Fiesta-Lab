@@ -281,6 +281,10 @@ public sealed class CatalogCombatMap
         map.CheckPlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
             (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100),skill.AggroRate));
 
+    internal Outcome ReserveMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill) =>
+        map.ReservePlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
+            Math.Max(1,skill.SwingTimeMs/100),skill.AggroRate));
+
     internal PlayerAttackAttempt CastMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill,
         CharacterClassStats stats,MagicWeaponPower weapon)
     {
@@ -294,9 +298,7 @@ public sealed class CatalogCombatMap
                 skill.HitRate,magicRoll?.Invoke() ?? roll,magicRoll?.Invoke(),
                 stats.Dexterity,playerAttack(attacker).Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0);
         }
-        int swing = (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100);
-        return RegisterKill(id,nowTenths,map.TryPlayerSkill(attacker,id,nowTenths,
-            new PlayerAttackRules(skill.Range,swing,skill.AggroRate),Resolve));
+        return RegisterKill(id,nowTenths,map.ResolvePlayerSkillImpact(attacker,id,nowTenths,skill.AggroRate,Resolve));
     }
 
     private PlayerAttackAttempt RegisterKill(int id,int nowTenths,PlayerAttackAttempt result)
