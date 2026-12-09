@@ -124,3 +124,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-08 P1 NA2016 vs extended skill packet and cast ACK regression 208 checks
 
 2026-12-08 P1 owned skill session and Zone dispatcher integration 218 checks
+
+2026-12-08 P1 combat stance and gameplay routing 223 checks
