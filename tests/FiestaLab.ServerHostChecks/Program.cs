@@ -96,9 +96,10 @@ try
     // stats. A test-owned session starts at an existing low-level mob position
     // to isolate combat from the unvalidated walk from the town.
     var originalDrops = await MonsterDropCatalog.LoadAsync(dataDirectory,rt.Data.InventoryItems!);
-    var definitions = new[]{"MushRoom","SpeedySlime","SlowSlime","Crab","Imp","Honeying","SpeedyHoneying",
-        "FireMushRoom","BlueCrab","HungryWolf","LittleHob","MiniGreenky","KingCrab","AngryWolf",
-        "MaraCrew","MaraSailor","SpeedyBoogy","MaraElite"}.Select(rt.Data.Mobs.Get).ToDictionary(m=>m.Id);
+    var originalPopulation=new FieldPopulationSource(Path.Combine(dataDirectory,"MobRegen"),
+        rt.Data.Fields,rt.Data.Mobs,rt.Data.Weapons).LoadPlan(forest);
+    var definitions=originalPopulation.Slots.Select(s=>s.MobName)
+        .Distinct(StringComparer.OrdinalIgnoreCase).Select(rt.Data.Mobs.Get).ToDictionary(m=>m.Id);
     var rewardCandidates = definitions.Values.ToDictionary(m=>m.Id,m=>originalDrops.Candidates(m.Name,"RouCos01")
         .Select(c=>MonsterDropCatalog.PlainReward(c,c.Group.MinLot))
         .Where(r=>r is MapItemReward item && rt.Settings.Attributes(new InitialItemCell(9,0,item.ItemId,item.Lot)) is not null)
@@ -154,7 +155,7 @@ try
     var inventoryBefore=rt.Roster.CaptureOwnedInventory(combatAccount,1,combatRoute.Value)!;
     var skill=rt.Data.CombatSkills!.Find(6000) ?? throw new InvalidDataException("Missing original Magic Missile");
     byte[] requestBody=new byte[4];
-    BinaryPrimitives.WriteUInt16LittleEndian(requestBody,6000);
+    BinaryPrimitives.WriteUInt16LittleEndian(requestBody,skill.Id);
     BinaryPrimitives.WriteUInt16LittleEndian(requestBody.AsSpan(2),target);
     int now=1;
     Check(combat.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,requestBody),10000,now,out var firstCast) &&
