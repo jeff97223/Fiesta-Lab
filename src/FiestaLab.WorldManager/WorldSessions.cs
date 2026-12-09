@@ -561,7 +561,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         }
 
         // Client's request is empty. Destination, HP and route are server-owned.
-        internal bool TryHandleRevive(FiestaPacket packet,ZonePortalSettings settings,
+        public bool TryHandleRevive(FiestaPacket packet,ZonePortalSettings settings,
             out ZonePortalTransition? transition)
         {
             transition=null;
