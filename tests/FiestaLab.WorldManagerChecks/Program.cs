@@ -428,10 +428,17 @@ try
     var spellMobs=MobCatalog.FromTables(Make("MobInfo",ic,spellInfo),
         Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
     var spellWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),spellMobs);
-    CatalogCombatWorld SpellWorld()
+    CatalogCombatWorld SpellWorld(int? targetHp = null)
     {
+        var localMobs=spellMobs;
+        if(targetHp is int hp)
+        {
+            var weakInfo=Info(0,"SpellFixture",(uint)hp);weakInfo["Level"]=1u;
+            localMobs=MobCatalog.FromTables(Make("MobInfo",ic,weakInfo),
+                Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
+        }
         var w=new CatalogCombatWorld(id=>{
-            var map=new CatalogCombatMap(id,64,spellMobs,spellWeapons,nav,(_,_,_)=>true,
+            var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,nav,(_,_,_)=>true,
                 _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
                 (_,attack)=>new(1,attack.Range,new(3,10,5),new(2,5),1),500);
             map.Spawn(1,"SpellFixture",new(0,0));
@@ -808,6 +815,68 @@ try
     ushort mappedNpc=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(typed[0].Payload.Span[150..]);
     Check(initialSession.Handle is >=8000 and <=9499 && mappedMob is >=1 and <=7999 &&
           mappedNpc is >=17084 and <=17339,"NA2016 typed handle ranges do not overlap");
+    // Exercise the real session-owned skill dispatcher, not a second damage implementation.
+    var wireMageRoot=Path.Combine(root,"wire-mage");
+    var wireMageWorld=SpellWorld();
+    var wireMageStore=new JsonCombatCharacterStore(wireMageRoot);
+    var wireMageRoster=new AccountCharacterRoster(wireMageRoot,wireMageWorld,wireMageStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var wireMageManager=new WorldSessions(transfers,wireMageRoster,1);
+    Check(wireMageRoster.Create(930,1,0,93,"WireMage",1,new(10,0),42,mageAppearance,mageKit)==Outcome.Ok,
+        "wire skill fixture creates original mage starter");
+    wireMageStore.Save(wireMageStore.Load(93)! with {Spirit=new CharacterSpirit(6,46)});
+    var wireMageSession=wireMageManager.Open(transfers.Issue(new WorldTransferIdentity(930,"wiremage",1)),"wiremage")!;
+    var wireMageRequest=new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[]{0x70,0x17,1,0});
+    Check(wireMageSession.Select(0,out var wireMageRoute)==Outcome.Ok &&
+          !wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var earlySkill) && earlySkill.Count==0,
+          "wire skill cannot execute before Zone load");
+    _=wireMageSession.PrepareZoneLoadAck();
+    Check(wireMageSession.MarkZoneLoadSent(wireMageRoute!.Value) && wireMageSession.CompleteZoneLoad(mapComplete) &&
+          wireMageSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs).Count==1 &&
+          wireMageSession.ResolveVisibleMob(1,1000)==1,"wire skill uses owned loaded map handle");
+    Check(!wireMageSession.TryHandleObjectSkillCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[3]),1000,0,out var malformedSkill) &&
+          malformedSkill.Count==0 &&
+          wireMageSession.TryHandleObjectSkillCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[]{0x70,0x17,0xFF,0xFF}),1000,0,out var absentSkill) &&
+          absentSkill.Count==1 && absentSkill[0].Opcode==0x2434 && absentSkill[0].Payload.Span.SequenceEqual(new byte[]{0xCB,0x0F}) &&
+          wireMageRoster.CaptureOwned(930,1,wireMageRoute.Value)!.Value.Spirit!.Value.Current==6,
+          "malformed and missing-target skill cannot spend SP");
+    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var castPackets) &&
+          castPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x2457,0x2452}) &&
+          castPackets[2].Payload.Span.SequenceEqual(new byte[]{3,0,0,0}) && castPackets[4].Payload.Length==19 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(castPackets[4].Payload.Span[13..])==wireMageWorld.Health(1,1).Hp &&
+          wireMageWorld.Health(1,1).Hp<200,"wire skill projects real damage and SP in 2016 format");
+    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,9,out var cooldownSkill) &&
+          cooldownSkill.Count==1 && cooldownSkill[0].Payload.Span.SequenceEqual(new byte[]{0xC8,0x0F}) &&
+          wireMageRoster.CaptureOwned(930,1,wireMageRoute.Value)!.Value.Spirit!.Value.Current==3,
+          "cooldown refusal does not disconnect or spend SP");
+    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,18,out var secondCastPackets) &&
+          secondCastPackets[2].Payload.Span.SequenceEqual(new byte[4]) &&
+          secondCastPackets[0].Payload.Span[4]==2,
+          "next legitimate cast uses new sequence and remaining SP");
+    Check(wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,36,out var emptySpiritSkill) &&
+          emptySpiritSkill.Count==1 && emptySpiritSkill[0].Opcode==0x2434 &&
+          wireMageSession.Close()==Outcome.Ok && wireMageStore.Load(93)!.Spirit is {Current:0},
+          "failed third cast leaves exhausted SP persisted on close");
+    var lethalMageRoot=Path.Combine(root,"lethal-mage");
+    var lethalMageWorld=SpellWorld(1);
+    var lethalMageStore=new JsonCombatCharacterStore(lethalMageRoot);
+    var lethalMageRoster=new AccountCharacterRoster(lethalMageRoot,lethalMageWorld,lethalMageStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    if(lethalMageRoster.Create(931,1,0,94,"LethalMage",1,new(10,0),42,mageAppearance,mageKit)!=Outcome.Ok)
+        throw new Exception("Missing lethal mage fixture");
+    var lethalMageManager=new WorldSessions(transfers,lethalMageRoster,1);
+    var lethalMageSession=lethalMageManager.Open(transfers.Issue(new WorldTransferIdentity(931,"lethalmage",1)),"lethalmage")!;
+    if(lethalMageSession.Select(0,out var lethalMageRoute)!=Outcome.Ok) throw new Exception("Missing lethal mage route");
+    _=lethalMageSession.PrepareZoneLoadAck();
+    if(!lethalMageSession.MarkZoneLoadSent(lethalMageRoute!.Value) || !lethalMageSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing lethal mage load");
+    _=lethalMageSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
+    Check(lethalMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var lethalPackets) &&
+          lethalPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x240B,0x240C,0x2457,0x2452}) &&
+          lethalPackets[^1].Payload.Span[8]==1 && lethalMageWorld.Health(1,1).Hp==0 &&
+          lethalMageRoster.CaptureOwned(931,1,lethalMageRoute.Value) is {ExperienceBand:{Level:2}} &&
+          lethalMageSession.Close()==Outcome.Ok && lethalMageStore.Load(94) is {Level:2,Experience:17},
+          "lethal skill uses actual XP, level and death flag without duplicating reward");
     var repeatedSight=initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs);
     Check(typed[0].Payload.Span.SequenceEqual(repeatedSight[0].Payload.Span),
           "same map entity IDs retain their handles");
@@ -1306,6 +1375,10 @@ try
             Check(stopped.Opcode==0x243D && stopped.Payload.Length==2 &&
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(stopped.Payload.Span)==lobby.Session.Handle,
                 "live transport dispatches attack stop through loaded session");
+            await Send(pipelineZonePeer,0x2440,new byte[]{0x70,0x17,0xFF,0xFF});
+            var refusedCast=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(refusedCast.Opcode==0x2434 && refusedCast.Payload.Span.SequenceEqual(new byte[]{0xCB,0x0F}),
+                "TCP dispatcher returns a normal skill refusal without closing the loaded session");
             var gateSight=finalBurst.Single(p=>p.Opcode==0x1C09);
             byte[] gateClick=new byte[2];
             gateSight.Payload.Span.Slice(150,2).CopyTo(gateClick);
@@ -1383,7 +1456,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=208) throw new Exception("Unexpected check count");
+if(count!=218) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
