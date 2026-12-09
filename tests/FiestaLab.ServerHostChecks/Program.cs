@@ -189,7 +189,7 @@ try
     var mobWeapon=rt.Data.Weapons.NormalAgainstPlayer(definition.Name) ?? throw new InvalidDataException("Missing original mob weapon");
     var mobTiming=MobTimingProfiles.Create(mobWeapon);
     Console.WriteLine($"Original profiles: mage HP={before.State.Hp}, Dex={stats.Dexterity}, Con={stats.Constitution}, staff={staff.Id}, " +
-        $"staff interval={combat.NormalAttackSpeed(rt.Data.InventoryItems)}, magic range={skill.Range}, swing={skill.SwingTimeMs}, cooldown={skill.CooldownMs}/{skill.GroupCooldownMs}; " +
+        $"staff interval={combat.NormalAttackSpeed(rt.Data.InventoryItems)}, magic range={skill.Range}, cast={skill.CastTimeMs}, movingSkill={skill.IsMovingSkill}, hit={skill.HitTimeMs}, swing={skill.SwingTimeMs}, cooldown={skill.CooldownMs}/{skill.GroupCooldownMs}; " +
         $"mob WC={mobWeapon.MinPhysical}/{mobWeapon.MaxPhysical}, TH={mobWeapon.PhysicalHit}, range={mobWeapon.Range}, " +
         $"windup={mobTiming.WindupTenths}, period={mobTiming.PeriodTenths}, starting distance squared={Distance(before.Position,candidate.Position)}");
     int now=1, nextMagic=1;
@@ -233,7 +233,7 @@ try
         // Use the ordinary ranged spell on its real cooldown. Repeated staff
         // melee attacks would require entering range and can delay the next cast.
     }
-    Check(castHit && spentSpirit,"original Magic Missile damages real spawned mob and consumes real SP");
+    Check(skill.CastTimeMs==0 && castHit && spentSpirit,"original instant Magic Missile damages real spawned mob and consumes real SP");
     var afterKill=rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value;
     Console.WriteLine($"Original combat: {definitions[candidate.DefinitionId].Name} initialHP={candidate.Health.Hp}; remainingHP={rt.World.Health(forest,candidate.RuntimeId).Hp}; " +
         $"player HP={afterKill.State.Hp}; XP={afterKill.State.Progress.Experience}; killed={killed}");
