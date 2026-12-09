@@ -1,7 +1,7 @@
 namespace FiestaLab.WorldManager;
 
 // One instance per runtime map, serial owner. NA2016 object type is encoded by handle range.
-// Zero is deliberately unused by this P1 codec; no reuse until the map registry is discarded.
+// Zero is unused. Mob/NPC handles stay stable for the map lifetime; item handles recycle after pickup.
 public sealed class ZoneEntityHandles
 {
     private readonly Dictionary<int, ushort> mobs = new();
