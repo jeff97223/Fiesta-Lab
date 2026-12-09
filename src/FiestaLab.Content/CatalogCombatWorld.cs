@@ -14,6 +14,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public CharacterClassStats? ClassStats { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
+    public long? Money { get; init; }
 }
 
 // Single trusted owner. Factory constructs fresh, optionally populated maps on demand.
@@ -25,6 +26,7 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int, CombatRoute> routes = new();
     private readonly Dictionary<int, CharacterInventory> inventories = new();
     private readonly Dictionary<int,IReadOnlyList<ushort>> learnedSkills=new();
+    private readonly Dictionary<int,long> money=new();
     private readonly Dictionary<int, CharacterSpirit> spirits = new();
     private readonly Dictionary<int, byte> levels = new();
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
@@ -100,7 +102,8 @@ public sealed class CatalogCombatWorld
         {
             Spirit = spirits.TryGetValue(route.CharacterId, out var spirit) ? spirit : null,
             Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null,
-            LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId)
+            LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
+            Money=money.TryGetValue(route.CharacterId,out long balance)?balance:null
         };
     }
     internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(CombatRoute route, int radius)
@@ -180,6 +183,29 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // The trusted merchant layer must establish the NPC, current menu and offer first.
+    // Debit and new item are committed together; no arbitrary grant or client price.
+    internal Outcome PurchaseMerchantScroll(CombatRoute route,ushort itemId,long price,int capacity,
+        Action<CombatCharacterSnapshot> save,out CharacterItemCell? acquired)
+    {
+        OutsideTick();
+        acquired=null;
+        if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
+            !money.TryGetValue(route.CharacterId,out long balance)) return Outcome.Missing;
+        var state=Capture(route).State;
+        if(!state.Eligible || state.Hp==0 || price<=0 || price>balance ||
+            itemId==ushort.MaxValue || capacity is <1 or >1024) return Outcome.Invalid;
+        var next=inventory.AddDrop(new MapItemReward(itemId,1),capacity);
+        if(next is null) return Outcome.Full;
+        var added=next.Cells.Single(c=>!inventory.Cells.Any(old=>old.Box==c.Box && old.Slot==c.Slot));
+        long remaining=balance-price;
+        save(CaptureSnapshot(route) with {Inventory=next,Money=remaining});
+        money[route.CharacterId]=remaining;
+        inventories[route.CharacterId]=next;
+        acquired=added;
+        return Outcome.Ok;
+    }
+
     // Trusted gameplay owner only; skill validation must precede committing a cost.
     internal Outcome SpendSpirit(CombatRoute route, int cost)
     {
@@ -220,6 +246,7 @@ public sealed class CatalogCombatWorld
             Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
             Inventory = CaptureInventory(route),
             LearnedSkills=p.LearnedSkills,
+            Money=p.Money,
             Spirit = p.Spirit,
             Level = p.Level,
             SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
@@ -245,6 +272,7 @@ public sealed class CatalogCombatWorld
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
         if(snapshot.LearnedSkills is { } known) learnedSkills.Add(snapshot.CharacterId,Array.AsReadOnly(known.ToArray()));
+        if(snapshot.Money is long balance) money.Add(snapshot.CharacterId,balance);
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
@@ -320,6 +348,7 @@ public sealed class CatalogCombatWorld
         routes.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
         learnedSkills.Remove(route.CharacterId);
+        money.Remove(route.CharacterId);
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
         skillCooldowns.Remove(route.CharacterId);

@@ -27,6 +27,8 @@ public sealed record CombatCharacterSnapshot
     public Dictionary<int,long>? SkillCooldowns { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? Money { get; init; }
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -38,6 +40,7 @@ public sealed record CombatCharacterSnapshot
             Items is < 0 or > 10 || RemainingCooldown is < 0 or > int.MaxValue)
             throw new InvalidDataException("Invalid combat character snapshot");
         Inventory?.Validate();
+        if(Money is <0) throw new InvalidDataException("Invalid persisted money");
         if(LearnedSkills is { } known && (known.Count>ushort.MaxValue || known.Contains(ushort.MaxValue) ||
             known.Distinct().Count()!=known.Count)) throw new InvalidDataException("Invalid persisted skill list");
         if (SkillCooldowns is { } delays && (delays.Count>512 || delays.Any(k=>k.Key<0 || k.Key>131071 || k.Value<=0 || k.Value>int.MaxValue)))
@@ -136,6 +139,7 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
             Inventory = starterKit is null ? null : CharacterInventory.FromStarter(starterKit),
             Spirit = starterKit is null ? null : new CharacterSpirit(starterKit.Sp, starterKit.Sp),
             LearnedSkills=starterKit?.SkillIds.ToArray(),
+            Money=starterKit?.Money,
             Level = level
         }) ? Outcome.Ok : Outcome.Invalid;
     }
@@ -155,6 +159,9 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         // Legacy snapshots inherit their historical creation grant, not current defaults.
         if(state.LearnedSkills is null && starterKit is not null)
             state=state with {LearnedSkills=starterKit.SkillIds.ToArray()};
+        // Existing characters retain their own historical creation grant; zero is a balance, not a missing value.
+        if(state.Money is null && starterKit is not null)
+            state=state with {Money=starterKit.Money};
         if (state.Level is null && migrateLevel is not null)
             state = state with { Level = migrateLevel(state.Experience) };
         return world.RestoreSnapshot(state, handle);

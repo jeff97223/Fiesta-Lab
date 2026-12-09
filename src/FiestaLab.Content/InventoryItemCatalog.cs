@@ -18,6 +18,8 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? AttackSpeed { get; init; }
     public int? MaxLot { get; init; }
     public int? ItemType { get; init; }
+    public long? BuyPrice { get; init; }
+    public int? BuyDemandLevel { get; init; }
 }
 
 public sealed class InventoryItemCatalog
@@ -120,10 +122,19 @@ public sealed class InventoryItemCatalog
             var def = new InventoryItemDefinition((ushort)id, index, MobCatalog.Number(row, "Class"),
                 MobCatalog.Number(row, "Equip"), MobCatalog.Number(row, "UseClass"), MobCatalog.Number(row, "DemandLv"));
             int? ReadOptional(string key) => row.ContainsKey(key) ? MobCatalog.Number(row,key) : null;
+            // Price is a native unsigned 32-bit field; keep values above Int32.MaxValue representable.
+            long? ReadPrice(string key) => !row.TryGetValue(key,out var v) ? null : v switch
+            {
+                byte n=>n, ushort n=>n, uint n=>n, int n when n>=0=>n,
+                long n when n>=0 && n<=uint.MaxValue=>n,
+                ulong n when n<=uint.MaxValue=>(long)n,
+                _=>throw new InvalidDataException("Invalid "+key)
+            };
             def = def with { MinPhysical = ReadOptional("MinWC"), MaxPhysical = ReadOptional("MaxWC"),
                 PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range"),
                 Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),
-                MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type") };
+                MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type"),
+                BuyPrice=ReadPrice("BuyPrice"),BuyDemandLevel=ReadOptional("BuyDemandLv") };
             if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
         }
         foreach (ushort id in ambiguous) items.Remove(id);

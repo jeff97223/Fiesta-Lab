@@ -240,6 +240,21 @@ public sealed class AccountCharacterRoster
         return result;
     }
 
+    // Server-only transaction entry. The calling merchant layer must first resolve
+    // an actual offered item from the current NPC/menu, not pass a client item directly.
+    // Native merchant checks BuyDemandLv (not DemandLv, which is an item-use gate).
+    public Outcome PurchaseOwnedMerchantScroll(long accountId,byte worldNumber,CombatRoute route,
+        ushort offeredItemId,InventoryItemCatalog catalog,int capacity,out CharacterItemCell? acquired)
+    {
+        acquired=null;
+        var state=CaptureOwned(accountId,worldNumber,route);
+        if(state is null) return Outcome.Missing;
+        if(catalog.Find(offeredItemId) is not {ItemClass:11,ItemType:1,MaxLot:1,BuyPrice:>0,BuyDemandLevel:>=0} item ||
+            state.Value.ClassStats is not { } stats || stats.Level<item.BuyDemandLevel.Value)
+            return Outcome.Invalid;
+        return world.PurchaseMerchantScroll(route,item.Id,item.BuyPrice.Value,capacity,store.Save,out acquired);
+    }
+
     // Original Zone skill-scroll path: class 11, type EXH, exact InxName
     // mapping, class/level and previous skill checks. This initial executable
     // slice covers only supported active combat skills, not passive/recipes.

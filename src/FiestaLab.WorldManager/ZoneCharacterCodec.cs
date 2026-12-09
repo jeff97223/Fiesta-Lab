@@ -39,7 +39,7 @@ public static class ZoneCharacterCodec
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(42,4), (uint)state.State.Hp);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(46,4), (uint)(state.Spirit?.Current ?? kit.Sp));
         // LP and fame inactive in the initial P1 profile.
-        BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(58,8), (ulong)kit.Money);
+        BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(58,8), (ulong)(state.Money ?? kit.Money));
         Text(body.AsSpan(66,12), mapName);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(78,4), (uint)state.Position.X);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(82,4), (uint)state.Position.Y);

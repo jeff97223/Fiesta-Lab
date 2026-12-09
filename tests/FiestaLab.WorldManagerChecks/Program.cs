@@ -905,7 +905,8 @@ try
     if(scrollRoster.Create(937,1,0,101,"ScrollArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
         throw new Exception("Missing wire scroll archer");
     var scrollSaved=scrollStore.Load(101)!;
-    scrollStore.Save(scrollSaved with {Level=3,Experience=xpBands.At(3).PreviousExperience,
+    Check(scrollSaved.Money==archerKit.Money,"new wallet uses the original creation grant");
+    scrollStore.Save(scrollSaved with {Money=100,Level=3,Experience=xpBands.At(3).PreviousExperience,
         Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp),
         Inventory=new CharacterInventory(scrollSaved.Inventory!.Cells.Concat(new[]{
             new CharacterItemCell(9,10,6200,1),new CharacterItemCell(9,11,6200,1),
@@ -917,7 +918,23 @@ try
     if(scrollSession.RedeemZoneEntry(scrollReservation,1,out var scrollRoute)!=Outcome.Ok || scrollRoute is null)
         throw new Exception("Missing scroll route");
     var scrollSettings=new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(itemCatalog,cell),itemCatalog);
-    _=scrollSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    var scrollInitial=scrollSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(scrollInitial[0].Payload.Span[58..])==100 &&
+        scrollRoster.CaptureOwned(937,1,scrollRoute.Value)!.Value.Money==100,
+        "initial wire balance comes from the current saved wallet, not creation defaults");
+    Check(itemCatalog.Find(6200) is {BuyPrice:41,BuyDemandLevel:0} or {BuyPrice:41,BuyDemandLevel:<=3},
+        "original Aimed Shot buy price and purchase-level field are loaded");
+    Check(scrollRoster.PurchaseOwnedMerchantScroll(938,1,scrollRoute.Value,6200,itemCatalog,48,out _)==Outcome.Missing &&
+        scrollRoster.PurchaseOwnedMerchantScroll(937,1,scrollRoute.Value,6320,itemCatalog,48,out _)==Outcome.Invalid &&
+        scrollStore.Load(101)!.Money==100,"wrong owner and insufficient funds cannot debit the wallet");
+    Check(scrollRoster.PurchaseOwnedMerchantScroll(937,1,scrollRoute.Value,6200,itemCatalog,48,out var purchased)==Outcome.Ok &&
+        purchased is {ItemId:6200,Lot:1,Box:9} && scrollStore.Load(101)!.Money==59 &&
+        scrollStore.Load(101)!.Inventory!.Cells.Contains(purchased) &&
+        scrollRoster.CaptureOwned(937,1,scrollRoute.Value)!.Value.Money==59,
+        "trusted merchant debit and original scroll persist in one snapshot");
+    Check(scrollRoster.PurchaseOwnedMerchantScroll(937,1,scrollRoute.Value,6200,itemCatalog,1,out _)==Outcome.Full &&
+        scrollRoster.PurchaseOwnedMerchantScroll(937,1,scrollRoute.Value,6220,itemCatalog,48,out _)==Outcome.Invalid &&
+        scrollStore.Load(101)!.Money==59,"full bag or insufficient funds leaves balance unchanged");
     if(!scrollSession.MarkZoneLoadSent(scrollRoute.Value) || !scrollSession.CompleteZoneLoad(mapComplete))
         throw new Exception("Missing loaded scroll session");
     var scrollReq=new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{10,9});
@@ -955,7 +972,26 @@ try
         duplicateScroll.Single().Payload.Span.SequenceEqual(new byte[]{11,7,0x38,0x18,9}) &&
         scrollStore.Load(101)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==11),
         "wire learning persists both changes exactly once and duplicate refusal preserves second scroll");
-    Check(scrollSession.Close()==Outcome.Ok,"wire scroll session closes durably");
+    Check(scrollSession.Close()==Outcome.Ok && scrollStore.Load(101)!.Money==59,
+        "wire scroll session closes durably with purchased balance");
+    if(scrollRoster.Connect(937,1,0,111,out var walletRoute)!=Outcome.Ok || walletRoute is null)
+        throw new Exception("Missing wallet reconnect");
+    Check(scrollRoster.CaptureOwned(937,1,walletRoute.Value)!.Value.Money==59 &&
+        scrollRoster.Disconnect(937,1,walletRoute.Value)==Outcome.Ok,
+        "reconnect retains spent balance without restoring creation grant");
+    scrollStore.Save(scrollStore.Load(101)! with {Money=0});
+    if(scrollRoster.Connect(937,1,0,112,out var emptyWallet)!=Outcome.Ok || emptyWallet is null)
+        throw new Exception("Missing empty wallet reconnect");
+    Check(scrollRoster.CaptureOwned(937,1,emptyWallet.Value)!.Value.Money==0 &&
+        scrollRoster.Disconnect(937,1,emptyWallet.Value)==Outcome.Ok && scrollStore.Load(101)!.Money==0,
+        "zero money survives reconnect rather than migrating to starter funds");
+    scrollStore.Save(scrollStore.Load(101)! with {Money=null});
+    if(scrollRoster.Connect(937,1,0,113,out var legacyWallet)!=Outcome.Ok || legacyWallet is null)
+        throw new Exception("Missing legacy wallet reconnect");
+    Check(scrollRoster.CaptureOwned(937,1,legacyWallet.Value)!.Value.Money==archerKit.Money &&
+        scrollRoster.Disconnect(937,1,legacyWallet.Value)==Outcome.Ok &&
+        scrollStore.Load(101)!.Money==archerKit.Money,
+        "legacy absent wallet migrates from historical kit only");
     Check(!initialSession.IsZoneLoaded && !initialSession.CompleteZoneLoad(mapComplete),
           "early map completion rejected");
     bool incompleteBurst=false;
@@ -2032,7 +2068,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=295) throw new Exception("Unexpected check count");
+if(count!=313) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
