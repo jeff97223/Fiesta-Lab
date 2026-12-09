@@ -603,6 +603,106 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // Only the existing persistent plain-item operations are exposed. A response
+        // is prepared before committing, so an unencodable item cannot be moved on wire.
+        public bool TryHandleInventoryCommand(FiestaPacket packet, ZoneInventorySettings settings,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (!IsZoneLoaded || selected is not CombatRoute route ||
+                settings.BagCapacity is < 1 or > 1024) return false;
+            var body = packet.Payload.Span;
+            ushort ack, success, failure;
+            ZoneItemAddress from, to;
+            var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route);
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            if (inventory is null || state is null) return false;
+            CharacterItemCell? At(ZoneItemAddress address) => inventory.Cells.SingleOrDefault(
+                c => c.Box == address.Box && c.Slot == address.Slot);
+            switch (packet.Opcode)
+            {
+                case 0x300B:
+                    if (body.Length != 4) return false;
+                    ack = 0x300C; success = 0x241; failure = 0x242;
+                    from = ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(body));
+                    to = ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]));
+                    break;
+                case 0x300F:
+                    if (body.Length != 1) return false;
+                    ack = 0x3011; success = 0x281; failure = 0x285;
+                    from = new(9, body[0]);
+                    var item = At(from);
+                    var definition = item is null ? null : settings.Catalog?.Find(item.ItemId);
+                    to = new(8, (ushort)(definition?.EquipCode is 10 or 12 ? definition.EquipCode : 0));
+                    break;
+                case 0x3012:
+                    if (body.Length != 2) return false;
+                    ack = 0x3013; success = 0x2C1; failure = 0x2C4;
+                    from = new(8, body[0]);
+                    to = new(9, body[1]);
+                    break;
+                default: return false;
+            }
+            reply = Array.AsReadOnly(new[] { ZoneInventoryCodec.Ack(ack, failure) });
+            bool ValidAddress(ZoneItemAddress a) => a.Box == 9
+                ? a.Slot < settings.BagCapacity : a.Box == 8 && a.Slot is 10 or 12;
+            if (state.Value.State.Hp <= 0 || !ValidAddress(from) || !ValidAddress(to)) return true;
+            if (packet.Opcode == 0x300B && (from.Box != 9 || to.Box != 9)) return true;
+            if (from == to)
+            {
+                reply = Array.AsReadOnly(new[] { ZoneInventoryCodec.Ack(ack, success) });
+                return true;
+            }
+            var source = At(from);
+            var destination = At(to);
+            if (source is null || (destination is not null && packet.Opcode != 0x300F)) return true;
+            var moved = source with { Box = to.Box, Slot = to.Slot };
+            var displaced = destination is null ? null : destination with { Box = from.Box, Slot = from.Slot };
+            var first = ZoneInventoryCodec.Cell(to, from, displaced, settings.Attributes);
+            var second = ZoneInventoryCodec.Cell(from, to, moved, settings.Attributes);
+            if (first is null || second is null) return true;
+            Outcome outcome = packet.Opcode switch
+            {
+                0x300B => owner.Roster.MoveOwnedBagStack(AccountId, WorldNumber, route, from.Slot, to.Slot),
+                0x300F when settings.Catalog is { } catalog =>
+                    owner.Roster.EquipOwnedWeapon(AccountId, WorldNumber, route, from.Slot, catalog,
+                        state.Value.ExperienceBand?.Level ?? (byte)1),
+                0x3012 => owner.Roster.UnequipOwnedWeapon(AccountId, WorldNumber, route, from.Slot, to.Slot),
+                _ => Outcome.Invalid
+            };
+            if (outcome != Outcome.Ok) return true;
+            var packets = new List<FiestaPacket> { first, second };
+            if (packet.Opcode is 0x300F or 0x3012)
+            {
+                if (normalAttackActive)
+                {
+                    normalAttackActive = false;
+                    packets.Add(ZoneNormalAttackCodec.EncodeStop(Handle));
+                }
+                // Update only the affected equipment appearance, not every other slot.
+                ushort slot = packet.Opcode == 0x300F ? to.Slot : from.Slot;
+                if (packet.Opcode == 0x300F)
+                {
+                    var appearance = new byte[9];
+                    BinaryPrimitives.WriteUInt16LittleEndian(appearance, Handle);
+                    BinaryPrimitives.WriteUInt16LittleEndian(appearance.AsSpan(2), source.ItemId);
+                    appearance[5] = (byte)slot;
+                    BinaryPrimitives.WriteUInt16LittleEndian(appearance.AsSpan(6), ushort.MaxValue);
+                    packets.Add(new FiestaPacket(0x1C05, appearance));
+                }
+                else
+                {
+                    var appearance = new byte[3];
+                    BinaryPrimitives.WriteUInt16LittleEndian(appearance, Handle);
+                    appearance[2] = (byte)slot;
+                    packets.Add(new FiestaPacket(0x1C04, appearance));
+                }
+            }
+            packets.Add(ZoneInventoryCodec.Ack(ack, success));
+            reply = packets.AsReadOnly();
+            return true;
+        }
+
         // NA2016 ACT: the client requests a stance, never a death/mount/rest state.
         // Keep existing P1 attack eligibility unchanged until real-client validation.
         public bool TryHandleStanceCommand(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
