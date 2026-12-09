@@ -822,6 +822,12 @@ try
     try { starterSkills.Classify(fighterKit! with { SkillIds=new ushort[]{9034} }); }
     catch(InvalidDataException) { ambiguousSkill=true; }
     Check(ambiguousSkill,"ambiguous skill refused when requested by starter kit");
+    var learnedProjection=ZoneStarterSkillsCodec.Encode(archerRoster.List(935,1).Single(),
+        archerRoster.CaptureOwned(935,1,archerRoute)!.Value,starterSkills);
+    var learnedActive=learnedProjection[0].ReadBody<FiestaLibReloaded.Networking.Structs.PROTO_NC_CHAR_CLIENT_SKILL_CMD>();
+    Check(learnedActive.skill.chrregnum==99 && learnedActive.skill.skill.Count(s=>s.skillid==4000)==1 &&
+        learnedActive.skill.skill.All(s=>s.skillid!=4020),
+        "reconnected learned skill is advertised once in original active skill packet");
     var classified=starterSkills.Classify(fighterKit!);
     Check(classified.Active.Concat(classified.Passive).Order().SequenceEqual(fighterKit!.SkillIds.Order()) &&
           classified.Active.Count+classified.Passive.Count==25,"starter skills classified against original tables");
@@ -1961,7 +1967,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=294) throw new Exception("Unexpected check count");
+if(count!=295) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
