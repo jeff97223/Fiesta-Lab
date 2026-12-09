@@ -1,4 +1,5 @@
 using FiestaLibReloaded.Networking;
+using FiestaLab.Core;
 
 namespace FiestaLab.WorldManager;
 
@@ -19,7 +20,8 @@ public static class ZoneGameplayTransport
         FiestaConnection world, FiestaConnection zone, WorldSessions.Session session,
         int sightRadius, ushort attackSpeedMs, Func<int> serverNowTenths,
         Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null,
-        ZoneInventorySettings? inventorySettings = null)
+        ZoneInventorySettings? inventorySettings = null,
+        Func<IReadOnlyList<MapCombatTick>>? combatFrames = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
@@ -153,6 +155,9 @@ public static class ZoneGameplayTransport
                                 portalSettings!, sightRadius, token))
                             return new(GameplayTransportEnd.ZoneNotLoaded);
                     }
+                    if (combatFrames is not null)
+                        foreach (var response in session.SyncMobSight(sightRadius))
+                            await zone.WritePacketAsync(response, token);
                     if (inventorySettings is not null)
                         foreach (var response in session.SyncItemSight(sightRadius))
                             await zone.WritePacketAsync(response, token);
@@ -169,11 +174,18 @@ public static class ZoneGameplayTransport
                         // This callback belongs to the serial simulation owner; never tick twice.
                         advanceWorld(now);
                         lastTick = now;
+                        if (combatFrames is not null &&
+                            combatFrames().SingleOrDefault(f=>f.MapId==session.LoadedMapId && f.TimeTenths==now) is { } frame)
+                            foreach (var response in session.SyncMobSight(sightRadius,frame))
+                                await zone.WritePacketAsync(response, token);
                         foreach (var response in movement.Tick())
                             await zone.WritePacketAsync(response, token);
                         _ = session.TickNormalAttack(sightRadius, now, attackSpeedMs, out var replies);
                         foreach (var response in replies)
                             await zone.WritePacketAsync(response, token);
+                        if (combatFrames is not null)
+                            foreach (var response in session.SyncMobSight(sightRadius))
+                                await zone.WritePacketAsync(response, token);
                         if (inventorySettings is not null)
                             foreach (var response in session.SyncItemSight(sightRadius))
                                 await zone.WritePacketAsync(response, token);
