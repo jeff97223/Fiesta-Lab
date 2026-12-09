@@ -447,7 +447,7 @@ try
     var spellMobs=MobCatalog.FromTables(Make("MobInfo",ic,spellInfo),
         Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
     var spellWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),spellMobs);
-    CatalogCombatWorld SpellWorld(int? targetHp = null)
+    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null)
     {
         var localMobs=spellMobs;
         if(targetHp is int hp)
@@ -459,7 +459,7 @@ try
         var w=new CatalogCombatWorld(id=>{
             var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,nav,(_,_,_)=>true,
                 _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
-                (_,attack)=>new(1,attack.Range,new(3,10,5),new(2,5),1),500);
+                (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1) { ItemDrop=itemDrop },500);
             map.Spawn(1,"SpellFixture",new(0,0));
             return map;
         });
@@ -899,7 +899,7 @@ try
     Check(!wireMageSession.TryHandleStanceCommand(normalStance,out var closedStance) && closedStance.Count==0,
           "closed session cannot change stance");
     var lethalMageRoot=Path.Combine(root,"lethal-mage");
-    var lethalMageWorld=SpellWorld(1);
+    var lethalMageWorld=SpellWorld(1,new MapItemReward(3500,2));
     var lethalMageStore=new JsonCombatCharacterStore(lethalMageRoot);
     var lethalMageRoster=new AccountCharacterRoster(lethalMageRoot,lethalMageWorld,lethalMageStore,xpBands,
         classStats:classCatalog,combatSkills:combatSkillCatalog);
@@ -915,9 +915,41 @@ try
     Check(lethalMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var lethalPackets) &&
           lethalPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x244E,0x2435,0x240F,0x240B,0x240C,0x2457,0x2452}) &&
           lethalPackets[^1].Payload.Span[8]==1 && lethalMageWorld.Health(1,1).Hp==0 &&
-          lethalMageRoster.CaptureOwned(931,1,lethalMageRoute.Value) is {ExperienceBand:{Level:2}} &&
-          lethalMageSession.Close()==Outcome.Ok && lethalMageStore.Load(94) is {Level:2,Experience:17},
+          lethalMageRoster.CaptureOwned(931,1,lethalMageRoute.Value) is {ExperienceBand:{Level:2}},
           "lethal skill uses actual XP, level and death flag without duplicating reward");
+    var lootSettings=new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(itemCatalog,cell),itemCatalog);
+    Check(lootSettings.Attributes(new InitialItemCell(9,1,3500,2)) is byte[] lotBytes &&
+          lotBytes.SequenceEqual(new byte[]{2}),"original plain stack item has the real one-byte lot attribute");
+    var dropSight=lethalMageSession.SyncItemSight(1000);
+    Check(dropSight.Count==1 && dropSight[0].Opcode==0x1C0B &&
+          dropSight[0].Payload.Span.SequenceEqual(Convert.FromHexString("010429AC0D0000000000000000010008")),
+          "kill projects physical ground item with distinct handle, actual item ID, position, source and owner bit");
+    Check(lethalMageSession.SyncItemSight(1000).Count==0,
+          "unchanged drop sight never duplicates the appearance packet");
+    var pickRequest=new FiestaLibReloaded.Networking.FiestaPacket(0x3009,new byte[]{4,0x29});
+    Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings with {PickupRange=1},1000,out var farPick) &&
+          farPick.Count==1 && farPick[0].Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004403FFFF")) &&
+          lethalMageSession.SyncItemSight(1000).Count==0,
+          "out of range pickup refuses and keeps the actual ground item");
+    Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings with {BagCapacity=1},1000,out var fullPick) &&
+          fullPick.Count==1 && fullPick[0].Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004603FFFF")),
+          "full inventory cannot consume a ground item");
+    Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings with {Attributes=_=>null},1000,out var unknownPick) &&
+          unknownPick.Count==1 && unknownPick[0].Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004303FFFF")),
+          "unencodable item cannot be silently consumed");
+    Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings,1000,out var pickedPackets) &&
+          pickedPackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1805,0x300A}) &&
+          pickedPackets[0].Payload.Span.SequenceEqual(Convert.FromHexString("01240124AC0D02")) &&
+          pickedPackets[1].Payload.Span.SequenceEqual(new byte[]{4,0x29}) &&
+          pickedPackets[2].Payload.Span.SequenceEqual(Convert.FromHexString("AC0D020000004103FFFF")) &&
+          lethalMageSession.SyncItemSight(1000).Count==0,
+          "pickup transfers the actual lot into a free cell and removes the drop once");
+    Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings,1000,out var repeatedPick) &&
+          repeatedPick.Count==1 && repeatedPick[0].Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004B030429")),
+          "stale pickup handle cannot grant a duplicate");
+    Check(lethalMageSession.Close()==Outcome.Ok && lethalMageStore.Load(94) is {Level:2,Experience:17} savedLoot &&
+          savedLoot.Inventory!.Cells.Count(c=>c.ItemId==3500 && c.Box==9 && c.Slot==1 && c.Lot==2)==1,
+          "real item lot and earned level persist after session close");
     var repeatedSight=initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs);
     Check(typed[0].Payload.Span.SequenceEqual(repeatedSight[0].Payload.Span),
           "same map entity IDs retain their handles");
@@ -1438,6 +1470,10 @@ try
                 System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(addresses.AsSpan(2),(ushort)(0x2400|dest));
                 await Send(pipelineZonePeer,0x300B,addresses);
             }
+            await Send(pipelineZonePeer,0x3009,new byte[]{4,0x29});
+            var missingPick=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(missingPick.Opcode==0x300A && missingPick.Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004B030429")),
+                "TCP pickup of nonexistent advertised item refuses without closing");
             await MoveBag(0,2);
             var clearedBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var movedBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
@@ -1558,7 +1594,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=234) throw new Exception("Unexpected check count");
+if(count!=244) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
