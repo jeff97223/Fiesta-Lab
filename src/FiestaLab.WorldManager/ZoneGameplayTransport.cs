@@ -45,6 +45,9 @@ public static class ZoneGameplayTransport
             if (inventorySettings is not null)
                 foreach (var response in session.SyncItemSight(sightRadius))
                     await zone.WritePacketAsync(response, token);
+            if (portalSettings?.RevivePoint is not null)
+                foreach (var response in session.SyncDeathMenu())
+                    await zone.WritePacketAsync(response, token);
             worldRead = world.ReadPacketAsync(token).AsTask();
             zoneRead = zone.ReadPacketAsync(token).AsTask();
             tick = timer.WaitForNextTickAsync(token).AsTask();
@@ -77,6 +80,12 @@ public static class ZoneGameplayTransport
                         case 0x3C02:
                             if (portals is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
                             accepted = portals.TryHandle(packet, out reply, out transition);
+                            break;
+                        case 0x104E:
+                            if (portalSettings?.RevivePoint is null)
+                                return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
+                            accepted = session.TryHandleRevive(packet, portalSettings, out transition);
+                            reply = Array.Empty<FiestaPacket>();
                             break;
                         case 0x3009:
                             if (inventorySettings is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
@@ -177,6 +186,9 @@ public static class ZoneGameplayTransport
                         if (combatFrames is not null &&
                             combatFrames().SingleOrDefault(f=>f.MapId==session.LoadedMapId && f.TimeTenths==now) is { } frame)
                             foreach (var response in session.SyncMobSight(sightRadius,frame))
+                                await zone.WritePacketAsync(response, token);
+                        if (portalSettings?.RevivePoint is not null)
+                            foreach (var response in session.SyncDeathMenu())
                                 await zone.WritePacketAsync(response, token);
                         foreach (var response in movement.Tick())
                             await zone.WritePacketAsync(response, token);
