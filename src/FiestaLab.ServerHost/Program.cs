@@ -90,8 +90,8 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
     string saveDir = Path.Combine(AppContext.BaseDirectory, "save");
     Directory.CreateDirectory(saveDir);
 
-    Console.WriteLine("Chargement des donnees RouN...");
-    var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011);
+    Console.WriteLine("Chargement des donnees RouN et RouCos01...");
+    var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011, includeForest: true);
     var runtime = preparation.Runtime;
 
     var password = Encoding.ASCII.GetBytes("test");
@@ -106,10 +106,11 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
     Console.WriteLine("Demarrage Fiesta Lab ServerHost en local (127.0.0.1) :");
     Console.WriteLine("  - Login        : port 9010 (compte: test / test)");
     Console.WriteLine("  - WorldManager : port 9110");
-    Console.WriteLine("  - Zone (RouN)  : port 9011");
+    Console.WriteLine("  - Zone (RouN / RouCos01) : port 9011");
     Console.WriteLine("Appuyez sur Ctrl+C pour arreter le serveur.");
 
     const ushort seed = 1;
+    int tick = 0; // world lifetime, not connection lifetime
     while (!stop.Token.IsCancellationRequested)
     {
         try
@@ -127,10 +128,9 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
                     new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance)),
                 async (w, z, session, _, token) =>
                 {
-                    int tick = 0;
                     await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
                         () => tick++, now => { runtime.World.Tick(now); }, token,
-                        inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems));
+                        portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems));
                 },
                 stop.Token);
             Console.WriteLine("Session terminee : " + sessionResult);
