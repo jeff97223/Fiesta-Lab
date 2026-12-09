@@ -1167,7 +1167,13 @@ try
     Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings,1000,out var repeatedPick) &&
           repeatedPick.Count==1 && repeatedPick[0].Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004B030429")),
           "stale pickup handle cannot grant a duplicate");
-    var respawnFrame=lethalMageWorld.Tick(10).Single(f=>f.MapId==1);
+    // Impact and death occur at tick 4; the fixture's ten-tick respawn delay
+    // starts from the actual killing blow, not the original cast request.
+    var beforeRespawn=lethalMageWorld.Tick(13).Single(f=>f.MapId==1);
+    Check(beforeRespawn.RespawnedMobIds.Count==0 && lethalMageWorld.Health(1,1).Hp==0 &&
+          lethalMageSession.SyncMobSight(1000,beforeRespawn).Count==0,
+          "mob stays dead until its full respawn delay after actual impact");
+    var respawnFrame=lethalMageWorld.Tick(14).Single(f=>f.MapId==1);
     var respawnSight=lethalMageSession.SyncMobSight(1000,respawnFrame);
     Check(respawnFrame.RespawnedMobIds.SequenceEqual(new[]{1}) &&
           respawnSight.Count==1 && respawnSight[0].Opcode==0x1C09 &&
@@ -1845,7 +1851,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=277) throw new Exception("Unexpected check count");
+if(count!=278) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
