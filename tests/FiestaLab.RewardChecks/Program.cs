@@ -80,8 +80,36 @@ dead.AddMob(2, Actor(1), new(0, 5), damage); dead.ObserveDamage(2, a, 10, 1000, 
 dead.Tick(0);
 Check(dead.Roster.Hp(a) == 0 && dead.TryLoot(dd, a, 10) == Outcome.Missing && dead.DropCount == 1, "dead collector cannot loot");
 Check(dead.Roster.Progress(a).Experience == 17, "player death does not erase earned XP in prototype");
+// Multiple independent original-style rolls are generated only on death.
+var multi = Map(1); multi.Roster.Add(a,10,0,100); multi.Roster.Add(b,10,0,100);
+int rolls=0;
+multi.AddMob(1,Actor(1),new(2,5),damage,maxHp:10,
+    reward:new MapMobReward(5,false) { RollItems=owner =>
+    {
+        if(owner!=a) throw new InvalidOperationException("Unexpected reward owner");
+        rolls++;
+        return new MapItemReward[]{new(3000,1),new(3000,2),new(3001,1)};
+    }});
+Check(!multi.ApplyPlayerHit(1,a,5,1000,0).Killed && rolls==0 && multi.DropCount==0,
+    "nonlethal hits do not roll item rewards");
+var multiKill=multi.ApplyPlayerHit(1,a,5,1000,1);
+var generated=multi.CaptureVisibleItemDrops(a,100);
+Check(multiKill.Killed && multiKill.ExperienceAwarded==5 && rolls==1 && generated.Count==3 &&
+    generated.Select(d=>d.Id).Distinct().Count()==3 && generated.All(d=>d.Owner==a) &&
+    generated.Select(d=>d.Item!.Value).SequenceEqual(new MapItemReward[]{new(3000,1),new(3000,2),new(3001,1)}),
+    "one kill can generate multiple independent drops including repeated item IDs");
+Check(Reject<ArgumentException>(()=>multi.ApplyPlayerHit(1,a,1,1000,1)) && rolls==1 &&
+    multi.Roster.Progress(a).Experience==5,"dead mob does not roll or award again");
+Check(multi.TryLootItem(generated[0].Id,b,100,_=>Outcome.Ok)==Outcome.NotOwner &&
+    multi.TryLootItem(generated[0].Id,a,100,_=>Outcome.Ok)==Outcome.Ok &&
+    multi.TryLootItem(generated[0].Id,a,100,_=>Outcome.Ok)==Outcome.Missing &&
+    multi.DropCount==2,"each rolled drop is collected separately with existing ownership checks");
+multi.AddMob(2,Actor(1),new(2,5),damage,maxHp:1,
+    reward:new MapMobReward(2,false){RollItems=_=>Array.Empty<MapItemReward>()});
+Check(multi.ApplyPlayerHit(2,a,1,1000,2) is {Killed:true,DropId:null,ExperienceAwarded:2} &&
+    multi.DropCount==2,"zero random drops does not suppress earned XP");
 Console.WriteLine($"{count} map reward checks passed");
-if (count != 24) throw new Exception("Unexpected check count");
+if (count != 29) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {
