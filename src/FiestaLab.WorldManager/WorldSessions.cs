@@ -446,18 +446,25 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (current is null) return Array.Empty<FiestaPacket>();
             var handles = owner.HandlesFor(route.MapId);
             var next = current.ToDictionary(m=>m.RuntimeId);
+            int currentHp=owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp ?? 0;
+            // Do not erase the world simply because this viewer died.
+            if(currentHp==0)
+                foreach(var pair in advertisedMobs) next.TryAdd(pair.Key,pair.Value);
             var packets = new List<FiestaPacket>();
-            var respawned = frame?.RespawnedMobIds.ToHashSet() ?? new HashSet<int>();
+            var removals = new List<(int Id,ushort Handle)>();
+            var respawned = currentHp>0 ? frame?.RespawnedMobIds.ToHashSet() ?? new HashSet<int>() : new HashSet<int>();
             // Remove stale handles before reusing them for a fresh incarnation.
             foreach (var old in advertisedMobs.Values)
                 if ((!next.ContainsKey(old.RuntimeId) || respawned.Contains(old.RuntimeId)) &&
                     handles.Mob(old.RuntimeId) is ushort handle)
                 {
-                    // For a dead viewer the visibility snapshot is empty; emit impact first below.
-                    if (frame is null || owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp > 0)
+                    removals.Add((old.RuntimeId,handle));
+                    if(respawned.Contains(old.RuntimeId))
+                    {
                         packets.Add(ZoneLootCodec.Remove(handle));
-                    movingMobs.Remove(old.RuntimeId);
-                    mobSwingIndices.Remove(old.RuntimeId);
+                        movingMobs.Remove(old.RuntimeId);
+                        mobSwingIndices.Remove(old.RuntimeId);
+                    }
                 }
             var additions = current.Where(m=>!advertisedMobs.ContainsKey(m.RuntimeId) ||
                 respawned.Contains(m.RuntimeId)).ToArray();
@@ -493,7 +500,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     else if (entry.Result.Victim==route.Identity && entry.Result.Event!=MobStrikeEvent.None)
                         events.Add((entry.MobId,new MobStrikeOutcome(entry.Result.Event,route.Identity,entry.Result.AppliedDamage)));
                 }
-                int hp=owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp ?? 0;
+                int hp=currentHp;
                 long remaining=(long)hp+events.Where(e=>e.Hit.Event==MobStrikeEvent.Impact).Sum(e=>(long)e.Hit.AppliedDamage);
                 foreach(var (id,hit) in events)
                 {
@@ -524,6 +531,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     if(hp==0) normalAttackActive=false;
                 }
             }
+            foreach(var (id,handle) in removals)
+                if(!respawned.Contains(id))
+                {
+                    packets.Add(ZoneLootCodec.Remove(handle));
+                    movingMobs.Remove(id);
+                    mobSwingIndices.Remove(id);
+                }
             advertisedMobs.Clear();
             foreach(var pair in next) advertisedMobs.Add(pair.Key,pair.Value);
             return packets.AsReadOnly();
