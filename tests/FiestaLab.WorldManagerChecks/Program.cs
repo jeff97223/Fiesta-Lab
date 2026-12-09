@@ -459,6 +459,35 @@ try
           spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==3 &&
           spellWorld.Health(1,1).Hp==200-firstSpell.Hit!.Value.AppliedDamage,
           "learned magic strike uses real damage and spends actual SP");
+    // H/C candidate packet layout, not a live client compatibility claim.
+    var skillWireRequest = new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[]{0x70,0x17,0x01,0x00});
+    Check(ZoneMagicSkillCodec.TryReadRequest(skillWireRequest,out var skillWire) &&
+          skillWire==new ZoneObjectSkillRequest(6000,1), "object skill request follows the four-byte schema");
+    Check(!ZoneMagicSkillCodec.TryReadRequest(new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[3]),out _) &&
+          !ZoneMagicSkillCodec.TryReadRequest(new FiestaLibReloaded.Networking.FiestaPacket(0x2441,new byte[4]),out _),
+          "skill request rejects wrong length or opcode");
+    var skillStart=ZoneMagicSkillCodec.EncodeStart(skillWire,7);
+    Check(skillStart.Opcode==0x244E && skillStart.Payload.Span.SequenceEqual(new byte[]{0x70,0x17,1,0,7,0}),
+          "skill start binds skill, target and server sequence");
+    var spiritWire=ZoneMagicSkillCodec.EncodeSpirit((uint)spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current);
+    Check(spiritWire.Opcode==0x240F && spiritWire.Payload.Span.SequenceEqual(new byte[]{3,0,0,0}),
+          "SP projection uses the actual post-cast state");
+    var resolvedSpell=firstSpell.Hit!.Value;
+    var skillDamage=ZoneMagicSkillCodec.EncodeDamage(8000,skillWire,7,1,resolvedSpell);
+    var skillBytes=skillDamage.Payload.ToArray();
+    Check(skillDamage.Opcode==0x2452 && skillBytes.Length==23 &&
+          skillBytes.AsSpan(0,13).SequenceEqual(new byte[]{7,0,0x40,0x1F,1,0x70,0x17,1,0,1,0,1,0}) &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(skillBytes.AsSpan(13))==(uint)resolvedSpell.AppliedDamage &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(skillBytes.AsSpan(17))==(uint)resolvedSpell.Health.Hp &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(skillBytes.AsSpan(21))==1,
+          "nine-byte header and fourteen-byte target project resolved damage");
+    var missWire=ZoneMagicSkillCodec.EncodeDamage(8000,skillWire,8,2,new PlayerHitResult(0,new MapMobHealth(200,200),false){Missed=true});
+    var killWire=ZoneMagicSkillCodec.EncodeDamage(8000,skillWire,9,3,new PlayerHitResult(20,new MapMobHealth(0,200),true));
+    var blastWire=ZoneMagicSkillCodec.EncodeBlast(8000,6000,9);
+    Check(missWire.Payload.Span[11]==4 && missWire.Payload.Span[12]==0 &&
+          killWire.Payload.Span[11]==1 && killWire.Payload.Span[12]==1 &&
+          blastWire.Opcode==0x2457 && blastWire.Payload.Span.SequenceEqual(new byte[]{9,0,0x40,0x1F,0x70,0x17}),
+          "miss, lethal flag and blast use separate wire fields");
     Check(spellRoster.CastOwnedSkill(920,1,spellRoute,6000,1,9).Outcome==Outcome.Cooldown &&
           spellRoster.CaptureOwned(920,1,spellRoute)!.Value.Spirit!.Value.Current==3,
           "own cooldown exceeds animation and blocks duplicate cast");
@@ -1338,7 +1367,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=199) throw new Exception("Unexpected check count");
+if(count!=205) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
