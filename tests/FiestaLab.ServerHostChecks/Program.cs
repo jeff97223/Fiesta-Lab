@@ -50,7 +50,7 @@ try
     // admission or artificial combat statistics. Start at the original gate
     // to isolate portal/population composition from walking across RouN.
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
-        9110,9011,includeForest:true,combatSeed:1);
+        9110,9011,includeForest:true,combatSeed:1,dropSeed:62);
     var rt = two.Runtime;
     int forest = two.ForestMapId ?? throw new Exception("Missing forest");
     Check(rt.World.RegisteredCount==2 && rt.World.LoadedCount==0 && two.Portals is not null &&
@@ -242,8 +242,16 @@ try
         "actual original mob dies and grants original XP");
     var ground=rt.Roster.CaptureOwnedVisibleItemDrops(combatAccount,1,combatRoute.Value,10000)!
         .Single(d=>d.MobId==candidate.RuntimeId && d.Owner==combatRoute.Value.Identity);
-    Check(ground.Item is MapItemReward reward && rewardCandidates[candidate.DefinitionId].Contains(reward),
-        "actual loot matches an encodable original ItemDropGroup/Table candidate");
+    // The pinned fixture's seeded random stream selects its first Potion01
+    // rule (raw rate 49500); the seed is test-only, not a change to the rates.
+    // Re-evaluate the independent catalogue with the identical seeded stream.
+    var expectedDropRandom=new Random(62);
+    string breederGroup=originalPopulation.Slots.Single(s=>s.Id==candidate.RuntimeId).Group.GroupIndex;
+    var expected=originalDrops.RollPlain(definition.Name,breederGroup,stats.Level,definition.Level,
+        expectedDropRandom.Next,
+        item=>rt.Settings.Attributes(new InitialItemCell(9,0,item.ItemId,item.Lot)) is not null);
+    Check(ground.Item is MapItemReward reward && expected.Rewards.SequenceEqual(new[]{reward}),
+        "actual loot matches the seeded original rule and quantity, not a guaranteed reward");
     var groundReward=ground.Item!.Value;
     // A ranged kill need not occur within pickup range. Walk to the drop using
     // the same owned movement step/budget instead of teleporting the character.
