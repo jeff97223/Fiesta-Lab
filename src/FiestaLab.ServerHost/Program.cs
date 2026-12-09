@@ -179,10 +179,14 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
                 async (w, z, session, _, token) =>
                 {
                     IReadOnlyList<MapCombatTick> frame = Array.Empty<MapCombatTick>();
-                    await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
+                    var gameplay = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
                         () => tick++, now => { frame = runtime.World.Tick(now); }, token,
                         portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
                         combatFrames: () => frame);
+                    // Report the exact gameplay stop reason; no packet bodies, login
+                    // credentials or security data are written to the console.
+                    Console.WriteLine("Fin gameplay : " + gameplay.End +
+                        (gameplay.Opcode is ushort op ? $" (opcode 0x{op:X4})" : ""));
                 },
                 stop.Token);
             Console.WriteLine("Session terminee : " + sessionResult);
