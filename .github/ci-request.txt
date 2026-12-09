@@ -170,3 +170,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 skill scroll acquisition and persistent learned list dbf9af88
 
 2026-12-09 P1 learned skill reconnect packet projection b9f58e12
+
+2026-12-09 P1 retry skill learning after definite-assignment fix d64c6497
