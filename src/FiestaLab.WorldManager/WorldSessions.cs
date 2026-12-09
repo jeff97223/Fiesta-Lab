@@ -47,6 +47,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
         private bool normalAttackActive;
+        private byte stance = 1;
         private byte attackSequence, damageIndex;
         private ushort targetHpOrder, skillSequence;
         private ZoneReservation? pending;
@@ -602,6 +603,30 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // NA2016 ACT: the client requests a stance, never a death/mount/rest state.
+        // Keep existing P1 attack eligibility unchanged until real-client validation.
+        public bool TryHandleStanceCommand(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (!IsZoneLoaded || selected is not CombatRoute route ||
+                packet.Opcode != 0x2008 || packet.Payload.Length != 1) return false;
+            byte requested = packet.Payload.Span[0];
+            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            // Semantic refusal is silent in the reference; do not terminate a loaded peer.
+            if (requested is not (1 or 2) || state is null || state.Value.State.Hp <= 0) return true;
+            bool stop = stance != requested && requested == 1 && normalAttackActive;
+            stance = requested;
+            if (stance == 1) normalAttackActive = false;
+            var body = new byte[3];
+            BinaryPrimitives.WriteUInt16LittleEndian(body, Handle);
+            body[2] = stance;
+            var mode = new FiestaPacket(0x2009, body);
+            reply = stop
+                ? Array.AsReadOnly(new[] { ZoneNormalAttackCodec.EncodeStop(Handle), mode })
+                : Array.AsReadOnly(new[] { mode });
+            return true;
+        }
+
         // NA2016 candidate: dispatch the existing immediate single-target skill domain
         // only for a loaded owned character. Refusals are normal gameplay responses.
         public bool TryHandleObjectSkillCommand(FiestaPacket packet, int radius, int nowTenths,
@@ -674,6 +699,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             loadSent = false;
             loadCompleted = false;
             selectedTarget = null;
+            stance = 1;
             targetHpOrder = skillSequence = 0;
             attackSequence = damageIndex = 0;
             normalAttackActive = false;
