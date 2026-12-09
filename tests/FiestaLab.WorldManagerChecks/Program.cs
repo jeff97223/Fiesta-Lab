@@ -234,6 +234,7 @@ try
           defaults.Items.Any(i=>i.Class==1 && i.ItemId==250 && i.Lot==1) &&
           defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
     var starterCatalog=await CharacterStarterCatalog.LoadAsync(defaults,args[1]);
+    var itemCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
     var fighterKit=starterCatalog.Find(1);
     Check(fighterKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7, Money:0 } &&
           fighterKit.Items.Count==2 && fighterKit.SkillIds.Count==25 &&
@@ -1308,7 +1309,8 @@ try
                         _=world.Tick(now);
                         if(activeSession.ZonePosition() is PursuitPoint p && p==new PursuitPoint(start.X+3,start.Y))
                             movementReached.TrySetResult(p);
-                    },gameplayStop.Token,pipelinePortals);
+                    },gameplayStop.Token,pipelinePortals,
+                    new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(starterCatalog,cell),itemCatalog));
                 gameplayResult.TrySetResult(result);
             },pipelineToken);
         async Task Send(FiestaLibReloaded.Networking.FiestaConnection peer,ushort opcode,byte[] body)
@@ -1429,6 +1431,56 @@ try
             var refusedCast=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(refusedCast.Opcode==0x2434 && refusedCast.Payload.Span.SequenceEqual(new byte[]{0xCB,0x0F}),
                 "TCP dispatcher returns a normal skill refusal without closing the loaded session");
+            async Task MoveBag(ushort source,ushort dest)
+            {
+                var addresses=new byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(addresses,(ushort)(0x2400|source));
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(addresses.AsSpan(2),(ushort)(0x2400|dest));
+                await Send(pipelineZonePeer,0x300B,addresses);
+            }
+            await MoveBag(0,2);
+            var clearedBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var movedBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var moveAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(clearedBag.Opcode==0x3001 && clearedBag.Payload.Span.SequenceEqual(new byte[]{2,0x24,0,0x24,255,255}) &&
+                movedBag.Opcode==0x3001 && movedBag.Payload.Span.SequenceEqual(Convert.FromHexString("00240224b3b30000000000000000")) &&
+                moveAck.Opcode==0x300C && moveAck.Payload.Span.SequenceEqual(new byte[]{0x41,2}),
+                "TCP bag move updates both authoritative cells and acknowledges success");
+            await Send(pipelineZonePeer,0x3012,new byte[]{12,3});
+            var unequipClear=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var unequipBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var unequipAppearance=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var unequipAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(unequipClear.Opcode==0x3002 && unequipClear.Payload.Span.SequenceEqual(new byte[]{3,0x24,12,255,255}) &&
+                unequipBag.Opcode==0x3001 && unequipBag.Payload.Length==71 &&
+                unequipAppearance.Opcode==0x1C04 && unequipAppearance.Payload.Span[2]==12 &&
+                unequipAck.Opcode==0x3013 && unequipAck.Payload.Span.SequenceEqual(new byte[]{0xC1,2}),
+                "TCP unequip transfers original sword into bag and clears appearance");
+            await MoveBag(2,3);
+            var occupiedAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(occupiedAck.Opcode==0x300C && occupiedAck.Payload.Span.SequenceEqual(new byte[]{0x42,2}),
+                "unsupported occupied bag move refuses without changing cells");
+            await MoveBag(2,48);
+            var outOfBagAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(outOfBagAck.Opcode==0x300C && outOfBagAck.Payload.Span.SequenceEqual(new byte[]{0x42,2}),
+                "base bag capacity checked before mutation");
+            await Send(pipelineZonePeer,0x300F,new byte[]{3});
+            var equipBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var equipCell=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var equipAppearance=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var equipAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(equipBag.Opcode==0x3001 && equipBag.Payload.Span.SequenceEqual(new byte[]{12,0x20,3,0x24,255,255}) &&
+                equipCell.Opcode==0x3002 && equipCell.Payload.Length==70 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(equipCell.Payload.Span[3..])==250 &&
+                equipAppearance.Opcode==0x1C05 && equipAppearance.Payload.Span[5]==12 &&
+                equipAck.Opcode==0x3011 && equipAck.Payload.Span.SequenceEqual(new byte[]{0x81,2}),
+                "TCP equip restores original sword and uses the loaded class and level rules");
+            await MoveBag(2,0);
+            _=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            _=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var restoreBagAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(restoreBagAck.Opcode==0x300C && restoreBagAck.Payload.Span.SequenceEqual(new byte[]{0x41,2}),
+                "TCP inventory remains usable after refused commands and restores initial cell");
             var gateSight=finalBurst.Single(p=>p.Opcode==0x1C09);
             byte[] gateClick=new byte[2];
             gateSight.Payload.Span.Slice(150,2).CopyTo(gateClick);
@@ -1506,7 +1558,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=228) throw new Exception("Unexpected check count");
+if(count!=234) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
