@@ -235,6 +235,46 @@ try
           defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
     var starterCatalog=await CharacterStarterCatalog.LoadAsync(defaults,args[1]);
     var itemCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    var merchantRoot=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"NPCItemList");
+    // Real merchant names, roles and coordinates from World/NPC.txt (pinned NA2016).
+    var merchants=NpcMerchantCatalog.Load(merchantRoot,new[]{
+        new NpcPlacement(1,"RouSkillRubi","RouN",new(6307,7147),-74,1,"Merchant","Skill"),
+        new NpcPlacement(2,"RouT_Skill","RouT",new(6311,7149),-59,1,"Merchant","Skill"),
+        new NpcPlacement(3,"MissingMerchant","RouN",new(1,1),0,1,"Merchant","Skill")
+    },itemCatalog);
+    var rubi=merchants.Find("RouSkillRubi") ?? throw new Exception("Missing original Rubi shop");
+    var tutorialShop=merchants.Find("RouT_Skill") ?? throw new Exception("Missing tutorial skill shop");
+    Check(rubi.Any(o=>o is {Tab:4,Position:0,IndexName:"AimingShot01",ItemId:6200}) &&
+        rubi.Any(o=>o is {Tab:4,Position:1,IndexName:"AimingShot02",ItemId:6201}) &&
+        rubi.Any(o=>o is {Tab:4,Position:6,IndexName:"PowerShot01",ItemId:6220}) &&
+        rubi.Any(o=>o is {Tab:4,Position:12,IndexName:"PuryImpact01",ItemId:6260}),
+        "original Rubi skill table retains native six-column grid and item IDs");
+    Check(tutorialShop.Any(o=>o is {Tab:4,Position:0,ItemId:6200}) &&
+        !merchants.Offers("RouT_Skill",6220) && merchants.Offers("RouSkillRubi",6220) &&
+        !merchants.Offers("MissingMerchant",6200) && !merchants.Offers("RouSkillRubi",ushort.MaxValue),
+        "offers are merchant-specific, not a global item shop");
+    var shopPacket=ZoneMerchantCodec.SkillShop(17084,rubi);
+    var shopBody=shopPacket.Payload.ToArray();
+    var knownOffers=rubi.Where(o=>o.ItemId.HasValue).ToArray();
+    Check(shopPacket.Opcode==0x3C0A && shopBody.Length==4+knownOffers.Length*3 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(shopBody)==knownOffers.Length &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(shopBody.AsSpan(2))==17084 &&
+        knownOffers.Select((o,i)=>shopBody[4+3*i]==o.Position &&
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(shopBody.AsSpan(5+3*i))==o.ItemId).All(x=>x),
+        "native skill-shop list has count, NPC handle and three-byte item entries");
+    Check(ZoneMerchantCodec.TryReadPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x38,0x18,1,0,0,0}),out var buyId,out var buyLot) &&
+        buyId==6200 && buyLot==1 &&
+        !ZoneMerchantCodec.TryReadPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x38,0x18,1}),out _,out _),
+        "native buy request carries ushort ID and uint lot, no client price");
+    var balancePacket=ZoneMerchantCodec.Balance(59);
+    Check(balancePacket.Opcode==0x1033 && balancePacket.Payload.Span.SequenceEqual(new byte[]{59,0,0,0,0,0,0,0}),
+        "native money update carries absolute 64-bit balance");
+    var editedTable=new Fiesta.Emu.Zone.Data.ShineTable {Name="Tab00",
+        Columns=new[]{"Rec","Column00","Column01","Column02","Column03","Column04","Column05"},
+        Rows=new IReadOnlyList<string>[] {new[]{"0","-","PowerShot01","-","-","-","-"}}};
+    var editedOffers=NpcMerchantCatalog.Parse(new[]{editedTable},itemCatalog);
+    Check(editedOffers.Single() is {Tab:0,Position:1,ItemId:6220},
+        "edited shop rows change the offered item and slot without recompiling");
     var fighterKit=starterCatalog.Find(1);
     Check(fighterKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7, Money:0 } &&
           fighterKit.Items.Count==2 && fighterKit.SkillIds.Count==25 &&
@@ -2068,7 +2108,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=313) throw new Exception("Unexpected check count");
+if(count!=319) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

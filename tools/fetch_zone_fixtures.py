@@ -12,7 +12,7 @@ MANIFEST = Path("tests/FiestaLab.WorldManagerChecks/na2016-zone-files.txt")
 def fetch(row):
     digest, size_text, name = row.split()
     size = int(size_text)
-    if not re.fullmatch(r"[a-zA-Z0-9]+(?:/[a-zA-Z0-9]+)?\.shn", name) or not re.fullmatch(r"[0-9a-f]{40}", digest) or not 36 < size <= 16*1024*1024:
+    if not re.fullmatch(r"[a-zA-Z0-9_]+(?:/[a-zA-Z0-9_]+)?\.(?:shn|txt)", name) or not re.fullmatch(r"[0-9a-f]{40}", digest) or not 36 < size <= 16*1024*1024:
         raise ValueError("Invalid fixture manifest")
     path = ROOT / name
     if path.exists():
@@ -54,3 +54,8 @@ print("2 reviewed combat skill data fixtures verified")
 # Additional server-side inventory class mapping, not a client checksum.
 fetch("4c1a926aff7dcdb9e5297c6a75af923522e59e18 1816 ClassName.shn")
 print("Reviewed inventory class mapping verified")
+
+# Server-only merchant list fixtures. Never part of the 49 client data checks.
+fetch("77c38f154661ec46f14b715701059d6799139ffa 10065 NPCItemList/RouSkillRubi.txt")
+fetch("5e4977dda35093be05c45068a136b9063f7c7c98 3471 NPCItemList/RouT_Skill.txt")
+print("2 reviewed native NPC merchant tables verified")
