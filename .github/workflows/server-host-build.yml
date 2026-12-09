@@ -98,20 +98,24 @@ jobs:
         run: dotnet run --project tests/FiestaLab.ServerHostChecks/FiestaLab.ServerHostChecks.csproj -c Release --no-build -- .upstream/na2016-fixture
       - name: Publish unified Windows preparation executable
         run: dotnet publish src/FiestaLab.ServerHost/FiestaLab.ServerHost.csproj -c Release -r win-x64 --self-contained true -o out/server-host
-      - name: Verify packaged executable against original RouN data
+      - name: Verify packaged diagnostics against original two-map data
         shell: pwsh
         run: |
           & ./out/server-host/FiestaLab.ServerHost.exe --check-roun .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./out/server-host/FiestaLab.ServerHost.exe --check-world .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION-WORLD.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "Commit: $env:GITHUB_SHA" | Set-Content out/server-host/BUILD.txt
           @'
-          Fiesta Lab — unified runtime preparation (not a playable server).
+          Fiesta Lab — offline preparation diagnostics (not proof of live playability).
           Use: FiestaLab.ServerHost.exe --check-roun "<reviewed server 9Data/Shine directory>"
-          Assembles existing catalogues, world, roster and GameSessionHost.
-          Verifies creation, original RouN movement data, entry and persistence offline.
+          Use: FiestaLab.ServerHost.exe --check-world "<reviewed server 9Data/Shine directory>"
+          Both diagnostic commands read the supplied data and use disposable temporary saves.
+          The two-map diagnostic checks the original portal, population, revive coordinates
+          and reconnect; it starts at the gate for the transfer test, not a walking test.
+          These diagnostics start no network listeners and do not test client admission.
           Isolated synthetic session tests are run in CI and are not shipped.
-          The executable does not start network services. No external admission providers,
-          original game data or client files are included.
+          Original game data and client files are not included.
           '@ | Set-Content out/server-host/README.txt -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
