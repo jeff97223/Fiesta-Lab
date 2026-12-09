@@ -18,7 +18,8 @@ public static class ZoneGameplayTransport
     public static async Task<GameplayTransportResult> RunAsync(
         FiestaConnection world, FiestaConnection zone, WorldSessions.Session session,
         int sightRadius, ushort attackSpeedMs, Func<int> serverNowTenths,
-        Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null)
+        Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null,
+        ZoneInventorySettings? inventorySettings = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
@@ -71,6 +72,12 @@ public static class ZoneGameplayTransport
                         case 0x3C02:
                             if (portals is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
                             accepted = portals.TryHandle(packet, out reply, out transition);
+                            break;
+                        case 0x300B:
+                        case 0x300F:
+                        case 0x3012:
+                            if (inventorySettings is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
+                            accepted = session.TryHandleInventoryCommand(packet, inventorySettings, out reply);
                             break;
                         case 0x2008:
                             accepted = session.TryHandleStanceCommand(packet, out reply);
