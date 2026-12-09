@@ -129,7 +129,8 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
                 {
                     int tick = 0;
                     await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                        () => tick++, now => { runtime.World.Tick(now); }, token);
+                        () => tick++, now => { runtime.World.Tick(now); }, token,
+                        inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems));
                 },
                 stop.Token);
             Console.WriteLine("Session terminee : " + sessionResult);
