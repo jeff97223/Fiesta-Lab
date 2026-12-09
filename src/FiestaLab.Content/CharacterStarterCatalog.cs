@@ -30,12 +30,19 @@ public sealed record CharacterStarterKit(byte Class, int Sp, int HpStones, int S
 public sealed class CharacterStarterCatalog
 {
     private readonly Dictionary<byte, CharacterStarterKit> kits;
+    private readonly Dictionary<int, (int Class, int Equip)> itemDefinitions;
     public CharacterCreationCatalog Defaults { get; }
-    private CharacterStarterCatalog(CharacterCreationCatalog defaults, Dictionary<byte, CharacterStarterKit> kits)
+    private CharacterStarterCatalog(CharacterCreationCatalog defaults, Dictionary<byte, CharacterStarterKit> kits,
+        Dictionary<int, (int Class, int Equip)> itemDefinitions)
     {
         Defaults = defaults;
         this.kits = kits;
+        this.itemDefinitions = itemDefinitions;
     }
+
+    // Only items actually referenced by the loaded creation data. No hardcoded weapon IDs.
+    public (int Class, int Equip)? FindItemDefinition(ushort id) =>
+        itemDefinitions.TryGetValue(id, out var item) ? item : null;
 
     public CharacterStarterKit? Find(byte characterClass) => kits.GetValueOrDefault(characterClass);
 
@@ -89,6 +96,6 @@ public sealed class CharacterStarterCatalog
             if (!kit.IsValid()) throw new InvalidDataException("Invalid starter kit");
             kits.Add(start.Class, kit);
         }
-        return new CharacterStarterCatalog(defaults, kits);
+        return new CharacterStarterCatalog(defaults, kits, definitions);
     }
 }
