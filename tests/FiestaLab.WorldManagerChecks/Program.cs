@@ -603,6 +603,29 @@ try
         timedRoster.CompleteOwnedSkill(931,1,timedRoute,25)?.Outcome==Outcome.Missing &&
         timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,26).Outcome==Outcome.Cooldown,
         "cast, shift, launch cooldown and impact SP are distinct and resolve once");
+    // The original moving flag removes the three-tick shift, not a positive cast time.
+    var movingActive=await CastTable("ActiveSkill");
+    movingActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==6000)["IsMovingSkill"]=1u;
+    var movingCatalog=CombatSkillCatalog.FromTables(defaults,movingActive,await CastTable("ActiveSkillInfoServer"),
+        await CastTable("View/ActiveSkillView"),await CastTable("UseClassTypeInfo"),await CastTable("ItemInfo"));
+    var movingWorld=SpellWorld(movementEnabled:true);
+    var movingRoot=Path.Combine(root,"moving-skill");
+    var movingRoster=new AccountCharacterRoster(movingRoot,movingWorld,new JsonCombatCharacterStore(movingRoot),xpBands,
+        classStats:classCatalog,combatSkills:movingCatalog);
+    Check(movingCatalog.Find(6000) is {CastTimeMs:0,IsMovingSkill:true} &&
+        movingRoster.Create(933,1,0,97,"MovingMage",1,new(10,0),42,mageAppearance,mageKit)==Outcome.Ok &&
+        movingRoster.Connect(933,1,0,97,out _)==Outcome.Ok,"moving flag read from editable skill data");
+    var movingRoute=movingWorld.RouteOf(97)!.Value;
+    int movingSp=movingRoster.CaptureOwned(933,1,movingRoute)!.Value.Spirit!.Value.Current;
+    Check(movingRoster.CastOwnedSkill(933,1,movingRoute,6000,1,0,moving:true) is {Outcome:Outcome.Ok,SkillLaunched:true,Hit:null} &&
+        movingWorld.Health(1,1).Hp==200 && movingRoster.CompleteOwnedSkill(933,1,movingRoute,0)==null &&
+        !movingRoster.CancelOwnedSkill(933,1,movingRoute),"moving instant skill launches without shift and cannot be recalled");
+    movingWorld.Tick(1);
+    Check(movingRoster.MoveOwned(933,1,movingRoute,new(11,0))==Outcome.Ok &&
+        movingRoster.CompleteOwnedSkill(933,1,movingRoute,1) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
+        movingRoster.CaptureOwned(933,1,movingRoute)!.Value.Spirit!.Value.Current==movingSp-3 &&
+        movingRoster.CompleteOwnedSkill(933,1,movingRoute,1)?.Outcome==Outcome.Missing,
+        "real movement after launch preserves the committed impact and spends SP once");
     var abortPacket=ZoneMagicSkillCodec.EncodeAbort(0x1234);
     Check(abortPacket.Opcode==0x2438 && abortPacket.Payload.Span.SequenceEqual(new byte[]{0x34,0x12}),
         "original abort broadcast carries the caster handle");
@@ -1822,7 +1845,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=274) throw new Exception("Unexpected check count");
+if(count!=277) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
