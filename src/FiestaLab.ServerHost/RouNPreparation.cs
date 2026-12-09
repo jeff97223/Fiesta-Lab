@@ -6,48 +6,140 @@ using FiestaLab.WorldManager;
 
 namespace FiestaLab.ServerHost;
 
-/// <summary>First-map preparation against the reviewed RouN data. This preparation
-/// is intentionally an offline P1 scenario; it does not supply external admission
-/// or choose combat conversions for maps with monsters.</summary>
+/// <summary>Original starter data and optional adjacent populated field.
+/// The two-map scenario uses the existing lazy map/portal assembly. No admission changes.</summary>
 public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
     EmuZoneBlockNavigation Navigation, MobRegenPlan Population)
 {
+    public int? ForestMapId { get; init; }
+    public ZonePortalSettings? Portals { get; init; }
+    public IReadOnlyDictionary<int, NavigablePopulationResult> PlacementReports { get; init; }
+        = new Dictionary<int, NavigablePopulationResult>();
+
     public static async Task<RouNPreparation> LoadAsync(string directory,
-        string persistenceDirectory, ushort worldPort, ushort zonePort)
+        string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false)
     {
         if (worldPort == 0 || zonePort == 0 || worldPort == zonePort)
             throw new ArgumentException("Distinct nonzero service ports required");
         string root = Path.GetFullPath(directory);
         var data = await GameDataCatalog.LoadAsync(root);
         var integrity = ZoneDataIntegrity.Load(root);
-        int map = data.Fields.ResolveOrdinary("RouN") ??
+        int town = data.Fields.ResolveOrdinary("RouN") ??
             throw new InvalidDataException("No ordinary RouN field");
         var source = new FieldPopulationSource(Path.Combine(root, "MobRegen"),
             data.Fields, data.Mobs, data.Weapons);
-        var population = source.LoadPlan(map);
-        // The pinned original RouN file has no active regeneration rows.
-        // Never silently omit monsters if another data revision adds them.
-        if (population.DeclaredPopulation != 0 || population.Exclusions.Count != 0)
-            throw new InvalidDataException("RouN population needs an explicit combat configuration");
-        var nav = EmuZoneBlockNavigation.Load(map, Path.Combine(root, "BlockInfo", "RouN.shbd"));
-        var world = new CatalogCombatWorld(id =>
+        var population = source.LoadPlan(town);
+        var nav = EmuZoneBlockNavigation.Load(town, Path.Combine(root, "BlockInfo", "RouN.shbd"));
+        byte[]? Attributes(InitialItemCell cell) => data.InventoryItems is { } items
+            ? Na2016PlainStarterAttributes.Resolve(items, cell)
+            : Na2016PlainStarterAttributes.Resolve(data.Characters, cell);
+
+        if (!includeForest)
         {
-            if (id != map) throw new InvalidOperationException("Unregistered starter field");
-            var instance = new CatalogCombatMap(id, 64, data.Mobs, data.Weapons, nav,
-                (m, from, to) => nav.CanTraverse(m, from, to),
-                _ => null, _ => throw new InvalidOperationException("No combat in this empty-map preparation"),
-                _ => throw new InvalidOperationException("No combat in this empty-map preparation"),
-                (_, _) => throw new InvalidOperationException("No combat in this empty-map preparation"),
-                500, playerStepBudget: _ => 12);
-            instance.Populate(population);
-            return instance;
+            // Preserve the established one-map diagnostic.
+            if (population.DeclaredPopulation != 0 || population.Exclusions.Count != 0)
+                throw new InvalidDataException("RouN population needs an explicit combat configuration");
+            var single = new CatalogCombatWorld(id =>
+            {
+                if (id != town) throw new InvalidOperationException("Unregistered starter field");
+                var instance = new CatalogCombatMap(id, 64, data.Mobs, data.Weapons, nav,
+                    nav.CanTraverse, _ => null,
+                    _ => throw new InvalidOperationException("No combat in empty-map diagnostic"),
+                    _ => throw new InvalidOperationException("No combat in empty-map diagnostic"),
+                    (_, _) => throw new InvalidOperationException("No combat in empty-map diagnostic"),
+                    500, playerStepBudget: _ => 12);
+                instance.Populate(population);
+                return instance;
+            });
+            single.Register(town);
+            return new(ServerRuntime.Compose(data, integrity, single, persistenceDirectory,
+                new LoginWorld(1, "FiestaLab", 6), worldPort,
+                id => id == town ? zonePort : null, Attributes, 10000), town, nav, population);
+        }
+
+        int forest = data.Fields.ResolveOrdinary("RouCos01") ??
+            throw new InvalidDataException("No ordinary RouCos01 field");
+        var itemsCatalog = data.InventoryItems ?? throw new InvalidDataException("Missing original item/class tables");
+        var classCatalog = data.ClassStats ?? throw new InvalidDataException("Missing original class parameter tables");
+        if (data.Experience is null || data.CombatSkills is null ||
+            data.Characters.Defaults.Starts.Where(s=>s.Level==1).Any(s=>classCatalog.Find(s.Class,1) is null))
+            throw new InvalidDataException("Missing starter combat/class data");
+        var drops = await MonsterDropCatalog.LoadAsync(root, itemsCatalog);
+        var grids = new Dictionary<int, EmuZoneBlockNavigation> {
+            [town] = nav,
+            [forest] = EmuZoneBlockNavigation.Load(forest, Path.Combine(root, "BlockInfo", "RouCos01.shbd"))
+        };
+        var portalPlan = data.Fields.PlanPortals(data.Npcs, 100, 30);
+        var reports = new Dictionary<int, NavigablePopulationResult>();
+        var rewardCache = new Dictionary<(int,string), MapItemReward?>();
+        AccountCharacterRoster? roster = null;
+        (CharacterClassStats Stats, CharacterInventory Inventory) Loadout(TargetIdentity id) =>
+            roster?.CombatLoadout(id) ?? throw new InvalidDataException("Missing authoritative combat loadout");
+        InventoryItemDefinition? WornWeapon(CharacterInventory inventory) =>
+            inventory.Cells.Where(c=>c.Box==8).Select(c=>itemsCatalog.Find(c.ItemId))
+                .FirstOrDefault(i=>i?.ItemClass==5);
+        // Original base class stats and equipped ItemInfo WC/AC, with provisional
+        // P1 normal-attack cadence/range fallback; no hardcoded weapon ID or damage.
+        PlayerAttackRules? Rules(TargetIdentity id)
+        {
+            if (roster?.CombatLoadout(id) is not { } loadout) return null;
+            var weapon = WornWeapon(loadout.Inventory);
+            int range = weapon?.AttackRange is > 0 and <= 1000000 ? weapon.AttackRange.Value : 125;
+            return new PlayerAttackRules(range, 5, 1000);
+        }
+        PhysicalAttackProfile Attack(TargetIdentity id)
+        {
+            var loadout = Loadout(id);
+            var weapon = WornWeapon(loadout.Inventory);
+            int min = Math.Max(0,weapon?.MinPhysical ?? 0);
+            return new(loadout.Stats.Level,loadout.Stats.Strength,min,Math.Max(min,weapon?.MaxPhysical ?? min));
+        }
+        PhysicalDefenseProfile Defense(TargetIdentity id)
+        {
+            var loadout = Loadout(id);
+            int armour = loadout.Inventory.Cells.Where(c=>c.Box==8)
+                .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.PhysicalArmour ?? 0));
+            return new(loadout.Stats.Level,loadout.Stats.Constitution,armour);
+        }
+        MapItemReward? Reward(FieldDefinition field, MobDefinition mob)
+        {
+            var key = (field.RuntimeId,mob.Name);
+            if (rewardCache.TryGetValue(key,out var existing)) return existing;
+            // P1 deterministic selection of a representable original candidate,
+            // not the original probability algorithm. Rates remain source data.
+            var selected = drops.Candidates(mob.Name,field.ClientMap)
+                .OrderByDescending(c=>c.Rule.RawRate)
+                .Select(c=>MonsterDropCatalog.PlainReward(c,c.Group.MinLot))
+                .FirstOrDefault(r=>r is MapItemReward item &&
+                    Attributes(new InitialItemCell(9,0,item.ItemId,item.Lot)) is not null);
+            rewardCache.Add(key,selected);
+            return selected;
+        }
+        var assembly = source.CreateNavigableWorld(field =>
+        {
+            var grid = grids[field.RuntimeId];
+            return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,grid,grid.CanTraverse,
+                Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
+                    new(3,10,5),new(2,5),1) { ItemDrop=Reward(field,mob) },
+                500,playerStepBudget:_=>12);
+        },portalPlan,[town,forest],(field,plan,result)=>
+        {
+            if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)
+                throw new InvalidDataException("Incomplete population accounting");
+            reports[field.RuntimeId]=result;
+            Console.WriteLine($"{field.ClientMap}: {result.Spawned}/{plan.DeclaredPopulation} placed; " +
+                $"{plan.Exclusions.Sum(e=>e.Count)} excluded; {result.Failures.Count} unplaced");
         });
-        world.Register(map);
-        var runtime = ServerRuntime.Compose(data, integrity, world, persistenceDirectory,
-            new LoginWorld(1, "FiestaLab", 6), worldPort,
-            id => id == map ? zonePort : null, cell => data.InventoryItems is { } items
-                ? Na2016PlainStarterAttributes.Resolve(items, cell)
-                : Na2016PlainStarterAttributes.Resolve(data.Characters, cell), 10000);
-        return new(runtime, map, nav, population);
+        var world = assembly.World;
+        var runtime = ServerRuntime.Compose(data,integrity,world,persistenceDirectory,
+            new LoginWorld(1,"FiestaLab",6),worldPort,
+            id=>world.IsRegistered(id) ? zonePort : null,Attributes,10000);
+        roster = runtime.Roster;
+        PortalAccessProfile? Access(int id) =>
+            world.RouteOf(id) is { } route && roster.CombatLoadout(route.Identity) is { } loadout
+                ? new PortalAccessProfile(loadout.Stats.Level,false) : null;
+        var portals = new ZonePortalSettings(data.Npcs,data.Mobs,runtime.Settings.ResolveMapName,
+            runtime.Settings.ResolveMapId,(a,b)=>a!=b && world.IsRegistered(a) && world.IsRegistered(b),Access);
+        return new(runtime,town,nav,population) { ForestMapId=forest,Portals=portals,PlacementReports=reports };
     }
 }
