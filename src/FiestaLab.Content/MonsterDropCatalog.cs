@@ -11,7 +11,10 @@ namespace FiestaLab.Content;
 public sealed record DropGroupRow(string Group, string ItemReference, int MinLot, int MaxLot,
     IReadOnlyList<int> UpgradeWeights);
 public sealed record MobDropRule(string Group, long RawRate, int MinUpgrade, int MaxUpgrade, string Rule, int Num);
-public sealed record MobDropRow(string Map, string Mob, int MinLevel, int MaxLevel, IReadOnlyList<MobDropRule> Rules);
+public sealed record MobDropRow(string Map, string Mob, int MinLevel, int MaxLevel, IReadOnlyList<MobDropRule> Rules)
+{
+    public int AbStateCount { get; init; }
+}
 public sealed record ResolvedDropCandidate(MobDropRow Row, MobDropRule Rule, DropGroupRow Group,
     InventoryItemDefinition Item);
 
@@ -47,13 +50,12 @@ public sealed class MonsterDropCatalog
     private static bool Named(string name) => !string.IsNullOrWhiteSpace(name) && name != "-";
     public IReadOnlyList<InventoryItemDefinition> ResolveItems(string reference)
     {
-        // Both explicit group membership and exact item index are evidence. If both exist,
-        // retain all candidates rather than inventing precedence.
-        var found = new Dictionary<ushort, InventoryItemDefinition>();
-        if (members.TryGetValue(reference, out var group))
-            foreach (var item in group) found[item.Id] = item;
-        if (items.FindByIndex(reference) is { } exact && !NameMismatchIds.Contains(exact.Id)) found[exact.Id] = exact;
-        return Array.AsReadOnly(found.Values.OrderBy(x => x.Id).ToArray());
+        // Zone.c dilig_StoreItem first resolves an exact item index; only on
+        // failure does it expand DropGroupA/B. Do not mix the two paths.
+        if (items.FindByIndex(reference) is { } exact)
+            return NameMismatchIds.Contains(exact.Id) ? Array.Empty<InventoryItemDefinition>() : new[] { exact };
+        return members.TryGetValue(reference, out var group) ?
+            Array.AsReadOnly(group) : Array.Empty<InventoryItemDefinition>();
     }
 
     public IReadOnlyList<MobDropRow> RowsFor(string mob) =>
@@ -71,6 +73,27 @@ public sealed class MonsterDropCatalog
                         foreach (var item in ResolveItems(group.ItemReference))
                             result.Add(new(row, rule, group, item));
         return result.AsReadOnly();
+    }
+
+    // Zone.c dilfs_ItemDrop/dilfs_Drop selects a species table by boss
+    // abnormal-state count and matches MapArea against breeder group, NOT map name.
+    // The ordinary P1 path supplies state 0, no premium/buff and default field bonus 1000.
+    public IReadOnlyList<MobDropRow> MatchingRows(string mob, string? breederGroup, int abStateCount)
+        => RowsFor(mob).Where(row => row.AbStateCount == abStateCount &&
+            (row.Map == "-" || row.Map.Equals(breederGroup, StringComparison.OrdinalIgnoreCase))).ToArray();
+
+    // Two independent gates, as seen in dilfs_DropByRate. Thresholds, rather than
+    // rounded percentages, preserve the original integer comparisons.
+    public static bool PassRateGate(MobDropRule rule, int playerLevel, int mobLevel,
+        int levelRoll, int rateRoll, int fieldBonus=1000, int chargedBonus=0, int abstateBonus=0)
+    {
+        if (levelRoll is <0 or >=1000 || rateRoll is <0 or >=1000000)
+            throw new ArgumentOutOfRangeException(nameof(levelRoll));
+        if (rule.Rule != "r" || rule.RawRate <= 0 || rule.Num == 0) return false;
+        long diff=(long)playerLevel-mobLevel;
+        long levelThreshold=(diff<0 ? 1000 : (10-diff)*100)+chargedBonus;
+        long rateThreshold=checked((long)fieldBonus+chargedBonus+abstateBonus)*rule.RawRate/1000;
+        return levelRoll<levelThreshold && rateRoll<rateThreshold;
     }
 
     // Only the plain (unupgraded) item path currently has a representation in the inventory.
@@ -187,6 +210,7 @@ public sealed class MonsterDropCatalog
 
         var dt = ReadTable(dropText, "ItemGroup");
         int map = At(dt.Header,"MapArea"), mob = At(dt.Header,"MobId"), low = At(dt.Header,"MinLevel"), high = At(dt.Header,"MaxLevel");
+        int state = Array.IndexOf(dt.Header,"AbStateCnt"); // older synthetic fixtures predate this column
         var columns = Enumerable.Range(1,45).Select(i => new {
             Name=At(dt.Header,$"DrItem{i}"), Rate=At(dt.Header,$"DrItem{i}R"),
             Min=At(dt.Header,$"UpGradeMin{i:D2}"), Max=At(dt.Header,$"UpGradeMax{i:D2}"),
@@ -195,7 +219,7 @@ public sealed class MonsterDropCatalog
         var mobRows = dt.Rows.Select(r => new MobDropRow(r[map],r[mob],Num(r[low]),Num(r[high]),
             Array.AsReadOnly(columns.Where(x => Named(r[x.Name]))
                 .Select(x => new MobDropRule(r[x.Name],Rate(r[x.Rate]),Num(r[x.Min]),Num(r[x.Max]),r[x.Rule],Num(r[x.Num])))
-                .ToArray()))).ToArray();
+                .ToArray())) { AbStateCount = state < 0 ? 0 : Num(r[state]) }).ToArray();
         return new MonsterDropCatalog(groupRows.GroupBy(x => x.Group,StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key,g => g.ToArray(),StringComparer.OrdinalIgnoreCase),
             membership.ToDictionary(x => x.Key,x => x.Value.Values.OrderBy(i => i.Id).ToArray(),StringComparer.OrdinalIgnoreCase),
