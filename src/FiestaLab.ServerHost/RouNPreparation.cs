@@ -17,7 +17,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         = new Dictionary<int, NavigablePopulationResult>();
 
     public static async Task<RouNPreparation> LoadAsync(string directory,
-        string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null)
+        string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null, int? dropSeed = null)
     {
         if (worldPort == 0 || zonePort == 0 || worldPort == zonePort)
             throw new ArgumentException("Distinct nonzero service ports required");
@@ -71,7 +71,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         };
         var portalPlan = data.Fields.PlanPortals(data.Npcs, 100, 30);
         var reports = new Dictionary<int, NavigablePopulationResult>();
-        var rewardCache = new Dictionary<(int,string), MapItemReward?>();
+        var reportedDropLimitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var lootRandom=dropSeed is int lootSeed ? new Random(lootSeed) : Random.Shared;
         // Independent random draws for magic hit and damage. Explicit seed only
         // for reproducible integration tests; the normal runtime uses fresh draws.
         var magicRandom = combatSeed is int seed ? new Random(seed) : Random.Shared;
@@ -109,28 +110,24 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 { Dexterity=loadout.Stats.Dexterity, Evasion=loadout.Inventory.Cells.Where(c=>c.Box==8)
                     .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Evasion ?? 0)) };
         }
-        MapItemReward? Reward(FieldDefinition field, MobDefinition mob)
+        IReadOnlyList<MapItemReward> RollRewards(MobDefinition mob,string? breederGroup,TargetIdentity attacker)
         {
-            var key = (field.RuntimeId,mob.Name);
-            if (rewardCache.TryGetValue(key,out var existing)) return existing;
-            // P1 deterministic selection of a representable original candidate,
-            // not the original probability algorithm. Rates remain source data.
-            var selected = drops.Candidates(mob.Name,field.ClientMap)
-                .OrderByDescending(c=>c.Rule.RawRate)
-                .Select(c=>MonsterDropCatalog.PlainReward(c,c.Group.MinLot))
-                .FirstOrDefault(r=>r is MapItemReward item &&
-                    Attributes(new InitialItemCell(9,0,item.ItemId,item.Lot)) is not null);
-            rewardCache.Add(key,selected);
-            return selected;
+            var result=drops.RollPlain(mob.Name,breederGroup,Loadout(attacker).Stats.Level,mob.Level,
+                limit=>lootRandom.Next(limit),
+                item=>Attributes(new InitialItemCell(9,0,item.ItemId,item.Lot)) is not null);
+            if(result.UnsupportedSelections>0 && reportedDropLimitations.Add(mob.Name))
+                Console.WriteLine($"Drop attribute coverage incomplete for {mob.Name}; selected items requiring unsupported attributes are not substituted.");
+            return result.Rewards;
         }
         var assembly = source.CreateNavigableWorld(field =>
         {
             var grid = grids[field.RuntimeId];
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,grid,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
-                    new(3,10,5),new(2,5),1) { ItemDrop=Reward(field,mob) },
+                    new(3,10,5),new(2,5),1),
                 500,playerStepBudget:_=>12,useDataAttackTiming:true,
-                magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000));
+                magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000),
+                rollDrops:RollRewards);
         },portalPlan,[town,forest],(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)
