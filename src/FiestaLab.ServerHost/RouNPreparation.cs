@@ -17,7 +17,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         = new Dictionary<int, NavigablePopulationResult>();
 
     public static async Task<RouNPreparation> LoadAsync(string directory,
-        string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false)
+        string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null)
     {
         if (worldPort == 0 || zonePort == 0 || worldPort == zonePort)
             throw new ArgumentException("Distinct nonzero service ports required");
@@ -72,6 +72,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var portalPlan = data.Fields.PlanPortals(data.Npcs, 100, 30);
         var reports = new Dictionary<int, NavigablePopulationResult>();
         var rewardCache = new Dictionary<(int,string), MapItemReward?>();
+        // Independent random draws for magic hit and damage. Explicit seed only
+        // for reproducible integration tests; the normal runtime uses fresh draws.
+        var magicRandom = combatSeed is int seed ? new Random(seed) : Random.Shared;
         AccountCharacterRoster? roster = null;
         (CharacterClassStats Stats, CharacterInventory Inventory) Loadout(TargetIdentity id) =>
             roster?.CombatLoadout(id) ?? throw new InvalidDataException("Missing authoritative combat loadout");
@@ -121,7 +124,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,grid,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
                     new(3,10,5),new(2,5),1) { ItemDrop=Reward(field,mob) },
-                500,playerStepBudget:_=>12);
+                500,playerStepBudget:_=>12,magicRoll:()=>magicRandom.Next(1000));
         },portalPlan,[town,forest],(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)
