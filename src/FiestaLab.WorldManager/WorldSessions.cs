@@ -51,6 +51,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private readonly HashSet<int> movingMobs = new();
         private readonly Dictionary<int, byte> mobSwingIndices = new();
         private ushort playerHpOrder;
+        private bool deathMenuSent;
         private int lastMobFrame = -1;
         private bool normalAttackActive;
         private byte stance = 1;
@@ -543,6 +544,49 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return packets.AsReadOnly();
         }
 
+        // A persisted dead character also gets the menu on reconnect.
+        public IReadOnlyList<FiestaPacket> SyncDeathMenu()
+        {
+            if(!IsZoneLoaded || selected is not CombatRoute route || deathMenuSent ||
+                owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp!=0)
+                return Array.Empty<FiestaPacket>();
+            deathMenuSent=true;
+            normalAttackActive=false;
+            selectedTarget=null;
+            stance=3;
+            var body=new byte[9];
+            BinaryPrimitives.WriteUInt32LittleEndian(body,180);
+            body[4]=50;
+            return new[] {new FiestaPacket(0x104D,body)};
+        }
+
+        // Client's request is empty. Destination, HP and route are server-owned.
+        internal bool TryHandleRevive(FiestaPacket packet,ZonePortalSettings settings,
+            out ZonePortalTransition? transition)
+        {
+            transition=null;
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+               packet.Opcode!=0x104E || packet.Payload.Length!=0) return false;
+            if(owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp!=0) return true;
+            if(settings.RevivePoint?.Invoke(route.MapId) is not { } target ||
+                (target.MapId!=route.MapId && !settings.CanReloadOnCurrentZone(route.MapId,target.MapId)) ||
+                target.Position.X<0 || target.Position.Y<0) return true;
+            string? name=settings.ResolveMapName(target.MapId);
+            var map=settings.Catalog.Maps.SingleOrDefault(m=>
+                string.Equals(m.MapName,name,StringComparison.OrdinalIgnoreCase));
+            if(map is null || map.Id is <0 or >ushort.MaxValue) return true;
+            if(owner.Roster.ReviveOwned(AccountId,WorldNumber,route,target.MapId,target.Position,out var next)
+                !=Outcome.Ok || next is not CombatRoute revived) return true;
+            selected=revived;
+            ResetZoneLoad();
+            var body=new byte[10];
+            BinaryPrimitives.WriteUInt16LittleEndian(body,(ushort)map.Id);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),(uint)target.Position.X);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(6),(uint)target.Position.Y);
+            transition=new(revived,new FiestaPacket(0x104F,body),false);
+            return true;
+        }
+
         // Resolve only currently living nearby monsters on the owned route.
         // This is a trusted host lookup, not yet an attack or a client packet handler.
         public int? ResolveVisibleMob(ushort handle, int radius)
@@ -1008,6 +1052,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             movingMobs.Clear();
             mobSwingIndices.Clear();
             playerHpOrder=0;
+            deathMenuSent=false;
             lastMobFrame=-1;
             loadSent = false;
             loadCompleted = false;
