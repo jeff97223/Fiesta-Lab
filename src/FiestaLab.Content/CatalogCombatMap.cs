@@ -32,6 +32,7 @@ public sealed class CatalogCombatMap
     private readonly int roll;
     private readonly Func<int>? magicRoll;
     private readonly Func<int>? physicalRoll;
+    private readonly Func<MobDefinition,string?,TargetIdentity,IReadOnlyList<MapItemReward>>? rollDrops;
     private readonly Func<TargetIdentity,PhysicalAttackProfile> playerAttack;
     private readonly bool useDataAttackTiming;
     private readonly MobImpactPolicy impactPolicy;
@@ -54,7 +55,8 @@ public sealed class CatalogCombatMap
         Func<TargetIdentity, PhysicalDefenseProfile> playerDefense,
         Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille,
         bool sleepEmptyMaps = true, bool fastEmptyFrames = true,
-        Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate, Func<int>? magicRoll = null, Func<int>? physicalRoll = null)
+        Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate, Func<int>? magicRoll = null, Func<int>? physicalRoll = null,
+        Func<MobDefinition,string?,TargetIdentity,IReadOnlyList<MapItemReward>>? rollDrops = null)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -69,6 +71,7 @@ public sealed class CatalogCombatMap
         roll = rollPermille;
         this.magicRoll = magicRoll;
         this.physicalRoll = physicalRoll;
+        this.rollDrops = rollDrops;
         this.useDataAttackTiming = useDataAttackTiming;
         this.impactPolicy = impactPolicy;
         var attacks = new EmuZonePlayerAttackResolver(playerRules, playerAttack,
@@ -101,7 +104,8 @@ public sealed class CatalogCombatMap
             throw new ArgumentException("Blocked spawn position");
         var strike = new EmuZonePhysicalStrike(profile, playerDefense, roll, physicalRoll);
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
-            new MapMobReward(mob.Experience, rules.DropSyntheticToken) { Item = rules.ItemDrop }, impactPolicy);
+            new MapMobReward(mob.Experience, rules.DropSyntheticToken) { Item = rules.ItemDrop,
+                RollItems = rollDrops is null ? null : attacker => rollDrops(mob,groupIndex,attacker) }, impactPolicy);
         instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
     }
 
