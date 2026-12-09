@@ -55,6 +55,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private int lastMobFrame = -1;
         private bool normalAttackActive;
         private ZoneObjectSkillRequest? pendingSkillRequest;
+        private sealed record PendingScroll(byte Slot,ushort ItemId,ushort SkillId,long Due);
+        private PendingScroll? pendingScroll;
+        private long nextScrollUseTick;
         private byte stance = 1;
         private byte attackSequence, damageIndex;
         private ushort targetHpOrder, skillSequence;
@@ -980,6 +983,69 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // Item use is scheduled from the native UseSkill data row. The original
+        // server rechecks the cell after cast; the local transaction is atomic.
+        public bool TryHandleSkillScrollUse(FiestaPacket packet,ZoneInventorySettings settings,int nowTenths,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || selected is not CombatRoute route || nowTenths<0 ||
+                !ZoneSkillScrollCodec.TryReadUse(packet,out var slot,out var box)) return false;
+            if(box!=9 || slot>=settings.BagCapacity)
+            {
+                reply=new[]{ZoneSkillScrollCodec.Ack(0x702,ushort.MaxValue,box)};
+                return true;
+            }
+            if(settings.Catalog is not { } catalog || owner.Roster.ScrollUseTiming is not { } timing)
+            {
+                reply=new[]{ZoneSkillScrollCodec.Ack(0x70D,ushort.MaxValue,box)};
+                return true;
+            }
+            ushort code=owner.Roster.CheckOwnedSkillScroll(AccountId,WorldNumber,route,slot,catalog,
+                out var itemId,out var skillId);
+            if(code==0x700 && (pendingScroll is not null || pendingSkillRequest.HasValue)) code=0x70E;
+            if(code==0x700 && nowTenths<nextScrollUseTick) code=0x70D;
+            if(code!=0x700)
+            {
+                reply=new[]{ZoneSkillScrollCodec.Ack(code,itemId,box)};
+                return true;
+            }
+            pendingScroll=new(slot,itemId,skillId,(long)nowTenths+timing.CastTimeMs/100);
+            return true;
+        }
+
+        public bool TryHandleItemUseAbort(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || packet.Opcode!=0x3019 || !packet.Payload.IsEmpty) return false;
+            pendingScroll=null;
+            return true;
+        }
+
+        public IReadOnlyList<FiestaPacket> TickSkillScroll(ZoneInventorySettings settings,int nowTenths)
+        {
+            if(pendingScroll is not { } request || nowTenths<request.Due) return Array.Empty<FiestaPacket>();
+            pendingScroll=null;
+            if(!IsZoneLoaded || selected is not CombatRoute route || settings.Catalog is not { } catalog ||
+                owner.Roster.ScrollUseTiming is not { } timing) return Array.Empty<FiestaPacket>();
+            ushort code=owner.Roster.CheckOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,
+                out var itemId,out var skillId);
+            if(itemId!=request.ItemId || (code==0x700 && skillId!=request.SkillId)) code=0x702;
+            if(code!=0x700) return new[]{ZoneSkillScrollCodec.Ack(code,request.ItemId,9)};
+            var inventory=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route);
+            var cell=inventory?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==request.Slot);
+            if(cell is null || cell.Lot<=0) return new[]{ZoneSkillScrollCodec.Ack(0x703,request.ItemId,9)};
+            var address=new ZoneItemAddress(9,request.Slot);
+            var delta=ZoneInventoryCodec.Cell(address,address,
+                cell.Lot==1 ? null : cell with {Lot=cell.Lot-1},settings.Attributes);
+            if(delta is null) return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
+            var result=owner.Roster.LearnOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,out var learned);
+            if(result!=Outcome.Ok) return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
+            nextScrollUseTick=(long)nowTenths+timing.CooldownMs/100;
+            return new[]{ZoneSkillScrollCodec.Complete(),delta,
+                ZoneSkillScrollCodec.Ack(0x700,request.ItemId,9),ZoneSkillScrollCodec.Learned(learned)};
+        }
+
         // NA2016 ACT: the client requests a stance, never a death/mount/rest state.
         // Keep existing P1 attack eligibility unchanged until real-client validation.
         public bool TryHandleStanceCommand(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
@@ -1013,7 +1079,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (!IsZoneLoaded || selected is not CombatRoute route || radius <= 0 ||
                 nowTenths < 0 || !ZoneMagicSkillCodec.TryReadRequest(packet, out var request))
                 return false;
-            if (pendingSkillRequest.HasValue)
+            if (pendingSkillRequest.HasValue || pendingScroll is not null)
             {
                 reply=new[]{ZoneMagicSkillCodec.EncodeCastFailure(0xFC8)};
                 return true;
@@ -1119,6 +1185,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         private void ResetZoneLoad()
         {
+            pendingScroll=null;
             pendingSkillRequest=null;
             preparedLoad = null;
             advertisedDrops.Clear();

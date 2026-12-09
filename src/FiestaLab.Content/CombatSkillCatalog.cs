@@ -20,6 +20,9 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
 
+// Native scrolls use the shared UseSkill row, not the skill being learned.
+public sealed record SkillScrollUseTiming(ushort Id,int CastTimeMs,int CooldownMs,bool IsMovingSkill);
+
 public sealed class CombatSkillCatalog
 {
     private readonly Dictionary<ushort, InstantMagicSkill> skills;
@@ -36,6 +39,7 @@ public sealed class CombatSkillCatalog
         this.physicalWeapons=physicalWeapons;
     }
 
+    public SkillScrollUseTiming? ScrollUseTiming { get; private init; }
     public InstantMagicSkill? Find(ushort id) => skills.GetValueOrDefault(id);
     public InstantMagicSkill? FindByIndex(string name)
     {
@@ -139,6 +143,15 @@ public sealed class CombatSkillCatalog
             min=N(row,"MinWC");max=N(row,"MaxWC");
             if(min>=0 && max>=min) physicalPowers.Add((ushort)id,new(min,max));
         }
-        return new(definitions,allows,powers,physicalPowers);
+        var useRows=activeRows.Where(pair=>S(pair.Value,"InxName")=="UseSkill").ToArray();
+        SkillScrollUseTiming? useTiming=null;
+        if(useRows.Length==1 && useRows[0].Key is >=0 and <ushort.MaxValue)
+        {
+            var row=useRows[0].Value;
+            int cast=N(row,"CastTime"), delay=N(row,"DlyTime");
+            if(cast>=0 && delay>=0)
+                useTiming=new((ushort)useRows[0].Key,cast,delay,N(row,"IsMovingSkill")!=0);
+        }
+        return new(definitions,allows,powers,physicalPowers) {ScrollUseTiming=useTiming};
     }
 }

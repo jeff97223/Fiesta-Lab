@@ -243,26 +243,48 @@ public sealed class AccountCharacterRoster
     // Original Zone skill-scroll path: class 11, type EXH, exact InxName
     // mapping, class/level and previous skill checks. This initial executable
     // slice covers only supported active combat skills, not passive/recipes.
+    public SkillScrollUseTiming? ScrollUseTiming => combatSkills?.ScrollUseTiming;
+
+    // Original NC_ITEM_USE_ACK codes, with a generic unsupported-data refusal
+    // for the active/passive/effect families not yet modelled in P1.
+    public ushort CheckOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
+        ushort slot,InventoryItemCatalog catalog,out ushort itemId,out ushort skillId)
+    {
+        itemId=skillId=ushort.MaxValue;
+        var state=CaptureOwned(accountId,worldNumber,route);
+        if(state is null || state.Value.State.Hp<=0) return 0x701;
+        var character=entries.Single(c=>c.CharacterId==route.CharacterId);
+        var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
+        if(cell is null) return 0x703;
+        itemId=cell.ItemId;
+        if(catalog.Find(itemId) is not { } item) return 0x703;
+        if(item.ItemType!=1) return 0x704;
+        if(item.ItemClass!=11) return 0x70D;
+        if(item.MaxLot is not >0 || cell.Lot<=0 || cell.Lot>item.MaxLot.Value) return 0x702;
+        if(state.Value.LearnedSkills is not { } known || state.Value.ClassStats is not { } stats ||
+            character.Appearance is not { } appearance) return 0x702;
+        if(stats.Level<item.RequiredLevel) return 0x708;
+        if(!catalog.CanUse(item.Id,appearance.Class,stats.Level)) return 0x709;
+        if(combatSkills?.FindByIndex(item.IndexName) is not { } skill) return 0x702;
+        if(known.Contains(skill.Id)) return 0x70B;
+        if(skill.PrerequisiteName is not ("" or "-") &&
+            (combatSkills.FindByIndex(skill.PrerequisiteName) is not { } previous || !known.Contains(previous.Id)))
+            return 0x70C;
+        if(stats.Level<skill.DemandLevel) return 0x708;
+        if(!combatSkills.CanUse(skill,appearance.Class,stats.Level)) return 0x709;
+        skillId=skill.Id;
+        return 0x700;
+    }
+
     public Outcome LearnOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
         ushort slot,InventoryItemCatalog catalog,out ushort skillId)
     {
         skillId=ushort.MaxValue;
-        var state=CaptureOwned(accountId,worldNumber,route);
-        if(state is null) return Outcome.Missing;
-        var character=entries.Single(c=>c.CharacterId==route.CharacterId);
-        var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
-        if(state.Value.LearnedSkills is not { } known || state.Value.ClassStats is not { } stats ||
-            character.Appearance is not { } appearance || cell is null ||
-            catalog.Find(cell.ItemId) is not {ItemClass:11,ItemType:1,MaxLot:>0} item ||
-            cell.Lot>item.MaxLot.Value || !catalog.CanUse(item.Id,appearance.Class,stats.Level) ||
-            combatSkills?.FindByIndex(item.IndexName) is not { } skill ||
-            !combatSkills.CanUse(skill,appearance.Class,stats.Level) || known.Contains(skill.Id))
+        if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
+        if(CheckOwnedSkillScroll(accountId,worldNumber,route,slot,catalog,out var itemId,out var candidate)!=0x700)
             return Outcome.Invalid;
-        if(skill.PrerequisiteName is not ("" or "-") &&
-            (combatSkills.FindByIndex(skill.PrerequisiteName) is not { } previous || !known.Contains(previous.Id)))
-            return Outcome.Invalid;
-        var result=world.LearnFromScroll(route,slot,item.Id,skill.Id,store.Save);
-        if(result==Outcome.Ok) skillId=skill.Id;
+        var result=world.LearnFromScroll(route,slot,itemId,candidate,store.Save);
+        if(result==Outcome.Ok) skillId=candidate;
         return result;
     }
 

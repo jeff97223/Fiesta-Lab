@@ -91,6 +91,16 @@ public static class ZoneGameplayTransport
                             if (inventorySettings is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
                             accepted = session.TryHandlePickupCommand(packet, inventorySettings, sightRadius, out reply);
                             break;
+                        case 0x3015:
+                            if (inventorySettings is null) return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
+                            int useNow = serverNowTenths();
+                            if (useNow < 0 || useNow < lastTick)
+                                throw new InvalidOperationException("Invalid trusted gameplay clock.");
+                            accepted = session.TryHandleSkillScrollUse(packet,inventorySettings,useNow,out reply);
+                            break;
+                        case 0x3019:
+                            accepted = session.TryHandleItemUseAbort(packet,out reply);
+                            break;
                         case 0x300B:
                         case 0x300F:
                         case 0x3012:
@@ -196,6 +206,9 @@ public static class ZoneGameplayTransport
                                 await zone.WritePacketAsync(response, token);
                         foreach (var response in movement.Tick())
                             await zone.WritePacketAsync(response, token);
+                        if(inventorySettings is not null)
+                            foreach(var response in session.TickSkillScroll(inventorySettings,now))
+                                await zone.WritePacketAsync(response,token);
                         foreach(var response in session.TickObjectSkill(now))
                             await zone.WritePacketAsync(response,token);
                         _ = session.TickNormalAttack(sightRadius, now,

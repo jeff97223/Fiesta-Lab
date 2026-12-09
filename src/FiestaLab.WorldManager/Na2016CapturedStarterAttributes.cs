@@ -69,6 +69,10 @@ public static class Na2016PlainStarterAttributes
         // is independently established. Do not assign weapon fields to other items.
         if (cell.ItemId == 46003 && itemClass != 5)
             return Na2016CapturedStarterAttributes.Resolve(cell);
+        // Native ItemAttrCls_SkillScroll::iac_fill2buffer advances one byte
+        // without assigning a value. Use a deterministic zero padding byte,
+        // not an invented quantity or per-instance field.
+        if (cell.Box == 9 && itemClass == 11 && cell.Lot == 1) return new byte[1];
         // Z24: classes BYTELOT and UPSOURCE share the one-byte lot writer.
         if (cell.Box == 9 && itemClass is 0 or 14 && cell.Lot <= byte.MaxValue)
             return new[] { (byte)cell.Lot };
