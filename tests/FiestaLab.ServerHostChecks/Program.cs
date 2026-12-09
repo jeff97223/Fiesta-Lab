@@ -280,15 +280,80 @@ try
         combat.TryHandlePickupCommand(new FiestaPacket(0x3009,dropHandle),inventorySettings,10000,out var repeatPickup) &&
         repeatPickup.Count==1 && BinaryPrimitives.ReadUInt16LittleEndian(repeatPickup[0].Payload.Span[6..])==0x34B,
         "real loot changes inventory once and duplicate pickup is rejected");
+    // Preserve the original combat/reconnect assertion before exercising the shop.
     Check(combat.Close()==Outcome.Ok &&
         rt.Roster.Connect(combatAccount,1,0,3,out var restoredCombat)==Outcome.Ok && restoredCombat is not null &&
         rt.Roster.CaptureOwnedInventory(combatAccount,1,restoredCombat.Value)!.Cells.SequenceEqual(inventoryAfter.Cells) &&
         rt.World.Capture(restoredCombat.Value).State.Progress.Experience==afterKill.State.Progress.Experience &&
         rt.Roster.Disconnect(combatAccount,1,restoredCombat.Value)==Outcome.Ok,
         "original combat XP and loot persist after reconnection");
+    // Test-only trusted transfer isolates the real town merchant from the return
+    // journey. No change to public movement, NPC coordinates, prices or drops.
+    var shopSettings=two.Portals ?? throw new InvalidDataException("Missing real portal/merchant settings");
+    var rubi=rt.Data.Npcs.Npcs.Single(n=>n.Map=="RouN" && n.MobName=="RouSkillRubi");
+    Check(shopSettings.Merchants?.Offers(rubi.MobName,6200)==true &&
+        rt.Data.InventoryItems.Find(6200) is {BuyPrice:41},
+        "host loads actual Roumen skill vendor and original scroll price");
+    var shopPoint=(from dx in new[]{0,32,-32,64,-64,128,-128}
+        from dy in new[]{0,32,-32,64,-64,128,-128}
+        let p=new PursuitPoint(rubi.Position.X+dx,rubi.Position.Y+dy)
+        where two.Navigation.CanTraverse(two.MapId,p,p)
+        orderby Distance(p,rubi.Position)
+        select p).First();
+    var seller=manager.Open(tickets.Issue(new WorldTransferIdentity(combatAccount,"combatfixture",1)),"combatfixture")!;
+    if(seller.Select(0,out var sellerFrom)!=Outcome.Ok || sellerFrom is null ||
+        seller.TransferZone(two.MapId,shopPoint,out var sellerRoute)!=Outcome.Ok || sellerRoute is null)
+        throw new InvalidOperationException("Missing real merchant test route");
+    _=seller.PrepareZoneLoadAck();
+    if(!seller.MarkZoneLoadSent(sellerRoute.Value) ||
+        !seller.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidOperationException("Missing town load after trusted transfer");
+    var townSight=seller.BuildInitialSight(10000,rt.Settings.ResolveMapName,rt.Data.Npcs,rt.Data.Mobs);
+    int rubiDefinition=rt.Data.Mobs.Get(rubi.MobName).Id;
+    ushort rubiHandle=0;
+    foreach(var packet in townSight.Where(p=>p.Opcode==0x1C09))
+        for(int i=0;i<packet.Payload.Span[0];i++)
+        {
+            var record=packet.Payload.Span.Slice(1+i*ZoneSightCodec.ElementSize,ZoneSightCodec.ElementSize);
+            if(BinaryPrimitives.ReadUInt16LittleEndian(record[3..])==rubiDefinition &&
+                BinaryPrimitives.ReadUInt32LittleEndian(record[5..])==(uint)rubi.Position.X &&
+                BinaryPrimitives.ReadUInt32LittleEndian(record[9..])==(uint)rubi.Position.Y)
+                rubiHandle=BinaryPrimitives.ReadUInt16LittleEndian(record);
+        }
+    byte[] rubiClick=new byte[2];
+    BinaryPrimitives.WriteUInt16LittleEndian(rubiClick,rubiHandle);
+    Check(rubiHandle!=0 && seller.TryOpenMerchant(new FiestaPacket(0x200A,rubiClick),shopSettings,out var openedShop) &&
+        openedShop.Single().Opcode==0x3C0A,
+        "original merchant is advertised at its real position and opens actual skill shop");
+    var lootCell=inventoryAfter.Cells.Single(c=>c.Box==9 && c.ItemId==groundReward.ItemId &&
+        c.Lot==groundReward.Lot && !inventoryBefore.Cells.Any(b=>b.Box==c.Box && b.Slot==c.Slot));
+    long balanceBefore=rt.Roster.CaptureOwned(combatAccount,1,sellerRoute.Value)!.Value.Money
+        ?? throw new InvalidDataException("Missing original wallet");
+    long price=rt.Data.InventoryItems.Find(lootCell.ItemId)!.SellPrice
+        ?? throw new InvalidDataException("Missing original loot sale price");
+    byte[] sellBody=new byte[5];sellBody[0]=checked((byte)lootCell.Slot);
+    BinaryPrimitives.WriteUInt32LittleEndian(sellBody.AsSpan(1),checked((uint)lootCell.Lot));
+    long expectedBalance=checked(balanceBefore+price*lootCell.Lot);
+    Check(price>0 && seller.TryHandleMerchantSale(new FiestaPacket(0x3006,sellBody),shopSettings,inventorySettings,out var sale) &&
+        sale.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3005}) &&
+        BinaryPrimitives.ReadUInt64LittleEndian(sale[1].Payload.Span)==(ulong)expectedBalance &&
+        rt.Roster.CaptureOwned(combatAccount,1,sellerRoute.Value)!.Value.Money==expectedBalance &&
+        !rt.Roster.CaptureOwnedInventory(combatAccount,1,sellerRoute.Value)!.Cells.Any(c=>c.Box==9 && c.Slot==lootCell.Slot),
+        "actual original combat loot sold once at native price through merchant session");
+    Check(seller.TryHandleMerchantSale(new FiestaPacket(0x3006,sellBody),shopSettings,inventorySettings,out var replay) &&
+        replay.Count==1 && replay[0].Opcode==0x3005 &&
+        rt.Roster.CaptureOwned(combatAccount,1,sellerRoute.Value)!.Value.Money==expectedBalance,
+        "repeat sale does not credit the original wallet twice");
+    Check(seller.Close()==Outcome.Ok &&
+        rt.Roster.Connect(combatAccount,1,0,4,out var restoredSale)==Outcome.Ok && restoredSale is not null &&
+        rt.Roster.CaptureOwned(combatAccount,1,restoredSale.Value)!.Value.Money==expectedBalance &&
+        !rt.Roster.CaptureOwnedInventory(combatAccount,1,restoredSale.Value)!.Cells.Any(c=>c.Box==9 && c.Slot==lootCell.Slot) &&
+        rt.Roster.Disconnect(combatAccount,1,restoredSale.Value)==Outcome.Ok,
+        "actual merchant proceeds and consumed loot persist after reconnect");
+    Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 40) throw new InvalidOperationException("Unexpected check count");
+    if (count != 45) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
