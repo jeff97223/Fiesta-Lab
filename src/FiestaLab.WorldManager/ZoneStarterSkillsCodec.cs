@@ -20,7 +20,7 @@ public static class ZoneStarterSkillsCodec
             (state.ExperienceBand is null && state.State.Progress.Experience != 0))
             throw new InvalidDataException("Unsupported initial skill projection");
 
-        var skills = catalog.Classify(kit);
+        var skills = catalog.Classify(state.LearnedSkills ?? kit.SkillIds);
         // FiestaLib: 10-byte header, 12-byte skill record.
         var active = new byte[10 + skills.Active.Count * 12];
         active[1] = 3; // one part: start and end

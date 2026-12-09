@@ -62,6 +62,14 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
             ? c with { Box = 9, Slot = destination } : c).ToArray()).Copy();
     }
 
+    internal CharacterInventory? ConsumeBagItem(ushort slot,ushort expectedItemId)
+    {
+        var item=Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot && c.ItemId==expectedItemId);
+        if(item is null || item.Lot<=0) return null;
+        return new CharacterInventory(item.Lot==1 ? Cells.Where(c=>c!=item).ToArray() :
+            Cells.Select(c=>c==item ? c with {Lot=c.Lot-1} : c).ToArray()).Copy();
+    }
+
     // No stack merges until stack limits are read from the reference data.
     internal CharacterInventory? AddDrop(MapItemReward item, int bagCapacity)
     {

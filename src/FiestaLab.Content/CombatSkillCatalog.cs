@@ -15,6 +15,7 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public int CastTimeMs { get; init; }
     public bool IsMovingSkill { get; init; }
     public bool IsPhysical { get; init; }
+    public string PrerequisiteName { get; init; } = "-";
 }
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
@@ -36,6 +37,11 @@ public sealed class CombatSkillCatalog
     }
 
     public InstantMagicSkill? Find(ushort id) => skills.GetValueOrDefault(id);
+    public InstantMagicSkill? FindByIndex(string name)
+    {
+        var matches=skills.Values.Where(s=>string.Equals(s.IndexName,name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length==1 ? matches[0] : null;
+    }
     public bool CanUse(InstantMagicSkill skill, int characterClass, int level) =>
         level >= skill.DemandLevel && classes.TryGetValue(skill.UseClass, out var set) && set.Contains(characterClass);
     public MagicWeaponPower? Weapon(ushort id) => weapons.TryGetValue(id, out var value) ? value : null;
@@ -115,7 +121,8 @@ public sealed class CombatSkillCatalog
             var skill = new InstantMagicSkill((ushort)id,name,demand,N(a,"UseClass"),N(a,"SP"),N(a,"Range"),
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
-                { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical };
+                { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
+                    PrerequisiteName=S(a,"DemandSk") };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
                 skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)

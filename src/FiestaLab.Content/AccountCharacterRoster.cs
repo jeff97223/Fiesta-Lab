@@ -240,6 +240,32 @@ public sealed class AccountCharacterRoster
         return result;
     }
 
+    // Original Zone skill-scroll path: class 11, type EXH, exact InxName
+    // mapping, class/level and previous skill checks. This initial executable
+    // slice covers only supported active combat skills, not passive/recipes.
+    public Outcome LearnOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
+        ushort slot,InventoryItemCatalog catalog,out ushort skillId)
+    {
+        skillId=ushort.MaxValue;
+        var state=CaptureOwned(accountId,worldNumber,route);
+        if(state is null) return Outcome.Missing;
+        var character=entries.Single(c=>c.CharacterId==route.CharacterId);
+        var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
+        if(state.Value.LearnedSkills is not { } known || state.Value.ClassStats is not { } stats ||
+            character.Appearance is not { } appearance || cell is null ||
+            catalog.Find(cell.ItemId) is not {ItemClass:11,ItemType:1,MaxLot:>0} item ||
+            cell.Lot>item.MaxLot.Value || !catalog.CanUse(item.Id,appearance.Class,stats.Level) ||
+            combatSkills?.FindByIndex(item.IndexName) is not { } skill ||
+            !combatSkills.CanUse(skill,appearance.Class,stats.Level) || known.Contains(skill.Id))
+            return Outcome.Invalid;
+        if(skill.PrerequisiteName is not ("" or "-") &&
+            (combatSkills.FindByIndex(skill.PrerequisiteName) is not { } previous || !known.Contains(previous.Id)))
+            return Outcome.Invalid;
+        var result=world.LearnFromScroll(route,slot,item.Id,skill.Id,store.Save);
+        if(result==Outcome.Ok) skillId=skill.Id;
+        return result;
+    }
+
     public PlayerAttackAttempt CastOwnedSkill(long accountId,byte worldNumber,CombatRoute route,
         ushort skillId,int mobId,int nowTenths,bool moving=false)
     {
@@ -248,7 +274,7 @@ public sealed class AccountCharacterRoster
         var character = entries.Single(c=>c.CharacterId==route.CharacterId);
         if (combatSkills?.Find(skillId) is not InstantMagicSkill skill ||
             character.Appearance is not { } appearance || character.StarterKit is not { } kit ||
-            !kit.SkillIds.Contains(skillId) || before.Value.ClassStats is not { } stats ||
+            !(before.Value.LearnedSkills ?? kit.SkillIds).Contains(skillId) || before.Value.ClassStats is not { } stats ||
             !combatSkills.CanUse(skill,appearance.Class,stats.Level))
             return new(Outcome.Invalid,null);
         var inventory = world.CaptureInventory(route);

@@ -676,16 +676,45 @@ try
     var archerRoster=new AccountCharacterRoster(archerRoot,archerWorld,archerStore,xpBands,
         classStats:classCatalog,combatSkills:combatSkillCatalog);
     var archerStats=classCatalog.Find(11,3) ?? throw new Exception("Missing original Archer level 3");
-    // Isolated trusted test setup: represent a previously learned Aiming Shot.
-    // No original defaults or production learning flow changed.
-    var learnedArcher=archerKit with {SkillIds=archerKit.SkillIds.Append((ushort)4000).ToArray()};
-    Check(archerRoster.Create(935,1,0,99,"AimArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},learnedArcher)==Outcome.Ok,
-        "learned-skill archer fixture created without editing starter tables");
-    archerStore.Save(archerStore.Load(99)! with {Level=3,Experience=xpBands.At(3).PreviousExperience,
-        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp)});
+    // Trusted fixture only supplies the original scroll items and level.
+    // Skill acquisition itself must run through the production learning transaction.
+    Check(archerRoster.Create(935,1,0,99,"AimArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)==Outcome.Ok,
+        "original unlearned archer created without modifying starter kit");
+    var archerSaved=archerStore.Load(99)!;
+    archerStore.Save(archerSaved with {Level=3,Experience=xpBands.At(3).PreviousExperience,
+        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp),
+        Inventory=new CharacterInventory(archerSaved.Inventory!.Cells.Concat(new[]{
+            new CharacterItemCell(9,10,6200,1),new CharacterItemCell(9,11,6200,1),
+            new CharacterItemCell(9,12,6220,1),new CharacterItemCell(9,13,6201,1)}).ToArray())});
     if(archerRoster.Connect(935,1,0,99,out var archerEntry)!=Outcome.Ok || archerEntry is null)
         throw new Exception("Missing archer route");
     var archerRoute=archerEntry.Value;
+    Check(itemCatalog.Find(6200) is {IndexName:"AimingShot01",ItemClass:11,ItemType:1,RequiredLevel:3,MaxLot:1} &&
+        archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,0).Outcome==Outcome.Invalid,
+        "original scroll is distinct from skill ID; possession alone does not grant casting");
+    Check(archerRoster.LearnOwnedSkillScroll(936,1,archerRoute,10,itemCatalog,out _)==Outcome.Missing &&
+        archerRoster.LearnOwnedSkillScroll(935,1,archerRoute,0,itemCatalog,out _)==Outcome.Invalid &&
+        archerRoster.LearnOwnedSkillScroll(935,1,archerRoute,12,itemCatalog,out _)==Outcome.Invalid &&
+        archerRoster.LearnOwnedSkillScroll(935,1,archerRoute,13,itemCatalog,out _)==Outcome.Invalid &&
+        archerRoster.CaptureOwnedInventory(935,1,archerRoute)!.Cells.Count(c=>c.Slot>=10 && c.Box==9)==4,
+        "wrong owner, non-scroll and higher-level scrolls do not change inventory");
+    Check(archerRoster.LearnOwnedSkillScroll(935,1,archerRoute,10,itemCatalog,out var learnedId)==Outcome.Ok &&
+        learnedId==4000 && archerRoster.CaptureOwned(935,1,archerRoute)!.Value.LearnedSkills!.Contains((ushort)4000) &&
+        !archerRoster.CaptureOwnedInventory(935,1,archerRoute)!.Cells.Any(c=>c.Box==9 && c.Slot==10) &&
+        archerStore.Load(99)!.LearnedSkills!.Contains((ushort)4000) &&
+        !archerStore.Load(99)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10),
+        "learning consumes one real scroll and durably commits both changes together");
+    Check(archerRoster.LearnOwnedSkillScroll(935,1,archerRoute,10,itemCatalog,out _)==Outcome.Invalid &&
+        archerRoster.LearnOwnedSkillScroll(935,1,archerRoute,11,itemCatalog,out _)==Outcome.Invalid &&
+        archerRoster.CaptureOwnedInventory(935,1,archerRoute)!.Cells.Any(c=>c.Box==9 && c.Slot==11 && c.ItemId==6200),
+        "repeated learning does not consume second copy or duplicate skill");
+    Check(archerRoster.Disconnect(935,1,archerRoute)==Outcome.Ok &&
+        archerRoster.Connect(935,1,0,100,out var learnedRoute)==Outcome.Ok &&
+        archerRoster.CaptureOwned(935,1,learnedRoute!.Value)!.Value.LearnedSkills!.Count(id=>id==4000)==1 &&
+        !archerRoster.CaptureOwnedInventory(935,1,learnedRoute.Value)!.Cells.Any(c=>c.Box==9 && c.Slot==10) &&
+        !archerRoster.List(935,1).Single().StarterKit!.SkillIds.Contains((ushort)4000),
+        "reconnection restores learned skill and consumed scroll without changing creation defaults");
+    archerRoute=learnedRoute!.Value;
     int archerSp=archerRoster.CaptureOwned(935,1,archerRoute)!.Value.Spirit!.Value.Current;
     Check(archerRoster.CastOwnedSkill(935,1,archerRoute,4020,1,0).Outcome==Outcome.Invalid &&
         archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,0,moving:true).Outcome==Outcome.Cooldown &&
@@ -1932,7 +1961,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=289) throw new Exception("Unexpected check count");
+if(count!=294) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

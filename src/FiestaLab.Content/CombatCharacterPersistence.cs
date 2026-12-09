@@ -25,6 +25,8 @@ public sealed record CombatCharacterSnapshot
     public byte? Level { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<int,long>? SkillCooldowns { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ushort>? LearnedSkills { get; init; }
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -36,6 +38,8 @@ public sealed record CombatCharacterSnapshot
             Items is < 0 or > 10 || RemainingCooldown is < 0 or > int.MaxValue)
             throw new InvalidDataException("Invalid combat character snapshot");
         Inventory?.Validate();
+        if(LearnedSkills is { } known && (known.Count>ushort.MaxValue || known.Contains(ushort.MaxValue) ||
+            known.Distinct().Count()!=known.Count)) throw new InvalidDataException("Invalid persisted skill list");
         if (SkillCooldowns is { } delays && (delays.Count>512 || delays.Any(k=>k.Key<0 || k.Key>131071 || k.Value<=0 || k.Value>int.MaxValue)))
             throw new InvalidDataException("Invalid persisted skill cooldown");
         if (Level is 0) throw new InvalidDataException("Invalid persisted level");
@@ -131,6 +135,7 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
             Hp = maxHp, MaxHp = maxHp, Experience = 0, Items = 0, Eligible = true, RemainingCooldown = 0,
             Inventory = starterKit is null ? null : CharacterInventory.FromStarter(starterKit),
             Spirit = starterKit is null ? null : new CharacterSpirit(starterKit.Sp, starterKit.Sp),
+            LearnedSkills=starterKit?.SkillIds.ToArray(),
             Level = level
         }) ? Outcome.Ok : Outcome.Invalid;
     }
@@ -147,6 +152,9 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         // Zero SP is a real state, not a missing value.
         if (state.Spirit is null && starterKit is not null)
             state = state with { Spirit = new CharacterSpirit(starterKit.Sp, starterKit.Sp) };
+        // Legacy snapshots inherit their historical creation grant, not current defaults.
+        if(state.LearnedSkills is null && starterKit is not null)
+            state=state with {LearnedSkills=starterKit.SkillIds.ToArray()};
         if (state.Level is null && migrateLevel is not null)
             state = state with { Level = migrateLevel(state.Experience) };
         return world.RestoreSnapshot(state, handle);

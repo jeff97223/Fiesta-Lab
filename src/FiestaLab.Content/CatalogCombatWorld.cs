@@ -13,6 +13,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public byte? Level { get; init; }
     public CharacterClassStats? ClassStats { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
+    public IReadOnlyList<ushort>? LearnedSkills { get; init; }
 }
 
 // Single trusted owner. Factory constructs fresh, optionally populated maps on demand.
@@ -23,6 +24,7 @@ public sealed class CatalogCombatWorld
     private readonly SortedDictionary<int, CatalogCombatMap> loaded = new();
     private readonly Dictionary<int, CombatRoute> routes = new();
     private readonly Dictionary<int, CharacterInventory> inventories = new();
+    private readonly Dictionary<int,IReadOnlyList<ushort>> learnedSkills=new();
     private readonly Dictionary<int, CharacterSpirit> spirits = new();
     private readonly Dictionary<int, byte> levels = new();
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
@@ -97,7 +99,8 @@ public sealed class CatalogCombatWorld
         return new CombatCharacterState(route, new(p.X,p.Y), roster.Capture(route.Identity))
         {
             Spirit = spirits.TryGetValue(route.CharacterId, out var spirit) ? spirit : null,
-            Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null
+            Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null,
+            LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId)
         };
     }
     internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(CombatRoute route, int radius)
@@ -156,6 +159,27 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Single-owner local transaction: persist both inventory and skill list in
+    // the same atomic snapshot BEFORE publishing the new in-memory state.
+    // The roster has validated the original item and skill definitions.
+    internal Outcome LearnFromScroll(CombatRoute route,ushort slot,ushort itemId,ushort skillId,
+        Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
+            !learnedSkills.TryGetValue(route.CharacterId,out var known)) return Outcome.Missing;
+        var state=Capture(route).State;
+        if(!state.Eligible || state.Hp==0 || known.Contains(skillId)) return Outcome.Invalid;
+        var next=inventory.ConsumeBagItem(slot,itemId);
+        if(next is null) return Outcome.Invalid;
+        var nextSkills=Array.AsReadOnly(known.Append(skillId).Order().ToArray());
+        var snapshot=CaptureSnapshot(route) with {Inventory=next,LearnedSkills=nextSkills};
+        save(snapshot);
+        inventories[route.CharacterId]=next;
+        learnedSkills[route.CharacterId]=nextSkills;
+        return Outcome.Ok;
+    }
+
     // Trusted gameplay owner only; skill validation must precede committing a cost.
     internal Outcome SpendSpirit(CombatRoute route, int cost)
     {
@@ -195,6 +219,7 @@ public sealed class CatalogCombatWorld
             X = p.Position.X, Y = p.Position.Y, Hp = p.State.Hp, MaxHp = p.State.MaxHp,
             Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
             Inventory = CaptureInventory(route),
+            LearnedSkills=p.LearnedSkills,
             Spirit = p.Spirit,
             Level = p.Level,
             SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
@@ -219,6 +244,7 @@ public sealed class CatalogCombatWorld
         if (!exists) loaded.Add(snapshot.MapId, map);
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
+        if(snapshot.LearnedSkills is { } known) learnedSkills.Add(snapshot.CharacterId,Array.AsReadOnly(known.ToArray()));
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
@@ -293,6 +319,7 @@ public sealed class CatalogCombatWorld
             throw new InvalidOperationException("Route invariant broken");
         routes.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
+        learnedSkills.Remove(route.CharacterId);
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
         skillCooldowns.Remove(route.CharacterId);

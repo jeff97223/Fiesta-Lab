@@ -17,6 +17,7 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? Evasion { get; init; }
     public int? AttackSpeed { get; init; }
     public int? MaxLot { get; init; }
+    public int? ItemType { get; init; }
 }
 
 public sealed class InventoryItemCatalog
@@ -54,10 +55,12 @@ public sealed class InventoryItemCatalog
         return 1000;
     }
 
-    public bool CanEquip(ushort id, int classId, int level) =>
-        Find(id) is { } item && item.EquipCode > 0 && level > 0 &&
+    public bool CanUse(ushort id,int classId,int level) =>
+        Find(id) is { } item && level > 0 &&
         level >= item.RequiredLevel && classes.Contains(classId) &&
         allowed.TryGetValue(item.UseClass, out var set) && set.Contains(classId);
+
+    public bool CanEquip(ushort id,int classId,int level) => Find(id) is {EquipCode:>0} && CanUse(id,classId,level);
 
     public static async Task<InventoryItemCatalog> LoadAsync(string directory)
     {
@@ -120,7 +123,7 @@ public sealed class InventoryItemCatalog
             def = def with { MinPhysical = ReadOptional("MinWC"), MaxPhysical = ReadOptional("MaxWC"),
                 PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range"),
                 Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),
-                MaxLot=ReadOptional("MaxLot") };
+                MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type") };
             if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
         }
         foreach (ushort id in ambiguous) items.Remove(id);

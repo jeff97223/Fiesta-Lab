@@ -50,9 +50,15 @@ public sealed class StarterSkillCatalog
     {
         ArgumentNullException.ThrowIfNull(kit);
         if (!kit.IsValid()) throw new InvalidDataException("Invalid starter kit");
+        return Classify(kit.SkillIds);
+    }
+
+    public StarterSkillSet Classify(IReadOnlyList<ushort> learned)
+    {
+        ArgumentNullException.ThrowIfNull(learned);
         var a = new List<ushort>();
         var p = new List<ushort>();
-        foreach (ushort id in kit.SkillIds)
+        foreach (ushort id in learned)
         {
             bool isActive = active.Contains(id), isPassive = passive.Contains(id);
             if (ambiguous.Contains(id) || isActive == isPassive)
