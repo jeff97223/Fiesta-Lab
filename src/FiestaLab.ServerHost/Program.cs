@@ -16,10 +16,11 @@ if (args.Length == 3 && args[0] == "--play")
     return await RunPlayableServerAsync(args[1], args[2]);
 }
 
-if (args.Length != 2 || args[0] != "--check-roun")
+if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world"))
 {
     Console.WriteLine("Fiesta Lab ServerHost");
     Console.WriteLine("Mode diagnostic : FiestaLab.ServerHost --check-roun <dossier 9Data/Shine>");
+    Console.WriteLine("Diagnostic deux cartes : FiestaLab.ServerHost --check-world <dossier 9Data/Shine>");
     Console.WriteLine("Mode serveur    : FiestaLab.ServerHost --play <dossier 9Data/Shine> <Shine-engine-archive.zip>");
     return 2;
 }
@@ -27,7 +28,8 @@ if (args.Length != 2 || args[0] != "--check-roun")
 var temporary = Directory.CreateTempSubdirectory("fiestalab-server-check-");
 try
 {
-    var preparation = await RouNPreparation.LoadAsync(args[1], temporary.FullName, 9110, 9011);
+    bool twoMaps = args[0] == "--check-world";
+    var preparation = await RouNPreparation.LoadAsync(args[1], temporary.FullName, 9110, 9011, includeForest: twoMaps);
     var runtime = preparation.Runtime;
     var start = runtime.Data.Characters.Defaults.Find(1) ??
         throw new InvalidDataException("Missing warrior start");
@@ -63,6 +65,54 @@ try
     Console.WriteLine($"RouN field: {preparation.MapId}; movement bitmap: {preparation.Navigation.WidthTiles}x{preparation.Navigation.HeightTiles}");
     Console.WriteLine($"RouN original declared monsters: {preparation.Population.DeclaredPopulation}");
     Console.WriteLine($"Offline creation, field entry and reload verified at {saved.X},{saved.Y}");
+    if (twoMaps)
+    {
+        int adjacent = preparation.ForestMapId ?? throw new InvalidDataException("Missing adjacent map");
+        var portals = preparation.Portals ?? throw new InvalidDataException("Missing portal settings");
+        var fields = runtime.Data.Fields;
+        var gate = runtime.Data.Npcs.Gates.Single(g => g.Npc.Map=="RouN" && g.Npc.Argument=="GateRou2");
+        var backGate = runtime.Data.Npcs.Gates.Single(g => g.Npc.Map=="RouCos01" && g.Npc.Argument=="GateRouCos011");
+        if (fields.ResolveOrdinary(gate.Link.ServerMap)!=adjacent ||
+            fields.ResolveOrdinary(backGate.Link.ServerMap)!=preparation.MapId)
+            throw new InvalidDataException("Unexpected original portal destination");
+        foreach (int mapId in new[]{preparation.MapId,adjacent})
+        {
+            var point=portals.RevivePoint?.Invoke(mapId) ??
+                throw new InvalidDataException("Missing ordinary revive point for map "+mapId);
+            string mapName=runtime.Settings.ResolveMapName(point.MapId) ??
+                throw new InvalidDataException("Missing revive destination name");
+            var geometry=FiestaLab.EmuZone.EmuZoneBlockNavigation.Load(point.MapId,
+                Path.Combine(Path.GetFullPath(args[1]),"BlockInfo",mapName+".shbd"));
+            if(!geometry.CanTraverse(point.MapId,point.Position,point.Position))
+                throw new InvalidDataException("Blocked configured revive point: "+mapName);
+            Console.WriteLine($"Revive from {runtime.Settings.ResolveMapName(mapId)}: {mapName} ({point.Position.X},{point.Position.Y})");
+        }
+        // Separate temporary fixture at the original gate; this check does not
+        // claim to have walked from the true starting location.
+        int gateId=runtime.Roster.AllocateCharacterId();
+        string gateName=Enumerable.Range(1,100).Select(i=>"LabGate"+i).First(policy.AllowsName);
+        if(runtime.Roster.Create(2,1,0,gateId,gateName,preparation.MapId,gate.Npc.Position,start.Hp,appearance,kit,0)!=Outcome.Ok ||
+            runtime.Roster.Connect(2,1,0,2,out var gateRoute)!=Outcome.Ok || gateRoute is null)
+            throw new InvalidDataException("Offline gate fixture failed");
+        runtime.World.Tick(0);
+        var prompt=runtime.Roster.BeginOwnedPortal(2,1,gateRoute.Value,gate.Npc.RowId,portals.Access);
+        if(prompt.Outcome!=Outcome.Ok || prompt.Prompt is null ||
+            runtime.Roster.ConfirmOwnedPortal(2,1,gateRoute.Value,prompt.Prompt.Value.Id,true,portals.Access,out var arrived)!=Outcome.Ok ||
+            arrived is null || arrived.Value.MapId!=adjacent ||
+            runtime.World.Capture(arrived.Value).Position!=gate.Link.Arrival ||
+            !preparation.PlacementReports.TryGetValue(adjacent,out var report))
+            throw new InvalidDataException("Offline portal or population check failed");
+        Console.WriteLine($"Adjacent map: {report.Spawned} supported monsters placed; {report.Failures.Count} unplaced");
+        foreach(var failure in report.Failures)
+            Console.WriteLine($"Unplaced: {failure.Id} {failure.GroupIndex} {failure.MobName}");
+        if(runtime.Roster.Disconnect(2,1,arrived.Value)!=Outcome.Ok ||
+            runtime.Roster.Connect(2,1,0,3,out var restored)!=Outcome.Ok || restored is null ||
+            restored.Value.MapId!=adjacent || runtime.Roster.Disconnect(2,1,restored.Value)!=Outcome.Ok)
+            throw new InvalidDataException("Offline adjacent map persistence check failed");
+        Console.WriteLine("Two-map offline portal, regeneration positions and reconnect verified.");
+        if(report.Failures.Count!=0)
+            Console.WriteLine("WARNING: some supported spawn placements failed; review the reported entries.");
+    }
     Console.WriteLine("Live NA2016 authentication and network admission were not tested.");
     return 0;
 }
