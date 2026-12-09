@@ -830,10 +830,23 @@ try
     Check(wireMageSession.Select(0,out var wireMageRoute)==Outcome.Ok &&
           !wireMageSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var earlySkill) && earlySkill.Count==0,
           "wire skill cannot execute before Zone load");
+    var combatStance=new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[]{2});
+    var normalStance=new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[]{1});
+    Check(!wireMageSession.TryHandleStanceCommand(combatStance,out var earlyStance) && earlyStance.Count==0,
+          "stance is unavailable before owned Zone load");
     _=wireMageSession.PrepareZoneLoadAck();
     Check(wireMageSession.MarkZoneLoadSent(wireMageRoute!.Value) && wireMageSession.CompleteZoneLoad(mapComplete) &&
           wireMageSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs).Count==1 &&
           wireMageSession.ResolveVisibleMob(1,1000)==1,"wire skill uses owned loaded map handle");
+    Check(wireMageSession.TryHandleStanceCommand(combatStance,out var enteredStance) &&
+          enteredStance.Count==1 && enteredStance[0].Opcode==0x2009 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(enteredStance[0].Payload.Span)==wireMageSession.Handle &&
+          enteredStance[0].Payload.Span[2]==2,
+          "normal to combat stance uses authoritative handle");
+    Check(wireMageSession.TryHandleStanceCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[]{3}),out var invalidStance) &&
+          invalidStance.Count==0 &&
+          !wireMageSession.TryHandleStanceCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[2]),out var malformedStance) &&
+          malformedStance.Count==0,"unsupported stance is ignored and malformed payload is rejected");
     Check(!wireMageSession.TryHandleObjectSkillCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[3]),1000,0,out var malformedSkill) &&
           malformedSkill.Count==0 &&
           wireMageSession.TryHandleObjectSkillCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2440,new byte[]{0x70,0x17,0xFF,0xFF}),1000,0,out var absentSkill) &&
@@ -857,6 +870,8 @@ try
           emptySpiritSkill.Count==1 && emptySpiritSkill[0].Opcode==0x2434 &&
           wireMageSession.Close()==Outcome.Ok && wireMageStore.Load(93)!.Spirit is {Current:0},
           "failed third cast leaves exhausted SP persisted on close");
+    Check(!wireMageSession.TryHandleStanceCommand(normalStance,out var closedStance) && closedStance.Count==0,
+          "closed session cannot change stance");
     var lethalMageRoot=Path.Combine(root,"lethal-mage");
     var lethalMageWorld=SpellWorld(1);
     var lethalMageStore=new JsonCombatCharacterStore(lethalMageRoot);
@@ -1375,6 +1390,16 @@ try
             Check(stopped.Opcode==0x243D && stopped.Payload.Length==2 &&
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(stopped.Payload.Span)==lobby.Session.Handle,
                 "live transport dispatches attack stop through loaded session");
+            await Send(pipelineZonePeer,0x2008,new byte[]{2});
+            var combatModeWire=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            await Send(pipelineZonePeer,0x2008,new byte[]{3});
+            await Send(pipelineZonePeer,0x2008,new byte[]{1});
+            var normalModeWire=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(combatModeWire.Opcode==0x2009 && normalModeWire.Opcode==0x2009 &&
+                combatModeWire.Payload.Length==3 && normalModeWire.Payload.Length==3 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(combatModeWire.Payload.Span)==lobby.Session.Handle &&
+                combatModeWire.Payload.Span[2]==2 && normalModeWire.Payload.Span[2]==1,
+                "TCP dispatcher accepts both stances and ignores unsupported modes without disconnecting");
             await Send(pipelineZonePeer,0x2440,new byte[]{0x70,0x17,0xFF,0xFF});
             var refusedCast=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(refusedCast.Opcode==0x2434 && refusedCast.Payload.Span.SequenceEqual(new byte[]{0xCB,0x0F}),
@@ -1456,7 +1481,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=218) throw new Exception("Unexpected check count");
+if(count!=223) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
