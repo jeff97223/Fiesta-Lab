@@ -30,6 +30,7 @@ public sealed class CatalogCombatMap
     private readonly Func<int,PursuitPoint,PursuitPoint,bool> portalVisibility;
     private readonly Func<TargetIdentity, int?>? playerStepBudget;
     private readonly int roll;
+    private readonly Func<int>? magicRoll;
     private readonly bool useDataAttackTiming;
     private readonly MobImpactPolicy impactPolicy;
     private readonly MapCombatSimulation map;
@@ -51,7 +52,7 @@ public sealed class CatalogCombatMap
         Func<TargetIdentity, PhysicalDefenseProfile> playerDefense,
         Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille,
         bool sleepEmptyMaps = true, bool fastEmptyFrames = true,
-        Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
+        Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate, Func<int>? magicRoll = null)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -64,6 +65,7 @@ public sealed class CatalogCombatMap
         ArgumentNullException.ThrowIfNull(playerAttack);
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
         roll = rollPermille;
+        this.magicRoll = magicRoll;
         this.useDataAttackTiming = useDataAttackTiming;
         this.impactPolicy = impactPolicy;
         var attacks = new EmuZonePlayerAttackResolver(playerRules, playerAttack,
@@ -276,7 +278,7 @@ public sealed class CatalogCombatMap
                 return null;
             return EmuZoneDamage.ResolveMagicSkill(stats.Level,stats.Intelligence,weapon.Minimum,weapon.Maximum,
                 slot.Definition.Level,men,mr,skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,
-                skill.HitRate,roll);
+                skill.HitRate,magicRoll?.Invoke() ?? roll,magicRoll?.Invoke());
         }
         int swing = (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100);
         return RegisterKill(id,nowTenths,map.TryPlayerSkill(attacker,id,nowTenths,
