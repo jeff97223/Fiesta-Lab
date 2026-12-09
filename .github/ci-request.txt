@@ -1,1 +1,150 @@
+M026 | network | 2026-12-03 | patched framing and TCP loopback
+M026 | network | 2026-12-03 | independent RX TX transforms, eight checks
+M026 | network | 2026-12-03 | login version gate, fourteen transport/version checks
+M026 | network | local account verifier and security decision tests
+M026 | network | executable login host and session integration
+
+M026 | network | world list and transfer reservations
+
+M026 | network | complete rolling transport transform
+
+M026 | full | account character ownership integration
+
+M026 | world | integration of ticket and character session
+
+M026 | world | NA2016 avatar list encoding
+
+M026 | world | persistent character appearance
+
+M026 | world | original character defaults
+
+M026 | world | original starter kits and ItemInfo
+
+M026 | world | staged Zone admission and route transfer
+
+M026 | world | Zone packet codecs and 49 data integrity checks
+
+M026 | world | initial Zone character projection
+
+M026 | world | map load acknowledgement and completion
+
+M026 | world | starter skills classification and projection
+
+M026 | world | isolate duplicate original skill ID
+
+M026 | world | starter inventory envelope
+
+M026 | world | reject malformed starter weapon attributes
+
+M026 | world | initial Zone loading burst composition
+
+M026 | world | post-load parameter refresh
+
+M026 | world | post-load equipment appearance
+
+M026 | world | post-load movement speed
+
+M026 | world | initial monster visibility
+
+M026 | world | combined NPC and monster initial sight
+
+M026 | world | typed map handles and reverse lookup
+
+M026 | world | monster target request and reply
+
+M026 | world | normal attack start stop and engine integration
+
+M026 | world | normal attack result packets
+
+M026 | world | admitted Zone initial transport
+
+M026 | world | retry Zone transport after CS0136 fix
+
+M026 | world | fail closed after partial Zone load
+
+M026 | world | World ticket TCP admission and character list
+
+M026 | network | authenticated Login to World selection
+
+M026 | world | character selection and required option packets
+
+M026 | world | creation policy and avatar creation wire
+
+M026 | world | tutorial skip and persisted selection
+
+M026 | world | integrated Login World Zone TCP scenario
+
+M026 | world | observed NA2016 warrior starter attributes
+
+M026 | world | 2026-12-07 | integrated game session lifetime owner
+
+M026 | world | 2026-12-07 | gameplay transport dispatch after Zone load
+
+M026 | world | 2026-12-07 | movement destinations wired to loaded gameplay
+
+M026 | world | 2026-12-07 | retry movement after test variable CS0136 fix
+
+M026 | world | 2026-12-07 | ordinary gate and same-Zone reload integrated
+
+M026 | world | 2026-12-07 | replacement Zone transport after ordinary gate
+
+M026 | world | 2026-12-07 | actual local listeners in integrated pipeline
+
+M026 | full | 2026-12-07 | asynchronous Login account and genuine security synchronization
+
+M026 | full | 2026-12-07 | final Login regression: synchronization and explicit account refusal states
+
+M026 | network | 2026-12-07 | standard build and transport regression after owner changes
+
+M026 | world | 2026-12-07 | persistent-roster character ID allocation regression
+
+M026 | full | 2026-12-07 | unified runtime composition and regression
+
+M026 | full | 2026-12-07 | final unified runtime and original NPC orientation correction
+
+2026-12-08 offline field gameplay regression
+
+2026-12-08 P1 J04/J05 persistent inventory cd9b30151e89a2ac7c4eb48cd2bbc1c0f5e3d41e
+
+2026-12-08 P1 J04 item catalogue and equipment regression 14029a32eb402268c2b38c9cd03ecb81c756e52b
+
+2026-12-08 P1 J04 typed item pickup regression 823fc81bd68af42d36c1c0b2fe2c51c5131bc374
+
+2026-12-08 P1 J04 original drop catalog ba71611093817f7dff672b4a273bf4f844a0dc0b
+
+2026-12-08 P1 Roumen original item scenario afb8c06518912ebf2193cc1df0a5ce14ad8f6db7
+2026-12-08 P1 progression, persistent spirit and inventory projection 4f5f5b994cc4bf3872a249b3ab6ecad1daee7231
+
+2026-12-08 P1 acquired level, editable class parameters and level-up notification
+
+2026-12-08 P1 data-driven starter magical skill, SP and persisted cooldowns
+
+2026-12-08 P1 candidate skill projection and 205 world checks
+
+2026-12-08 P1 NA2016 vs extended skill packet and cast ACK regression 208 checks
+
+2026-12-08 P1 owned skill session and Zone dispatcher integration 218 checks
+
+2026-12-08 P1 combat stance and gameplay routing 223 checks
+
+2026-12-08 P1 plain starter attributes and mage entry burst 228 checks
+
+2026-12-08 P1 owned inventory movement and weapon equipment 234 checks
+
+2026-12-09 P1 physical item sight and pickup 244 checks
+
+2026-12-09 P1 unified original two-map runtime and combat profile data
+
+2026-12-09 P1 authoritative mob motion and incoming damage 251 world checks
+
+2026-12-09 P1 ordinary player resurrection and persistence 257 World checks
+
+2026-12-09 P1 retry revival test after CS0136 fix
+
+2026-12-09 P1 independent magic hit and damage draws regression
+
+2026-12-09 NA2016 source-first combat reconciliation and regression
+
+2026-12-09 native untarget and inventory exchange regression
+
 2026-12-09 — P1: regression after NA2016 inventory exchange persistence test a3d1d136
