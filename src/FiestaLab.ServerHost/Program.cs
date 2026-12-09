@@ -128,9 +128,11 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
                     new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance)),
                 async (w, z, session, _, token) =>
                 {
+                    IReadOnlyList<MapCombatTick> frame = Array.Empty<MapCombatTick>();
                     await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                        () => tick++, now => { runtime.World.Tick(now); }, token,
-                        portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems));
+                        () => tick++, now => { frame = runtime.World.Tick(now); }, token,
+                        portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
+                        combatFrames: () => frame);
                 },
                 stop.Token);
             Console.WriteLine("Session terminee : " + sessionResult);
