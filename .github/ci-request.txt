@@ -140,3 +140,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 P1 ordinary player resurrection and persistence 257 World checks
 
 2026-12-09 P1 retry revival test after CS0136 fix
+
+2026-12-09 P1 independent magic hit and damage draws regression
