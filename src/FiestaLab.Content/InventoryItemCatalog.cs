@@ -19,6 +19,8 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? MaxLot { get; init; }
     public int? ItemType { get; init; }
     public long? BuyPrice { get; init; }
+    public long? SellPrice { get; init; }
+    public int? BelongType { get; init; }
     public int? BuyDemandLevel { get; init; }
 }
 
@@ -29,6 +31,7 @@ public sealed class InventoryItemCatalog
     private readonly HashSet<int> classes;
     private readonly HashSet<ushort> ambiguous;
     private readonly Dictionary<string, InventoryItemDefinition> byIndex;
+    private IReadOnlyDictionary<int,bool>? npcSalePermissions;
     public int Count => items.Count;
     public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
     public int ClassCount => classes.Count;
@@ -45,6 +48,28 @@ public sealed class InventoryItemCatalog
         ambiguous.Contains(id) ? null : items.GetValueOrDefault(id);
 
     public InventoryItemDefinition? FindByIndex(string index) => byIndex.GetValueOrDefault(index);
+
+    // Zone ItemBelongAttribute reads ItemInfo.BT_Inx; IA_CanNpcSell reads
+    // BelongTypeInfo.NoSell. Do not equate bound or non-tradable with non-sellable.
+    public bool CanNpcSell(ushort id) =>
+        Find(id) is {BelongType:int bt,SellPrice:>0} &&
+        npcSalePermissions?.GetValueOrDefault(bt)==true;
+
+    public static IReadOnlyDictionary<int,bool> ReadNpcSalePermissions(TableEntry table)
+    {
+        if(table.Schema.TableName!="BelongTypeInfo" || table.Schema.SourceFormat!="shn")
+            throw new InvalidDataException("Unexpected item authority table");
+        var rules=new Dictionary<int,bool>();
+        foreach(var row in table.Rows)
+        {
+            int id=MobCatalog.Number(row,"BT_Inx");
+            int noSell=MobCatalog.Number(row,"NoSell");
+            if(id<0 || noSell is not (0 or 1) || !rules.TryAdd(id,noSell==0))
+                throw new InvalidDataException("Invalid item sale authority");
+        }
+        if(rules.Count==0) throw new InvalidDataException("Missing item sale authority");
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<int,bool>(rules);
+    }
 
     // Zone.c so_ply_WeaponSpeedSet chooses slot 12 before slot 10 and
     // uses ItemInfo.AtkSpeed; the original bare-hand default is 1000 ms.
@@ -76,7 +101,10 @@ public sealed class InventoryItemCatalog
             if (tables.Count != 1) throw new InvalidDataException("Expected one item table");
             return tables[0];
         }
-        return FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"));
+        var catalog=FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"));
+        if(File.Exists(Path.Combine(directory,"BelongTypeInfo.shn")))
+            catalog.npcSalePermissions=ReadNpcSalePermissions(await Read("BelongTypeInfo"));
+        return catalog;
     }
 
     public static InventoryItemCatalog FromTables(TableEntry itemTable, TableEntry matrix, TableEntry classTable)
@@ -134,7 +162,8 @@ public sealed class InventoryItemCatalog
                 PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range"),
                 Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),
                 MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type"),
-                BuyPrice=ReadPrice("BuyPrice"),BuyDemandLevel=ReadOptional("BuyDemandLv") };
+                BuyPrice=ReadPrice("BuyPrice"),BuyDemandLevel=ReadOptional("BuyDemandLv"),
+                SellPrice=ReadPrice("SellPrice"),BelongType=ReadOptional("BT_Inx") };
             if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
         }
         foreach (ushort id in ambiguous) items.Remove(id);

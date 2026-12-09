@@ -740,6 +740,45 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // Original NC_ITEM_SELL_REQ: bag slot u8 + requested lot u32.
+        // Partial and whole plain-stack sale share the same durable transaction.
+        // Native sold-item history and repurchase are separate pending mechanisms.
+        public bool TryHandleMerchantSale(FiestaPacket packet,ZonePortalSettings settings,
+            ZoneInventorySettings inventorySettings,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                !ZoneMerchantCodec.TryReadSale(packet,out var slot,out var lot)) return false;
+            IReadOnlyList<FiestaPacket> Refuse(ushort code)=>new[]{ZoneInventoryCodec.Ack(0x3005,code)};
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            if(openMerchant is not { } menu || menu.Route!=route || state is null ||
+                state.Value.State.Hp==0 || !state.Value.State.Eligible ||
+                !WithinMerchantRange(state.Value.Position,menu.Origin) ||
+                settings.Merchants?.Find(menu.Npc.MobName) is null)
+            {CloseMerchant();reply=Refuse(0x382);return true;}
+            if(slot>=inventorySettings.BagCapacity){reply=Refuse(0x384);return true;}
+            var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
+            if(cell is null || inventorySettings.Catalog is not { } catalog ||
+                catalog.Find(cell.ItemId) is not { } item)
+            {reply=Refuse(0x383);return true;}
+            if(!catalog.CanNpcSell(cell.ItemId)){reply=Refuse(0x38F);return true;}
+            if(item.ItemClass is not (0 or 14) || item.SellPrice is not >0 ||
+                item.MaxLot is not >0 || lot==0 || cell.Lot<=0 || cell.Lot>item.MaxLot.Value)
+            {reply=Refuse(0x385);return true;}
+            int quantity=(int)Math.Min((uint)cell.Lot,lot);
+            long proceeds=checked(quantity*item.SellPrice.Value);
+            if(state.Value.Money is not long balance || proceeds>uint.MaxValue || proceeds>long.MaxValue-balance)
+            {reply=Refuse(0x382);return true;}
+            var address=new ZoneItemAddress(9,slot);
+            var delta=ZoneInventoryCodec.Cell(address,address,
+                quantity==cell.Lot?null:cell with {Lot=cell.Lot-quantity},inventorySettings.Attributes);
+            if(delta is null){reply=Refuse(0x383);return true;}
+            if(owner.Roster.SellOwnedMerchantLot(AccountId,WorldNumber,route,slot,lot,catalog)!=Outcome.Ok)
+            {reply=Refuse(0x382);return true;}
+            reply=new[]{delta,ZoneMerchantCodec.Balance(balance+proceeds),ZoneInventoryCodec.Ack(0x3005,0x381)};
+            return true;
+        }
+
         internal PortalRequest BeginZonePortal(int portalId, Func<int, PortalAccessProfile?> access) =>
             IsZoneLoaded && selected is CombatRoute route
                 ? owner.Roster.BeginOwnedPortal(AccountId, WorldNumber, route, portalId, access)

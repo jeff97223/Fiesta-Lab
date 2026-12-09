@@ -91,6 +91,11 @@ public static class ZoneGameplayTransport
                                 return new(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                             accepted=session.TryHandleMerchantPurchase(packet,portalSettings,inventorySettings,out reply);
                             break;
+                        case 0x3006:
+                            if(portalSettings is null || inventorySettings is null)
+                                return new(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
+                            accepted=session.TryHandleMerchantSale(packet,portalSettings,inventorySettings,out reply);
+                            break;
                         case 0x104E:
                             if (portalSettings?.RevivePoint is null)
                                 return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);

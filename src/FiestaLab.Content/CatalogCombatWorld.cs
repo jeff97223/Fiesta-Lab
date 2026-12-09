@@ -206,6 +206,26 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Atomic local sale of a plain stack; the merchant facade resolves the
+    // original unit price, permission and effective quantity before calling.
+    internal Outcome SellMerchantLot(CombatRoute route,ushort slot,ushort itemId,int quantity,long proceeds,
+        Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
+            !money.TryGetValue(route.CharacterId,out long balance)) return Outcome.Missing;
+        var state=Capture(route).State;
+        if(!state.Eligible || state.Hp==0 || proceeds<=0 || proceeds>long.MaxValue-balance)
+            return Outcome.Invalid;
+        var next=inventory.ConsumeBagLot(slot,itemId,quantity);
+        if(next is null) return Outcome.Invalid;
+        long remaining=balance+proceeds;
+        save(CaptureSnapshot(route) with {Inventory=next,Money=remaining});
+        money[route.CharacterId]=remaining;
+        inventories[route.CharacterId]=next;
+        return Outcome.Ok;
+    }
+
     // Trusted gameplay owner only; skill validation must precede committing a cost.
     internal Outcome SpendSpirit(CombatRoute route, int cost)
     {

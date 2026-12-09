@@ -33,6 +33,15 @@ public static class ZoneMerchantCodec
         return true;
     }
 
+    public static bool TryReadSale(FiestaPacket packet,out byte slot,out uint lot)
+    {
+        slot=0;lot=0;
+        if(packet.Opcode!=0x3006 || packet.Payload.Length!=5) return false;
+        slot=packet.Payload.Span[0];
+        lot=BinaryPrimitives.ReadUInt32LittleEndian(packet.Payload.Span[1..]);
+        return true;
+    }
+
     public static FiestaPacket Balance(long money)
     {
         if(money<0) throw new ArgumentOutOfRangeException(nameof(money));

@@ -255,6 +255,24 @@ public sealed class AccountCharacterRoster
         return world.PurchaseMerchantScroll(route,item.Id,item.BuyPrice.Value,capacity,store.Save,out acquired);
     }
 
+    // Initial sale path for the plain stack families already projected by P1.
+    // The calling merchant layer has validated the current NPC/menu.
+    public Outcome SellOwnedMerchantLot(long accountId,byte worldNumber,CombatRoute route,
+        ushort slot,uint requestedLot,InventoryItemCatalog catalog)
+    {
+        if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
+        var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
+        if(cell is null || requestedLot==0 ||
+            catalog.Find(cell.ItemId) is not {ItemClass:0 or 14,MaxLot:>0,SellPrice:>0} item ||
+            !catalog.CanNpcSell(cell.ItemId) || cell.Lot<=0 || cell.Lot>item.MaxLot.Value)
+            return Outcome.Invalid;
+        // Native stack sale caps an oversized request at the available lot.
+        int quantity=(int)Math.Min((uint)cell.Lot,requestedLot);
+        long proceeds=checked(quantity*item.SellPrice.Value);
+        if(proceeds>uint.MaxValue) return Outcome.Invalid;
+        return world.SellMerchantLot(route,slot,item.Id,quantity,proceeds,store.Save);
+    }
+
     // Original Zone skill-scroll path: class 11, type EXH, exact InxName
     // mapping, class/level and previous skill checks. This initial executable
     // slice covers only supported active combat skills, not passive/recipes.

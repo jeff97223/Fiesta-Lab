@@ -59,3 +59,7 @@ print("Reviewed inventory class mapping verified")
 fetch("77c38f154661ec46f14b715701059d6799139ffa 10065 NPCItemList/RouSkillRubi.txt")
 fetch("5e4977dda35093be05c45068a136b9063f7c7c98 3471 NPCItemList/RouT_Skill.txt")
 print("2 reviewed native NPC merchant tables verified")
+
+# Server-only item authority table; not a client checksum.
+fetch("1731750c104dc32c5bd196c6258625af63d622bb 576 BelongTypeInfo.shn")
+print("Reviewed native item sale authority verified")

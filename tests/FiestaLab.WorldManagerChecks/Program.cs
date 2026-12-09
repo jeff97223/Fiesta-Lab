@@ -1186,8 +1186,11 @@ try
     var shopRoster=new AccountCharacterRoster(shopRoot,shopWorld,shopStore,xpBands,classStats:classCatalog,combatSkills:combatSkillCatalog);
     if(shopRoster.Create(939,1,0,102,"ShopArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
         throw new Exception("Missing merchant character");
-    shopStore.Save(shopStore.Load(102)! with {Money=100,Level=3,Experience=xpBands.At(3).PreviousExperience,
-        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp)});
+    // Test fixture supplies a previously looted stack, not money or a skill grant.
+    var shopBefore=shopStore.Load(102)!;
+    shopStore.Save(shopBefore with {Money=0,Level=3,Experience=xpBands.At(3).PreviousExperience,
+        Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp),
+        Inventory=new CharacterInventory(shopBefore.Inventory!.Cells.Append(new CharacterItemCell(9,10,3500,8)).ToArray())});
     var shopManager=new WorldSessions(transfers,shopRoster,1);
     var shopSession=shopManager.Open(transfers.Issue(new WorldTransferIdentity(939,"shoparcher",1)),"shoparcher")
         ?? throw new Exception("Missing shop session");
@@ -1202,34 +1205,64 @@ try
     var clickShop=new FiestaLibReloaded.Networking.FiestaPacket(0x200A,new byte[]{0xBC,0x42});
     var buyAim=new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x38,0x18,1,0,0,0});
     Check(shopSession.TryHandleMerchantPurchase(buyAim,merchantSettings,scrollSettings,out var noShop) &&
-        noShop.Single().Payload.Span.SequenceEqual(new byte[]{4,2}) && shopStore.Load(102)!.Money==100,
+        noShop.Single().Payload.Span.SequenceEqual(new byte[]{4,2}) && shopStore.Load(102)!.Money==0,
         "purchase without an open merchant is refused");
     Check(shopSession.TryOpenMerchant(clickShop,merchantSettings,out var shopOpen) &&
         shopOpen.Single().Opcode==0x3C0A && shopOpen.Single().Payload.Span.SequenceEqual(ZoneMerchantCodec.SkillShop(17084,rubi).Payload.Span),
         "NPC click opens its original skill-shop list");
     Check(shopSession.TryHandleMerchantPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x38,0x18,2,0,0,0}),
         merchantSettings,scrollSettings,out var badLot) && badLot.Single().Payload.Span.SequenceEqual(new byte[]{3,2}) &&
-        shopStore.Load(102)!.Money==100,"unsupported multi-scroll request cannot debit funds");
+        shopStore.Load(102)!.Money==0,"unsupported multi-scroll request cannot debit funds");
+    Check(itemCatalog.Find(3500) is {SellPrice:6,BelongType:0,MaxLot:50} &&
+        itemCatalog.CanNpcSell(3500) && !itemCatalog.CanNpcSell(46003),
+        "native sell price and BelongTypeInfo permissions are loaded");
+    var sellSeven=new FiestaLibReloaded.Networking.FiestaPacket(0x3006,new byte[]{10,7,0,0,0});
+    Check(ZoneMerchantCodec.TryReadSale(sellSeven,out var saleSlot,out var saleLot) &&
+        saleSlot==10 && saleLot==7 &&
+        !ZoneMerchantCodec.TryReadSale(new FiestaLibReloaded.Networking.FiestaPacket(0x3006,new byte[]{10}),out _,out _),
+        "sale request carries native slot and lot, not a supplied price");
+    Check(shopSession.TryHandleMerchantSale(new FiestaLibReloaded.Networking.FiestaPacket(0x3006,new byte[]{10,0,0,0,0}),
+        merchantSettings,scrollSettings,out var zeroSale) &&
+        zeroSale.Single().Opcode==0x3005 && shopStore.Load(102)!.Money==0,
+        "zero quantity sale does not credit the wallet");
+    Check(shopSession.TryHandleMerchantSale(sellSeven,merchantSettings,scrollSettings,out var sold) &&
+        sold.Select(x=>(int)x.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3005}) &&
+        sold[0].Payload.Span.SequenceEqual(new byte[]{10,36,10,36,0xAC,0x0D,1}) &&
+        sold[1].Payload.Span.SequenceEqual(new byte[]{42,0,0,0,0,0,0,0}) &&
+        sold[2].Payload.Span.SequenceEqual(new byte[]{0x81,3}) &&
+        shopStore.Load(102)!.Money==42 &&
+        shopStore.Load(102)!.Inventory!.Cells.Single(c=>c.Box==9 && c.Slot==10).Lot==1,
+        "partial sale funds original scroll purchase atomically at six copper each");
     Check(shopSession.TryHandleMerchantPurchase(buyAim,merchantSettings,scrollSettings,out var bought) &&
         bought.Select(x=>(int)x.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3004}) &&
-        bought[1].Payload.Span.SequenceEqual(new byte[]{59,0,0,0,0,0,0,0}) &&
+        bought[1].Payload.Span.SequenceEqual(new byte[]{1,0,0,0,0,0,0,0}) &&
         bought[2].Payload.Span.SequenceEqual(new byte[]{1,2}) &&
-        shopStore.Load(102)!.Money==59 && shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.ItemId==6200),
+        shopStore.Load(102)!.Money==1 && shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.ItemId==6200),
         "wire purchase commits original price, item, balance and success ack");
     Check(shopSession.TryHandleMerchantPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x3003,new byte[]{0x4C,0x18,1,0,0,0}),
         merchantSettings,scrollSettings,out var tooDear) && tooDear.Single().Payload.Span.SequenceEqual(new byte[]{11,2}) &&
-        shopStore.Load(102)!.Money==59,"merchant keeps funds on insufficient balance");
+        shopStore.Load(102)!.Money==1,"merchant keeps funds on insufficient balance");
     shopSession.CloseMerchant();
     Check(shopSession.TryHandleMerchantPurchase(buyAim,merchantSettings,scrollSettings,out var closedShop) &&
-        closedShop.Single().Payload.Span.SequenceEqual(new byte[]{4,2}) && shopStore.Load(102)!.Money==59,
+        closedShop.Single().Payload.Span.SequenceEqual(new byte[]{4,2}) && shopStore.Load(102)!.Money==1,
         "closing shop invalidates later purchase requests");
     ushort boughtSlot=shopStore.Load(102)!.Inventory!.Cells.Single(c=>c.ItemId==6200).Slot;
     Check(shopSession.TryHandleSkillScrollUse(new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{(byte)boughtSlot,9}),scrollSettings,0,out _) &&
         shopSession.TickSkillScroll(scrollSettings,scrollDue).Any(x=>x.Opcode==0x4804) &&
         shopStore.Load(102)!.LearnedSkills!.Contains((ushort)4000) &&
-        !shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.ItemId==6200) && shopStore.Load(102)!.Money==59,
+        !shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.ItemId==6200) && shopStore.Load(102)!.Money==1,
         "naturally purchased scroll is learned and consumed without fixture injection");
-    Check(shopSession.Close()==Outcome.Ok,"merchant scenario saves on disconnect");
+    Check(shopSession.TryOpenMerchant(clickShop,merchantSettings,out _) &&
+        shopSession.TryHandleMerchantSale(new FiestaLibReloaded.Networking.FiestaPacket(0x3006,new byte[]{10,50,0,0,0}),
+        merchantSettings,scrollSettings,out var lastSale) &&
+        lastSale[0].Payload.Span.SequenceEqual(new byte[]{10,36,10,36,255,255}) &&
+        shopStore.Load(102)!.Money==7 &&
+        !shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==10),
+        "oversized sale consumes only the remaining available lot");
+    Check(shopSession.TryHandleMerchantSale(sellSeven,merchantSettings,scrollSettings,out var replaySale) &&
+        replaySale.Single().Opcode==0x3005 && shopStore.Load(102)!.Money==7,
+        "repeated sale of empty cell cannot duplicate money");
+    Check(shopSession.Close()==Outcome.Ok && shopStore.Load(102)!.Money==7,"merchant scenario saves on disconnect");
     // Exercise the real session-owned skill dispatcher, not a second damage implementation.
     var wireMageRoot=Path.Combine(root,"wire-mage");
     var wireMageWorld=SpellWorld();
@@ -2167,7 +2200,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=327) throw new Exception("Unexpected check count");
+if(count!=333) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
