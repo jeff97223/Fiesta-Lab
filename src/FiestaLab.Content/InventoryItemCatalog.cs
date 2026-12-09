@@ -7,7 +7,13 @@ namespace FiestaLab.Content;
 
 // The minimum item definition for P1. Keep raw equip and class codes; no inferred combat modifiers.
 public sealed record InventoryItemDefinition(ushort Id, string IndexName, int ItemClass,
-    int EquipCode, int UseClass, int RequiredLevel);
+    int EquipCode, int UseClass, int RequiredLevel)
+{
+    public int? MinPhysical { get; init; }
+    public int? MaxPhysical { get; init; }
+    public int? PhysicalArmour { get; init; }
+    public int? AttackRange { get; init; }
+}
 
 public sealed class InventoryItemCatalog
 {
@@ -95,6 +101,9 @@ public sealed class InventoryItemCatalog
             if (string.IsNullOrWhiteSpace(index)) continue;
             var def = new InventoryItemDefinition((ushort)id, index, MobCatalog.Number(row, "Class"),
                 MobCatalog.Number(row, "Equip"), MobCatalog.Number(row, "UseClass"), MobCatalog.Number(row, "DemandLv"));
+            int? ReadOptional(string key) => row.ContainsKey(key) ? MobCatalog.Number(row,key) : null;
+            def = def with { MinPhysical = ReadOptional("MinWC"), MaxPhysical = ReadOptional("MaxWC"),
+                PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range") };
             if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
         }
         foreach (ushort id in ambiguous) items.Remove(id);
