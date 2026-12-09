@@ -26,3 +26,34 @@ public static class Na2016CapturedStarterAttributes
         _ => null
     };
 }
+
+
+// Candidate for the plain starter inventory model: no per-instance upgrade, title,
+// random option, socket or expiry exists in that model. ItemInfo supplies the class
+// and equip slot. The 2016 class-5 layout is corroborated by D03 §1.3 and the
+// existing sword capture; other weapon IDs are not independently wire-validated.
+public static class Na2016PlainStarterAttributes
+{
+    public static byte[]? Resolve(CharacterStarterCatalog catalog, InitialItemCell cell)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (cell.Lot != 1 || catalog.FindItemDefinition(cell.ItemId) is not { } item)
+            return null;
+        if (item.Class == 5 && (cell.Box == 9 ||
+            (cell.Box == 8 && item.Equip == cell.Slot)))
+        {
+            var bytes = new byte[65];
+            // Three empty monster-licence entries, each ushort ID + uint kill count.
+            for (int i = 0; i < 3; i++)
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(
+                    bytes.AsSpan(7 + 6 * i), ushort.MaxValue);
+            // No monster title; empty user title and three empty gem sockets.
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(25), ushort.MaxValue);
+            bytes.AsSpan(48, 9).Fill(byte.MaxValue);
+            return bytes;
+        }
+        // Keep the observed starter vault profile until its class initializer
+        // is independently established. Do not assign weapon fields to other items.
+        return Na2016CapturedStarterAttributes.Resolve(cell);
+    }
+}
