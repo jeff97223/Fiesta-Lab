@@ -50,7 +50,7 @@ try
     // admission or artificial combat statistics. Start at the original gate
     // to isolate portal/population composition from walking across RouN.
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
-        9110,9011,includeForest:true);
+        9110,9011,includeForest:true,combatSeed:1);
     var rt = two.Runtime;
     int forest = two.ForestMapId ?? throw new Exception("Missing forest");
     Check(rt.World.RegisteredCount==2 && rt.World.LoadedCount==0 && two.Portals is not null &&
@@ -157,28 +157,57 @@ try
     byte[] requestBody=new byte[4];
     BinaryPrimitives.WriteUInt16LittleEndian(requestBody,skill.Id);
     BinaryPrimitives.WriteUInt16LittleEndian(requestBody.AsSpan(2),target);
-    int now=1;
-    Check(combat.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,requestBody),10000,now,out var firstCast) &&
-        firstCast.Any(p=>p.Opcode==0x2452) && rt.World.Health(forest,candidate.RuntimeId).Hp<candidate.Health.Hp &&
-        rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value.Spirit!.Value.Current<before.Spirit!.Value.Current,
-        "original Magic Missile damages real spawned mob and consumes real SP");
-    var killPackets=firstCast.ToList();
-    bool killed=!rt.World.Health(forest,candidate.RuntimeId).Alive;
-    if(!killed)
+    var definition=definitions[candidate.DefinitionId];
+    var stats=before.ClassStats ?? throw new InvalidDataException("Missing original Mage stats");
+    var power=rt.Data.CombatSkills.Weapon(mageKit.WeaponId) ?? throw new InvalidDataException("Missing original staff power");
+    Console.WriteLine($"Original target {definition.Name}: Lv={definition.Level}, HP={definition.MaxHp}, " +
+        $"Men={definition.MentalPower}, MR={definition.MagicResistance}, mage SP={before.Spirit!.Value.Current}");
+    Check(definition.Level>=2 && FiestaLab.EmuZone.EmuZoneDamage.ResolveMagicSkill(stats.Level,stats.Intelligence,
+        power.Minimum,power.Maximum,definition.Level,definition.MentalPower!.Value,definition.MagicResistance!.Value,
+        skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,skill.HitRate,500)==0,
+        "regression: previous fixed roll prevents level-one Mage hitting original level-two-or-higher mobs");
+    int now=1, nextMagic=1;
+    var killPackets=new List<FiestaPacket>();
+    bool killed=false, castHit=false, spentSpirit=false;
+    for(;now<=100 && !killed;now++)
     {
-        if(!combat.TryHandleTargetRequest(new FiestaPacket(0x2401,targetBody),10000,out _) ||
-            !combat.TryHandleNormalAttackCommand(new FiestaPacket(0x242B,Array.Empty<byte>()),10000,out _))
-            throw new InvalidOperationException("Cannot begin normal attack");
-        for(;now<=100 && !killed;now++)
+        if(now>1)
         {
             var frame=rt.World.Tick(now).Single(t=>t.MapId==forest);
             _=combat.SyncMobSight(10000,frame);
             if(rt.World.Capture(combatRoute.Value).State.Hp==0) break;
+        }
+        var previous=rt.World.Health(forest,candidate.RuntimeId);
+        bool cast=false;
+        if(now>=nextMagic)
+        {
+            int spBefore=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
+            if(!combat.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,requestBody),10000,now,out var packets))
+                throw new InvalidOperationException("Malformed original spell request");
+            if(packets.Any(p=>p.Opcode==0x2435))
+            {
+                cast=true;
+                killPackets.AddRange(packets);
+                var hpAfter=rt.World.Health(forest,candidate.RuntimeId);
+                int spAfter=rt.World.Capture(combatRoute.Value).Spirit!.Value.Current;
+                Console.WriteLine($"Original cast tick={now}: mobHP={previous.Hp}->{hpAfter.Hp}; SP={spBefore}->{spAfter}");
+                spentSpirit |= spBefore-spAfter==skill.Sp;
+                castHit |= hpAfter.Hp<previous.Hp && packets.Any(p=>p.Opcode==0x2452);
+                killed=!hpAfter.Alive;
+                nextMagic=now+Math.Max(1,(Math.Max(skill.CooldownMs,skill.GroupCooldownMs)+99)/100);
+            }
+            else if(now==1)
+                Console.WriteLine("Original first cast reply: "+string.Join(",",packets.Select(p=>$"{p.Opcode:X4}:{Convert.ToHexString(p.Payload.Span)}")));
+        }
+        if(!killed && !cast && now+5<nextMagic &&
+            combat.TryHandleNormalAttackCommand(new FiestaPacket(0x242B,Array.Empty<byte>()),10000,out _))
+        {
             var hit=combat.TickNormalAttack(10000,now,500,out var packets);
             killPackets.AddRange(packets);
             killed=hit.Hit?.Killed==true;
         }
     }
+    Check(castHit && spentSpirit,"original Magic Missile damages real spawned mob and consumes real SP");
     var afterKill=rt.Roster.CaptureOwned(combatAccount,1,combatRoute.Value)!.Value;
     Console.WriteLine($"Original combat: {definitions[candidate.DefinitionId].Name} HP={candidate.Health.Hp}; " +
         $"player HP={afterKill.State.Hp}; XP={afterKill.State.Progress.Experience}; killed={killed}");
@@ -211,7 +240,7 @@ try
         "original combat XP and loot persist after reconnection");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 39) throw new InvalidOperationException("Unexpected check count");
+    if (count != 40) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
