@@ -139,7 +139,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             world.RouteOf(id) is { } route && roster.CombatLoadout(route.Identity) is { } loadout
                 ? new PortalAccessProfile(loadout.Stats.Level,false) : null;
         var portals = new ZonePortalSettings(data.Npcs,data.Mobs,runtime.Settings.ResolveMapName,
-            runtime.Settings.ResolveMapId,(a,b)=>a!=b && world.IsRegistered(a) && world.IsRegistered(b),Access);
+            runtime.Settings.ResolveMapId,(a,b)=>a!=b && world.IsRegistered(a) && world.IsRegistered(b),Access,
+            RevivePoint: id=>data.Fields.OrdinaryRevivePoint(id) is { } p && world.IsRegistered(p.MapId) ? p : null);
         return new(runtime,town,nav,population) { ForestMapId=forest,Portals=portals,PlacementReports=reports };
     }
 }
