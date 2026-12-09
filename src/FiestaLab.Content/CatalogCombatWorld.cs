@@ -247,6 +247,39 @@ public sealed class CatalogCombatWorld
         generation = identity.Session;
         return Outcome.Ok;
     }
+    // Ordinary death-menu resurrection, not an arbitrary player teleport.
+    internal Outcome Revive(CombatRoute route,int destinationId,PursuitPoint arrival)
+    {
+        OutsideTick();
+        if(!Current(route)) return Outcome.Missing;
+        if(!registered.Contains(destinationId)) return Outcome.Invalid;
+        var source=loaded[route.MapId];
+        var state=source.Roster.Capture(route.Identity);
+        if(state.Hp!=0) return Outcome.Invalid;
+        var next=new TargetIdentity(route.Identity.Handle,checked(generation+1));
+        int hp=(int)Math.Max(1L,(long)state.MaxHp*307/1024);
+        Outcome result;
+        if(destinationId==route.MapId)
+            result=source.RevivePlayer(route.Identity,next,arrival,hp);
+        else
+        {
+            var destination=Prepare(destinationId,out bool exists);
+            result=destination.AcceptPlayer(next,arrival,state with {Hp=hp});
+            if(result!=Outcome.Ok) return result;
+            if(!source.Roster.Remove(route.Identity))
+            {
+                destination.Roster.Remove(next);
+                throw new InvalidOperationException("Source revive invariant broken");
+            }
+            if(!exists) loaded.Add(destinationId,destination);
+        }
+        if(result!=Outcome.Ok) return result;
+        routes[route.CharacterId]=new(route.CharacterId,destinationId,next);
+        prompts.Remove(route.CharacterId);
+        generation=next.Session;
+        return Outcome.Ok;
+    }
+
     public bool Leave(CombatRoute route)
     {
         OutsideTick();
