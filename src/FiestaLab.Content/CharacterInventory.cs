@@ -73,14 +73,16 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         return null;
     }
 
-    // First domain operation: move a whole stack to an empty bag cell.
-    // No implicit merge, grant, deletion, or equipment policy.
+    // Zone.c sp_ItemReloc: move to empty cell or exchange different item IDs.
+    // Same-item merge/split needs MaxLot and attribute-aware rules.
     internal CharacterInventory? MoveBagStack(ushort source, ushort destination)
     {
-        if (source == destination || destination > 1023) return null;
+        if (source == destination || source > 1023 || destination > 1023) return null;
         var item = Cells.SingleOrDefault(c => c.Box == 9 && c.Slot == source);
-        if (item is null || Cells.Any(c => c.Box == 9 && c.Slot == destination)) return null;
+        var other = Cells.SingleOrDefault(c => c.Box == 9 && c.Slot == destination);
+        if (item is null || other?.ItemId == item.ItemId) return null;
         return new CharacterInventory(Cells.Select(c => c == item
-            ? c with { Slot = destination } : c).ToArray()).Copy();
+            ? c with { Slot = destination } : c == other
+                ? c with { Slot = source } : c).ToArray()).Copy();
     }
 }

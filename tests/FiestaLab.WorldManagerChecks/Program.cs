@@ -1075,10 +1075,10 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(targetBody.AsSpan(7))==liveHealth.MaxHp &&
           targetBody[27]==60 && targetBody[28]==1 && targetBody[29]==0,
           "target reply projects authoritative HP and level in exact layout");
-    Check(!initialSession.TryHandleTargetRequest(TargetRequest(mappedNpc),10000,out var npcTarget) &&
-          npcTarget.Count==0 && !initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),1,out var farTarget) &&
+    Check(initialSession.TryHandleTargetRequest(TargetRequest(mappedNpc),10000,out var npcTarget) &&
+          npcTarget.Count==0 && initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),1,out var farTarget) &&
           farTarget.Count==0 && initialSession.ResolveSelectedMob(1) is null,
-          "noncombat and out-of-sight target requests refused");
+          "unresolved target requests ignored without disconnect");
     Check(!initialSession.TryHandleTargetRequest(new FiestaLibReloaded.Networking.FiestaPacket(0x2401,new byte[]{1}),10000,out var invalidTarget) &&
           invalidTarget.Count==0 && initialSession.ResolveSelectedMob(10000)==1,
           "malformed target request does not replace valid selection");
@@ -1099,7 +1099,14 @@ try
     Check(initialSession.TryHandleNormalAttackCommand(stopAttack,10000) &&
           initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing,
           "stop cancels normal attack");
-    Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000),"normal attack active before transfer");
+    Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000) &&
+          initialSession.TryHandleTargetRequest(new FiestaLibReloaded.Networking.FiestaPacket(0x2408,Array.Empty<byte>()),10000,out var untarget) &&
+          untarget.Count==1 && untarget[0].Opcode==0x243D &&
+          initialSession.ResolveSelectedMob(10000) is null &&
+          initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing,
+          "native untarget cancels selection and active attack");
+    Check(initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),10000,out _) &&
+          initialSession.TryHandleNormalAttackCommand(startAttack,10000),"normal attack active before transfer");
     var handleFixture=new ZoneEntityHandles();
     Check(handleFixture.Mob(500)==1 && handleFixture.Mob(500)==1 &&
           handleFixture.Mob(501)==2 && handleFixture.Npc(500)==17084 &&
@@ -1170,7 +1177,8 @@ try
         nearMob=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(secondBurst[30].Payload.Span[1..]);
     }
     finally { entryListener.Stop(); }
-    Check(!initialSession.TryHandleNormalAttackCommand(startAttack,10000) &&
+    Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000) &&
+          initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing &&
           initialSession.TryHandleTargetRequest(TargetRequest(nearMob),10000,out _) &&
           initialSession.TryHandleNormalAttackCommand(startAttack,10000),
           "new map requires fresh target selection");
@@ -1597,9 +1605,20 @@ try
                 unequipAck.Opcode==0x3013 && unequipAck.Payload.Span.SequenceEqual(new byte[]{0xC1,2}),
                 "TCP unequip transfers original sword into bag and clears appearance");
             await MoveBag(2,3);
+            var swappedFirst=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var swappedSecond=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var occupiedAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
-            Check(occupiedAck.Opcode==0x300C && occupiedAck.Payload.Span.SequenceEqual(new byte[]{0x42,2}),
-                "unsupported occupied bag move refuses without changing cells");
+            Check(swappedFirst.Opcode==0x3001 && swappedSecond.Opcode==0x3001 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(swappedFirst.Payload.Span[4..])==250 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(swappedSecond.Payload.Span[4..])==46003 &&
+                occupiedAck.Opcode==0x300C && occupiedAck.Payload.Span.SequenceEqual(new byte[]{0x41,2}),
+                "native occupied bag exchange swaps both distinct items");
+            await MoveBag(2,3);
+            _=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            _=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var restoreSwap=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            Check(restoreSwap.Opcode==0x300C && restoreSwap.Payload.Span.SequenceEqual(new byte[]{0x41,2}),
+                "reverse exchange restores bag without duplication");
             await MoveBag(2,48);
             var outOfBagAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(outOfBagAck.Opcode==0x300C && outOfBagAck.Payload.Span.SequenceEqual(new byte[]{0x42,2}),
@@ -1698,7 +1717,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=258) throw new Exception("Unexpected check count");
+if(count!=260) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

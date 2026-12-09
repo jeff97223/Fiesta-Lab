@@ -101,6 +101,7 @@ public static class ZoneGameplayTransport
                             accepted = session.TryHandleStanceCommand(packet, out reply);
                             break;
                         case 0x2401:
+                        case 0x2408:
                             accepted = session.TryHandleTargetRequest(packet, sightRadius, out reply);
                             break;
                         case 0x2440:

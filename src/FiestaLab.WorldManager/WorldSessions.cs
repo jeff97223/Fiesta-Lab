@@ -604,9 +604,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             out IReadOnlyList<FiestaPacket> reply)
         {
             reply = Array.Empty<FiestaPacket>();
-            if (!IsZoneLoaded || selected is not CombatRoute route ||
-                !ZoneTargetCodec.TryReadRequest(packet, out ushort handle))
-                return false;
+            if (!IsZoneLoaded || selected is not CombatRoute route) return false;
+            // Zone NA2016: NC_BAT_UNTARGET_REQ=8, empty body.
+            if (packet.Opcode == 0x2408)
+            {
+                if (!packet.Payload.IsEmpty) return false;
+                if (normalAttackActive)
+                    reply = Array.AsReadOnly(new[] { ZoneNormalAttackCodec.EncodeStop(Handle) });
+                selectedTarget = null;
+                normalAttackActive = false;
+                return true;
+            }
+            if (!ZoneTargetCodec.TryReadRequest(packet, out ushort handle)) return false;
             if (handle == ushort.MaxValue)
             {
                 selectedTarget = null;
@@ -615,11 +624,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 return true;
             }
             int? id = owner.HandlesFor(route.MapId).ResolveMob(handle);
-            if (id is null) return false;
+            // Well-formed unresolved targets do not terminate the session.
+            if (id is null) return true;
             var mobs = owner.Roster.CaptureOwnedVisibleMobs(AccountId, WorldNumber, route, radius);
-            if (mobs is null) return false;
+            if (mobs is null) return true;
             var mob = mobs.FirstOrDefault(m => m.RuntimeId == id.Value);
-            if (mob.RuntimeId == 0) return false;
+            if (mob.RuntimeId == 0) return true;
             ushort order = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
             FiestaPacket response;
             try { response = ZoneTargetCodec.EncodeMob(handle, mob, order); }
@@ -703,7 +713,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 normalAttackActive = false;
                 return true;
             }
-            if (packet.Opcode != 0x242B || ResolveSelectedMob(radius) is null) return false;
+            if (packet.Opcode != 0x242B) return false;
+            if (ResolveSelectedMob(radius) is null)
+            {
+                normalAttackActive = false;
+                return true;
+            }
             if (!normalAttackActive)
             {
                 attackSequence = unchecked((byte)(attackSequence + 1));
@@ -913,7 +928,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             var source = At(from);
             var destination = At(to);
-            if (source is null || (destination is not null && packet.Opcode != 0x300F)) return true;
+            if (source is null || (destination is not null && packet.Opcode == 0x3012)) return true;
+            // Native irm_Exchange swaps differing bag items. Same-item merge requires
+            // original MaxLot and attribute-aware relocation.
+            if (packet.Opcode == 0x300B && destination?.ItemId == source.ItemId) return true;
             var moved = source with { Box = to.Box, Slot = to.Slot };
             var displaced = destination is null ? null : destination with { Box = from.Box, Slot = from.Slot };
             var first = ZoneInventoryCodec.Cell(to, from, displaced, settings.Attributes);
