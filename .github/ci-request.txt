@@ -150,3 +150,5 @@ M026 | full | 2026-12-07 | final unified runtime and original NPC orientation co
 2026-12-09 — P1: regression after NA2016 inventory exchange persistence test a3d1d136
 
 2026-12-09 P1 verify all 80 inventory persistence checks and count guard d6f7195
+
+2026-12-09 P1 multiple drop foundation and NA2016 rate rules 1b02a3c
