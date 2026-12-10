@@ -194,3 +194,5 @@ M026 | world | 2026-12-09 | local session cancellation isolation and monotonic a
 M026 | world | 2026-12-09 | wire existing combat autosave to completed gameplay ticks and shared JSON store
 
 M026 | full | 2026-12-09 | connect existing bounded fair mob pathfinding to playable map factory
+
+M026 | full | 2026-12-09 | native per-item ground loot deadlines, release and handle retirement

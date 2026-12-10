@@ -1675,6 +1675,12 @@ try
           handleFixture.ResolveNpc(1) is null && handleFixture.Mob(0) is null &&
           new ZoneEntityHandles().ResolveMob(1) is null,
           "stable typed and map-local allocation");
+    var lootHandles=new ZoneEntityHandles();
+    for(int i=1;i<=3000;i++) _=lootHandles.Drop(i);
+    Check(lootHandles.Drop(3001) is null,"ground item handle pool respects live objects");
+    lootHandles.RetireMissingDrops(id=>id!=1);
+    Check(lootHandles.Drop(3001)==10500 && lootHandles.Drop(2)==10501,
+        "expired out-of-sight item frees its handle without recycling a live object");
     for(int i=501;i<756;i++) _=handleFixture.Npc(i);
     Check(handleFixture.Npc(755)==17339 && handleFixture.Npc(756) is null &&
           handleFixture.Npc(500)==17084,"NPC pool exhaustion fails without reusing live handles");
@@ -2278,7 +2284,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=341) throw new Exception("Unexpected check count");
+if(count!=343) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

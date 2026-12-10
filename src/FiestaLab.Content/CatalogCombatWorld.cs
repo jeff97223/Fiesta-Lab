@@ -121,6 +121,10 @@ public sealed class CatalogCombatWorld
         return loaded[route.MapId].CaptureVisibleItemDrops(route.Identity, radius);
     }
 
+    // Trusted projection lookup: distinguish absence from merely out of sight.
+    internal bool GroundDropExists(int mapId, long dropId) =>
+        loaded.TryGetValue(mapId, out var map) && map.FindDrop(dropId).HasValue;
+
     // Read-only inputs for damage callbacks, also during the serial simulation tick.
     // No map/roster mutation or client-supplied identity is involved.
     internal (int CharacterId, byte Level, CharacterInventory? Inventory)? CombatInputs(TargetIdentity identity)

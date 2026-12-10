@@ -131,7 +131,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                     new(3,10,5),new(2,5),1),
                 500,playerStepBudget:_=>12,useDataAttackTiming:true,
                 magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000),
-                rollDrops:RollRewards);
+                rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??
+                    throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id));
         },portalPlan,[town,forest],(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)

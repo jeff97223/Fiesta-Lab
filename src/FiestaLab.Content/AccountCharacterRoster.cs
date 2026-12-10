@@ -222,6 +222,9 @@ public sealed class AccountCharacterRoster
         return world.CaptureVisibleItemDrops(route, radius);
     }
 
+    // Called only by the trusted map-handle owner, not a client request.
+    public bool GroundDropExists(int mapId, long dropId) => world.GroundDropExists(mapId, dropId);
+
     public IReadOnlyList<VisibleMob>? CaptureOwnedVisibleMobs(long accountId, byte worldNumber,
         CombatRoute route, int radius)
     {

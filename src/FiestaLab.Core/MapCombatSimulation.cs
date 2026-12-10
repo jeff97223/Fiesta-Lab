@@ -17,9 +17,19 @@ public readonly record struct MapMobReward(int Experience, bool DropToken)
     // contain zero or several independent drops, including identical item IDs.
     public Func<TargetIdentity, IReadOnlyList<MapItemReward>>? RollItems { get; init; }
 }
+// Native ItemInfoServer values are milliseconds. Zone converts with integer truncation.
+public readonly record struct MapDropLifetime(uint LootingMs, uint VanishMs)
+{
+    public long ReleaseTenths => LootingMs / 100L;
+    public long VanishTenths => VanishMs / 100L;
+}
 public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Owner, PursuitPoint Position)
 {
     public MapItemReward? Item { get; init; }
+    public long? ReleaseAt { get; init; }
+    public long? EraseAfter { get; init; }
+    public bool IsPublic { get; init; }
+    public bool CanLoot(TargetIdentity collector) => IsPublic || Owner == collector;
 }
 public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth Health, bool Killed)
 {
@@ -46,6 +56,10 @@ public sealed class MapCombatSimulation
     private readonly HashSet<MobActor> owned = new();
     private readonly Dictionary<long, MapLootDrop> drops = new();
     private long lastDropId;
+    private readonly Func<ushort, MapDropLifetime>? itemLifetime;
+    // Process only due events, even when mob simulation sleeps. Remove scheduled
+    // events on pickup so long-lived deadlines cannot retain collected objects.
+    private readonly SortedSet<(long Due, long Id, bool Erase)> dropEvents = new();
     private readonly IMobTargeting selector;
     private readonly IMapPlayerAttackResolver? playerAttacks;
     private readonly IMobNavigation navigation;
@@ -62,7 +76,8 @@ public sealed class MapCombatSimulation
 
     public MapCombatSimulation(int mapId, int bucketSize, IMobTargeting selector,
         IMobNavigation navigation, Func<int, PursuitPoint, PursuitPoint, bool> visible,
-        IMapPlayerAttackResolver? playerAttacks = null, bool sleepEmptyMaps = false)
+        IMapPlayerAttackResolver? playerAttacks = null, bool sleepEmptyMaps = false,
+        Func<ushort, MapDropLifetime>? itemLifetime = null)
     {
         if (bucketSize is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(bucketSize));
         Roster = new(mapId);
@@ -72,6 +87,7 @@ public sealed class MapCombatSimulation
         this.visible = visible ?? throw new ArgumentNullException(nameof(visible));
         this.playerAttacks = playerAttacks;
         this.sleepEmptyMaps = sleepEmptyMaps;
+        this.itemLifetime = itemLifetime;
     }
     private void OutsideTick()
     {
@@ -255,15 +271,28 @@ public sealed class MapCombatSimulation
             entry.Reward.Item is { } item ? [item] : entry.Reward.DropToken ? [null] : [];
         if (rewards.Any(item => item is { IsValid: false }))
             throw new InvalidOperationException("Invalid rolled item reward");
+        // Resolve all durations before mutating health, experience or drop state.
+        var lifetimes = rewards.Select(item => item.HasValue && itemLifetime is not null
+            ? (MapDropLifetime?)itemLifetime(item.Value.ItemId) : null).ToArray();
         _ = checked(lastDropId + rewards.Length);
         long? dropId = rewards.Length == 0 ? null : lastDropId + 1;
         entry.Actor.ObserveDamage(attacker, applied, ratePermille, nowTenths);
         mobs[mobId] = (entry.Actor, entry.Strike, entry.Facing, health, entry.Reward);
         if (xp > 0) Roster.SetExperience(attacker, nextXp);
-        foreach (var itemReward in rewards)
+        for (int i = 0; i < rewards.Length; i++)
         {
             long id = ++lastDropId;
-            drops.Add(id, new(id, mobId, attacker, entry.Actor.Position) { Item = itemReward });
+            var drop = new MapLootDrop(id, mobId, attacker, entry.Actor.Position) { Item = rewards[i] };
+            if (lifetimes[i] is { } lifetime)
+            {
+                long release = (long)nowTenths + lifetime.ReleaseTenths;
+                long erase = (long)nowTenths + lifetime.VanishTenths;
+                drop = drop with { ReleaseAt = release, EraseAfter = erase };
+                dropEvents.Add((release, id, false));
+                // Native so_Routine erases only when current tick > EraseTime.
+                dropEvents.Add((erase + 1, id, true));
+            }
+            drops.Add(id, drop);
         }
         settledEmpty = false;
         lastEvent = nowTenths;
@@ -307,7 +336,7 @@ public sealed class MapCombatSimulation
         if (!drops.TryGetValue(dropId, out var drop) ||
             Roster.Find(collector) is not TargetCandidate c || !c.Alive || !c.Eligible)
             return Outcome.Missing;
-        if (drop.Owner != collector) return Outcome.NotOwner;
+        if (!drop.CanLoot(collector)) return Outcome.NotOwner;
         long dx = (long)c.X - drop.Position.X, dy = (long)c.Y - drop.Position.Y;
         if (dx * dx + dy * dy > (long)range * range) return Outcome.OutOfRange;
         if (!visible(MapId, new(c.X, c.Y), drop.Position)) return Outcome.Blocked;
@@ -322,15 +351,34 @@ public sealed class MapCombatSimulation
             if (accept is not null) return Outcome.Invalid;
             if (!Roster.CollectToken(collector)) return Outcome.Full;
         }
-        drops.Remove(dropId);
+        RemoveDrop(dropId);
         return Outcome.Ok;
     }
 
-    // Explicit host cleanup; no automatic expiry timer in this prototype.
+    private bool RemoveDrop(long id)
+    {
+        if (!drops.Remove(id, out var drop)) return false;
+        if (drop.ReleaseAt is long release) dropEvents.Remove((release, id, false));
+        if (drop.EraseAfter is long erase) dropEvents.Remove((erase + 1, id, true));
+        return true;
+    }
+
+    private void AdvanceDrops(int nowTenths)
+    {
+        while (dropEvents.Count != 0 && dropEvents.Min.Due <= nowTenths)
+        {
+            var next = dropEvents.Min;
+            dropEvents.Remove(next);
+            if (next.Erase) RemoveDrop(next.Id);
+            else if (drops.TryGetValue(next.Id, out var drop))
+                drops[next.Id] = drop with { IsPublic = true };
+        }
+    }
+
     public bool ExpireDrop(long dropId)
     {
         OutsideTick();
-        return drops.Remove(dropId);
+        return RemoveDrop(dropId);
     }
 
     public MapCombatTick Tick(int nowTenths)
@@ -339,6 +387,7 @@ public sealed class MapCombatSimulation
         if (nowTenths < 0 || nowTenths <= lastTick || nowTenths < lastEvent)
             throw new ArgumentException("Invalid map tick");
         lastTick = nowTenths;
+        AdvanceDrops(nowTenths);
         LastPathFrame = default;
         if (mobs.Count == 0)
             return new(MapId, nowTenths, 0, 0, Array.Empty<MapMobTick>());

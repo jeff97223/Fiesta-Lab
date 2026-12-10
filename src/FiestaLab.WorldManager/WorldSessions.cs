@@ -46,7 +46,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
-        private readonly Dictionary<ushort, long> advertisedDrops = new();
+        private readonly Dictionary<ushort, (long Id, bool CanLoot)> advertisedDrops = new();
         private readonly Dictionary<int, VisibleMob> advertisedMobs = new();
         private readonly HashSet<int> movingMobs = new();
         private readonly Dictionary<int, byte> mobSwingIndices = new();
@@ -927,18 +927,20 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var drops = owner.Roster.CaptureOwnedVisibleItemDrops(AccountId, WorldNumber, route, radius);
             if (drops is null) return Array.Empty<FiestaPacket>();
             var handles = owner.HandlesFor(route.MapId);
-            var current = new Dictionary<ushort, long>();
+            handles.RetireMissingDrops(id => owner.Roster.GroundDropExists(route.MapId, id));
+            var current = new Dictionary<ushort, (long Id, bool CanLoot)>();
             var additions = new List<byte[]>();
             foreach (var drop in drops)
             {
                 if (drop.Position.X < 0 || drop.Position.Y < 0 ||
                     handles.Drop(drop.Id) is not ushort handle || handles.Mob(drop.MobId) is not ushort mobHandle)
                     continue;
-                current.Add(handle, drop.Id);
-                if (!advertisedDrops.TryGetValue(handle, out long previous) || previous != drop.Id)
-                    additions.Add(ZoneLootCodec.EncodeRecord(handle, drop, mobHandle, drop.Owner == route.Identity));
+                var state = (drop.Id, drop.CanLoot(route.Identity));
+                current.Add(handle, state);
+                if (!advertisedDrops.TryGetValue(handle, out var previous) || previous != state)
+                    additions.Add(ZoneLootCodec.EncodeRecord(handle, drop, mobHandle, state.Item2));
             }
-            var replies = advertisedDrops.Where(kv => !current.TryGetValue(kv.Key, out long id) || id != kv.Value)
+            var replies = advertisedDrops.Where(kv => !current.TryGetValue(kv.Key, out var state) || state.Id != kv.Value.Id)
                 .Select(kv => ZoneLootCodec.Remove(kv.Key)).ToList();
             foreach (var batch in additions.Chunk(255))
                 replies.Add(ZoneLootCodec.OnField(batch));
@@ -957,13 +959,14 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 return false;
             ushort handle = BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span);
             reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x34B, missingHandle: handle) });
-            if (!advertisedDrops.TryGetValue(handle, out long dropId)) return true;
+            if (!advertisedDrops.TryGetValue(handle, out var advertised)) return true;
+            long dropId = advertised.Id;
             var drops = owner.Roster.CaptureOwnedVisibleItemDrops(AccountId, WorldNumber, route, sightRadius);
             var drop = drops?.FirstOrDefault(d => d.Id == dropId);
             if (drop is not MapLootDrop found || found.Id <= 0 ||
                 found.Item is not MapItemReward item || !item.IsValid) return true;
             reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x345) });
-            if (found.Owner != route.Identity) return true;
+            if (!found.CanLoot(route.Identity)) return true;
             reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x343) });
             var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route);
             if (settings.Catalog is not { } catalog || catalog.Find(item.ItemId) is null || inventory is null)

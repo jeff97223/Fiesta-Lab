@@ -334,6 +334,12 @@ try
     Check(ground.Item is MapItemReward reward && expected.Rewards.SequenceEqual(new[]{reward}),
         "actual loot matches the seeded original rule and quantity, not a guaranteed reward");
     var groundReward=ground.Item!.Value;
+    var duration=originalDrops.LifetimeFor(groundReward.ItemId);
+    Check(duration is { } native && ground.ReleaseAt is long release && ground.EraseAfter is long erase &&
+        release-native.ReleaseTenths==erase-native.VanishTenths &&
+        erase-native.VanishTenths==now-1,
+        "actual original item uses its own ItemInfoServer release and vanish delays");
+    Console.WriteLine($"Original drop lifetime: item={groundReward.ItemId}, looting_ms={duration?.LootingMs}, vanish_ms={duration?.VanishMs}");
     // A ranged kill need not occur within pickup range. Walk to the drop using
     // the same owned movement step/budget instead of teleporting the character.
     for(int step=0;step<80 && Distance(rt.World.Capture(combatRoute.Value).Position,ground.Position)>100L*100;step++,now++)
@@ -436,7 +442,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 60) throw new InvalidOperationException("Unexpected check count");
+    if (count != 61) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

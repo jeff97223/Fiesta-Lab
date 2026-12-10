@@ -29,6 +29,13 @@ public sealed class ZoneEntityHandles
         return null;
     }
 
+    // Keep out-of-sight drops allocated while they still exist.
+    public void RetireMissingDrops(Func<long, bool> exists)
+    {
+        ArgumentNullException.ThrowIfNull(exists);
+        foreach (long id in itemDrops.Keys.Where(id => !exists(id)).ToArray()) RetireDrop(id);
+    }
+
     public void RetireDrop(long runtimeId)
     {
         if (itemDrops.Remove(runtimeId, out ushort handle)) usedDrops.Remove(handle);

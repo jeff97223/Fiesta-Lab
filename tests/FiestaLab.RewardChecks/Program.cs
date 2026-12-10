@@ -108,8 +108,33 @@ multi.AddMob(2,Actor(1),new(2,5),damage,maxHp:1,
     reward:new MapMobReward(2,false){RollItems=_=>Array.Empty<MapItemReward>()});
 Check(multi.ApplyPlayerHit(2,a,1,1000,2) is {Killed:true,DropId:null,ExperienceAwarded:2} &&
     multi.DropCount==2,"zero random drops does not suppress earned XP");
+// Native solo ground-item deadlines: floor milliseconds/100, release >=, erase >.
+var timed = new MapCombatSimulation(1,64,selector,nav,(_,_,_)=>true,
+    sleepEmptyMaps:true,itemLifetime:_=>new(299,599));
+timed.Roster.Add(a,10,0,100); timed.Roster.Add(b,10,0,100);
+timed.AddMob(1,Actor(1),new(2,5),damage,maxHp:1,
+    reward:new MapMobReward(0,false){Item=new MapItemReward(3000,1)});
+long td=timed.ApplyPlayerHit(1,a,1,1000,10).DropId!.Value;
+Check(timed.FindDrop(td) is { ReleaseAt:12,EraseAfter:15,IsPublic:false },"native milliseconds truncate into separate deadlines");
+timed.Tick(11);
+Check(timed.TryLootItem(td,b,100,_=>Outcome.Ok)==Outcome.NotOwner,"reservation remains before deadline");
+timed.Tick(12);
+Check(timed.FindDrop(td) is {IsPublic:true} publicDrop && publicDrop.CanLoot(b),"reservation released at inclusive native threshold");
+Check(timed.TryLootItem(td,b,100,_=>Outcome.Full)==Outcome.Full,"public loot still requires inventory capacity");
+timed.Roster.Remove(a); timed.Roster.Remove(b);
+timed.Tick(15);
+Check(timed.FindDrop(td).HasValue,"item survives at exact erase tick");
+timed.Tick(16);
+Check(timed.FindDrop(td) is null && timed.DropCount==0,"expiry runs even without connected players");
+timed.Roster.Add(b,10,0,100);
+timed.AddMob(2,Actor(1),new(2,5),damage,maxHp:1,
+    reward:new MapMobReward(0,false){Item=new MapItemReward(3000,1)});
+long td2=timed.ApplyPlayerHit(2,b,1,1000,17).DropId!.Value;
+Check(timed.TryLootItem(td2,b,100,_=>Outcome.Ok)==Outcome.Ok,"owner collects before release");
+timed.Tick(30);
+Check(timed.FindDrop(td2) is null && timed.DropCount==0,"collected drop is not recreated by timers");
 Console.WriteLine($"{count} map reward checks passed");
-if (count != 29) throw new Exception("Unexpected check count");
+if (count != 37) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {

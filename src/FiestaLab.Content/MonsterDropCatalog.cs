@@ -27,6 +27,9 @@ public sealed class MonsterDropCatalog
     private readonly Dictionary<string, InventoryItemDefinition[]> members;
     private readonly Dictionary<string, MobDropRow[]> mobs;
     private readonly InventoryItemCatalog items;
+    private readonly Dictionary<ushort, MapDropLifetime> lifetimes;
+    public MapDropLifetime? LifetimeFor(ushort id) =>
+        lifetimes.TryGetValue(id, out var value) ? value : null;
     // Zone-owned table counters, shared across spawns of the same species/state.
     // The original decrements the finite count after both rate gates, before item construction.
     private readonly Dictionary<(MobDropRow Row,int Index),int> remaining = new();
@@ -40,9 +43,10 @@ public sealed class MonsterDropCatalog
 
     private MonsterDropCatalog(Dictionary<string, DropGroupRow[]> groups,
         Dictionary<string, InventoryItemDefinition[]> members, Dictionary<string, MobDropRow[]> mobs,
-        InventoryItemCatalog items, HashSet<ushort> mismatches)
+        InventoryItemCatalog items, HashSet<ushort> mismatches, Dictionary<ushort, MapDropLifetime> lifetimes)
     {
         this.groups = groups; this.members = members; this.mobs = mobs; this.items = items;
+        this.lifetimes = lifetimes;
         NameMismatchIds = Array.AsReadOnly(mismatches.Order().ToArray());
         UnresolvedGroups = mobs.Values.SelectMany(x => x).SelectMany(x => x.Rules)
             .Where(x => x.RawRate > 0 && !groups.ContainsKey(x.Group)).Select(x => x.Group)
@@ -193,6 +197,18 @@ public sealed class MonsterDropCatalog
             throw new InvalidDataException("Unexpected item server table");
         var membership = new Dictionary<string, Dictionary<ushort, InventoryItemDefinition>>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<int>();
+        var lifetimes = new Dictionary<ushort, MapDropLifetime>();
+        bool hasLooting = server.Schema.Columns.Any(c => c.Name == "looting");
+        bool hasVanish = server.Schema.Columns.Any(c => c.Name == "Vanish");
+        if (hasLooting != hasVanish) throw new InvalidDataException("Incomplete ground item timing fields");
+        static uint Duration(Dictionary<string, object?> row, string key) =>
+            row.TryGetValue(key, out var raw) ? raw switch
+            {
+                byte n => n, ushort n => n, uint n => n, int n when n >= 0 => (uint)n,
+                long n when n >= 0 && n <= uint.MaxValue => (uint)n,
+                ulong n when n <= uint.MaxValue => (uint)n,
+                _ => throw new InvalidDataException("Invalid item duration " + key)
+            } : throw new InvalidDataException("Missing item duration " + key);
         var mismatches = new HashSet<ushort>();
         foreach (var row in server.Rows)
         {
@@ -208,6 +224,7 @@ public sealed class MonsterDropCatalog
                 mismatches.Add((ushort)id);
                 continue;
             }
+            if (hasLooting) lifetimes.Add(item.Id, new(Duration(row, "looting"), Duration(row, "Vanish")));
             foreach (string column in new[] {"DropGroupA","DropGroupB"})
             {
                 if (!row.TryGetValue(column, out var raw) || raw is not string group)
@@ -283,6 +300,6 @@ public sealed class MonsterDropCatalog
             .ToDictionary(g => g.Key,g => g.ToArray(),StringComparer.OrdinalIgnoreCase),
             membership.ToDictionary(x => x.Key,x => x.Value.Values.OrderBy(i => i.Id).ToArray(),StringComparer.OrdinalIgnoreCase),
             mobRows.GroupBy(x => x.Mob,StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key,g => g.ToArray(),StringComparer.OrdinalIgnoreCase),items,mismatches);
+                .ToDictionary(g => g.Key,g => g.ToArray(),StringComparer.OrdinalIgnoreCase),items,mismatches,lifetimes);
     }
 }

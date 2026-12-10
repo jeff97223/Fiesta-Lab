@@ -56,7 +56,8 @@ public sealed class CatalogCombatMap
         Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime, int rollPermille,
         bool sleepEmptyMaps = true, bool fastEmptyFrames = true,
         Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate, Func<int>? magicRoll = null, Func<int>? physicalRoll = null,
-        Func<MobDefinition,string?,TargetIdentity,IReadOnlyList<MapItemReward>>? rollDrops = null)
+        Func<MobDefinition,string?,TargetIdentity,IReadOnlyList<MapItemReward>>? rollDrops = null,
+        Func<ushort, MapDropLifetime>? itemLifetime = null)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -76,7 +77,7 @@ public sealed class CatalogCombatMap
         this.impactPolicy = impactPolicy;
         var attacks = new EmuZonePlayerAttackResolver(playerRules, playerAttack,
             id => instances[id].Definition.Defense, roll, physicalRoll);
-        map = new MapCombatSimulation(mapId, bucketSize, new EmuZoneTargeting(fastEmptyFrames), navigation, visible, attacks, sleepEmptyMaps);
+        map = new MapCombatSimulation(mapId, bucketSize, new EmuZoneTargeting(fastEmptyFrames), navigation, visible, attacks, sleepEmptyMaps, itemLifetime);
     }
 
     public void Spawn(int id, string name, PursuitPoint position, int facing = 0) =>
