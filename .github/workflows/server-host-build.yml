@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/server-host-build.yml'
       - 'src/FiestaLab.ServerHost/**'
+      - 'src/FiestaLab.Login/Na2016ProtocolTable.cs'
+      - 'src/FiestaLab.Login/FiestaRollingCipher.cs'
       - 'tests/FiestaLab.ServerHostChecks/**'
       - 'src/FiestaLab.Content/GameDataCatalog.cs'
       - 'src/FiestaLab.WorldManager/ZoneSightCodec.cs'
@@ -101,6 +103,8 @@ jobs:
       - name: Verify packaged diagnostics against original two-map data
         shell: pwsh
         run: |
+          & ./out/server-host/FiestaLab.ServerHost.exe --check-protocol | Tee-Object -FilePath out/server-host/VALIDATION-PROTOCOL.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./out/server-host/FiestaLab.ServerHost.exe --check-roun .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./out/server-host/FiestaLab.ServerHost.exe --check-world .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION-WORLD.txt
@@ -108,9 +112,11 @@ jobs:
           "Commit: $env:GITHUB_SHA" | Set-Content out/server-host/BUILD.txt
           @'
           Fiesta Lab — offline preparation diagnostics (not proof of live playability).
+          Use: FiestaLab.ServerHost.exe --check-protocol
+          The verified native NA2016 transport table is embedded; no Shine Engine archive is needed.
           Use: FiestaLab.ServerHost.exe --check-roun "<reviewed server 9Data/Shine directory>"
           Use: FiestaLab.ServerHost.exe --check-world "<reviewed server 9Data/Shine directory>"
-          Both diagnostic commands read the supplied data and use disposable temporary saves.
+          The two data diagnostic commands read the supplied data and use disposable temporary saves.
           The two-map diagnostic checks the original portal, population, revive coordinates
           and reconnect; it starts at the gate for the transfer test, not a walking test.
           These diagnostics start no network listeners and do not test client admission.

@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/windows-client-test-build.yml'
       - 'tools/patch_fiestalib_framing.py'
+      - 'src/FiestaLab.LoginHost/**'
+      - 'src/FiestaLab.Login/Na2016ProtocolTable.cs'
+      - 'src/FiestaLab.Login/FiestaRollingCipher.cs'
+      - 'tests/FiestaLab.TransportChecks/**'
 permissions:
   contents: read
 jobs:
@@ -56,21 +60,24 @@ jobs:
           Get-Content diagnostic-default.txt
           if (!(Select-String -Path diagnostic-default.txt -SimpleMatch 'live authentication unavailable' -Quiet)) { throw 'Missing unavailable status' }
           exit 0
+      - name: Verify packaged native transport table offline
+        run: |
+          & ./out/windows-diagnostic/FiestaLab.LoginHost.exe --check-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Add diagnostic instructions and build identity
         run: |
           @'
           FIESTA LAB - WINDOWS PREPARATION / VERSION DIAGNOSTIC
           This is NOT a playable server. World and Zone libraries were compiled separately,
           not attached to this executable. Live security integration remains unavailable.
-          No client, game data, native server binaries or protocol configuration included.
+          No client, game data or native server binaries included.
+          The native NA2016 transport table is embedded; no Shine Engine archive is needed.
           No installation or administrator privileges needed for this self-contained diagnostic.
           No Windows services, SQL configuration or client files are modified.
           Do not repeat the already verified version test unless troubleshooting a specific regression.
-          Optional isolated local use:
-          FiestaLab.LoginHost.exe --version-diagnostic <reviewed Shine Engine archive>
-          Use the existing isolated lab with port 9010 free and fictional credentials only.
-          The program exits after version verification; SecurityUnavailable is expected.
-          No world ticket, account admission or gameplay is provided.
+          Offline table integrity check: FiestaLab.LoginHost.exe --check-protocol
+          The existing --version-diagnostic entry point has no archive argument.
+          Live NA2016 authentication and gameplay are not validated by these checks.
           '@ | Set-Content out/windows-diagnostic/README.txt -Encoding utf8
           "Commit: $env:GITHUB_SHA" | Set-Content out/windows-diagnostic/BUILD.txt
           Copy-Item diagnostic-default.txt out/windows-diagnostic/

@@ -1,9 +1,7 @@
-using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using FiestaLab.Content;
 using FiestaLab.Core;
 using FiestaLab.Login;
@@ -11,9 +9,16 @@ using FiestaLab.ServerHost;
 using FiestaLab.WorldManager;
 using FiestaLibReloaded.Networking;
 
-if (args.Length == 3 && args[0] == "--play")
+if (args.Length == 1 && args[0] == "--check-protocol")
 {
-    return await RunPlayableServerAsync(args[1], args[2]);
+    byte[] verified = Na2016ProtocolTable.LoadVerified();
+    Console.WriteLine($"NA2016 protocol table verified: {verified.Length} bytes, SHA-256 {Na2016ProtocolTable.ExpectedSha256}");
+    return 0;
+}
+
+if (args.Length == 2 && args[0] == "--play")
+{
+    return await RunPlayableServerAsync(args[1]);
 }
 
 if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world"))
@@ -21,7 +26,7 @@ if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world"))
     Console.WriteLine("Fiesta Lab ServerHost");
     Console.WriteLine("Mode diagnostic : FiestaLab.ServerHost --check-roun <dossier 9Data/Shine>");
     Console.WriteLine("Diagnostic deux cartes : FiestaLab.ServerHost --check-world <dossier 9Data/Shine>");
-    Console.WriteLine("Mode serveur    : FiestaLab.ServerHost --play <dossier 9Data/Shine> <Shine-engine-archive.zip>");
+    Console.WriteLine("Mode serveur    : FiestaLab.ServerHost --play <dossier 9Data/Shine>");
     return 2;
 }
 
@@ -124,12 +129,12 @@ catch (Exception ex) when (ex is IOException or InvalidDataException or Unauthor
 }
 finally { temporary.Delete(recursive: true); }
 
-static async Task<int> RunPlayableServerAsync(string shineDirectory, string archivePath)
+static async Task<int> RunPlayableServerAsync(string shineDirectory)
 {
     byte[] protocolTable;
     try
     {
-        protocolTable = ReadProtocolTable(archivePath);
+        protocolTable = Na2016ProtocolTable.LoadVerified();
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidDataException)
     {
@@ -202,32 +207,4 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory, string arch
     }
 
     return 0;
-}
-
-static byte[] ReadProtocolTable(string archivePath)
-{
-    const string entryName = "github" + ".com/shine-o/shine.engine.emulator@v0.0.0-20211101191415-525a05cc333f/configs/login.yml";
-    const string tableSha256 = "619CA7372ECEA39F2F168A2CC516FC89A71F7DC95F0CCE87FFE908EC842D76DF";
-    if (new FileInfo(archivePath).Length > 8 * 1024 * 1024)
-        throw new InvalidDataException("Archive exceeds diagnostic limit.");
-    using var zip = ZipFile.OpenRead(archivePath);
-    var entries = zip.Entries.Where(e => e.FullName == entryName).ToArray();
-    if (entries.Length != 1 || entries[0].Length > 65536)
-        throw new InvalidDataException("Missing or invalid protocol configuration.");
-    using var stream = entries[0].Open();
-    using var reader = new StreamReader(stream);
-    var buffer = new char[65537];
-    int count = reader.ReadBlock(buffer, 0, buffer.Length);
-    if (count == buffer.Length)
-        throw new InvalidDataException("Configuration exceeds limit.");
-    string config = new(buffer, 0, count);
-    var match = Regex.Match(config, @"(?m)^\s*xorKey:\s*""([0-9a-fA-F]+)""\s*$");
-    var limit = Regex.Match(config, @"(?m)^\s*xorLimit:\s*499\s*$");
-    if (!match.Success || !limit.Success)
-        throw new InvalidDataException("Missing protocol table or wrong cycle length.");
-    var table = Convert.FromHexString(match.Groups[1].Value);
-    if (table.Length != FiestaRollingCipher.TableSize ||
-        !string.Equals(Convert.ToHexString(SHA256.HashData(table)), tableSha256, StringComparison.Ordinal))
-        throw new InvalidDataException("Protocol table fingerprint mismatch.");
-    return table;
 }

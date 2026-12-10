@@ -1,4 +1,5 @@
 using FiestaLab.Login;
+using System.Security.Cryptography;
 using System.Net;
 using System.Net.Sockets;
 using FiestaLibReloaded.Networking;
@@ -312,8 +313,30 @@ rollingTable[498] ^= 0xFF;
 byte[] isolatedByte = { 0 };
 isolated.Transform(isolatedByte);
 Check(isolatedByte[0] == initial, "connection owns its protocol table and state");
+// Native table: verify all bytes independently against the fingerprint recorded in M026.
+var native = Na2016ProtocolTable.LoadVerified();
+Check(native.Length == 499 &&
+      Convert.ToHexString(SHA256.HashData(native)) == "619CA7372ECEA39F2F168A2CC516FC89A71F7DC95F0CCE87FFE908EC842D76DF",
+    "embedded native NA2016 table length and SHA-256 match original binaries");
+var nativeCipher = new FiestaRollingCipher(native, 0);
+byte[] nativeCycle = new byte[499];
+nativeCipher.Transform(nativeCycle);
+Check(Convert.ToHexString(SHA256.HashData(nativeCycle)) == "619CA7372ECEA39F2F168A2CC516FC89A71F7DC95F0CCE87FFE908EC842D76DF",
+    "native transform produces the exact original table over one full cycle");
+byte[] nativeNext = new byte[2];
+nativeCipher.Transform(nativeNext);
+Check(nativeNext.SequenceEqual(native.Take(2)), "native transform wraps after 499 bytes");
+var nativeSplit = new FiestaRollingCipher(native, 498);
+byte[] nativeHead = new byte[1], nativeTail = new byte[3];
+nativeSplit.Transform(nativeHead);
+nativeSplit.Transform(nativeTail);
+Check(nativeHead[0] == native[498] && nativeTail.SequenceEqual(native.Take(3)),
+    "native transform preserves state across chunks at the wrap boundary");
+native[0] ^= 0xFF;
+Check(Na2016ProtocolTable.LoadVerified().SequenceEqual(nativeCycle),
+    "native table loader returns an independent verified copy");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 44) throw new InvalidOperationException("Unexpected check count");
+if (count != 49) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
