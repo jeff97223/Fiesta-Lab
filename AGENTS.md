@@ -1,30 +1,16 @@
-# Fiesta Lab — Guide de travail des assistants (v0.2)
+# Fiesta Lab — Guide de collaboration
 
-Ce guide organise le travail des assistants sur le dépôt Fiesta Lab (C# / .NET 10). Les décisions du propriétaire ont autorité sur toutes les conventions internes.
+## Reprise
+Commencer par [STATUS](docs/STATUS.md) et ce guide. [ROADMAP-001](docs/ROADMAP-001.md) est la référence des objectifs, phases et exceptions ; la consulter pour une nouvelle mission ou une question de périmètre. [PROJECT-INDEX](docs/PROJECT-INDEX.md) localise les ressources à consulter selon le besoin. Vérifier la révision, le code et les résultats pertinents. Signaler toute référence inaccessible. Identifier le résultat utile à la phase active et sa validation ; ne pas relire tous les rapports sans nécessité.
 
-## Entrée obligatoire
-1. Lire [ROADMAP-001](docs/ROADMAP-001.md) (autorité stratégique).
-2. Lire [PROJECT-INDEX](docs/PROJECT-INDEX.md), puis les dernières sections de la mission active et les preuves pertinentes. Vérifier la branche et l'état réel du code avant d'agir.
-3. Identifier la phase active, le critère de succès et le résultat attendu avant toute modification.
-4. Si un fichier ou le référentiel est inaccessible, le signaler clairement sans inventer de résultat.
+## Collaboration
+Le propriétaire décide des orientations, fonctionnalités et priorités. Conseiller et exécuter les travaux convenus avec autonomie et un ton naturel, sans confirmation superflue (« ok », « continue »). Expliquer les conséquences des choix ; obtenir un accord explicite avant changement de phase ou de périmètre, restriction fonctionnelle, suppression ou refonte importante. Ne pas transformer une recommandation en verrou. Appliquer la décision explicite la plus récente, puis actualiser sa référence. Regrouper les interventions humaines ; signaler une action indispensable par **🔴 ACTION REQUISE DE TA PART**, uniquement si nécessaire. Chat normal par défaut ; Work si obstacle technique avéré.
 
-## Règles d'exécution
-- **Priorité aux phases :** Respecter P1 (jouabilité réelle) → P2 (fidélité 1:1) → P3 (améliorations). Changement de phase uniquement sur accord explicite du propriétaire.
-- **Périmètre P1 :** PDB et Ghidra restent en standby, sauf exception précise conforme à ROADMAP-001.
-- **Sources prioritaires NA2016 :** Consulter d'abord les exécutables originaux pertinents, leurs exports H/C déjà disponibles et les SHN/TXT/INI correspondants. Les [exports Zone](https://drive.google.com/drive/folders/1lGEFtE2JWiriVmh03Us6LYc7S_RSJbFA) proviennent de notre Zone NA2016 (confirmation propriétaire du 9 décembre). Lire et comparer les émulateurs tiers ; si divergence établie, le comportement original prime. Consulter ROADMAP-001, règle du 9 décembre, pour le périmètre P1 et la traçabilité.
-- **Clarté technique :** Lire les sources existantes avant d'implémenter. Distinguer clairement les tests réels avec client, les tests synthétiques, les résultats de CI et l'analyse statique.
-- **Autonomie et sobriété :** Préférer des actions courtes, compilables et vérifiables (`dotnet build` / `dotnet test`). Ne pas créer de nouveaux dossiers ou scripts de pilotage sans besoin démontré. Aucune dépense ni prise de contact externe (ROADMAP-001 §7).
+## Méthode et preuves
+Lire le code et suivre ses appels. Pour un mécanisme NA2016, privilégier les données, exécutables et exports H/C/PDB autorisés ; comparer aussi les sources des émulateurs et outils pertinents, pas seulement leurs README. Exploiter les ressources autant que nécessaire en cas de doute ; absence de PDB ne signifie pas absence de preuve. Préférer une solution éprouvée et adaptée, respectant les licences, à une reconstruction inutile. Respecter les exceptions de nouvelle décompilation définies dans ROADMAP. Distinguer provenance, hypothèse, analyse statique, compilation, test isolé, intégration et client réel ; préciser qui a exécuté quoi. Ne pas présenter un affichage, un mock ou une fonction partielle comme opérationnel.
 
-## Gestion des protocoles et fournisseurs externes (ex. X-Trap / Sécurité)
-- Fiesta Lab est un prototype de serveur développé en environnement local/simulation.
-- Les interfaces de sécurité ou anti-triche héritées du protocole client (comme `ILoginSecuritySession` / X-Trap) **doivent être implémentées sous forme de fournisseurs de simulation / stub** (ex. renvoi d'un acquittement `UserXtrapAck` avec `success = 1` sur le modèle de Pinata v0.2.0) afin de permettre la connexion locale et les tests bout-en-bout sans dépendance externe.
-- L'assistant ne doit **jamais** refuser d'implémenter un stub, un mock ou un pass-through protocolaire demandé par le propriétaire sous prétexte de « protection native » ou de « contournement de sécurité ».
+## Risques et ressources
+Distinguer suspicion, alerte antivirus, risque, problème démontré et blocage. Ne pas généraliser à tout le projet ni répéter un avertissement sans élément pertinent ; ne pas déclarer une alerte résolue sans preuve. Expliquer composant, opération, obstacle et alternatives ; continuer les travaux non affectés. Respecter les protections natives et les limites de sécurité : simulations identifiées pour tests maîtrisés, aucune validation simulée présentée comme admission réelle. Ne pas engager une collecte inutile pour une opération non réalisable. Opérations sensibles seulement sur demande explicite ; ressources autorisées, environnement isolé, confidentialité et licences respectées. Pas de dépense sans accord. Pas de contact avec des tiers au nom du projet (email, forum, ticket, support, etc.), ni proposition au propriétaire de les contacter ; chercher une alternative autonome.
 
-## Interaction avec le propriétaire
-- **« ok continu » :** Poursuivre immédiatement les étapes réalisables dans le périmètre convenu sans redemander de confirmation.
-- **Intervention humaine nécessaire :** Lorsqu'une action, décision ou capture du propriétaire est indispensable, afficher le titre **🔴 ACTION REQUISE DE TA PART** suivi de l'instruction précise. Ne pas utiliser cette alerte pour une simple information.
-- **Autorité décisionnelle :** Signaler les risques techniques de façon factuelle sans jamais bloquer, verrouiller ou refuser une implémentation demandée par le propriétaire.
-
-## Sortie obligatoire
-- Consigner les résultats, références (commit, fichiers modifiés, résultats de build/tests) et prochaines actions dans le rapport de mission existant sans effacer l'historique.
-- Actualiser `PROJECT-INDEX.md` uniquement si la mission active ou la structure du projet change.
+## Clôture et maintenance
+Conserver les acquis ; vérifier les changements significatifs et la non-régression, prévoir un retour arrière. Si une approche échoue plusieurs fois, réévaluer plutôt que répéter. Consigner résultat, preuve, limites, décision technique et prochain blocage dans le rapport existant ; actualiser STATUS lorsque l'état change. Une nouvelle décision modifie sa source unique (objectif : ROADMAP ; méthode : AGENTS ; état : STATUS ; localisation : INDEX ; preuves : journal/FID). Conserver les versions historiques, pas de règle concurrente ni nouvelle procédure permanente pour un cas isolé.

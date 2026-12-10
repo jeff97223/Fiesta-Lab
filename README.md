@@ -1,17 +1,16 @@
-# Fiesta Lab v0.1-alpha — M010-P0
-29 novembre 2026. Prototype original C#/.NET 10, sans code ni données de jeu tiers. Non compilé : aucun SDK disponible dans le conteneur, DNS Microsoft inaccessible. GitHub Actions est préparé mais non exécuté. Aucune dépense engagée.
+# Fiesta Lab
 
-## Portée
-Simulation monopropriétaire en mémoire : grille 32×32, obstacles ponctuels, un pas par commande, portée Manhattan, dégâts fixes, cooldown en ticks, XP unique, butin réservé au tueur, limite de sac, carte inactive sans joueur. Les constantes sont arbitraires pour tests synthétiques, pas des valeurs Fiesta. Pas d'authentification, réseau, IA, persistance, vrai SHN, respawn, multi-thread, vitesse réelle, expiration des drops ni compatibilité client. Les ID de mobs sont uniques durant la vie du monde; Leave perd l'état du joueur. Aucun usage en production.
+Émulateur C#/.NET 10 expérimental de Fiesta Online NA2016. Priorité : obtenir un parcours réellement jouable, puis valider la fidélité et développer les améliorations. Le moteur, le protocole et la persistance sont en développement ; ce n'est pas un serveur de production.
 
-## Validation cloud
-Dépôt privé Fiesta-Lab, branche main. Garder les dépenses GitHub à zéro avec arrêt sur limite si applicable, vérifier quota disponible. Actions > Fiesta Lab - validation du noyau > Run workflow. Déclenchement manuel uniquement, Linux standard, timeout 10 min, permissions contents:read, pas de secrets personnalisés ni d'exécutables tiers. Les actions officielles sont référencées par version majeure : figer les SHA après vérification avant un usage durable. Le runner est éphémère, pas un hébergement de jeu. Si le workflow est absent de main, le bouton peut manquer. Aucun résultat de tests C# tant qu'un run n'a pas eu lieu.
+## État
+Composition locale de deux cartes (RouN, RouCos01), création/sélection, IA et combat élémentaire, XP, objets simples et sauvegarde JSON. Validation principalement synthétique ; une session à la fois. Compatibilité client réelle et admission non validées. Résultats actualisés : [STATUS](docs/STATUS.md). Objectifs : [ROADMAP-001](docs/ROADMAP-001.md).
 
-## Validation locale facultative (SDK 10 déjà installé)
-    dotnet run --project tests/FiestaLab.Checks/FiestaLab.Checks.csproj -c Release
+## Diagnostics Windows
+Le paquet préparé par GitHub Actions est autonome (win-x64). Avec les fichiers de données originaux autorisés déjà disponibles :
+- `FiestaLab.ServerHost.exe --check-protocol` : vérification de la table réseau native intégrée.
+- `FiestaLab.ServerHost.exe --check-roun "<dossier 9Data/Shine>"` : diagnostic hors ligne de la carte de départ.
+- `FiestaLab.ServerHost.exe --check-world "<dossier 9Data/Shine>"` : diagnostic deux cartes, sauvegardes temporaires.
+Le mode `--play <dossier 9Data/Shine>` existe pour le développement local mais n'est pas certifié compatible avec le client réel. Les données de jeu et le client ne sont pas distribués avec le paquet. L'archive Shine Engine n'est plus nécessaire au transport. Le LoginHost séparé est un outil de diagnostic.
 
-## M009 — suites séparées (avant intégration)
-Les révisions exactes et empreintes des trois archives originales sont dans docs/upstream-lock.json. Ne pas exécuter automatiquement du code tiers. Examiner les sources, tests, scripts et fichiers MSBuild, puis compiler sur un runner éphémère séparé sans accès aux secrets. Commencer par les trois projets de FiestaLib (Networking, Config, Shn) et src/Fiesta.Emu.Zone/Fiesta.Emu.Zone.csproj; exécuter le test de framing M009 et les suites Emu Zone après revue. Consigner échecs, ignorés et tests connus rouges. Collab ensuite (dépendances externes). Ne pas contourner le blocage de l'archive NA2016 ni la lancer.
-
-## Suite
-M010-P1 : valider ce noyau, définir interfaces domaine/protocole/persistance, choisir une seule version client après obtention légale et sûre, puis importer des données SHN contrôlées. Remplacer la logique synthétique seulement par des règles vérifiées. Les références de M008/M009 restent intactes.
+## Développement
+[Guide de travail](AGENTS.md), [sources](src), [contrôles](tests), [outils](tools) et [Actions](https://github.com/jeff97223/Fiesta-Lab/actions). Les révisions amont sont dans [upstream-lock.json](docs/upstream-lock.json). Les builds s'appuient sur les dépendances épinglées et les workflows ; les runners CI ne sont pas des serveurs de jeu. Respecter les licences et la provenance ; le dépôt public ne confère pas de droits sur les données du jeu. L'historique des missions est conservé dans [docs](docs) et Git.
