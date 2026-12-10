@@ -17,7 +17,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         = new Dictionary<int, NavigablePopulationResult>();
 
     public static async Task<RouNPreparation> LoadAsync(string directory,
-        string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null, int? dropSeed = null)
+        string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null, int? dropSeed = null,
+        int autosaveIntervalTenths = 300)
     {
         if (worldPort == 0 || zonePort == 0 || worldPort == zonePort)
             throw new ArgumentException("Distinct nonzero service ports required");
@@ -54,7 +55,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             single.Register(town);
             return new(ServerRuntime.Compose(data, integrity, single, persistenceDirectory,
                 new LoginWorld(1, "FiestaLab", 6), worldPort,
-                id => id == town ? zonePort : null, Attributes, 10000), town, nav, population);
+                id => id == town ? zonePort : null, Attributes, 10000, autosaveIntervalTenths), town, nav, population);
         }
 
         int forest = data.Fields.ResolveOrdinary("RouCos01") ??
@@ -139,7 +140,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var world = assembly.World;
         var runtime = ServerRuntime.Compose(data,integrity,world,persistenceDirectory,
             new LoginWorld(1,"FiestaLab",6),worldPort,
-            id=>world.IsRegistered(id) ? zonePort : null,Attributes,10000);
+            id=>world.IsRegistered(id) ? zonePort : null,Attributes,10000,autosaveIntervalTenths);
         roster = runtime.Roster;
         PortalAccessProfile? Access(int id) =>
             world.RouteOf(id) is { } route && roster.CombatLoadout(route.Identity) is { } loadout

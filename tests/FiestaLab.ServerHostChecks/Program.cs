@@ -81,13 +81,20 @@ try
     catch (SocketException) { bindRefused = true; }
     Check(bindRefused && failedBinds == 1, "listener binding failure propagates without spinning");
 
+    Check(ServerRuntime.ReadAutosaveIntervalTenths(null)==300, "default autosave interval is 30 seconds");
+    Check(ServerRuntime.ReadAutosaveIntervalTenths("7")==70, "autosave interval configurable without rebuilding");
+    bool badInterval = false;
+    try { _ = ServerRuntime.ReadAutosaveIntervalTenths("0"); }
+    catch (ArgumentException) { badInterval = true; }
+    Check(badInterval, "invalid autosave configuration is reported");
+
     int firstId;
     using (var listeners = new LocalGameListeners(0, 0, 0))
     {
         Check(new[]{listeners.LoginPort, listeners.WorldPort, listeners.ZonePort}.Distinct().Count()==3,
             "three distinct TCP service endpoints are bound");
         var preparation = await RouNPreparation.LoadAsync(dataDirectory, temporary.FullName,
-            listeners.WorldPort, listeners.ZonePort);
+            listeners.WorldPort, listeners.ZonePort, autosaveIntervalTenths: 1);
         firstId = await Scenario(preparation, listeners, true, AdmissionCase.Authorized);
     }
     using (var listeners = new LocalGameListeners(0, 0, 0))
@@ -407,7 +414,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 54) throw new InvalidOperationException("Unexpected check count");
+    if (count != 58) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -431,6 +438,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
     var lobby = new TaskCompletionSource<WorldLobbyEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
     var entered = new TaskCompletionSource<CombatRouteAndPosition>(TaskCreationOptions.RunContinuationsAsynchronously);
     var gameplay = new TaskCompletionSource<GameplayTransportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var autosaveProof = new TaskCompletionSource<CombatCharacterSnapshot?>(TaskCreationOptions.RunContinuationsAsynchronously);
     FiestaConnection Transport(TcpClient accepted, TcpClient expected)
     {
         if (!Equals(accepted.Client.RemoteEndPoint, expected.Client.LocalEndPoint))
@@ -451,9 +459,19 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         async (w, z, session, route, token) =>
         {
             entered.TrySetResult(new(route.CharacterId, route.MapId, session.ZonePosition(), session.IsZoneLoaded));
+            // Change SP only in the first test-owned session; verify disk before
+            // closing, so the existing disconnect save cannot satisfy the check.
+            if (create && runtime.Roster.SpendOwnedSpirit(accountId,1,route,1)!=Outcome.Ok)
+                throw new InvalidOperationException("Fixture SP change failed");
             int tick = 0;
             var result = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                () => tick++, now => { _ = runtime.World.Tick(now); }, token);
+                () => tick++, now => { _ = runtime.World.Tick(now); }, token,
+                previousWorldTick: runtime.World.LastTickTenths, afterWorldTick: () =>
+                {
+                    var saved = runtime.Autosave.Advance();
+                    if (create && saved.Saved > 0 && !autosaveProof.Task.IsCompleted)
+                        autosaveProof.TrySetResult(new JsonCombatCharacterStore(temporary.FullName).Load(route.CharacterId));
+                });
             gameplay.TrySetResult(result);
         }, ct);
 
@@ -583,6 +601,14 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             loaded.Position == new PursuitPoint(start.X, start.Y) &&
             postLoad.Any(p => p.Opcode == 0x1C09) && runtime.World.PlayerCount == 1,
             "owned synthetic peer reaches actual RouN with original position and NPC projection");
+        if (create)
+        {
+            var snapshot = await autosaveProof.Task.WaitAsync(ct);
+            Check(snapshot is { } stored && stored.CharacterId==loaded.Id &&
+                stored.Spirit?.Current==runtime.Data.Characters.Find(1)!.Sp-1 &&
+                stored.MapId==loaded.Map && runtime.World.PlayerCount==1 && !host.IsCompleted,
+                "gameplay tick autosaves changed SP to the real JSON store before disconnect");
+        }
         await Send(wp, 0xFFFF, Array.Empty<byte>());
         var ended = await gameplay.Task.WaitAsync(ct);
         Check(ended.End == GameplayTransportEnd.UnsupportedWorldPacket &&

@@ -190,3 +190,5 @@ M026-combat-earned-scroll-full f382b4ae1256560f36236c5b6a5943b41bfd3c64
 2026-12-09 native NA2016 transport table integration; full regression
 
 M026 | world | 2026-12-09 | local session cancellation isolation and monotonic active simulation clock
+
+M026 | world | 2026-12-09 | wire existing combat autosave to completed gameplay ticks and shared JSON store

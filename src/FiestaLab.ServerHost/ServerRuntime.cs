@@ -15,21 +15,34 @@ public sealed class ServerRuntime
     public AccountCharacterRoster Roster { get; }
     public GameSessionHost Sessions { get; }
     public GameSessionSettings Settings { get; }
+    public CombatAutosave Autosave { get; }
 
     private ServerRuntime(GameDataCatalog data, CatalogCombatWorld world,
-        AccountCharacterRoster roster, GameSessionSettings settings)
+        AccountCharacterRoster roster, GameSessionSettings settings, CombatAutosave autosave)
     {
         Data = data;
         World = world;
         Roster = roster;
         Settings = settings;
+        Autosave = autosave;
         Sessions = new GameSessionHost(roster, settings);
+    }
+
+    // Operational policy, not an inferred NA2016 gameplay constant.
+    public static int ReadAutosaveIntervalTenths(string? seconds)
+    {
+        if (seconds is null) return 300;
+        if (!int.TryParse(seconds, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int value) ||
+            value <= 0 || value > int.MaxValue / 10)
+            throw new ArgumentException("FIESTALAB_AUTOSAVE_SECONDS must be a positive whole number of seconds.");
+        return value * 10;
     }
 
     public static ServerRuntime Compose(GameDataCatalog data, ZoneDataIntegrity integrity,
         CatalogCombatWorld world, string persistenceDirectory, LoginWorld loginWorld,
         ushort worldPort, Func<int, ushort?> resolveZonePort,
-        Func<InitialItemCell, byte[]?> resolveItemAttributes, int sightRadius)
+        Func<InitialItemCell, byte[]?> resolveItemAttributes, int sightRadius, int autosaveIntervalTenths = 300)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(integrity);
@@ -39,8 +52,12 @@ public sealed class ServerRuntime
         ArgumentNullException.ThrowIfNull(resolveItemAttributes);
         if (worldPort == 0 || sightRadius <= 0) throw new ArgumentOutOfRangeException(nameof(worldPort));
 
+        if (autosaveIntervalTenths <= 0) throw new ArgumentOutOfRangeException(nameof(autosaveIntervalTenths));
+        var store = new JsonCombatCharacterStore(persistenceDirectory);
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
-            new JsonCombatCharacterStore(persistenceDirectory), data.Experience, classStats: data.ClassStats, combatSkills: data.CombatSkills);
+            store, data.Experience, classStats: data.ClassStats, combatSkills: data.CombatSkills);
+        // Current serial host: one character write per advance, using the same store.
+        var autosave = new CombatAutosave(world, store, autosaveIntervalTenths, maxCharactersPerAdvance: 1);
         var fieldNames = data.Fields.Ordinary.ToDictionary(f => f.RuntimeId, f => f.ClientMap);
         string? MapName(int mapId) => fieldNames.GetValueOrDefault(mapId);
         int? MapId(string name) => data.Fields.ResolveOrdinary(name) is int id && world.IsRegistered(id)
@@ -78,6 +95,6 @@ public sealed class ServerRuntime
         var settings = new GameSessionSettings(loginWorld, worldPort, Profile, data.Characters,
             data.CreationPolicy, roster.AllocateCharacterId, MapId, ZonePort, integrity, MapName,
             data.Skills, resolveItemAttributes, data.Npcs, data.Mobs, sightRadius);
-        return new ServerRuntime(data, world, roster, settings);
+        return new ServerRuntime(data, world, roster, settings, autosave);
     }
 }

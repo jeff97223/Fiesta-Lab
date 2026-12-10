@@ -146,7 +146,19 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     Directory.CreateDirectory(saveDir);
 
     Console.WriteLine("Chargement des donnees RouN et RouCos01...");
-    var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011, includeForest: true);
+    int autosaveInterval;
+    try
+    {
+        autosaveInterval = ServerRuntime.ReadAutosaveIntervalTenths(
+            Environment.GetEnvironmentVariable("FIESTALAB_AUTOSAVE_SECONDS"));
+    }
+    catch (ArgumentException ex)
+    {
+        Console.Error.WriteLine("Configuration autosave invalide : " + ex.Message);
+        return 2;
+    }
+    var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011,
+        includeForest: true, autosaveIntervalTenths: autosaveInterval);
     var runtime = preparation.Runtime;
 
     var password = Encoding.ASCII.GetBytes("test");
@@ -162,6 +174,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     Console.WriteLine("  - Login        : port 9010 (compte: test / test)");
     Console.WriteLine("  - WorldManager : port 9110");
     Console.WriteLine("  - Zone (RouN / RouCos01) : port 9011");
+    Console.WriteLine($"  - Autosave     : {autosaveInterval / 10} s de gameplay actif");
     Console.WriteLine("Appuyez sur Ctrl+C pour arreter le serveur.");
 
     const ushort seed = 1;
@@ -191,7 +204,13 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                             var gameplay = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
                                 () => clock.NowTenths, now => { frame = runtime.World.Tick(now); }, token,
                                 portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
-                                combatFrames: () => frame, previousWorldTick: runtime.World.LastTickTenths);
+                                combatFrames: () => frame, previousWorldTick: runtime.World.LastTickTenths,
+                                afterWorldTick: () =>
+                                {
+                                    var saved = runtime.Autosave.Advance();
+                                    foreach (var failure in saved.Failures)
+                                        Console.Error.WriteLine($"Autosave echouee : personnage {failure.CharacterId}, {failure.ErrorType}");
+                                });
                             // Report the exact gameplay stop reason; no packet bodies, login
                             // credentials or security data are written to the console.
                             Console.WriteLine("Fin gameplay : " + gameplay.End +

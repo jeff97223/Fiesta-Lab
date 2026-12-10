@@ -21,7 +21,8 @@ public static class ZoneGameplayTransport
         int sightRadius, ushort attackSpeedMs, Func<int> serverNowTenths,
         Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null,
         ZoneInventorySettings? inventorySettings = null,
-        Func<IReadOnlyList<MapCombatTick>>? combatFrames = null, int previousWorldTick = -1)
+        Func<IReadOnlyList<MapCombatTick>>? combatFrames = null, int previousWorldTick = -1,
+        Action? afterWorldTick = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
@@ -237,6 +238,8 @@ public static class ZoneGameplayTransport
                         if (inventorySettings is not null)
                             foreach (var response in session.SyncItemSight(sightRadius))
                                 await zone.WritePacketAsync(response, token);
+                        // Persistence observes the completed tick, including player actions.
+                        afterWorldTick?.Invoke();
                     }
                     tick = timer.WaitForNextTickAsync(token).AsTask();
                 }
