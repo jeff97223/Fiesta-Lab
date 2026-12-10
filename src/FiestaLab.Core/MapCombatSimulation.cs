@@ -32,6 +32,8 @@ public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, i
     IReadOnlyList<MapMobTick> Mobs)
 {
     public bool Sleeping { get; init; }
+    // Null when no bounded navigation frame was executed (including sleeping maps).
+    public MobPathFrameStats? PathFrame { get; init; }
     public IReadOnlyList<int> RespawnedMobIds { get; init; } = Array.Empty<int>();
 }
 

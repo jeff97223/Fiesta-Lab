@@ -240,6 +240,8 @@ public sealed class CatalogCombatMap
     public MapCombatTick Tick(int nowTenths)
     {
         var result = map.Tick(nowTenths);
+        if (navigation is IMobBudgetNavigation && result.IndexBuilds != 0)
+            result = result with { PathFrame = map.LastPathFrame };
         if (respawns.Count == 0 || respawns.Min.Due > nowTenths) return result;
         var spawned = new List<int>();
         while (respawns.Count != 0 && respawns.Min.Due <= nowTenths)

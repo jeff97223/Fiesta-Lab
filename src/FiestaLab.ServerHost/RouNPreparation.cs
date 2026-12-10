@@ -123,7 +123,10 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var assembly = source.CreateNavigableWorld(field =>
         {
             var grid = grids[field.RuntimeId];
-            return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,grid,grid.CanTraverse,
+            // Reuse the existing bounded A* and fair per-map scheduler (M019-M021).
+            // Each map owns its planner; preserve the original collision/visibility delegate.
+            var navigation = new EmuZonePathNavigation(grid);
+            return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,navigation,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
                     new(3,10,5),new(2,5),1),
                 500,playerStepBudget:_=>12,useDataAttackTiming:true,

@@ -256,11 +256,29 @@ try
     int now=1, nextMagic=1;
     var killPackets=new List<FiestaPacket>();
     bool killed=false, castHit=false, spentSpirit=false;
+    int boundedFrames=0, pathRequests=0, pathSearches=0, pathDeferred=0, peakExpansions=0;
+    bool validPathBudgets=true;
+    void ObserveNavigation(MapCombatTick frame)
+    {
+        if (frame.PathFrame is not { } path)
+        {
+            validPathBudgets=false;
+            return;
+        }
+        boundedFrames++;
+        pathRequests+=path.Requests;
+        pathSearches+=path.Searches;
+        pathDeferred+=path.Deferred;
+        peakExpansions=Math.Max(peakExpansions,path.Expanded);
+        validPathBudgets &= path.Searches<=8 && path.Expanded<=2048 &&
+            path.Requests==path.Searches+path.Deferred;
+    }
     for(;now<=150 && !killed;now++)
     {
         if(now>1)
         {
             var frame=rt.World.Tick(now).Single(t=>t.MapId==forest);
+            ObserveNavigation(frame);
             _=combat.SyncMobSight(10000,frame);
             var live=rt.World.Capture(combatRoute.Value);
             foreach(var entry in frame.Mobs)
@@ -321,6 +339,7 @@ try
     for(int step=0;step<80 && Distance(rt.World.Capture(combatRoute.Value).Position,ground.Position)>100L*100;step++,now++)
     {
         var frame=rt.World.Tick(now).Single(t=>t.MapId==forest);
+        ObserveNavigation(frame);
         _=combat.SyncMobSight(10000,frame);
         var position=rt.World.Capture(combatRoute.Value).Position;
         var next=new PursuitPoint(position.X+Math.Clamp(ground.Position.X-position.X,-8,8),
@@ -328,6 +347,9 @@ try
         if(combat.MoveZoneStep(next)!=Outcome.Ok)
             throw new InvalidOperationException("Original loot approach failed");
     }
+    Check(boundedFrames>0,"assembled original forest executes bounded mob navigation frames");
+    Check(validPathBudgets,"assembled forest preserves per-frame path search and expansion budgets");
+    Console.WriteLine($"Original navigation: frames={boundedFrames}, requests={pathRequests}, searches={pathSearches}, deferred={pathDeferred}, peak_expanded={peakExpansions}");
     var dropsOnWire=combat.SyncItemSight(10000);
     var dropPacket=dropsOnWire.Single(p=>p.Opcode==0x1C0B);
     byte[] dropHandle=dropPacket.Payload.Slice(1,2).ToArray();
@@ -414,7 +436,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 58) throw new InvalidOperationException("Unexpected check count");
+    if (count != 60) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
