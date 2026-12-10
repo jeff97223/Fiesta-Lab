@@ -165,45 +165,52 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     Console.WriteLine("Appuyez sur Ctrl+C pour arreter le serveur.");
 
     const ushort seed = 1;
-    int tick = 0; // world lifetime, not connection lifetime
-    while (!stop.Token.IsCancellationRequested)
+    var clock = new SerialSimulationClock();
+    try
     {
-        try
-        {
-            using var listeners = new LocalGameListeners(9010, 9110, 9011);
-            var sessionResult = await runtime.Sessions.RunLocalAsync(
-                listeners,
-                login,
-                seed,
-                new PinataPassthroughSecuritySession(),
-                1,
-                socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
-                socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
-                (socket, _, _) => ValueTask.FromResult<FiestaConnection?>(
-                    new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance)),
-                async (w, z, session, _, token) =>
-                {
-                    IReadOnlyList<MapCombatTick> frame = Array.Empty<MapCombatTick>();
-                    var gameplay = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                        () => tick++, now => { frame = runtime.World.Tick(now); }, token,
-                        portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
-                        combatFrames: () => frame);
-                    // Report the exact gameplay stop reason; no packet bodies, login
-                    // credentials or security data are written to the console.
-                    Console.WriteLine("Fin gameplay : " + gameplay.End +
-                        (gameplay.Opcode is ushort op ? $" (opcode 0x{op:X4})" : ""));
-                },
-                stop.Token);
-            Console.WriteLine("Session terminee : " + sessionResult);
-        }
-        catch (OperationCanceledException)
-        {
-            break;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine("Session interrompue : " + ex.Message);
-        }
+        await SerialHostLoop.RunAsync(
+            () => new LocalGameListeners(9010, 9110, 9011),
+            async (listeners, serverToken) =>
+            {
+                var sessionResult = await runtime.Sessions.RunLocalAsync(
+                    listeners,
+                    login,
+                    seed,
+                    new PinataPassthroughSecuritySession(),
+                    1,
+                    socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
+                    socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
+                    (socket, _, _) => ValueTask.FromResult<FiestaConnection?>(
+                        new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance)),
+                    async (w, z, session, _, token) =>
+                    {
+                        IReadOnlyList<MapCombatTick> frame = Array.Empty<MapCombatTick>();
+                        clock.Resume();
+                        try
+                        {
+                            var gameplay = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
+                                () => clock.NowTenths, now => { frame = runtime.World.Tick(now); }, token,
+                                portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
+                                combatFrames: () => frame, previousWorldTick: runtime.World.LastTickTenths);
+                            // Report the exact gameplay stop reason; no packet bodies, login
+                            // credentials or security data are written to the console.
+                            Console.WriteLine("Fin gameplay : " + gameplay.End +
+                                (gameplay.Opcode is ushort op ? $" (opcode 0x{op:X4})" : ""));
+                        }
+                        finally { clock.Pause(); }
+                    },
+                    serverToken);
+                Console.WriteLine("Session terminee : " + sessionResult);
+            },
+            ex => Console.Error.WriteLine(ex is OperationCanceledException
+                ? "Session expiree ou annulee localement ; serveur maintenu."
+                : "Session interrompue : " + ex.Message),
+            stop.Token);
+    }
+    catch (SocketException ex)
+    {
+        Console.Error.WriteLine("Impossible d'ouvrir les ports serveur : " + ex.SocketErrorCode);
+        return 1;
     }
 
     return 0;

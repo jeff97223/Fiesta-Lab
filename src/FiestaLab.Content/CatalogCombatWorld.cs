@@ -49,6 +49,7 @@ public sealed class CatalogCombatWorld
     public int ActiveMapCount => loaded.Values.Count(m => m.Roster.Count != 0);
     public bool IsLoaded(int id) => loaded.ContainsKey(id);
     public bool IsRegistered(int id) => registered.Contains(id);
+    public int LastTickTenths => lastTick;
     internal int NowTenths => Math.Max(0, Math.Max(lastTick, lastEvent));
     internal int[] ConnectedCharacterIds()
     {

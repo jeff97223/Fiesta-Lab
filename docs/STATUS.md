@@ -8,8 +8,8 @@ Commit 53c6e11d1d0768a7515e6caac9f36d00f827f775. [CI contrôlée](https://github
 Acquis : chaîne de session synthétique, création/sélection, deux cartes RouN/RouCos01, IA, combat, XP, compétences élémentaires, inventaire simple, commerce limité, sauvegarde JSON et reconnexion. RouCos01 : 660/760 monstres placés, 100 exclus. Hôte mono-session ; admission réelle non établie. Tests synthétiques et résultats de compilation ne prouvent pas J01–J06.
 
 ## Prochaines actions P1
-1. Nettoyage documentaire convenu ; adoption des nouvelles instructions ChatGPT par le propriétaire.
-2. Corriger l'isolation du cycle de vie des sessions et l'horloge du monde ; vérifier les anomalies par tests ciblés, sans réécrire le moteur.
+1. Nettoyage documentaire effectué (7067edf) ; remplacement des instructions ChatGPT confirmé par le propriétaire.
+2. Première correction runtime : distinguer annulation de session et arrêt serveur, horloge monotone à lecture sans effet, reprise sans double tick. 9 nouveaux contrôles préparés (54 attendus ServerHost), CI en attente. L'horloge conserve le temps actif et le propriétaire unique ; ordonnanceur permanent, I/O lente et gestion multi-session restent à traiter.
 3. Raccorder autosave et pathfinding existants ; traiter le cycle de vie du butin selon les références natives, puis les autres besoins du parcours.
 4. Diagnostics hors ligne sur les données du propriétaire, essai réel autorisé et validation J01–J06 dès que possible ; corriger les blocages observés. Préparer l'architecture multi-session et confirmer le passage au chantier multijoueur avec le propriétaire.
 

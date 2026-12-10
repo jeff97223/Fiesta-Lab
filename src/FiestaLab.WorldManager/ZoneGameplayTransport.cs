@@ -21,7 +21,7 @@ public static class ZoneGameplayTransport
         int sightRadius, ushort attackSpeedMs, Func<int> serverNowTenths,
         Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null,
         ZoneInventorySettings? inventorySettings = null,
-        Func<IReadOnlyList<MapCombatTick>>? combatFrames = null)
+        Func<IReadOnlyList<MapCombatTick>>? combatFrames = null, int previousWorldTick = -1)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
@@ -37,7 +37,8 @@ public static class ZoneGameplayTransport
         var initialZone = zone;
         var movement = new ZoneMovementTransport(session);
         var portals = portalSettings is null ? null : new ZonePortalTransport(session, portalSettings);
-        int lastTick = -1;
+        if (previousWorldTick < -1) throw new ArgumentOutOfRangeException(nameof(previousWorldTick));
+        int lastTick = previousWorldTick;
         Task<FiestaPacket>? worldRead = null, zoneRead = null;
         Task<bool>? tick = null;
         try

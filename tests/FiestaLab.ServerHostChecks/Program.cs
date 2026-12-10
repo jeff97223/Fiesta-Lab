@@ -27,6 +27,60 @@ void Check(bool ok, string description)
 
 try
 {
+    // Deterministic clock tests: no sleep, packets or wall-clock scheduling.
+    var time = new ManualSimulationTime();
+    var clock = new SerialSimulationClock(time);
+    Check(clock.NowTenths == 0, "simulation clock starts paused");
+    clock.Resume();
+    time.Advance(TimeSpan.FromMilliseconds(99));
+    Check(Enumerable.Range(0, 1000).All(_ => clock.NowTenths == 0),
+        "repeated clock reads do not create simulation ticks");
+    time.Advance(TimeSpan.FromMilliseconds(1));
+    Check(clock.NowTenths == 1, "one tenth follows elapsed monotonic time");
+    time.Advance(TimeSpan.FromMilliseconds(250));
+    Check(clock.NowTenths == 3, "delayed processing observes elapsed time");
+    clock.Pause();
+    time.Advance(TimeSpan.FromMinutes(1));
+    Check(clock.NowTenths == 3, "inactive time preserves the existing disconnected-clock policy");
+    clock.Resume();
+    time.Advance(TimeSpan.FromMilliseconds(50));
+    Check(clock.NowTenths == 4, "next session retains clock and fractional elapsed time");
+    clock.Pause();
+
+    using (var shutdown = new CancellationTokenSource())
+    {
+        int attempts = 0, binds = 0;
+        var failures = new List<Exception>();
+        await SerialHostLoop.RunAsync(
+            () => { binds++; return new LocalGameListeners(0, 0, 0); },
+            (_, token) =>
+            {
+                attempts++;
+                if (attempts == 1) throw new OperationCanceledException("synthetic session deadline");
+                if (attempts == 2) return Task.CompletedTask;
+                shutdown.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            }, failures.Add, shutdown.Token);
+        Check(attempts == 3 && failures.Count == 1 && failures[0] is OperationCanceledException,
+            "a local timeout does not stop the serial host; explicit shutdown does");
+        await SerialHostLoop.RunAsync(
+            () => { binds++; return new LocalGameListeners(0, 0, 0); },
+            (_, _) => throw new InvalidOperationException("unexpected session"),
+            failures.Add, shutdown.Token);
+        Check(binds == 3 && failures.Count == 1, "stopped host does not bind again");
+    }
+    int failedBinds = 0;
+    bool bindRefused = false;
+    try
+    {
+        await SerialHostLoop.RunAsync(
+            () => { failedBinds++; throw new SocketException((int)SocketError.AddressAlreadyInUse); },
+            (_, _) => Task.CompletedTask, _ => { }, CancellationToken.None);
+    }
+    catch (SocketException) { bindRefused = true; }
+    Check(bindRefused && failedBinds == 1, "listener binding failure propagates without spinning");
+
     int firstId;
     using (var listeners = new LocalGameListeners(0, 0, 0))
     {
@@ -353,7 +407,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 45) throw new InvalidOperationException("Unexpected check count");
+    if (count != 54) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -571,4 +625,12 @@ sealed class OwnedFixtureSecurity : ILoginSecuritySession
     public bool VerifyResponse(ReadOnlyMemory<byte> response) =>
         CryptographicOperations.FixedTimeEquals(response.Span, fixture);
     public byte[] TestReply() => new[] { (byte)fixture.Length }.Concat(fixture).ToArray();
+}
+
+sealed class ManualSimulationTime : TimeProvider
+{
+    private long timestamp;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => timestamp;
+    public void Advance(TimeSpan interval) => timestamp = checked(timestamp + interval.Ticks);
 }
