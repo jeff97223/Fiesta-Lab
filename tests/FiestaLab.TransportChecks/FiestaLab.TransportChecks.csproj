@@ -9,5 +9,6 @@
     <ProjectReference Include="../../.upstream/FiestaLib-Reloaded/src/FiestaLibReloaded.Networking/FiestaLibReloaded.Networking.csproj" />
     <ProjectReference Include="../../src/FiestaLab.Login/FiestaLab.Login.csproj" />
     <ProjectReference Include="../../src/FiestaLab.LoginHost/FiestaLab.LoginHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../FiestaLab.AdmissionPluginFixture/FiestaLab.AdmissionPluginFixture.csproj" />
   </ItemGroup>
 </Project>

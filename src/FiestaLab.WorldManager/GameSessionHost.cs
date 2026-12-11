@@ -39,7 +39,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
     /// The caller owns the listeners and supplies session-specific security, framing
     /// and independent Zone admission. Nothing here provides an authentication fallback.</summary>
     public async Task<GameSessionResult> RunLocalAsync(LocalGameListeners listeners,
-        LoginSession login, ushort seed, ILoginSecuritySession security, long accountId,
+        LoginSession login, ushort seed, ISecurityAdmissionProvider security, long accountId,
         Func<System.Net.Sockets.TcpClient, FiestaConnection> createLoginTransport,
         Func<System.Net.Sockets.TcpClient, FiestaConnection> createWorldTransport,
         Func<System.Net.Sockets.TcpClient, WorldLobbyEntry, CancellationToken, ValueTask<FiestaConnection?>> admitZone,
@@ -82,7 +82,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
     }
 
     public async Task<GameSessionResult> RunAsync(FiestaConnection loginConnection,
-        LoginSession login, ushort seed, ILoginSecuritySession security, long accountId,
+        LoginSession login, ushort seed, ISecurityAdmissionProvider security, long accountId,
         Func<CancellationToken, ValueTask<FiestaConnection?>> acceptWorld,
         Func<WorldLobbyEntry, CancellationToken, ValueTask<FiestaConnection?>> acceptAuthorizedZone,
         Func<FiestaConnection, FiestaConnection, WorldSessions.Session, CombatRoute, CancellationToken, Task> runGameplay,

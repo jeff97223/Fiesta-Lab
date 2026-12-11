@@ -166,6 +166,10 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     try { account = new LocalTestAccount("test", password); }
     finally { CryptographicOperations.ZeroMemory(password); }
 
+    var admissionLoader = new ExternalAdmissionLoader();
+    if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusee par defaut : aucun plugin valide configure.");
+    Console.WriteLine("Admission Zone fermee : authentification independante non configuree.");
+
     var login = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account));
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
@@ -189,12 +193,12 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                     listeners,
                     login,
                     seed,
-                    new PinataPassthroughSecuritySession(),
+                    admissionLoader.CreateProvider(),
                     1,
                     socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
                     socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
-                    (socket, _, _) => ValueTask.FromResult<FiestaConnection?>(
-                        new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance)),
+                    // Login validation does not authenticate a separate Zone TCP connection.
+                    (_, _, _) => ValueTask.FromResult<FiestaConnection?>(null),
                     async (w, z, session, _, token) =>
                     {
                         IReadOnlyList<MapCombatTick> frame = Array.Empty<MapCombatTick>();

@@ -676,8 +676,8 @@ sealed class OwnedFixtureSecurity : ILoginSecuritySession
     private readonly byte[] fixture = RandomNumberGenerator.GetBytes(16);
     public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
         ValueTask.FromResult<ReadOnlyMemory<byte>?>(fixture.ToArray());
-    public bool VerifyResponse(ReadOnlyMemory<byte> response) =>
-        CryptographicOperations.FixedTimeEquals(response.Span, fixture);
+    public ValueTask<bool> ValidateSessionAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default) =>
+        ValueTask.FromResult(CryptographicOperations.FixedTimeEquals(payload.Span, fixture));
     public byte[] TestReply() => new[] { (byte)fixture.Length }.Concat(fixture).ToArray();
 }
 

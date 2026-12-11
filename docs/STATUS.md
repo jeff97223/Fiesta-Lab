@@ -7,6 +7,11 @@ Commit 2fb7040f78db65807bb20f2f9f59262bda60ae81. [CI complète](https://github.c
 
 Acquis : chaîne de session synthétique, création/sélection, deux cartes RouN/RouCos01, IA, combat, XP, compétences élémentaires, inventaire simple, commerce limité, sauvegarde JSON et reconnexion. RouCos01 : 660/760 monstres placés, 100 exclus. Hôte mono-session ; admission réelle non établie. Tests synthétiques et résultats de compilation ne prouvent pas J01–J06.
 
+Admission locale : le fournisseur permissif des exécutables est supprimé. Login
+charge un fournisseur de confiance externe sur configuration explicite, sinon
+refuse sans ticket. Zone refuse tant que son authentification indépendante n’est
+pas raccordée. Les tests de gameplay restent indépendants de tout plugin réel.
+
 ## Prochaines actions P1
 1. Nettoyage documentaire effectué (7067edf) ; remplacement des instructions ChatGPT confirmé par le propriétaire.
 2. Correction runtime validée : annulation locale distincte de l'arrêt serveur, horloge monotone à lecture sans effet, reprise sans double tick. 54 contrôles ServerHost réussis. Horloge active et propriétaire unique ; ordonnanceur permanent, I/O lente et gestion multi-session restent à traiter.

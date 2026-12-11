@@ -140,7 +140,7 @@ Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security,
 Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, x => x.Span.SequenceEqual(new byte[] {0xA1,0xB2})) == AccountGateResult.Accepted, "synthetic combined decision");
 // Assembled session: exercise the observed sequence on synthetic local sockets.
 var assembled = new LoginSession(gate, accountGate);
-async Task<bool> ExerciseSession(ILoginSecuritySession? provider, FiestaPacket login,
+async Task<bool> ExerciseSession(ISecurityAdmissionProvider? provider, FiestaPacket login,
     FiestaPacket request, LoginSessionResult expected)
 {
     var acceptor = new TcpListener(IPAddress.Loopback, 0);
@@ -155,7 +155,7 @@ async Task<bool> ExerciseSession(ILoginSecuritySession? provider, FiestaPacket l
         var pending = assembled.RunAsync(session, 1, provider, ct).AsTask();
         if (!Equal(await peer.ReadPacketAsync(ct), LoginVersionGate.Seed(1))) return false;
         await peer.WritePacketAsync(valid, ct);
-        if (provider != null)
+        if (provider is ILoginSecuritySession)
         {
             if (!Equal(await peer.ReadPacketAsync(ct), new FiestaPacket(0x0C67, new byte[] {2,0xA1,0xB2}))) return false;
             await peer.WritePacketAsync(login, ct);
@@ -166,6 +166,39 @@ async Task<bool> ExerciseSession(ILoginSecuritySession? provider, FiestaPacket l
         return await remote.GetStream().ReadAsync(new byte[1].AsMemory(), ct) == 0;
     }
     finally { acceptor.Stop(); }
+}
+var fixtureDll = Path.Combine(AppContext.BaseDirectory, "FiestaLab.AdmissionPluginFixture.dll");
+string badDll = Path.Combine(Path.GetTempPath(), $"fiesta-admission-{Guid.NewGuid():N}.dll");
+var savedPluginPath = Environment.GetEnvironmentVariable(ExternalAdmissionLoader.EnvironmentVariable);
+ISecurityAdmissionProvider loaded;
+try
+{
+    foreach (string? path in new[] { null, " ", badDll })
+    {
+        Environment.SetEnvironmentVariable(ExternalAdmissionLoader.EnvironmentVariable, path);
+        var fallback = new ExternalAdmissionLoader().CreateProvider();
+        Check(fallback is StrictDenyAdmissionProvider &&
+            !await fallback.ValidateSessionAsync("fixture"u8.ToArray()), "missing or empty plugin refuses");
+    }
+    await File.WriteAllTextAsync(badDll, "not a managed assembly");
+    Check(new ExternalAdmissionLoader(badDll).CreateProvider() is StrictDenyAdmissionProvider,
+        "corrupt DLL refuses");
+    Check(new ExternalAdmissionLoader(typeof(LoginSession).Assembly.Location).CreateProvider() is StrictDenyAdmissionProvider,
+        "DLL without a public concrete plugin refuses");
+    Environment.SetEnvironmentVariable(ExternalAdmissionLoader.EnvironmentVariable, fixtureDll);
+    var loader = new ExternalAdmissionLoader();
+    loaded = loader.CreateProvider();
+    Check(loader.IsConfigured && loaded is not StrictDenyAdmissionProvider &&
+        !ReferenceEquals(loaded, loader.CreateProvider()) &&
+        System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(loaded.GetType().Assembly) !=
+            System.Runtime.Loader.AssemblyLoadContext.Default &&
+        !await loaded.ValidateSessionAsync("fixture"u8.ToArray()),
+        "trusted external DLL loads in its own context with fresh session instances");
+}
+finally
+{
+    Environment.SetEnvironmentVariable(ExternalAdmissionLoader.EnvironmentVariable, savedPluginPath);
+    File.Delete(badDll);
 }
 Check(await ExerciseSession(null, correct, security, LoginSessionResult.SecurityUnavailable), "assembled session fails closed without security");
 Check(await ExerciseSession(new SimulatedLoginSecuritySession(), correct, security, LoginSessionResult.AccountVerified), "assembled synthetic login decision");
@@ -197,7 +230,7 @@ var replacement = transfers.Issue(identity);
 Check(!transfers.TryRedeem(superseded, "fixture", 1, out _) &&
     transfers.TryRedeem(replacement, "fixture", 1, out _), "new ticket invalidates previous reservation");
 // Login to World handoff: synthetic provider and local account, never a retail client.
-async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaPacket login,
+async Task<bool> ExerciseWorldSelection(ISecurityAdmissionProvider? provider, FiestaPacket login,
     FiestaPacket request, bool expectSuccess, byte? expectedAccountError = null,
     bool holdVerification = false, LoginSession? loginSession = null)
 {
@@ -217,7 +250,7 @@ async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaP
             new LoginWorld(1,"Lab",6), 9110, handoffs, token).AsTask();
         if (!Equal(await peer.ReadPacketAsync(token), LoginVersionGate.Seed(1))) return false;
         await peer.WritePacketAsync(valid, token);
-        if (provider is not null)
+        if (provider is ILoginSecuritySession)
         {
             if (!Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C67,new byte[]{2,0xA1,0xB2}))) return false;
             await peer.WritePacketAsync(login, token);
@@ -265,6 +298,15 @@ async Task<bool> ExerciseWorldSelection(ILoginSecuritySession? provider, FiestaP
     finally { acceptor.Stop(); }
 }
 Check(await ExerciseWorldSelection(null,correct,security,false),"no world list or ticket without security provider");
+Check(await ExerciseWorldSelection(new StrictDenyAdmissionProvider(),correct,security,false),
+    "strict default emits no challenge, world list or ticket");
+Check(await ExerciseWorldSelection(loaded,correct,security,false),
+    "a loaded provider without a Login challenge emits no world list or ticket");
+var allowAll = new AllowAllTestAdmissionProvider();
+Check(await ExerciseWorldSelection(allowAll,correct,badSecurity,false) && allowAll.Calls == 0,
+    "malformed request is refused before a provider can approve");
+Check(await ExerciseWorldSelection(new FailingTestAdmissionProvider(),correct,security,false),
+    "validation exception refuses without a world list or ticket");
 Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),badPassword,security,false,expectedAccountError:0x45),
     "verified security and incorrect credentials yield account refusal without handoff");
 Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,new FiestaPacket(0x0C04,new byte[]{2,0xA1,0x00}),false),
@@ -336,7 +378,7 @@ native[0] ^= 0xFF;
 Check(Na2016ProtocolTable.LoadVerified().SequenceEqual(nativeCycle),
     "native table loader returns an independent verified copy");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 49) throw new InvalidOperationException("Unexpected check count");
+if (count != 59) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {
@@ -357,15 +399,39 @@ sealed class SimulatedLoginSecuritySession(bool holdVerification = false) : ILog
     public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
         ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] {0xA1,0xB2});
 
-    public bool VerifyResponse(ReadOnlyMemory<byte> response)
+    public async ValueTask<bool> ValidateSessionAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default)
     {
         VerificationStarted.TrySetResult(true);
-        if (holdVerification && !release.Task.Wait(TimeSpan.FromSeconds(5))) return false;
-        return response.Span.SequenceEqual(new byte[] {0xA1,0xB2});
+        if (holdVerification && !await release.Task.WaitAsync(ct)) return false;
+        return payload.Span.SequenceEqual(new byte[] {0xA1,0xB2});
     }
 
     public void ReleaseVerification() => release.TrySetResult(true);
     public void Dispose() => ReleaseVerification();
+}
+
+// Internal test double only; never exported from an assembly usable as a plugin.
+sealed class AllowAllTestAdmissionProvider : ILoginSecuritySession
+{
+    public int Calls { get; private set; }
+
+    public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
+        ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] {0xA1,0xB2});
+
+    public ValueTask<bool> ValidateSessionAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default)
+    {
+        Calls++;
+        return ValueTask.FromResult(true);
+    }
+}
+
+sealed class FailingTestAdmissionProvider : ILoginSecuritySession
+{
+    public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
+        ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] {0xA1,0xB2});
+
+    public ValueTask<bool> ValidateSessionAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default) =>
+        throw new InvalidOperationException("Synthetic failure");
 }
 
 sealed class TransferTestClock : TimeProvider

@@ -12,7 +12,7 @@ if (args.Length == 1 && args[0] == "--check-protocol")
     return 0;
 }
 
-// Existing local laboratory entry point; no change to admission behavior.
+// Explicit local diagnostic entry point.
 if (args.Length != 1 || args[0] != "--version-diagnostic")
 {
     Console.WriteLine("Fiesta Lab LoginHost: live authentication unavailable.");
@@ -31,8 +31,8 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or F
     return 2;
 }
 
-// Mode laboratoire local : utilise la table de protocole et le fournisseur pass-through inspiré de Pinata v0.2.0.
-// Permet la connexion complète, l'affichage de la liste des mondes et l'émission du ticket de transfert en local.
+var admissionLoader = new ExternalAdmissionLoader();
+if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusée par défaut : aucun plugin valide configuré.");
 var password = Encoding.ASCII.GetBytes("test");
 LocalTestAccount account;
 try { account = new LocalTestAccount("test", password); }
@@ -53,8 +53,19 @@ try
         using var connection = new FiestaConnection(client.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance);
         var transfers = new WorldTransferStore();
         var world = new LoginWorld(1, "FiestaLab", 6);
-        var ok = await session.RunWorldSelectionAsync(connection, seed, new PinataPassthroughSecuritySession(), 1, world, 9110, transfers, stop.Token);
-        Console.WriteLine("Résultat sélection monde : " + ok);
+        try
+        {
+            var ok = await session.RunWorldSelectionAsync(connection, seed, admissionLoader.CreateProvider(), 1, world, 9110, transfers, stop.Token);
+            Console.WriteLine("Résultat sélection monde : " + ok);
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        {
+            Console.Error.WriteLine("Session Login expirée ou annulée.");
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
+        {
+            Console.Error.WriteLine("Session Login interrompue : " + ex.GetType().Name);
+        }
     }
     return 0;
 }

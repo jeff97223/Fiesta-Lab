@@ -3,10 +3,9 @@ using FiestaLibReloaded.Networking;
 namespace FiestaLab.Login;
 
 /// <summary>Session-bound security integration; no default provider is supplied.</summary>
-public interface ILoginSecuritySession
+public interface ILoginSecuritySession : ISecurityAdmissionProvider
 {
     ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct);
-    bool VerifyResponse(ReadOnlyMemory<byte> response);
 }
 
 public enum LoginSessionResult
@@ -28,7 +27,7 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
     // on this same connection can issue a reservation. The host supplies the account ID
     // and world configuration, never the incoming client.
     public async ValueTask<bool> RunWorldSelectionAsync(FiestaConnection connection, ushort seed,
-        ILoginSecuritySession? security, long accountId, LoginWorld world, ushort worldPort,
+        ISecurityAdmissionProvider? security, long accountId, LoginWorld world, ushort worldPort,
         WorldTransferStore transfers, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -111,10 +110,10 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
     }
 
     public async ValueTask<LoginSessionResult> RunAsync(FiestaConnection connection, ushort seed,
-        ILoginSecuritySession? security, CancellationToken ct)
+        ISecurityAdmissionProvider? security, CancellationToken ct)
     {
         Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>?>>? challenge =
-            security is null ? null : security.CreateChallengeAsync;
+            security is ILoginSecuritySession session ? token => CreateChallengeAsync(session, token) : null;
         var version = await versionGate.ExchangeAsync(connection, seed, challenge, ct);
         if (version == VersionGateResult.Rejected) return LoginSessionResult.VersionRejected;
         if (version != VersionGateResult.VersionAccepted || security is null)
@@ -146,23 +145,31 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
         };
     }
 
+    private static async ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(
+        ILoginSecuritySession security, CancellationToken ct)
+    {
+        try { return await security.CreateChallengeAsync(ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
     private static async Task<AccountGateResult> ReadAndVerifySecurityAsync(
-        FiestaConnection connection, ILoginSecuritySession security, CancellationToken ct)
+        FiestaConnection connection, ISecurityAdmissionProvider security, CancellationToken ct)
     {
         var request = await connection.ReadPacketAsync(ct);
         if (!LoginAccountGate.IsWellFormedSecurityRequest(request))
             return AccountGateResult.Rejected;
         ct.ThrowIfCancellationRequested();
-        return security.VerifyResponse(request.Payload[1..])
-            ? AccountGateResult.Accepted : AccountGateResult.SecurityRejected;
+        try
+        {
+            return await security.ValidateSessionAsync(request.Payload[1..], ct)
+                ? AccountGateResult.Accepted : AccountGateResult.SecurityRejected;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
+        {
+            return AccountGateResult.SecurityRejected;
+        }
     }
-}
-
-/// <summary>Fournisseur XTrap pass-through inspiré de Pinata v0.2.0 (clé ignorée).</summary>
-public sealed class PinataPassthroughSecuritySession : ILoginSecuritySession
-{
-    public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
-        ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[] { 0x00 });
-
-    public bool VerifyResponse(ReadOnlyMemory<byte> response) => true;
 }

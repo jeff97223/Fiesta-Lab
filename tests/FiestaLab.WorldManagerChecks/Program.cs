@@ -2303,6 +2303,6 @@ sealed class PipelineFixtureSecurity : ILoginSecuritySession
 {
     public ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(CancellationToken ct) =>
         ValueTask.FromResult<ReadOnlyMemory<byte>?>(new byte[]{0xA1,0xB2});
-    public bool VerifyResponse(ReadOnlyMemory<byte> response) =>
-        response.Span.SequenceEqual(new byte[]{0xA1,0xB2});
+    public ValueTask<bool> ValidateSessionAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default) =>
+        ValueTask.FromResult(payload.Span.SequenceEqual(new byte[]{0xA1,0xB2}));
 }
