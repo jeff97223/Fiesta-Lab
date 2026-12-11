@@ -196,3 +196,5 @@ M026 | world | 2026-12-09 | wire existing combat autosave to completed gameplay 
 M026 | full | 2026-12-09 | connect existing bounded fair mob pathfinding to playable map factory
 
 M026 | full | 2026-12-09 | native per-item ground loot deadlines, release and handle retirement
+
+M026 | full | 2026-12-11 | local laboratory 32-character ASCII credential fixture regression

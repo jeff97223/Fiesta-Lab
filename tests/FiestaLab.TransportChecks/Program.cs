@@ -130,6 +130,17 @@ var badName = AccountRequest("other", "fixture-password");
 var security = new FiestaPacket(0x0C04, new byte[] {2,0xA1,0xB2});
 var badSecurity = new FiestaPacket(0x0C04, new byte[] {3,0xA1,0xB2});
 Check(testAccount.Matches(correct), "local fixture account matches");
+const string ascii32Fixture = "098F6BCD4621D373CADE4E832627B4F6";
+var ascii32Account = new LocalTestAccount("test", System.Text.Encoding.ASCII.GetBytes(ascii32Fixture));
+Check(ascii32Fixture.Length == 32 && ascii32Account.Matches(AccountRequest("test", ascii32Fixture)),
+    "32 ASCII character laboratory secret accepted by the existing verifier");
+Check(!ascii32Account.Matches(AccountRequest("test", "test")) &&
+      !ascii32Account.Matches(AccountRequest("test", ascii32Fixture[..31] + "0")) &&
+      !ascii32Account.Matches(AccountRequest("other", ascii32Fixture)),
+    "32 ASCII character laboratory account rejects incorrect credentials");
+Check(new LoginAccountGate(ascii32Account).Evaluate(VersionGateResult.VersionAccepted,
+      AccountRequest("test", ascii32Fixture), security, null) == AccountGateResult.SecurityUnavailable,
+    "32 ASCII character laboratory credential does not replace security admission");
 Check(!testAccount.Matches(badPassword) && !testAccount.Matches(badName), "wrong local credentials rejected");
 Check(!testAccount.Matches(new FiestaPacket(0x0C5A, new byte[315])), "malformed login rejected");
 Check(accountGate.Evaluate(VersionGateResult.Rejected, correct, security, null) == AccountGateResult.Rejected, "version gate required");
@@ -378,7 +389,7 @@ native[0] ^= 0xFF;
 Check(Na2016ProtocolTable.LoadVerified().SequenceEqual(nativeCycle),
     "native table loader returns an independent verified copy");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 59) throw new InvalidOperationException("Unexpected check count");
+if (count != 62) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {

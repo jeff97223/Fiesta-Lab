@@ -33,7 +33,8 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or F
 
 var admissionLoader = new ExternalAdmissionLoader();
 if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusée par défaut : aucun plugin valide configuré.");
-var password = Encoding.ASCII.GetBytes("test");
+// Local laboratory fixture only: the 32 ASCII characters are the test secret.
+var password = Encoding.ASCII.GetBytes("098F6BCD4621D373CADE4E832627B4F6");
 LocalTestAccount account;
 try { account = new LocalTestAccount("test", password); }
 finally { CryptographicOperations.ZeroMemory(password); }
@@ -45,7 +46,7 @@ var listener = new TcpListener(IPAddress.Loopback, 9010);
 try
 {
     listener.Start();
-    Console.WriteLine("Fiesta Lab LoginHost écoute sur le port 9010 (compte: test / test).");
+    Console.WriteLine("Fiesta Lab LoginHost écoute sur le port 9010 (compte de laboratoire: test).");
     while (!stop.Token.IsCancellationRequested)
     {
         using var client = await listener.AcceptTcpClientAsync(stop.Token);

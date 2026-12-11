@@ -161,7 +161,8 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
         includeForest: true, autosaveIntervalTenths: autosaveInterval);
     var runtime = preparation.Runtime;
 
-    var password = Encoding.ASCII.GetBytes("test");
+    // Local laboratory fixture only: the 32 ASCII characters are the test secret.
+    var password = Encoding.ASCII.GetBytes("098F6BCD4621D373CADE4E832627B4F6");
     LocalTestAccount account;
     try { account = new LocalTestAccount("test", password); }
     finally { CryptographicOperations.ZeroMemory(password); }
@@ -175,7 +176,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 
     Console.WriteLine("Demarrage Fiesta Lab ServerHost en local (127.0.0.1) :");
-    Console.WriteLine("  - Login        : port 9010 (compte: test / test)");
+    Console.WriteLine("  - Login        : port 9010 (compte de laboratoire: test)");
     Console.WriteLine("  - WorldManager : port 9110");
     Console.WriteLine("  - Zone (RouN / RouCos01) : port 9011");
     Console.WriteLine($"  - Autosave     : {autosaveInterval / 10} s de gameplay actif");
