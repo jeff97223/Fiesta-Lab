@@ -3,6 +3,9 @@
 **9 décembre 2026 — P1, jouabilité réelle.** Critères J01–J06 : [ROADMAP-001](ROADMAP-001.md). Aucun parcours complet avec le vrai client n'est encore validé.
 
 ## Dernière version moteur vérifiée
+Commit 9e38691849e5d8a9d915da5517021e8384f517eb : [CI complète](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391602) réussie (66 Transport, Core/Network/World), [ServerHost Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391736) réussi (63 Host, diagnostics et publication), [LoginHost Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391619) réussi (66 Transport, diagnostics et publication). [Artefact ServerHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391736/artifacts/16589779736), [artefact LoginHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391619/artifacts/16589224076). Diagnostic de rejet facultatif et expurgé validé sur fixtures ; essai local propriétaire restant.
+
+### Référence Tab08 du 11 décembre
 Commit 65ab9a4c8f851f762a7e99016f164cbbc523891b : [CI complète](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48910498607) réussie (353 World, Core/Network), [Windows ServerHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48910498696) réussi (63 Host, diagnostics hors ligne et publication). [Artefact Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48910498696/artifacts/16588008021) disponible jusqu'au 19 décembre 2026 01:07 UTC. Correctif Tab08 validé sur les 14 listes de référence ; essai local propriétaire encore nécessaire.
 
 ### Référence historique du 9 décembre
@@ -40,3 +43,6 @@ Les deux workflows du commit 65ab9a4 sont réussis ; 353 World et 63 Host, 14 ma
 
 ### Diagnostic du rejet Login (11 décembre)
 Le propriétaire rapporte que son fournisseur valide la session puis LoginRejected. Diagnostic local facultatif, FIESTALAB_LOGIN_DIAGNOSTICS=1, ajouté aux deux hôtes pour signaler uniquement la forme du champ mot de passe reçu (longueur, ASCII, profil hexadécimal, remplissage). Aucun octet ni identifiant exposé, aucune modification du contrôle d'admission ou du vérificateur. Quatre contrôles Transport, 66 attendus ; résultats CI et essai local à confirmer. Voir M026.
+
+### Clôture CI du diagnostic Login
+Les trois workflows du commit 9e38691 réussissent ; les quatre nouveaux contrôles Transport passent sur Linux et Windows. Artefacts publiés, diagnostics empaquetés réussis. L'origine du rejet local n'est pas encore confirmée ; aucune admission réelle validée par ces tests. Voir M026 pour preuves et limites.
