@@ -679,8 +679,13 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         }
         expectedDiagnostics.Add("WorldLobby: phase=CharacterSelection; end=TransferSent");
         expectedDiagnostics.Add("GameSession: phase=WorldLobby; event=Completed");
-        Check(transitionDiagnostics.SequenceEqual(expectedDiagnostics),
-            "host reports only structural World entry and lobby transitions");
+        // Compare only after the host has stopped writing to this list.
+        void CheckTransitions(params string[] zoneEvents)
+        {
+            expectedDiagnostics.AddRange(zoneEvents);
+            Check(transitionDiagnostics.SequenceEqual(expectedDiagnostics),
+                "host reports only structural World and Zone transition metadata");
+        }
         Check(entry.Reservation.MapId == preparation.MapId &&
             BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span[16..]) == listeners.ZonePort,
             "character selection routes to the actual RouN field");
@@ -693,6 +698,9 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 admission == AdmissionCase.ExternalDenied
                     ? "external Zone loader denies before map entry; lobby session closed"
                     : "unexpected Zone peer denied before map entry; lobby session closed");
+            CheckTransitions(
+                "ZoneEntry: phase=Provider; event=Waiting",
+                "ZoneEntry: phase=Provider; end=Unavailable");
             return entry.Reservation.CharacterId;
         }
         using var zp = new FiestaConnection(zonePeer.GetStream());
@@ -719,6 +727,12 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 runtime.World.PlayerCount == 0 && !entry.Session.IsZoneLoaded &&
                 entry.Session.ListCharacters().Count == 0,
                 "owned Zone peer with mismatched data denied; lobby session closed");
+            CheckTransitions(
+                "ZoneEntry: phase=Provider; event=Waiting",
+                "ZoneEntry: phase=Provider; event=TransportReturned",
+                "ZoneEntry: phase=MapLoginRead; event=Waiting",
+                $"ZoneEntry: phase=MapLoginRead; event=PacketReceived; opcode=0x1801; length={request.Length}",
+                "ZoneEntry: phase=MapLoginValidation; end=Rejected");
             return entry.Reservation.CharacterId;
         }
         var initial = await Until(zp, 0x1802);
@@ -747,6 +761,14 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             runtime.Roster.SavedCharacter(accountId, 1, 0) is { } saved &&
             saved.CharacterId == loaded.Id && saved.MapId == preparation.MapId,
             "session closes and saves the real field binding");
+        CheckTransitions(
+            "ZoneEntry: phase=Provider; event=Waiting",
+            "ZoneEntry: phase=Provider; event=TransportReturned",
+            "ZoneEntry: phase=MapLoginRead; event=Waiting",
+            $"ZoneEntry: phase=MapLoginRead; event=PacketReceived; opcode=0x1801; length={request.Length}",
+            "ZoneEntry: phase=MapLoginValidation; event=Completed",
+            "ZoneEntry: phase=InitialLoad; event=Waiting",
+            "ZoneEntry: phase=InitialLoad; event=Completed");
         return loaded.Id;
     }
     finally

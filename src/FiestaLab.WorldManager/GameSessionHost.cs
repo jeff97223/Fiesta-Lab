@@ -166,20 +166,76 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
             {
                 using var zoneDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 zoneDeadline.CancelAfter(TimeSpan.FromSeconds(30));
-                using var zone = await acceptAuthorizedZone(lobby, zoneDeadline.Token);
-                if (zone is null) return GameSessionResult.ZoneUnavailable;
-                var entry = await zone.ReadPacketAsync(zoneDeadline.Token);
-                if (lobby.Session.AdmitZoneEntry(lobby.Reservation, entry, configuration.Integrity,
-                        lobby.Reservation.MapId, out var route) != Outcome.Ok || route is null)
-                    return GameSessionResult.ZoneRejected;
-                if (!await ZoneInitialTransport.ExchangeAsync(zone, lobby.Session, route.Value,
-                        configuration.ResolveMapName, configuration.Skills, configuration.Attributes,
-                        configuration.Npcs, configuration.Mobs, configuration.SightRadius, ct))
-                    return GameSessionResult.ZoneLoadFailed;
+                string phase = "Provider";
+                try
+                {
+                    Report("ZoneEntry: phase=Provider; event=Waiting");
+                    using var zone = await acceptAuthorizedZone(lobby, zoneDeadline.Token);
+                    if (zone is null)
+                    {
+                        Report("ZoneEntry: phase=Provider; end=Unavailable");
+                        return GameSessionResult.ZoneUnavailable;
+                    }
+                    // A returned transport is not independent proof of authentication.
+                    Report("ZoneEntry: phase=Provider; event=TransportReturned");
+                    phase = "MapLoginRead";
+                    Report("ZoneEntry: phase=MapLoginRead; event=Waiting");
+                    var entry = await zone.ReadPacketAsync(zoneDeadline.Token);
+                    Report($"ZoneEntry: phase=MapLoginRead; event=PacketReceived; opcode=0x{entry.Opcode:X4}; length={entry.Payload.Length}");
+                    phase = "MapLoginValidation";
+                    // Keep the existing admission checks atomic; do not expose
+                    // field values, individual identity checks or checksum matches.
+                    if (lobby.Session.AdmitZoneEntry(lobby.Reservation, entry, configuration.Integrity,
+                            lobby.Reservation.MapId, out var route) != Outcome.Ok || route is null)
+                    {
+                        Report("ZoneEntry: phase=MapLoginValidation; end=Rejected");
+                        return GameSessionResult.ZoneRejected;
+                    }
+                    Report("ZoneEntry: phase=MapLoginValidation; event=Completed");
+                    phase = "InitialLoad";
+                    Report("ZoneEntry: phase=InitialLoad; event=Waiting");
+                    if (!await ZoneInitialTransport.ExchangeAsync(zone, lobby.Session, route.Value,
+                            configuration.ResolveMapName, configuration.Skills, configuration.Attributes,
+                            configuration.Npcs, configuration.Mobs, configuration.SightRadius, ct))
+                    {
+                        Report("ZoneEntry: phase=InitialLoad; end=LoadFailed");
+                        return GameSessionResult.ZoneLoadFailed;
+                    }
+                    Report("ZoneEntry: phase=InitialLoad; event=Completed");
+                    phase = "Gameplay";
 
-                // Both transports remain owned and open throughout the caller's serial gameplay loop.
-                await runGameplay(world, zone, lobby.Session, route.Value, ct);
-                return GameSessionResult.Completed;
+                    // Both transports remain owned and open throughout the caller's serial gameplay loop.
+                    await runGameplay(world, zone, lobby.Session, route.Value, ct);
+                    return GameSessionResult.Completed;
+                }
+                catch (OperationCanceledException) when (phase != "Gameplay")
+                {
+                    string reason = ct.IsCancellationRequested ? "Cancelled" :
+                        phase != "InitialLoad" && zoneDeadline.IsCancellationRequested ? "DeadlineExpired" :
+                        "OperationCancelled";
+                    Report($"ZoneEntry: phase={phase}; end={reason}");
+                    throw;
+                }
+                catch (EndOfStreamException) when (phase != "Gameplay")
+                {
+                    Report($"ZoneEntry: phase={phase}; end=PeerClosed");
+                    throw;
+                }
+                catch (IOException) when (phase != "Gameplay")
+                {
+                    Report($"ZoneEntry: phase={phase}; end=TransportError");
+                    throw;
+                }
+                catch (System.Net.Sockets.SocketException) when (phase != "Gameplay")
+                {
+                    Report($"ZoneEntry: phase={phase}; end=TransportError");
+                    throw;
+                }
+                catch (Exception) when (phase != "Gameplay")
+                {
+                    Report($"ZoneEntry: phase={phase}; end=Error");
+                    throw;
+                }
             }
             finally
             {
