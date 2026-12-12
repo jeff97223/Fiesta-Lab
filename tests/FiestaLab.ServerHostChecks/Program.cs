@@ -88,6 +88,39 @@ try
     catch (ArgumentException) { badInterval = true; }
     Check(badInterval, "invalid autosave configuration is reported");
 
+    var missingZoneLoader = new ExternalZoneAdmissionLoader(null);
+    Check(!missingZoneLoader.IsConfigured && missingZoneLoader.CreateProvider() is null &&
+        !new ExternalZoneAdmissionLoader(" ").IsConfigured, "absent Zone plugin denies by default");
+    var invalidZonePath = Path.Combine(temporary.FullName, "invalid-zone.dll");
+    File.WriteAllText(invalidZonePath, "not an assembly");
+    Check(!new ExternalZoneAdmissionLoader(invalidZonePath).IsConfigured &&
+        !new ExternalZoneAdmissionLoader(Path.Combine(temporary.FullName,"missing-zone.dll")).IsConfigured,
+        "malformed and missing Zone plugin files refused");
+    Check(!new ExternalZoneAdmissionLoader(typeof(ISecurityAdmissionProvider).Assembly.Location).IsConfigured,
+        "Login contract assembly cannot serve as a Zone admission provider");
+    string fixtureZonePath = typeof(FiestaLab.ZoneAdmissionPluginFixture.RejectingZoneAdmissionFixture).Assembly.Location;
+    string? previousZonePath = Environment.GetEnvironmentVariable(ExternalZoneAdmissionLoader.EnvironmentVariable);
+    ExternalZoneAdmissionLoader configuredZoneLoader;
+    try
+    {
+        Environment.SetEnvironmentVariable(ExternalZoneAdmissionLoader.EnvironmentVariable, fixtureZonePath);
+        configuredZoneLoader = new ExternalZoneAdmissionLoader();
+    }
+    finally { Environment.SetEnvironmentVariable(ExternalZoneAdmissionLoader.EnvironmentVariable, previousZonePath); }
+    Check(configuredZoneLoader.IsConfigured, "Zone provider discovered through independent environment setting");
+    var fixtureZoneOne = configuredZoneLoader.CreateProvider();
+    var fixtureZoneTwo = configuredZoneLoader.CreateProvider();
+    Check(fixtureZoneOne is not null && fixtureZoneTwo is not null &&
+        !ReferenceEquals(fixtureZoneOne,fixtureZoneTwo) &&
+        fixtureZoneOne.GetType().FullName==typeof(FiestaLab.ZoneAdmissionPluginFixture.RejectingZoneAdmissionFixture).FullName,
+        "external Zone contract resolves across load context and creates fresh instances");
+    AppContext.SetSwitch("FiestaLab.Tests.ZoneAdmission.ConstructorFailure", true);
+    try
+    {
+        Check(configuredZoneLoader.CreateProvider() is null, "Zone plugin constructor failure denies");
+    }
+    finally { AppContext.SetSwitch("FiestaLab.Tests.ZoneAdmission.ConstructorFailure", false); }
+
     int firstId;
     using (var listeners = new LocalGameListeners(0, 0, 0))
     {
@@ -103,8 +136,25 @@ try
             listeners.WorldPort, listeners.ZonePort);
         int deniedId = await Scenario(preparation, listeners, false, AdmissionCase.UnownedPeer);
         int invalidDataId = await Scenario(preparation, listeners, false, AdmissionCase.InvalidData);
+        int missingPluginId = await Scenario(preparation, listeners, false, AdmissionCase.ExternalDenied, missingZoneLoader);
+        AppContext.SetData("FiestaLab.Tests.ZoneAdmission.Invoked", false);
+        int rejectedPluginId = await Scenario(preparation, listeners, false, AdmissionCase.ExternalDenied, configuredZoneLoader);
+        Check(AppContext.GetData("FiestaLab.Tests.ZoneAdmission.Invoked") is true,
+            "external rejecting provider invoked with actual expected World identity");
+        AppContext.SetData("FiestaLab.Tests.ZoneAdmission.Invoked", false);
+        int failedPluginId;
+        AppContext.SetSwitch("FiestaLab.Tests.ZoneAdmission.ProviderFailure", true);
+        try
+        {
+            failedPluginId = await Scenario(preparation, listeners, false, AdmissionCase.ExternalDenied, configuredZoneLoader);
+            Check(AppContext.GetData("FiestaLab.Tests.ZoneAdmission.Invoked") is true,
+                "exception from external Zone provider still denies without entering map");
+        }
+        finally { AppContext.SetSwitch("FiestaLab.Tests.ZoneAdmission.ProviderFailure", false); }
+        AppContext.SetData("FiestaLab.Tests.ZoneAdmission.Invoked", null);
         int secondId = await Scenario(preparation, listeners, false, AdmissionCase.Authorized);
-        Check(firstId == deniedId && firstId == invalidDataId && firstId == secondId,
+        Check(firstId == deniedId && firstId == invalidDataId && firstId == missingPluginId &&
+            firstId == rejectedPluginId && firstId == failedPluginId && firstId == secondId,
             "restart and refused admissions retain identity; subsequent valid connection succeeds on same host");
     }
     // Same preparation method as the executable's two-map scenario, no network
@@ -453,12 +503,12 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 75) throw new InvalidOperationException("Unexpected check count");
+    if (count != 107) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
 async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listeners, bool create,
-    AdmissionCase admission)
+    AdmissionCase admission, ExternalZoneAdmissionLoader? zoneLoader = null)
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
     var ct = deadline.Token;
@@ -488,9 +538,12 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
     var host = runtime.Sessions.RunLocalAsync(listeners, login, 1, fixture, accountId,
         socket => Transport(socket, loginPeer),
         socket => Transport(socket, worldPeer),
-        (socket, entry, _) =>
+        (socket, entry, token) =>
         {
             lobby.TrySetResult(entry);
+            if (admission == AdmissionCase.ExternalDenied)
+                return (zoneLoader ?? throw new InvalidOperationException("Missing test loader"))
+                    .AdmitAsync(socket, entry, token);
             // Only admit the exact peer owned by this test. No general network admission.
             return ValueTask.FromResult<FiestaConnection?>(
                 Equals(socket.Client.RemoteEndPoint, zonePeer.Client.LocalEndPoint)
@@ -632,12 +685,14 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span[16..]) == listeners.ZonePort,
             "character selection routes to the actual RouN field");
 
-        if (admission == AdmissionCase.UnownedPeer)
+        if (admission is AdmissionCase.UnownedPeer or AdmissionCase.ExternalDenied)
         {
             Check(await host == GameSessionResult.ZoneUnavailable && !entered.Task.IsCompleted &&
                 runtime.World.PlayerCount == 0 && !entry.Session.IsZoneLoaded &&
                 entry.Session.ListCharacters().Count == 0,
-                "unexpected Zone peer denied before map entry; lobby session closed");
+                admission == AdmissionCase.ExternalDenied
+                    ? "external Zone loader denies before map entry; lobby session closed"
+                    : "unexpected Zone peer denied before map entry; lobby session closed");
             return entry.Reservation.CharacterId;
         }
         using var zp = new FiestaConnection(zonePeer.GetStream());
@@ -715,7 +770,7 @@ static TcpClient BoundPeer()
     catch { peer.Dispose(); throw; }
 }
 
-enum AdmissionCase { Authorized, UnownedPeer, InvalidData }
+enum AdmissionCase { Authorized, UnownedPeer, InvalidData, ExternalDenied }
 
 sealed record CombatRouteAndPosition(int Id, int Map, PursuitPoint? Position, bool Loaded);
 

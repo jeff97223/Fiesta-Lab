@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/FiestaLab.ServerHost/FiestaLab.ServerHost.csproj" />
+    <ProjectReference Include="../FiestaLab.ZoneAdmissionPluginFixture/FiestaLab.ZoneAdmissionPluginFixture.csproj" />
   </ItemGroup>
 </Project>

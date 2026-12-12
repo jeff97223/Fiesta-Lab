@@ -9,6 +9,8 @@ on:
       - 'src/FiestaLab.Login/Na2016ProtocolTable.cs'
       - 'src/FiestaLab.Login/FiestaRollingCipher.cs'
       - 'tests/FiestaLab.ServerHostChecks/**'
+      - 'tests/FiestaLab.ZoneAdmissionPluginFixture/**'
+      - 'src/FiestaLab.WorldManager/ZoneAdmission.cs'
       - 'src/FiestaLab.Content/GameDataCatalog.cs'
       - 'src/FiestaLab.WorldManager/ZoneSightCodec.cs'
 permissions:

@@ -218,3 +218,5 @@ M026 | full | 2026-12-11 | initialize World transport seed before mandatory tick
 M026 | full | 2026-12-12 | handle authenticated World lobby game-time request and strict length regression
 
 M026 | full | 2026-12-12 | fix GAMETIME test local variable shadowing; no runtime changes
+
+M026 | full | 2026-12-12 | independent external Zone admission contract and fail-closed loader checks

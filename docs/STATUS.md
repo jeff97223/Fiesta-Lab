@@ -73,3 +73,6 @@ Observation propriétaire sur 17cfc04 : handshake et admission World réussis, l
 
 ### Correction de compilation GAMETIME et progression locale (12 décembre)
 Build ServerHost 48928940979 réussi (75 contrôles, artefact 16596991617) ; CI 48928940961 Core/Network réussis, World échoue uniquement à la compilation CS0136. Renommage local du test server vers timeServer et référence associée ; moteur inchangé. Le propriétaire rapporte lobby stable, création et persistance, sélection et tutoriel jusqu'à ZoneUnavailable. Aucun fournisseur Zone configurable par environnement dans ServerHost ; l'admission indépendante demeure non raccordée. Nouvelle CI demandée, 364 World attendus ; entrée réelle RouN non validée. Voir M026.
+
+### Chargeur externe d'admission Zone (12 décembre)
+CI 48931616302 de 8a1625e réussie. Ajout demandé de FIESTALAB_ZONE_ADMISSION_PLUGIN : contrat IZoneAdmissionProvider distinct et contexte immuable, chargeur DLL de confiance, refus par défaut et en cas d'erreur ; aucun mécanisme d'authentification fourni, contrôles GameSessionHost inchangés. Tests avec fixture séparée uniquement de refus et scénarios d'échec, 107 Host attendus (364 World, 73 Transport inchangés). Nouvelle CI/build et essai réel à confirmer. Voir M026.

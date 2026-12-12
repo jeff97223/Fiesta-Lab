@@ -169,7 +169,8 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
 
     var admissionLoader = new ExternalAdmissionLoader();
     if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusee par defaut : aucun plugin valide configure.");
-    Console.WriteLine("Admission Zone fermee : authentification independante non configuree.");
+    var zoneAdmissionLoader = new ExternalZoneAdmissionLoader();
+    if (!zoneAdmissionLoader.IsConfigured) Console.WriteLine(ExternalZoneAdmissionLoader.ClosedMessage);
 
     Action<string>? loginDiagnostic = Environment.GetEnvironmentVariable("FIESTALAB_LOGIN_DIAGNOSTICS") == "1"
         ? Console.Error.WriteLine : null;
@@ -200,8 +201,8 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                     1,
                     socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
                     socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
-                    // Login validation does not authenticate a separate Zone TCP connection.
-                    (_, _, _) => ValueTask.FromResult<FiestaConnection?>(null),
+                    // Independent operator-supplied authentication; missing or failed providers deny.
+                    (socket, entry, token) => zoneAdmissionLoader.AdmitAsync(socket, entry, token, Console.Error.WriteLine),
                     async (w, z, session, _, token) =>
                     {
                         IReadOnlyList<MapCombatTick> frame = Array.Empty<MapCombatTick>();
