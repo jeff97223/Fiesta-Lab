@@ -1960,11 +1960,11 @@ try
             await remote.ConnectAsync(System.Net.IPAddress.Loopback,
                 ((System.Net.IPEndPoint)timeListener.LocalEndpoint).Port,timeToken);
             using var local=await timeListener.AcceptTcpClientAsync(timeToken);
-            using var server=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
+            using var timeServer=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
             using var peer=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream());
             var messages=new List<string>();
             var timeClock=new FixedWorldTime();
-            var timeLobby=WorldLobbyTransport.RunAsync(server,manager,_=>presentation,
+            var timeLobby=WorldLobbyTransport.RunAsync(timeServer,manager,_=>presentation,
                 starterCatalog,creationPolicy,()=>throw new InvalidOperationException("Unexpected allocation"),
                 _=>null,_=>null,1,timeToken,messages.Add,timeClock).AsTask();
             var timeSeed=await peer.ReadPacketAsync(timeToken);

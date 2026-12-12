@@ -70,3 +70,6 @@ Observation propriétaire : connexion World acceptée, expiration de la premièr
 
 ### Requête heure du serveur après entrée World (12 décembre)
 Observation propriétaire sur 17cfc04 : handshake et admission World réussis, liste envoyée, lobby brièvement affiché puis rejet 0x080D vide. CI précédente 48924185228 et Windows 48924185191 réussies. En-tête WorldManager.h et code Pinata corroborent GAMETIME_REQ/ACK (réponse heure locale sur trois octets). Traitement ajouté uniquement au lobby admis, contrôle de longueur stricte, journal GameTimeSent ; délais et admission inchangés. 364 World, 75 Host, 73 Transport attendus. CI et essai réel du nouveau correctif à confirmer ; aucun parcours Zone réel attesté. Voir M026.
+
+### Correction de compilation GAMETIME et progression locale (12 décembre)
+Build ServerHost 48928940979 réussi (75 contrôles, artefact 16596991617) ; CI 48928940961 Core/Network réussis, World échoue uniquement à la compilation CS0136. Renommage local du test server vers timeServer et référence associée ; moteur inchangé. Le propriétaire rapporte lobby stable, création et persistance, sélection et tutoriel jusqu'à ZoneUnavailable. Aucun fournisseur Zone configurable par environnement dans ServerHost ; l'admission indépendante demeure non raccordée. Nouvelle CI demandée, 364 World attendus ; entrée réelle RouN non validée. Voir M026.
