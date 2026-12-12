@@ -3,6 +3,9 @@
 **9 décembre 2026 — P1, jouabilité réelle.** Critères J01–J06 : [ROADMAP-001](ROADMAP-001.md). Aucun parcours complet avec le vrai client n'est encore validé.
 
 ## Dernière version moteur vérifiée
+Commit 65ab9a4c8f851f762a7e99016f164cbbc523891b : [CI complète](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48910498607) réussie (353 World, Core/Network), [Windows ServerHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48910498696) réussi (63 Host, diagnostics hors ligne et publication). [Artefact Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48910498696/artifacts/16588008021) disponible jusqu'au 19 décembre 2026 01:07 UTC. Correctif Tab08 validé sur les 14 listes de référence ; essai local propriétaire encore nécessaire.
+
+### Référence historique du 9 décembre
 Commit 2fb7040f78db65807bb20f2f9f59262bda60ae81. [CI complète](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48464190165) : core/network/world réussis (17 pathfinding, 14 budget, 11 équité, 341 world, 49 transport, 19 framing). [Windows ServerHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48464190125) : 60 contrôles et diagnostics réussis. Navigation réelle des données : 88 cadres actifs, 0 recherche demandée dans ce scénario ; détours prouvés en synthétique. Table réseau native intégrée, archive Shine non requise. Diagnostics hors ligne : --check-protocol, --check-roun et --check-world.
 
 Acquis : chaîne de session synthétique, création/sélection, deux cartes RouN/RouCos01, IA, combat, XP, compétences élémentaires, inventaire simple, commerce limité, sauvegarde JSON et reconnexion. RouCos01 : 660/760 monstres placés, 100 exclus. Hôte mono-session ; admission réelle non établie. Tests synthétiques et résultats de compilation ne prouvent pas J01–J06.
@@ -31,3 +34,6 @@ CI complète [48905908132](https://github.com/jeff97223/Fiesta-Lab/actions/runs/
 
 ### Validation fonctionnelle et compteurs
 Sur e787ce9, [CI 48909999688](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48909999688) : Core/Network réussis, 353 World PASS ; [Windows 48909999419](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48909999419) : 63 Host PASS, dont les 14 listes marchands et HednisSkillGrunt. Les deux suites échouent uniquement sur les anciens compteurs attendus (351/62). Seuils corrigés à 353/63, aucune assertion fonctionnelle supprimée, CI-full et Windows redemandés. Publication et diagnostics empaquetés restent à confirmer.
+
+### Clôture CI du correctif Tab08
+Les deux workflows du commit 65ab9a4 sont réussis ; 353 World et 63 Host, 14 marchands chargés, premier Tab08 Hednis vérifié, diagnostics empaquetés réussis. Nouvel exécutable publié dans l'artefact ci-dessus. Aucun essai réel du propriétaire encore confirmé. Détails et empreinte de l'archive dans M026.
