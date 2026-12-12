@@ -39,6 +39,8 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
         var token = deadline.Token;
         byte[]? pendingTicket = null;
         bool sent = false;
+        string phase = "Authentication";
+        string reason = "UnexpectedError";
         string name = accountGate.AccountName;
         try
         {
@@ -47,6 +49,7 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
             var worlds = new[] { world };
             var list = LoginWorldList.Encode(worlds);
             var result = await RunAsync(connection, seed, security, token);
+            reason = result.ToString();
             byte? refusalCode = result switch
             {
                 LoginSessionResult.AccountRejected => 0x45,
@@ -63,6 +66,8 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
             if (result != LoginSessionResult.AccountVerified)
                 return false;
 
+            phase = "WorldSelection";
+            reason = "UnexpectedError";
             // This response reports the actual decision of the configured provider.
             await connection.WritePacketAsync(new FiestaPacket(0x0C05, new byte[] {1}), token);
             await connection.WritePacketAsync(list, token);
@@ -74,7 +79,11 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
                     await connection.WritePacketAsync(LoginWorldList.Encode(worlds, true), token);
                     continue;
                 }
-                if (request.Opcode != 0x0C0B || request.Payload.Length != 1) return false;
+                if (request.Opcode != 0x0C0B || request.Payload.Length != 1)
+                {
+                    reason = $"UnexpectedPacket opcode=0x{request.Opcode:X4} length={request.Payload.Length}";
+                    return false;
+                }
                 byte status = request.Payload.Span[0] == world.Number ? world.Status : (byte)0;
                 var body = new byte[83];
                 body[0] = status;
@@ -84,30 +93,78 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
                     await connection.WritePacketAsync(new FiestaPacket(0x0C0C, body), token);
                     continue;
                 }
+                phase = "TransferWrite";
                 System.Text.Encoding.ASCII.GetBytes("127.0.0.1").CopyTo(body, 1);
                 System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(17), worldPort);
                 pendingTicket = transfers.Issue(new WorldTransferIdentity(accountId, name, world.Number));
                 pendingTicket.CopyTo(body, 19);
                 await connection.WritePacketAsync(new FiestaPacket(0x0C0C, body), token);
                 sent = true;
+                reason = "TransferSent";
                 return true;
             }
+            reason = "RequestLimit";
             return false;
+        }
+        catch (OperationCanceledException)
+        {
+            reason = ct.IsCancellationRequested ? "Cancelled" :
+                deadline.IsCancellationRequested ? "DeadlineExpired" : "OperationCancelled";
+            throw;
+        }
+        catch (EndOfStreamException)
+        {
+            reason = "PeerClosed";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "TransportError";
+            throw;
+        }
+        catch (System.Net.Sockets.SocketException)
+        {
+            reason = "TransportError";
+            throw;
+        }
+        catch
+        {
+            reason = "UnexpectedError";
+            throw;
         }
         finally
         {
             try
             {
-                if (!sent && pendingTicket is not null)
-                    _ = transfers.TryRedeem(pendingTicket, name, world.Number, out _);
+                try
+                {
+                    if (!sent && pendingTicket is not null)
+                        _ = transfers.TryRedeem(pendingTicket, name, world.Number, out _);
+                }
+                finally
+                {
+                    if (pendingTicket is not null)
+                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(pendingTicket);
+                    connection.Dispose();
+                }
+            }
+            catch
+            {
+                reason = "CleanupError";
+                throw;
             }
             finally
             {
-                if (pendingTicket is not null)
-                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(pendingTicket);
-                connection.Dispose();
+                ReportDiagnostic($"LoginSelection: phase={phase}; end={reason}");
             }
         }
+    }
+
+    private void ReportDiagnostic(string message)
+    {
+        if (rejectionDiagnostic is null) return;
+        try { rejectionDiagnostic(message); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
     }
 
     public async ValueTask<LoginSessionResult> RunAsync(FiestaConnection connection, ushort seed,

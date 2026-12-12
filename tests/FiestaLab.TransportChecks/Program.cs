@@ -260,10 +260,13 @@ Check(!transfers.TryRedeem(superseded, "fixture", 1, out _) &&
 // Login to World handoff: synthetic provider and local account, never a retail client.
 async Task<bool> ExerciseWorldSelection(ISecurityAdmissionProvider? provider, FiestaPacket login,
     FiestaPacket request, bool expectSuccess, byte? expectedAccountError = null,
-    bool holdVerification = false, LoginSession? loginSession = null)
+    bool holdVerification = false, LoginSession? loginSession = null,
+    FiestaPacket? unexpected = null, bool cancelAfterList = false, bool waitForExpiry = false,
+    bool exhaustRequests = false)
 {
-    using var selectionDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    using var selectionDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(waitForExpiry ? 45 : 15));
     var token = selectionDeadline.Token;
+    using var sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
     var handoffs = new WorldTransferStore();
     var acceptor = new TcpListener(IPAddress.Loopback, 0);
     acceptor.Start(1);
@@ -275,7 +278,7 @@ async Task<bool> ExerciseWorldSelection(ISecurityAdmissionProvider? provider, Fi
         using var session = new FiestaConnection(local.GetStream(), NullCipher.Instance);
         using var peer = new FiestaConnection(remote.GetStream(), NullCipher.Instance);
         var pending = (loginSession ?? assembled).RunWorldSelectionAsync(session, 1, provider, 42,
-            new LoginWorld(1,"Lab",6), 9110, handoffs, token).AsTask();
+            new LoginWorld(1,"Lab",6), 9110, handoffs, sessionCancellation.Token).AsTask();
         if (!Equal(await peer.ReadPacketAsync(token), LoginVersionGate.Seed(1))) return false;
         await peer.WritePacketAsync(valid, token);
         if (provider is ILoginSecuritySession)
@@ -304,6 +307,29 @@ async Task<bool> ExerciseWorldSelection(ISecurityAdmissionProvider? provider, Fi
 
         if (!Equal(await peer.ReadPacketAsync(token), new FiestaPacket(0x0C05,new byte[]{1})) ||
             !Equal(await peer.ReadPacketAsync(token), LoginWorldList.Encode(new LoginWorld[]{new(1,"Lab",6)}))) return false;
+        if (unexpected is not null)
+        {
+            await peer.WritePacketAsync(unexpected, token);
+            return !await pending && await remote.GetStream().ReadAsync(new byte[1].AsMemory(), token) == 0;
+        }
+        if (cancelAfterList || waitForExpiry)
+        {
+            if (cancelAfterList) sessionCancellation.Cancel();
+            try { _ = await pending; return false; }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                return await remote.GetStream().ReadAsync(new byte[1].AsMemory(), token) == 0;
+            }
+        }
+        if (exhaustRequests)
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                await peer.WritePacketAsync(new FiestaPacket(0x0C1B, Array.Empty<byte>()), token);
+                if (!Equal(await peer.ReadPacketAsync(token), LoginWorldList.Encode(new LoginWorld[]{new(1,"Lab",6)},true))) return false;
+            }
+            return !await pending && await remote.GetStream().ReadAsync(new byte[1].AsMemory(), token) == 0;
+        }
         await peer.WritePacketAsync(new FiestaPacket(0x0C1B,Array.Empty<byte>()),token);
         if (!Equal(await peer.ReadPacketAsync(token),LoginWorldList.Encode(new LoginWorld[]{new(1,"Lab",6)},true))) return false;
         await peer.WritePacketAsync(new FiestaPacket(0x0C0B,new byte[]{99}),token);
@@ -362,7 +388,46 @@ Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,s
 Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,badSecurity,false,
     loginSession:blockedSession),
     "malformed security discloses no blocked-account status");
-// Independent fixture table: exercise rollover and state across multiple frames.
+// Diagnostics must remain local, metadata-only, and independent of decisions.
+var selectionDiagnostics = new List<string>();
+var observedLogin = new LoginSession(gate, accountGate, selectionDiagnostics.Add);
+var silentLogin = new LoginSession(gate, accountGate);
+var unexpectedFixture = new FiestaPacket(0xFFFF, "synthetic-secret-marker"u8.ToArray());
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true,
+    loginSession:observedLogin,unexpected:unexpectedFixture) &&
+    selectionDiagnostics.SequenceEqual(new[]{"LoginSelection: phase=WorldSelection; end=UnexpectedPacket opcode=0xFFFF length=23"}),
+    "unexpected world-selection packet rejected with only opcode and length");
+selectionDiagnostics.Clear();
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true,
+    loginSession:observedLogin,cancelAfterList:true) &&
+    selectionDiagnostics.SequenceEqual(new[]{"LoginSelection: phase=WorldSelection; end=Cancelled"}),
+    "caller cancellation remains cancellation with a structural reason");
+selectionDiagnostics.Clear();
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true,
+    loginSession:observedLogin,waitForExpiry:true) &&
+    selectionDiagnostics.SequenceEqual(new[]{"LoginSelection: phase=WorldSelection; end=DeadlineExpired"}),
+    "existing 30-second deadline expires without changing behavior");
+selectionDiagnostics.Clear();
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true,
+    loginSession:observedLogin,exhaustRequests:true) &&
+    selectionDiagnostics.SequenceEqual(new[]{"LoginSelection: phase=WorldSelection; end=RequestLimit"}),
+    "existing request limit unchanged with exact structural reason");
+selectionDiagnostics.Clear();
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true,
+    loginSession:observedLogin) &&
+    selectionDiagnostics.SequenceEqual(new[]{"LoginSelection: phase=TransferWrite; end=TransferSent"}),
+    "successful synthetic transfer logs no ticket or account data");
+selectionDiagnostics.Clear();
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,
+    new FiestaPacket(0x0C04,new byte[]{2,0xA1,0x00}),false,loginSession:observedLogin) &&
+    selectionDiagnostics.SequenceEqual(new[]{"LoginSelection: phase=Authentication; end=SecurityRejected"}),
+    "negative provider remains a rejection without a ticket or secret in diagnostic");
+Check(await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true,
+    loginSession:silentLogin,unexpected:unexpectedFixture) &&
+    await ExerciseWorldSelection(new SimulatedLoginSecuritySession(),correct,security,true,
+    loginSession:new LoginSession(gate,accountGate,_ => throw new InvalidOperationException("synthetic sink failure"))),
+    "disabled or failing diagnostic does not change rejection or transfer");
+ // Independent fixture table: exercise rollover and state across multiple frames.
 var rollingTable = Enumerable.Range(0, FiestaRollingCipher.TableSize).Select(i => (byte)(i % 251)).ToArray();
 var rolling = new FiestaRollingCipher(rollingTable, 498);
 byte[] firstPart = { 0x11, 0x22 };
@@ -406,7 +471,7 @@ native[0] ^= 0xFF;
 Check(Na2016ProtocolTable.LoadVerified().SequenceEqual(nativeCycle),
     "native table loader returns an independent verified copy");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 66) throw new InvalidOperationException("Unexpected check count");
+if (count != 73) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {

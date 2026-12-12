@@ -58,3 +58,6 @@ Les trois workflows du commit 1089c24 réussissent, les assertions exactes de ca
 
 ### Observation locale et audit de la sélection du monde
 Le propriétaire rapporte l'acceptation du compte laboratoire et l'affichage de la liste des mondes après 1089c24. Nouvelle déconnexion à l'attente ou à la sélection ; cause non établie. Audit : boucle Login restrictive (2 requêtes reconnues, 16 maximum, délai global 30 s), fermeture volontaire après transfert réussi, endpoint World local cohérent. Motifs détaillés non journalisés, admission World réelle non attestée. Voir M026 ; aucune modification du moteur dans cet audit.
+
+### Diagnostic de fin de sélection Login et transition World
+FIESTALAB_LOGIN_DIAGNOSTICS=1 active un journal expurgé du motif de fin LoginSelection et des transitions GameSession vers World. Aucun contenu de paquet, ticket ni identifiant ajouté ; aucune modification des délais, opcodes acceptés ou décisions d'admission. 73 Transport et 67 Host attendus ; validation CI et essai local à confirmer. Voir M026.

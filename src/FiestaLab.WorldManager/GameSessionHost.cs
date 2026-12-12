@@ -44,7 +44,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
         Func<System.Net.Sockets.TcpClient, FiestaConnection> createWorldTransport,
         Func<System.Net.Sockets.TcpClient, WorldLobbyEntry, CancellationToken, ValueTask<FiestaConnection?>> admitZone,
         Func<FiestaConnection, FiestaConnection, WorldSessions.Session, CombatRoute, CancellationToken, Task> runGameplay,
-        CancellationToken ct)
+        CancellationToken ct, Action<string>? transitionDiagnostic = null)
     {
         ArgumentNullException.ThrowIfNull(listeners);
         ArgumentNullException.ThrowIfNull(security);
@@ -72,7 +72,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                     zoneSocket = await listeners.AcceptZoneAsync(token);
                     return await admitZone(zoneSocket, entry, token);
                 },
-                runGameplay, ct);
+                runGameplay, ct, transitionDiagnostic);
         }
         finally
         {
@@ -86,7 +86,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
         Func<CancellationToken, ValueTask<FiestaConnection?>> acceptWorld,
         Func<WorldLobbyEntry, CancellationToken, ValueTask<FiestaConnection?>> acceptAuthorizedZone,
         Func<FiestaConnection, FiestaConnection, WorldSessions.Session, CombatRoute, CancellationToken, Task> runGameplay,
-        CancellationToken ct)
+        CancellationToken ct, Action<string>? transitionDiagnostic = null)
     {
         ArgumentNullException.ThrowIfNull(loginConnection);
         ArgumentNullException.ThrowIfNull(login);
@@ -96,23 +96,72 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
         ArgumentNullException.ThrowIfNull(runGameplay);
         if (Interlocked.CompareExchange(ref running, 1, 0) != 0)
             throw new InvalidOperationException("The serial game session host is already in use.");
+        void Report(string message)
+        {
+            if (transitionDiagnostic is null) return;
+            try { transitionDiagnostic(message); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        }
         try
         {
             using var ownedLogin = loginConnection;
             var worldManager = manager ??= new WorldSessions(transfers, roster, configuration.World.Number);
             if (!await login.RunWorldSelectionAsync(ownedLogin, seed, security, accountId,
                     configuration.World, configuration.WorldPort, transfers, ct))
+            {
+                Report("GameSession: phase=Login; end=LoginRejected");
                 return GameSessionResult.LoginRejected;
+            }
 
             using var worldDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             worldDeadline.CancelAfter(TimeSpan.FromSeconds(30));
-            using var world = await acceptWorld(worldDeadline.Token);
-            if (world is null) return GameSessionResult.WorldUnavailable;
-            var lobby = await WorldLobbyTransport.RunAsync(world, worldManager,
-                configuration.ResolveProfile, configuration.Characters, configuration.CreationPolicy,
-                configuration.AllocateCharacterId, configuration.ResolveMapId,
-                configuration.ResolveZonePort, ct);
-            if (lobby is null) return GameSessionResult.WorldRejected;
+            Report("GameSession: phase=WorldAccept; event=Waiting");
+            FiestaConnection? acceptedWorld;
+            try { acceptedWorld = await acceptWorld(worldDeadline.Token); }
+            catch (OperationCanceledException)
+            {
+                Report(ct.IsCancellationRequested ? "GameSession: phase=WorldAccept; end=Cancelled" :
+                    worldDeadline.IsCancellationRequested ? "GameSession: phase=WorldAccept; end=DeadlineExpired" :
+                    "GameSession: phase=WorldAccept; end=OperationCancelled");
+                throw;
+            }
+            catch
+            {
+                Report("GameSession: phase=WorldAccept; end=Error");
+                throw;
+            }
+            using var world = acceptedWorld;
+            if (world is null)
+            {
+                Report("GameSession: phase=WorldAccept; end=WorldUnavailable");
+                return GameSessionResult.WorldUnavailable;
+            }
+            Report("GameSession: phase=WorldAccept; event=Connected");
+            WorldLobbyEntry? lobby;
+            try
+            {
+                lobby = await WorldLobbyTransport.RunAsync(world, worldManager,
+                    configuration.ResolveProfile, configuration.Characters, configuration.CreationPolicy,
+                    configuration.AllocateCharacterId, configuration.ResolveMapId,
+                    configuration.ResolveZonePort, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                Report(ct.IsCancellationRequested ? "GameSession: phase=WorldLobby; end=Cancelled" :
+                    "GameSession: phase=WorldLobby; end=LocalCancellation");
+                throw;
+            }
+            catch
+            {
+                Report("GameSession: phase=WorldLobby; end=Error");
+                throw;
+            }
+            if (lobby is null)
+            {
+                Report("GameSession: phase=WorldLobby; end=WorldRejected");
+                return GameSessionResult.WorldRejected;
+            }
+            Report("GameSession: phase=WorldLobby; event=Completed");
             try
             {
                 using var zoneDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);

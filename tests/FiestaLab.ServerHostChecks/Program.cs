@@ -453,7 +453,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 63) throw new InvalidOperationException("Unexpected check count");
+    if (count != 67) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -471,6 +471,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
     const string accountName = "runtimefixture";
     const string version = "fixture-version";
     const string password = "test-only-password";
+    var transitionDiagnostics = new List<string>();
     var login = new LoginSession(new LoginVersionGate(version),
         new LoginAccountGate(new LocalTestAccount(accountName, Encoding.ASCII.GetBytes(password))));
     var fixture = new OwnedFixtureSecurity();
@@ -512,7 +513,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                         autosaveProof.TrySetResult(new JsonCombatCharacterStore(temporary.FullName).Load(route.CharacterId));
                 });
             gameplay.TrySetResult(result);
-        }, ct);
+        }, ct, transitionDiagnostics.Add);
 
     async Task Send(FiestaConnection peer, ushort opcode, byte[] payload) =>
         await peer.WritePacketAsync(new FiestaPacket(opcode, payload), ct);
@@ -591,6 +592,11 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         var selectedPeer = admission == AdmissionCase.UnownedPeer ? unownedPeer : zonePeer;
         await selectedPeer.ConnectAsync(IPAddress.Loopback, listeners.ZonePort, ct);
         var entry = await lobby.Task.WaitAsync(ct);
+        Check(transitionDiagnostics.SequenceEqual(new[]{
+            "GameSession: phase=WorldAccept; event=Waiting",
+            "GameSession: phase=WorldAccept; event=Connected",
+            "GameSession: phase=WorldLobby; event=Completed"}),
+            "host reports only structural Login-to-World transition events");
         Check(entry.Reservation.MapId == preparation.MapId &&
             BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span[16..]) == listeners.ZonePort,
             "character selection routes to the actual RouN field");

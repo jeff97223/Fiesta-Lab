@@ -208,3 +208,5 @@ M026 | full | 2026-12-11 | align expected check counts with 353 World and 63 Hos
 M026 | full | 2026-12-11 | opt-in redacted laboratory login rejection metadata and transport regression checks
 
 M026 | full | 2026-12-11 | lowercase laboratory account fixture and exact-case regression assertions
+
+M026 | full | 2026-12-11 | redacted world selection termination and host transition diagnostics

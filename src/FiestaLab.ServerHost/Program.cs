@@ -171,8 +171,9 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusee par defaut : aucun plugin valide configure.");
     Console.WriteLine("Admission Zone fermee : authentification independante non configuree.");
 
-    var login = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account),
-        Environment.GetEnvironmentVariable("FIESTALAB_LOGIN_DIAGNOSTICS") == "1" ? Console.Error.WriteLine : null);
+    Action<string>? loginDiagnostic = Environment.GetEnvironmentVariable("FIESTALAB_LOGIN_DIAGNOSTICS") == "1"
+        ? Console.Error.WriteLine : null;
+    var login = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account), loginDiagnostic);
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 
@@ -224,7 +225,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                         }
                         finally { clock.Pause(); }
                     },
-                    serverToken);
+                    serverToken, loginDiagnostic);
                 Console.WriteLine("Session terminee : " + sessionResult);
             },
             ex => Console.Error.WriteLine(ex is OperationCanceledException
