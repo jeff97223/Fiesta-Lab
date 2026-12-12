@@ -61,3 +61,6 @@ Le propriétaire rapporte l'acceptation du compte laboratoire et l'affichage de 
 
 ### Diagnostic de fin de sélection Login et transition World
 FIESTALAB_LOGIN_DIAGNOSTICS=1 active un journal expurgé du motif de fin LoginSelection et des transitions GameSession vers World. Aucun contenu de paquet, ticket ni identifiant ajouté ; aucune modification des délais, opcodes acceptés ou décisions d'admission. 73 Transport et 67 Host attendus ; validation CI et essai local à confirmer. Voir M026.
+
+### Observation locale World et diagnostic d'entrée/lobby
+Le propriétaire rapporte que le transfert Login est envoyé et que le TCP World est accepté, avant LocalCancellation. Audit : délai d'entrée 15 s en plus des 60 s du lobby, et 15 s par traitement création/sélection. Pas de handshake World envoyé dans le code actuel ; cause exacte inconnue. Diagnostic facultatif de phase, réception expurgée et motif ajouté dans WorldEntry et WorldLobby ; aucun changement de protocole ou d'admission. CI complète précédente 48921688728 et builds 48921688751/48921688916 réussis. Nouveaux contrôles : 358 World, 67 Host, 73 Transport attendus ; résultats et essai local à confirmer. Voir M026.

@@ -15,54 +15,99 @@ public static class WorldLobbyTransport
         WorldSessions manager, Func<OwnedCharacter,AvatarPresentation?> resolveProfile,
         CharacterStarterCatalog catalog, CharacterCreationPolicy policy,
         Func<int> allocateCharacterId, Func<string,int?> resolveMap,
-        Func<int,ushort?> resolveLocalZonePort, CancellationToken ct)
+        Func<int,ushort?> resolveLocalZonePort, CancellationToken ct,
+        Action<string>? diagnostic = null)
     {
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
         var token=limit.Token;
         WorldSessions.Session? session=null;
         bool handedOff=false;
+        string phase="Entry";
+        string reason="UnexpectedError";
         try
         {
-            session=await WorldEntryTransport.AcceptAsync(connection,manager,resolveProfile,token);
-            if(session is null) return null;
+            session=await WorldEntryTransport.AcceptAsync(connection,manager,resolveProfile,token,diagnostic);
+            if(session is null)
+            {
+                reason="EntryRejected";
+                return null;
+            }
+            WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=Entry; event=Completed");
             for(int count=0;count<64;count++)
             {
+                phase="LobbyRead";
+                WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=LobbyRead; event=Waiting");
                 var packet=await connection.ReadPacketAsync(token);
+                WorldLobbyDiagnostic.Report(diagnostic,$"WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
                 switch(packet.Opcode)
                 {
                     case 0x1401:
+                        phase="CharacterCreation";
                         session.CancelWireTutorial();
                         _=await WorldCreationTransport.HandleAsync(connection,session,packet,catalog,
                             policy,allocateCharacterId,resolveMap,token);
                         break;
                     case 0x1001:
                     case 0x1111:
+                        phase="CharacterSelection";
                         var reservation=await WorldSelectionTransport.HandleAsync(connection,session,packet,
                             resolveProfile,resolveLocalZonePort,token);
                         if(reservation is not null)
                         {
                             handedOff=true;
+                            reason="TransferSent";
                             return new WorldLobbyEntry(session,reservation);
                         }
                         break;
                     default:
+                        reason="UnexpectedPacket";
                         return null;
                 }
             }
+            reason="RequestLimit";
             return null;
         }
+        catch(OperationCanceledException)
+        {
+            reason=ct.IsCancellationRequested ? "Cancelled" :
+                limit.IsCancellationRequested ? "DeadlineExpired" : "SubOperationCancelled";
+            throw;
+        }
+        catch(EndOfStreamException) { reason="PeerClosed"; throw; }
+        catch(IOException) { reason="TransportError"; throw; }
+        catch(System.Net.Sockets.SocketException) { reason="TransportError"; throw; }
+        catch { reason="Error"; throw; }
         finally
         {
-            if(!handedOff)
+            try
             {
-                try
+                if(!handedOff)
                 {
-                    if(session is not null && session.Close()!=Outcome.Ok)
-                        throw new InvalidOperationException("World lobby session could not be closed");
+                    try
+                    {
+                        if(session is not null && session.Close()!=Outcome.Ok)
+                            throw new InvalidOperationException("World lobby session could not be closed");
+                    }
+                    finally { connection.Dispose(); }
                 }
-                finally { connection.Dispose(); }
+            }
+            catch { reason="CleanupError"; throw; }
+            finally
+            {
+                WorldLobbyDiagnostic.Report(diagnostic,$"WorldLobby: phase={phase}; end={reason}");
             }
         }
+    }
+}
+
+// Fixed labels and packet metadata only; no payloads, identities or exception messages.
+internal static class WorldLobbyDiagnostic
+{
+    internal static void Report(Action<string>? diagnostic, string message)
+    {
+        if(diagnostic is null) return;
+        try { diagnostic(message); }
+        catch(Exception ex) when(ex is not OutOfMemoryException) { }
     }
 }

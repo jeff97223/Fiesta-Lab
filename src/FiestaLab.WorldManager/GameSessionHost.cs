@@ -143,7 +143,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                 lobby = await WorldLobbyTransport.RunAsync(world, worldManager,
                     configuration.ResolveProfile, configuration.Characters, configuration.CreationPolicy,
                     configuration.AllocateCharacterId, configuration.ResolveMapId,
-                    configuration.ResolveZonePort, ct);
+                    configuration.ResolveZonePort, ct, transitionDiagnostic);
             }
             catch (OperationCanceledException)
             {

@@ -9,7 +9,8 @@ namespace FiestaLab.WorldManager;
 public static class WorldEntryTransport
 {
     public static async ValueTask<WorldSessions.Session?> AcceptAsync(FiestaConnection connection,
-        WorldSessions manager, Func<OwnedCharacter,AvatarPresentation?> resolve, CancellationToken ct)
+        WorldSessions manager, Func<OwnedCharacter,AvatarPresentation?> resolve, CancellationToken ct,
+        Action<string>? diagnostic = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(manager);
@@ -19,27 +20,59 @@ public static class WorldEntryTransport
         var token = deadline.Token;
         WorldSessions.Session? session = null;
         bool success = false;
+        string phase = "InitialRead";
+        string reason = "UnexpectedError";
         try
         {
+            WorldLobbyDiagnostic.Report(diagnostic, "WorldEntry: phase=InitialRead; event=Waiting");
             var packet = await connection.ReadPacketAsync(token);
-            if (packet.Opcode != 0x0C0F || packet.Payload.Length != 320) return null;
+            WorldLobbyDiagnostic.Report(diagnostic, $"WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
+            if (packet.Opcode != 0x0C0F || packet.Payload.Length != 320)
+            {
+                reason = "UnexpectedPacket";
+                return null;
+            }
+            phase = "Admission";
             session = Redeem(manager, packet);
             if (session is null)
             {
                 await connection.WritePacketAsync(new FiestaPacket(0x0C15, new byte[] {0x44,0}), token);
+                reason = "Rejected";
                 return null;
             }
+            WorldLobbyDiagnostic.Report(diagnostic, "WorldEntry: phase=Admission; event=Accepted");
+            phase = "CharacterListBuild";
             var list = session.BuildCharacterList(resolve);
+            phase = "CharacterListWrite";
             await connection.WritePacketAsync(list, token);
             success = true;
+            reason = "CharacterListSent";
             return session;
         }
+        catch (OperationCanceledException)
+        {
+            reason = ct.IsCancellationRequested ? "ParentCancelled" :
+                deadline.IsCancellationRequested ? "DeadlineExpired" : "OperationCancelled";
+            throw;
+        }
+        catch (EndOfStreamException) { reason = "PeerClosed"; throw; }
+        catch (IOException) { reason = "TransportError"; throw; }
+        catch (System.Net.Sockets.SocketException) { reason = "TransportError"; throw; }
+        catch { reason = "Error"; throw; }
         finally
         {
-            if (!success)
+            try
             {
-                try { if (session is not null) _ = session.Close(); }
-                finally { connection.Dispose(); }
+                if (!success)
+                {
+                    try { if (session is not null) _ = session.Close(); }
+                    finally { connection.Dispose(); }
+                }
+            }
+            catch { reason = "CleanupError"; throw; }
+            finally
+            {
+                WorldLobbyDiagnostic.Report(diagnostic, $"WorldEntry: phase={phase}; end={reason}");
             }
         }
     }

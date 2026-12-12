@@ -592,11 +592,30 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         var selectedPeer = admission == AdmissionCase.UnownedPeer ? unownedPeer : zonePeer;
         await selectedPeer.ConnectAsync(IPAddress.Loopback, listeners.ZonePort, ct);
         var entry = await lobby.Task.WaitAsync(ct);
-        Check(transitionDiagnostics.SequenceEqual(new[]{
+        var expectedDiagnostics = new List<string>{
             "GameSession: phase=WorldAccept; event=Waiting",
             "GameSession: phase=WorldAccept; event=Connected",
-            "GameSession: phase=WorldLobby; event=Completed"}),
-            "host reports only structural Login-to-World transition events");
+            "WorldEntry: phase=InitialRead; event=Waiting",
+            "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C0F; length=320",
+            "WorldEntry: phase=Admission; event=Accepted",
+            "WorldEntry: phase=CharacterListWrite; end=CharacterListSent",
+            "WorldLobby: phase=Entry; event=Completed"};
+        if (create)
+        {
+            expectedDiagnostics.Add("WorldLobby: phase=LobbyRead; event=Waiting");
+            expectedDiagnostics.Add("WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x1401; length=25");
+        }
+        expectedDiagnostics.Add("WorldLobby: phase=LobbyRead; event=Waiting");
+        expectedDiagnostics.Add("WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x1001; length=1");
+        if (create)
+        {
+            expectedDiagnostics.Add("WorldLobby: phase=LobbyRead; event=Waiting");
+            expectedDiagnostics.Add("WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x1111; length=1");
+        }
+        expectedDiagnostics.Add("WorldLobby: phase=CharacterSelection; end=TransferSent");
+        expectedDiagnostics.Add("GameSession: phase=WorldLobby; event=Completed");
+        Check(transitionDiagnostics.SequenceEqual(expectedDiagnostics),
+            "host reports only structural World entry and lobby transitions");
         Check(entry.Reservation.MapId == preparation.MapId &&
             BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span[16..]) == listeners.ZonePort,
             "character selection routes to the actual RouN field");

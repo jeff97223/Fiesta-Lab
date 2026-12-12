@@ -159,7 +159,8 @@ try
         return new FiestaLibReloaded.Networking.FiestaPacket(0x0C0F,data);
     }
     async Task<(bool Accepted, FiestaLibReloaded.Networking.FiestaPacket? Reply)> ExerciseWorldEntry(
-        FiestaLibReloaded.Networking.FiestaPacket request, bool expectReply)
+        FiestaLibReloaded.Networking.FiestaPacket request, bool expectReply,
+        Action<string>? diagnostic=null)
     {
         using var entryTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var entryToken=entryTimeout.Token;
@@ -172,7 +173,7 @@ try
             using var local=await acceptor.AcceptTcpClientAsync(entryToken);
             using var server=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
             using var peer=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream());
-            var admission=WorldEntryTransport.AcceptAsync(server,manager,_=>presentation,entryToken).AsTask();
+            var admission=WorldEntryTransport.AcceptAsync(server,manager,_=>presentation,entryToken,diagnostic).AsTask();
             await peer.WritePacketAsync(request,entryToken);
             var reply=expectReply?await peer.ReadPacketAsync(entryToken):null;
             var admitted=await admission;
@@ -188,22 +189,70 @@ try
         }
         finally { acceptor.Stop(); }
     }
+    var worldEntryDiagnostics=new List<string>();
     var wireTicket=transfers.Issue(new WorldTransferIdentity(101,"first",1));
-    var rejectedWorld=await ExerciseWorldEntry(WorldRequest("second",wireTicket),true);
+    var rejectedWorld=await ExerciseWorldEntry(WorldRequest("second",wireTicket),true,worldEntryDiagnostics.Add);
     Check(!rejectedWorld.Accepted && rejectedWorld.Reply?.Opcode==0x0C15 &&
           rejectedWorld.Reply.Payload.Span.SequenceEqual(new byte[]{0x44,0}),
           "World wire rejects wrong account with authentication failure");
-    var malformedWorld=await ExerciseWorldEntry(new FiestaLibReloaded.Networking.FiestaPacket(0x0C1F,Array.Empty<byte>()),false);
+    Check(worldEntryDiagnostics.SequenceEqual(new[]{
+        "WorldEntry: phase=InitialRead; event=Waiting",
+        "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C0F; length=320",
+        "WorldEntry: phase=Admission; end=Rejected"}),"World entry refusal logs only structural metadata");
+    worldEntryDiagnostics.Clear();
+    var malformedWorld=await ExerciseWorldEntry(new FiestaLibReloaded.Networking.FiestaPacket(0x0C1F,Array.Empty<byte>()),false,worldEntryDiagnostics.Add);
     Check(!malformedWorld.Accepted && malformedWorld.Reply is null,
           "World wire closes on invalid first opcode without consuming reservation");
-    var admittedWorld=await ExerciseWorldEntry(WorldRequest("first",wireTicket),true);
+    Check(worldEntryDiagnostics.SequenceEqual(new[]{
+        "WorldEntry: phase=InitialRead; event=Waiting",
+        "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C1F; length=0",
+        "WorldEntry: phase=InitialRead; end=UnexpectedPacket"}),"invalid first frame reports only opcode and length");
+    worldEntryDiagnostics.Clear();
+    var admittedWorld=await ExerciseWorldEntry(WorldRequest("first",wireTicket),true,worldEntryDiagnostics.Add);
     Check(admittedWorld.Accepted && admittedWorld.Reply?.Opcode==0x0C14 &&
           admittedWorld.Reply.Payload.Length==133 &&
           admittedWorld.Reply.ReadBody<FiestaLibReloaded.Networking.Structs.PROTO_NC_USER_LOGINWORLD_ACK>().avatar.Single().chrregnum==10 &&
           world.PlayerCount==0,"World wire sends only authenticated account character list");
-    var replayedWorld=await ExerciseWorldEntry(WorldRequest("first",wireTicket),true);
+    Check(worldEntryDiagnostics.SequenceEqual(new[]{
+        "WorldEntry: phase=InitialRead; event=Waiting",
+        "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C0F; length=320",
+        "WorldEntry: phase=Admission; event=Accepted",
+        "WorldEntry: phase=CharacterListWrite; end=CharacterListSent"}),"successful World entry emits no ticket, name or character contents");
+    var replayedWorld=await ExerciseWorldEntry(WorldRequest("first",wireTicket),true,
+        _=>throw new InvalidOperationException("synthetic diagnostic failure"));
     Check(!replayedWorld.Accepted && replayedWorld.Reply?.Opcode==0x0C15,
           "World wire rejects replayed ticket");
+    // A real idle loopback connection exercises the existing 15-second entry deadline.
+    // The test's outer deadline is deliberately longer than the production deadline.
+    async Task<bool> ExerciseIdleEntry(bool cancelParent)
+    {
+        using var outer=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var parent=CancellationTokenSource.CreateLinkedTokenSource(outer.Token);
+        var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+        listener.Start(1);
+        try
+        {
+            using var remote=new System.Net.Sockets.TcpClient(System.Net.Sockets.AddressFamily.InterNetwork);
+            await remote.ConnectAsync(System.Net.IPAddress.Loopback,((System.Net.IPEndPoint)listener.LocalEndpoint).Port,outer.Token);
+            using var local=await listener.AcceptTcpClientAsync(outer.Token);
+            using var connection=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
+            var messages=new List<string>();
+            var pending=WorldEntryTransport.AcceptAsync(connection,manager,_=>presentation,parent.Token,messages.Add).AsTask();
+            if(cancelParent) parent.Cancel();
+            try { _=await pending; return false; }
+            catch(OperationCanceledException) when(!outer.IsCancellationRequested)
+            {
+                string end=cancelParent?"ParentCancelled":"DeadlineExpired";
+                return messages.SequenceEqual(new[]{
+                    "WorldEntry: phase=InitialRead; event=Waiting",
+                    $"WorldEntry: phase=InitialRead; end={end}"}) &&
+                    await remote.GetStream().ReadAsync(new byte[1].AsMemory(),outer.Token)==0;
+            }
+        }
+        finally { listener.Stop(); }
+    }
+    Check(await ExerciseIdleEntry(true),"World entry distinguishes parent cancellation");
+    Check(await ExerciseIdleEntry(false),"World entry distinguishes its 15-second deadline");
     var reopened=manager.Open(transfers.Issue(new WorldTransferIdentity(101,"first",1)),"first") ??
         throw new Exception("Missing reopened session");
     Check(reopened.Select(0,out var resumed)==Outcome.Ok && resumed.HasValue && resumed.Value.CharacterId==10 &&
@@ -2332,7 +2381,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=353) throw new Exception("Unexpected check count");
+if(count!=358) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
