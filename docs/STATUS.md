@@ -55,3 +55,6 @@ Le propriétaire observe un champ de 36 octets, 32 caractères ASCII imprimables
 
 ### Clôture CI de l'alignement de casse
 Les trois workflows du commit 1089c24 réussissent, les assertions exactes de casse passent sur Linux et Windows, les artefacts sont publiés. Aucun changement de contrôle d'admission ni essai réel du propriétaire attesté. Détails et empreintes dans M026.
+
+### Observation locale et audit de la sélection du monde
+Le propriétaire rapporte l'acceptation du compte laboratoire et l'affichage de la liste des mondes après 1089c24. Nouvelle déconnexion à l'attente ou à la sélection ; cause non établie. Audit : boucle Login restrictive (2 requêtes reconnues, 16 maximum, délai global 30 s), fermeture volontaire après transfert réussi, endpoint World local cohérent. Motifs détaillés non journalisés, admission World réelle non attestée. Voir M026 ; aucune modification du moteur dans cet audit.
