@@ -151,6 +151,8 @@ try
     Check(session.ListCharacters().Count==0 && session.Select(0,out _)==Outcome.Invalid &&
           session.Close()==Outcome.Missing,"closed session cannot be reused");
     // World wire admission using existing trusted tickets and a synthetic TCP peer.
+    const ushort worldFixtureSeed=17;
+    byte[] worldFixtureTable=Enumerable.Range(0,FiestaRollingCipher.TableSize).Select(i=>(byte)(i%251)).ToArray();
     FiestaLibReloaded.Networking.FiestaPacket WorldRequest(string name, byte[] key)
     {
         var data=new byte[320];
@@ -171,9 +173,15 @@ try
             using var remote=new System.Net.Sockets.TcpClient(System.Net.Sockets.AddressFamily.InterNetwork);
             await remote.ConnectAsync(System.Net.IPAddress.Loopback,((System.Net.IPEndPoint)acceptor.LocalEndpoint).Port,entryToken);
             using var local=await acceptor.AcceptTcpClientAsync(entryToken);
-            using var server=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
-            using var peer=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream());
-            var admission=WorldEntryTransport.AcceptAsync(server,manager,_=>presentation,entryToken,diagnostic).AsTask();
+            using var server=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream(),
+                new FiestaRollingCipher(worldFixtureTable,worldFixtureSeed),FiestaLibReloaded.Networking.NullCipher.Instance);
+            using var peer=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream(),
+                FiestaLibReloaded.Networking.NullCipher.Instance,new FiestaRollingCipher(worldFixtureTable,worldFixtureSeed));
+            var admission=WorldEntryTransport.AcceptAsync(server,manager,_=>presentation,worldFixtureSeed,entryToken,diagnostic).AsTask();
+            var seedPacket=await peer.ReadPacketAsync(entryToken);
+            if(seedPacket.Opcode!=0x0807 || seedPacket.Payload.Length!=2 ||
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(seedPacket.Payload.Span)!=worldFixtureSeed)
+                throw new Exception("Invalid World transport seed");
             await peer.WritePacketAsync(request,entryToken);
             var reply=expectReply?await peer.ReadPacketAsync(entryToken):null;
             var admitted=await admission;
@@ -196,6 +204,7 @@ try
           rejectedWorld.Reply.Payload.Span.SequenceEqual(new byte[]{0x44,0}),
           "World wire rejects wrong account with authentication failure");
     Check(worldEntryDiagnostics.SequenceEqual(new[]{
+        "WorldEntry: phase=SeedWrite; event=SeedSent",
         "WorldEntry: phase=InitialRead; event=Waiting",
         "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C0F; length=320",
         "WorldEntry: phase=Admission; end=Rejected"}),"World entry refusal logs only structural metadata");
@@ -204,6 +213,7 @@ try
     Check(!malformedWorld.Accepted && malformedWorld.Reply is null,
           "World wire closes on invalid first opcode without consuming reservation");
     Check(worldEntryDiagnostics.SequenceEqual(new[]{
+        "WorldEntry: phase=SeedWrite; event=SeedSent",
         "WorldEntry: phase=InitialRead; event=Waiting",
         "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C1F; length=0",
         "WorldEntry: phase=InitialRead; end=UnexpectedPacket"}),"invalid first frame reports only opcode and length");
@@ -214,6 +224,7 @@ try
           admittedWorld.Reply.ReadBody<FiestaLibReloaded.Networking.Structs.PROTO_NC_USER_LOGINWORLD_ACK>().avatar.Single().chrregnum==10 &&
           world.PlayerCount==0,"World wire sends only authenticated account character list");
     Check(worldEntryDiagnostics.SequenceEqual(new[]{
+        "WorldEntry: phase=SeedWrite; event=SeedSent",
         "WorldEntry: phase=InitialRead; event=Waiting",
         "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C0F; length=320",
         "WorldEntry: phase=Admission; event=Accepted",
@@ -222,6 +233,9 @@ try
         _=>throw new InvalidOperationException("synthetic diagnostic failure"));
     Check(!replayedWorld.Accepted && replayedWorld.Reply?.Opcode==0x0C15,
           "World wire rejects replayed ticket");
+    var unissuedWorld=await ExerciseWorldEntry(WorldRequest("first",new byte[WorldTransferStore.TicketSize]),true);
+    Check(!unissuedWorld.Accepted && unissuedWorld.Reply?.Opcode==0x0C15,
+          "World seed is not admission; unissued ticket remains rejected");
     // A real idle loopback connection exercises the existing 15-second entry deadline.
     // The test's outer deadline is deliberately longer than the production deadline.
     async Task<bool> ExerciseIdleEntry(bool cancelParent)
@@ -237,14 +251,20 @@ try
             using var local=await listener.AcceptTcpClientAsync(outer.Token);
             using var connection=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
             var messages=new List<string>();
-            var pending=WorldEntryTransport.AcceptAsync(connection,manager,_=>presentation,parent.Token,messages.Add).AsTask();
+            using var peer=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream());
+            var pending=WorldEntryTransport.AcceptAsync(connection,manager,_=>presentation,worldFixtureSeed,parent.Token,messages.Add).AsTask();
+            var seedPacket=await peer.ReadPacketAsync(outer.Token);
+            if(seedPacket.Opcode!=0x0807 || seedPacket.Payload.Length!=2 ||
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(seedPacket.Payload.Span)!=worldFixtureSeed)
+                return false;
             if(cancelParent) parent.Cancel();
             try { _=await pending; return false; }
             catch(OperationCanceledException) when(!outer.IsCancellationRequested)
             {
                 string end=cancelParent?"ParentCancelled":"DeadlineExpired";
                 return messages.SequenceEqual(new[]{
-                    "WorldEntry: phase=InitialRead; event=Waiting",
+                    "WorldEntry: phase=SeedWrite; event=SeedSent",
+        "WorldEntry: phase=InitialRead; event=Waiting",
                     $"WorldEntry: phase=InitialRead; end={end}"}) &&
                     await remote.GetStream().ReadAsync(new byte[1].AsMemory(),outer.Token)==0;
             }
@@ -2144,6 +2164,9 @@ try
             System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(selectedWorld.Payload.Span[17..])==pipelineListeners.WorldPort,
             "pipeline Login issues actual reservation through TCP after fixture authentication");
         using var pipelineWorldPeer=await ConnectPipelinePeer(pipelineListeners.WorldPort);
+        var worldSeedFrame=await pipelineWorldPeer.ReadPacketAsync(pipelineToken);
+        Check(worldSeedFrame.Opcode==0x0807 && worldSeedFrame.Payload.Span.SequenceEqual(new byte[]{1,0}),
+            "pipeline World sends the configured transport seed before the client request");
         byte[] worldRequest=new byte[320];
         System.Text.Encoding.ASCII.GetBytes("pipeline").CopyTo(worldRequest,0);
         selectedWorld.Payload.Span[19..].CopyTo(worldRequest.AsSpan(256));
@@ -2381,7 +2404,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=358) throw new Exception("Unexpected check count");
+if(count!=360) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

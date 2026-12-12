@@ -15,7 +15,7 @@ public static class WorldLobbyTransport
         WorldSessions manager, Func<OwnedCharacter,AvatarPresentation?> resolveProfile,
         CharacterStarterCatalog catalog, CharacterCreationPolicy policy,
         Func<int> allocateCharacterId, Func<string,int?> resolveMap,
-        Func<int,ushort?> resolveLocalZonePort, CancellationToken ct,
+        Func<int,ushort?> resolveLocalZonePort, ushort seed, CancellationToken ct,
         Action<string>? diagnostic = null)
     {
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -27,7 +27,7 @@ public static class WorldLobbyTransport
         string reason="UnexpectedError";
         try
         {
-            session=await WorldEntryTransport.AcceptAsync(connection,manager,resolveProfile,token,diagnostic);
+            session=await WorldEntryTransport.AcceptAsync(connection,manager,resolveProfile,seed,token,diagnostic);
             if(session is null)
             {
                 reason="EntryRejected";

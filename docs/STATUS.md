@@ -64,3 +64,6 @@ FIESTALAB_LOGIN_DIAGNOSTICS=1 active un journal expurgé du motif de fin LoginSe
 
 ### Observation locale World et diagnostic d'entrée/lobby
 Le propriétaire rapporte que le transfert Login est envoyé et que le TCP World est accepté, avant LocalCancellation. Audit : délai d'entrée 15 s en plus des 60 s du lobby, et 15 s par traitement création/sélection. Pas de handshake World envoyé dans le code actuel ; cause exacte inconnue. Diagnostic facultatif de phase, réception expurgée et motif ajouté dans WorldEntry et WorldLobby ; aucun changement de protocole ou d'admission. CI complète précédente 48921688728 et builds 48921688751/48921688916 réussis. Nouveaux contrôles : 358 World, 67 Host, 73 Transport attendus ; résultats et essai local à confirmer. Voir M026.
+
+### Initialisation du transport World
+Observation propriétaire : connexion World acceptée, expiration de la première lecture après 15 s. En-tête WorldManager.h et code Pinata corroborent l'initialisation seed avant requête ; ordre natif réel non encore observé. Ajout du seed de transport existant avant lecture, diagnostic SeedSent, ticket obligatoire inchangé. CI et build précédents 48922818081/48922817995 réussis ; nouveaux contrôles 360 World, 71 Host, 73 Transport attendus. Validation et essai local à confirmer. Voir M026.

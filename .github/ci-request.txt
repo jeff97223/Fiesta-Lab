@@ -212,3 +212,5 @@ M026 | full | 2026-12-11 | lowercase laboratory account fixture and exact-case r
 M026 | full | 2026-12-11 | redacted world selection termination and host transition diagnostics
 
 M026 | full | 2026-12-11 | redacted World entry and lobby phase diagnostics, deadline regression
+
+M026 | full | 2026-12-11 | initialize World transport seed before mandatory ticket admission

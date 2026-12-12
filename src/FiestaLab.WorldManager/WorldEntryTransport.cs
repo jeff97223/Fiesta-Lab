@@ -1,5 +1,6 @@
 using System.Text;
 using FiestaLab.Content;
+using FiestaLab.Login;
 using FiestaLibReloaded.Networking;
 
 namespace FiestaLab.WorldManager;
@@ -9,7 +10,7 @@ namespace FiestaLab.WorldManager;
 public static class WorldEntryTransport
 {
     public static async ValueTask<WorldSessions.Session?> AcceptAsync(FiestaConnection connection,
-        WorldSessions manager, Func<OwnedCharacter,AvatarPresentation?> resolve, CancellationToken ct,
+        WorldSessions manager, Func<OwnedCharacter,AvatarPresentation?> resolve, ushort seed, CancellationToken ct,
         Action<string>? diagnostic = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -20,10 +21,16 @@ public static class WorldEntryTransport
         var token = deadline.Token;
         WorldSessions.Session? session = null;
         bool success = false;
-        string phase = "InitialRead";
+        string phase = "SeedWrite";
         string reason = "UnexpectedError";
         try
         {
+            // Transport initialization only. The caller configures the receive
+            // transform with this same per-connection seed. This frame is not
+            // an admission decision and does not issue or redeem a ticket.
+            await connection.WritePacketAsync(LoginVersionGate.Seed(seed), token);
+            WorldLobbyDiagnostic.Report(diagnostic, "WorldEntry: phase=SeedWrite; event=SeedSent");
+            phase = "InitialRead";
             WorldLobbyDiagnostic.Report(diagnostic, "WorldEntry: phase=InitialRead; event=Waiting");
             var packet = await connection.ReadPacketAsync(token);
             WorldLobbyDiagnostic.Report(diagnostic, $"WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");

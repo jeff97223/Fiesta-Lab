@@ -453,7 +453,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 67) throw new InvalidOperationException("Unexpected check count");
+    if (count != 71) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -559,6 +559,9 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
 
         await worldPeer.ConnectAsync(IPAddress.Loopback, listeners.WorldPort, ct);
         using var wp = new FiestaConnection(worldPeer.GetStream());
+        var worldSeed = await Expect(wp, 0x0807);
+        Check(worldSeed.Payload.Span.SequenceEqual(new byte[]{1,0}),
+            "owned synthetic World peer receives configured seed before its entry request");
         byte[] worldRequest = new byte[320];
         Encoding.ASCII.GetBytes(accountName).CopyTo(worldRequest, 0);
         selected.Payload.Span[19..].CopyTo(worldRequest.AsSpan(256));
@@ -595,6 +598,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         var expectedDiagnostics = new List<string>{
             "GameSession: phase=WorldAccept; event=Waiting",
             "GameSession: phase=WorldAccept; event=Connected",
+            "WorldEntry: phase=SeedWrite; event=SeedSent",
             "WorldEntry: phase=InitialRead; event=Waiting",
             "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C0F; length=320",
             "WorldEntry: phase=Admission; event=Accepted",
