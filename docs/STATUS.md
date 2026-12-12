@@ -3,6 +3,9 @@
 **9 décembre 2026 — P1, jouabilité réelle.** Critères J01–J06 : [ROADMAP-001](ROADMAP-001.md). Aucun parcours complet avec le vrai client n'est encore validé.
 
 ## Dernière version moteur vérifiée
+Commit 1089c24394ad6079be50a55cb9d4ccabc4427006 : [CI complète](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48918050898) réussie (66 Transport, 353 World, Core), [ServerHost Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48918050810) réussi (63 Host, diagnostics et publication), [LoginHost Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48918050842) réussi (66 Transport, diagnostics et publication). [Artefact ServerHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48918050810/artifacts/16591896797), [artefact LoginHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48918050842/artifacts/16591849157). Fixture minuscule et refus de la variante majuscule validés en CI ; résolution du rejet local non confirmée.
+
+### Référence diagnostic Login du 11 décembre
 Commit 9e38691849e5d8a9d915da5517021e8384f517eb : [CI complète](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391602) réussie (66 Transport, Core/Network/World), [ServerHost Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391736) réussi (63 Host, diagnostics et publication), [LoginHost Windows](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391619) réussi (66 Transport, diagnostics et publication). [Artefact ServerHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391736/artifacts/16589779736), [artefact LoginHost](https://github.com/jeff97223/Fiesta-Lab/actions/runs/48915391619/artifacts/16589224076). Diagnostic de rejet facultatif et expurgé validé sur fixtures ; essai local propriétaire restant.
 
 ### Référence Tab08 du 11 décembre
@@ -49,3 +52,6 @@ Les trois workflows du commit 9e38691 réussissent ; les quatre nouveaux contrô
 
 ### Alignement de la casse de la fixture Login (11 décembre)
 Le propriétaire observe un champ de 36 octets, 32 caractères ASCII imprimables hexadécimaux minuscules avant NUL, remplissage zéro. Les deux hôtes configuraient la fixture en majuscules ; sur demande, passage de cette seule valeur de laboratoire en minuscules. Assertions Transport renforcées (format et correspondance exacte, refus de la variante majuscule) ; 66 contrôles attendus, diagnostic des deux casses conservé. Aucun changement du vérificateur ni de l'admission. CI et builds Windows demandés ; résolution du rejet à confirmer sur l'installation du propriétaire. Voir M026.
+
+### Clôture CI de l'alignement de casse
+Les trois workflows du commit 1089c24 réussissent, les assertions exactes de casse passent sur Linux et Windows, les artefacts sont publiés. Aucun changement de contrôle d'admission ni essai réel du propriétaire attesté. Détails et empreintes dans M026.
