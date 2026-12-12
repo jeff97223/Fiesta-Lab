@@ -82,3 +82,6 @@ CI 48932616390 et Windows 48932616354 du chargeur Zone réussies. Le propriétai
 
 ### Diagnostic du délai de chargement initial (12 décembre)
 CI 48942542329 et Windows 48942542333 réussies. Le propriétaire rapporte MapLoginValidation Completed puis InitialLoad OperationCancelled ; le journal ne démontre ni l'authentification indépendante du pair ni la cause exacte. Waiting précède l'appel de chargement, dont le délai propre est de 15 s, distinct des 30 s d'admission/lecture. Diagnostic de durée configurée et remontée du délai local expiré ajoutés ; refus, durée et nettoyage inchangés. Aucun détail de séquence ni trace par paquet supplémentaire. Assertions Host existantes actualisées, 107 Host/364 World/73 Transport attendus. Branche d'expiration non encore exercée par un nouveau test dédié. Nouvelle CI/build à confirmer. Voir M026.
+
+### Diagnostic par phase interne du chargement initial (12 décembre)
+CI 48979043862 et Windows 48979043848 réussies sur 6f542b8. Ajout de traces structurelles facultatives de préparation, écriture, attente de lecture et finalisation, avec motif agrégé de fin ; aucun détail par paquet, durée et admission inchangées. Assertions de réussite Host actualisées ; 107 Host/364 World/73 Transport attendus. CI/build et chemins d'erreur internes à confirmer. Voir M026.

@@ -224,3 +224,5 @@ M026 | full | 2026-12-12 | independent external Zone admission contract and fail
 M026 | full | 2026-12-12 | redacted Zone entry phase and transport diagnostics without admission changes
 
 M026 | full | 2026-12-12 | clarify initial-load deadline diagnostics without packet traces or admission changes
+
+M026 | full | 2026-12-12 | add coarse initial-load phase diagnostics without changing admission or wire protocol

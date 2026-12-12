@@ -48,13 +48,13 @@ public static class ZoneInitialTransport
         StarterSkillCatalog skills, Func<InitialItemCell,byte[]?> attributes,
         NpcPortalCatalog npcs, MobCatalog mobs, int sightRadius, CancellationToken ct) =>
         ExchangeAsync(connection, session, route, resolveMap, skills, attributes,
-            npcs, mobs, sightRadius, ct, null);
+            npcs, mobs, sightRadius, ct, null, null);
 
     internal static async ValueTask<bool> ExchangeAsync(FiestaConnection connection,
         WorldSessions.Session session, CombatRoute route, Func<int,string?> resolveMap,
         StarterSkillCatalog skills, Func<InitialItemCell,byte[]?> attributes,
         NpcPortalCatalog npcs, MobCatalog mobs, int sightRadius, CancellationToken ct,
-        Action? onDeadlineExpired)
+        Action? onDeadlineExpired, Action<string>? diagnostic)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(session);
@@ -63,44 +63,78 @@ public static class ZoneInitialTransport
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(InitialLoadTimeoutSeconds));
         var token = deadline.Token;
+        string phase = "Preparation";
+        string reason = "LoadFailed";
+        void Report(string message)
+        {
+            if (diagnostic is null) return;
+            try { diagnostic(message); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        }
         try
         {
+            Report("ZoneInitialLoad: phase=Preparation; event=Started");
             if (!session.CanBeginInitialLoad(route)) return false;
             token.ThrowIfCancellationRequested();
             // The complete first burst is prepared before any write.
             var burst = session.PrepareInitialZoneBurst(resolveMap, skills, attributes);
             prepared = true;
+            phase = "InitialWrite";
+            Report("ZoneInitialLoad: phase=InitialWrite; event=Started");
             foreach (var packet in burst)
                 await connection.WritePacketAsync(packet, token);
             if (!session.MarkZoneLoadSent(route)) return false;
 
+            phase = "Read";
+            Report("ZoneInitialLoad: phase=Read; event=Waiting");
             var completion = await connection.ReadPacketAsync(token);
+            phase = "Finalization";
+            Report("ZoneInitialLoad: phase=Finalization; event=Started");
             if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
                 return false;
 
             var sight = session.BuildInitialSight(sightRadius, resolveMap, npcs, mobs);
             // Only implemented steps; unsupported original post-load packets are not fabricated.
+            phase = "FinalWrite";
+            Report("ZoneInitialLoad: phase=FinalWrite; event=Started");
             foreach (var packet in equipment.Concat(sight).Concat(movement).Concat(refresh))
                 await connection.WritePacketAsync(packet, token);
 
             success = true;
+            reason = "Completed";
             return true;
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            // Internal observer only. Preserve the original cancellation and cleanup.
-            onDeadlineExpired?.Invoke();
+            if (ct.IsCancellationRequested)
+                reason = "Cancelled";
+            else if (deadline.IsCancellationRequested)
+            {
+                reason = "DeadlineExpired";
+                // Internal observer only. Preserve the original cancellation and cleanup.
+                onDeadlineExpired?.Invoke();
+            }
+            else reason = "OperationCancelled";
             throw;
         }
+        catch (EndOfStreamException) { reason = "PeerClosed"; throw; }
+        catch (IOException) { reason = "TransportError"; throw; }
+        catch (System.Net.Sockets.SocketException) { reason = "TransportError"; throw; }
+        catch { reason = "Error"; throw; }
         finally
         {
             // A partial exchange is not retryable on this connection.
             // Session close/save remains the authenticated host's responsibility.
-            if (!success)
+            try
             {
-                if (prepared) session.InvalidateInitialLoad(route);
-                connection.Dispose();
+                if (!success)
+                {
+                    if (prepared) session.InvalidateInitialLoad(route);
+                    connection.Dispose();
+                }
             }
+            catch { reason = "CleanupError"; throw; }
+            finally { Report($"ZoneInitialLoad: phase={phase}; end={reason}"); }
         }
     }
 }

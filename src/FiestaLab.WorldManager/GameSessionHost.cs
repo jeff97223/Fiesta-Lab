@@ -199,7 +199,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                     if (!await ZoneInitialTransport.ExchangeAsync(zone, lobby.Session, route.Value,
                             configuration.ResolveMapName, configuration.Skills, configuration.Attributes,
                             configuration.Npcs, configuration.Mobs, configuration.SightRadius, ct,
-                            () => initialLoadDeadlineExpired = true))
+                            () => initialLoadDeadlineExpired = true, transitionDiagnostic))
                     {
                         Report("ZoneEntry: phase=InitialLoad; end=LoadFailed");
                         return GameSessionResult.ZoneLoadFailed;
