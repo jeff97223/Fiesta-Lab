@@ -113,6 +113,11 @@ try
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
         9110,9011,includeForest:true,combatSeed:1,dropSeed:62);
     var rt = two.Runtime;
+    var skillMerchants = rt.Data.Npcs.Npcs.Where(NpcMerchantCatalog.IsSkillMerchant)
+        .Select(n => n.MobName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    Check(skillMerchants.Length==14 && two.Portals?.Merchants is { } allMerchants &&
+        skillMerchants.All(name=>allMerchants.Find(name) is not null),
+        "assembled two-map host loads all 14 original skill merchant lists including high tabs");
     int forest = two.ForestMapId ?? throw new Exception("Missing forest");
     Check(rt.World.RegisteredCount==2 && rt.World.LoadedCount==0 && two.Portals is not null &&
           rt.Settings.ResolveMapId("RouCos01")==forest && rt.Settings.ResolveZonePort(forest)==9011,
@@ -442,7 +447,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 61) throw new InvalidOperationException("Unexpected check count");
+    if (count != 62) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

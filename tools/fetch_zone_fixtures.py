@@ -56,9 +56,25 @@ fetch("4c1a926aff7dcdb9e5297c6a75af923522e59e18 1816 ClassName.shn")
 print("Reviewed inventory class mapping verified")
 
 # Server-only merchant list fixtures. Never part of the 49 client data checks.
-fetch("77c38f154661ec46f14b715701059d6799139ffa 10065 NPCItemList/RouSkillRubi.txt")
-fetch("5e4977dda35093be05c45068a136b9063f7c7c98 3471 NPCItemList/RouT_Skill.txt")
-print("2 reviewed native NPC merchant tables verified")
+merchant_rows = [
+    "4293bc12947f74b76b30e8852106c255be034638 8774 NPCItemList/AdlSkillEdwina.txt",
+    "3c169636e41b901e5a852dd2f34d6d0775a76dcb 11809 NPCItemList/AlruinSkillPaela.txt",
+    "eb3fe37e623bedf4b7bce7d5c16f352186e9a1f5 9867 NPCItemList/BeraSkillHal.txt",
+    "584e5085804c6e1c1f69efb1495fe8fac786d4d8 14918 NPCItemList/EldPalSkillKeest.txt",
+    "cecf3fc5f7d812f166e4f1e7ae9ea6ddde5b21bd 14782 NPCItemList/EldScoSkillDeikid.txt",
+    "dde279c8565baebcfc125aaf48fd8071d3daf37b 14942 NPCItemList/EldWarSkillMarty.txt",
+    "dc2bb800fa43aed1085612ca8c207b7b3bfd090d 14889 NPCItemList/EldWizSkillWishis.txt",
+    "a6f44385c46ddeef9b73749b33e2e8a3bd8c8955 18072 NPCItemList/HednisSkillGrunt.txt",
+    "bd2302c2aed5a9467e5bb798f51477e78c761a4d 6053 NPCItemList/Joker.txt",
+    "77c38f154661ec46f14b715701059d6799139ffa 10065 NPCItemList/RouSkillRubi.txt",
+    "5e4977dda35093be05c45068a136b9063f7c7c98 3471 NPCItemList/RouT_Skill.txt",
+    "d2922a7a751fc9ad158b3583606b71a0b13143bb 9855 NPCItemList/TempSkill.txt",
+    "6df37814f98b8e54008982fadb47957bcfbcd37c 13450 NPCItemList/Tiros.txt",
+    "9bc5f573310c5a79a455cfe9edf273c5f93b33f8 12315 NPCItemList/UruSkillChyburn.txt",
+]
+with ThreadPoolExecutor(max_workers=4) as pool:
+    list(pool.map(fetch, merchant_rows))
+print("14 reviewed native NPC merchant tables verified")
 
 # Server-only item authority table; not a client checksum.
 fetch("1731750c104dc32c5bd196c6258625af63d622bb 576 BelongTypeInfo.shn")

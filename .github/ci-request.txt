@@ -198,3 +198,5 @@ M026 | full | 2026-12-09 | connect existing bounded fair mob pathfinding to play
 M026 | full | 2026-12-09 | native per-item ground loot deadlines, release and handle retirement
 
 M026 | full | 2026-12-11 | local laboratory 32-character ASCII credential fixture regression
+
+M026 | full | 2026-12-11 | numeric merchant tab and Rec validation; all 14 pinned skill merchant fixtures

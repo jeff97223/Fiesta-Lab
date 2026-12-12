@@ -275,6 +275,35 @@ try
     var editedOffers=NpcMerchantCatalog.Parse(new[]{editedTable},itemCatalog);
     Check(editedOffers.Single() is {Tab:0,Position:1,ItemId:6220},
         "edited shop rows change the offered item and slot without recompiling");
+    Fiesta.Emu.Zone.Data.ShineTable MerchantTab(string name,params string[][] rows) =>
+        new() {Name=name,Columns=editedTable.Columns,Rows=rows};
+    string[] MerchantRow(string rec,string index) => new[]{rec,index,"-","-","-","-","-"};
+    bool MerchantRejected(string expected,params Fiesta.Emu.Zone.Data.ShineTable[] tables)
+    {
+        try { _=NpcMerchantCatalog.Parse(tables,itemCatalog); return false; }
+        catch(InvalidDataException ex) { return ex.Message.Contains(expected,StringComparison.Ordinal); }
+    }
+    var highTabs=NpcMerchantCatalog.Parse(new[]{
+        MerchantTab("Tab12",MerchantRow("0","PowerShot01")),
+        MerchantTab("Tab08",MerchantRow("2","PowerShot01"),MerchantRow("0","AimingShot01")),
+        MerchantTab("Tab255",MerchantRow("42","AimingShot02"))},itemCatalog);
+    Check(highTabs.Select(o=>(o.Tab,o.Position,o.ItemId)).SequenceEqual(new (byte,byte,ushort?)[]{
+        (8,0,6200),(8,12,6220),(12,0,6220),(255,252,6201)}),
+        "numeric high and sparse tabs plus reordered Rec keys keep exact positions");
+    Check(ZoneMerchantCodec.SkillShop(17084,highTabs).Payload.Span[4+3]==12,
+        "high merchant tab retains its position in native shop packet");
+    Check(MerchantRejected("Duplicate merchant Rec",MerchantTab("Tab08",MerchantRow("0","PowerShot01"),MerchantRow("0","AimingShot01"))),
+        "duplicate numeric merchant rows rejected");
+    Check(MerchantRejected("Duplicate merchant tab",MerchantTab("Tab08"),MerchantTab("tab08")),
+        "duplicate numeric merchant tabs rejected");
+    Check(MerchantRejected("expected 7 fields, got 2",MerchantTab("Tab08",new[]{"0","PowerShot01"})),
+        "truncated merchant row refused with actionable field count");
+    Check(MerchantRejected("Invalid merchant Rec",MerchantTab("Tab08",MerchantRow("-1","PowerShot01"))),
+        "negative merchant record key rejected");
+    Check(MerchantRejected("exceeds native packet representation",MerchantTab("Tab08",MerchantRow("43","PowerShot01"))),
+        "merchant item outside byte-sized position rejected");
+    Check(MerchantRejected("Invalid merchant tab name",MerchantTab("Tab256")),
+        "out-of-range numeric tab rejected without wrapping");
     var fighterKit=starterCatalog.Find(1);
     Check(fighterKit is { WeaponId:250, Sp:10, HpStones:15, SpStones:7, Money:0 } &&
           fighterKit.Items.Count==2 && fighterKit.SkillIds.Count==25 &&
@@ -2284,7 +2313,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=343) throw new Exception("Unexpected check count");
+if(count!=351) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
