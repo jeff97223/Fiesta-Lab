@@ -233,6 +233,9 @@ try
         _=>throw new InvalidOperationException("synthetic diagnostic failure"));
     Check(!replayedWorld.Accepted && replayedWorld.Reply?.Opcode==0x0C15,
           "World wire rejects replayed ticket");
+    var prematureTime=await ExerciseWorldEntry(new FiestaLibReloaded.Networking.FiestaPacket(0x080D,Array.Empty<byte>()),false);
+    Check(!prematureTime.Accepted && prematureTime.Reply is null,
+          "game time request cannot replace World entry admission");
     var unissuedWorld=await ExerciseWorldEntry(WorldRequest("first",new byte[WorldTransferStore.TicketSize]),true);
     Check(!unissuedWorld.Accepted && unissuedWorld.Reply?.Opcode==0x0C15,
           "World seed is not admission; unissued ticket remains rejected");
@@ -1944,6 +1947,49 @@ try
     Check(failingSession.Close()==Outcome.Ok && world.PlayerCount==0,
         "failed Zone session remains closable and saves through existing engine");
     var creationPolicy=await CharacterCreationPolicy.LoadAsync(fixtureDirectory);
+    // Owned loopback lobby: fixed local wall-clock time, two requests, then malformed input.
+    // The test uses an independent roster identity and the existing admission path.
+    using (var timeLimit=new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+    {
+        var timeToken=timeLimit.Token;
+        var timeListener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+        timeListener.Start(1);
+        try
+        {
+            using var remote=new System.Net.Sockets.TcpClient(System.Net.Sockets.AddressFamily.InterNetwork);
+            await remote.ConnectAsync(System.Net.IPAddress.Loopback,
+                ((System.Net.IPEndPoint)timeListener.LocalEndpoint).Port,timeToken);
+            using var local=await timeListener.AcceptTcpClientAsync(timeToken);
+            using var server=new FiestaLibReloaded.Networking.FiestaConnection(local.GetStream());
+            using var peer=new FiestaLibReloaded.Networking.FiestaConnection(remote.GetStream());
+            var messages=new List<string>();
+            var timeClock=new FixedWorldTime();
+            var timeLobby=WorldLobbyTransport.RunAsync(server,manager,_=>presentation,
+                starterCatalog,creationPolicy,()=>throw new InvalidOperationException("Unexpected allocation"),
+                _=>null,_=>null,1,timeToken,messages.Add,timeClock).AsTask();
+            var timeSeed=await peer.ReadPacketAsync(timeToken);
+            if(timeSeed.Opcode!=0x0807)throw new Exception("Missing fixture World seed");
+            await peer.WritePacketAsync(WorldRequest("timefixture",
+                transfers.Issue(new WorldTransferIdentity(909090,"timefixture",1))),timeToken);
+            var timeList=await peer.ReadPacketAsync(timeToken);
+            if(timeList.Opcode!=0x0C14)throw new Exception("Missing admitted fixture roster");
+            await peer.WritePacketAsync(new FiestaLibReloaded.Networking.FiestaPacket(0x080D,Array.Empty<byte>()),timeToken);
+            var firstTime=await peer.ReadPacketAsync(timeToken);
+            timeClock.Advance(TimeSpan.FromSeconds(1));
+            await peer.WritePacketAsync(new FiestaLibReloaded.Networking.FiestaPacket(0x080D,Array.Empty<byte>()),timeToken);
+            var nextTime=await peer.ReadPacketAsync(timeToken);
+            Check(firstTime.Opcode==0x080E && firstTime.Payload.Span.SequenceEqual(new byte[]{13,14,59}) &&
+                  nextTime.Opcode==0x080E && nextTime.Payload.Span.SequenceEqual(new byte[]{13,15,0}),
+                  "World lobby returns exact local hours minutes seconds and handles repeated requests");
+            await peer.WritePacketAsync(new FiestaLibReloaded.Networking.FiestaPacket(0x080D,new byte[]{1}),timeToken);
+            Check(await timeLobby is null &&
+                  messages.Count(m=>m=="WorldLobby: phase=GameTimeWrite; event=GameTimeSent")==2 &&
+                  messages.Last()=="WorldLobby: phase=LobbyRead; end=UnexpectedPacket" &&
+                  await remote.GetStream().ReadAsync(new byte[1].AsMemory(),timeToken)==0,
+                  "nonempty game time request remains rejected without a response");
+        }
+        finally { timeListener.Stop(); }
+    }
     string wireName=Enumerable.Range(1,100).Select(i=>"LabHero"+i).First(creationPolicy.AllowsName);
     var approvedLook=new CharacterAppearance(0,1,1,creationPolicy.FreeHair[0],
         creationPolicy.FreeColors[0],creationPolicy.FreeFaces[0]);
@@ -2174,6 +2220,11 @@ try
         var pipelineList=await pipelineWorldPeer.ReadPacketAsync(pipelineToken);
         Check(pipelineList.Opcode==0x0C14 && pipelineList.Payload.Length==3 && pipelineList.Payload.Span[2]==0,
             "pipeline World consumes Login ticket and exposes empty owned roster");
+        await Send(pipelineWorldPeer,0x080D,Array.Empty<byte>());
+        var pipelineTime=await pipelineWorldPeer.ReadPacketAsync(pipelineToken);
+        Check(pipelineTime.Opcode==0x080E && pipelineTime.Payload.Length==3 &&
+              pipelineTime.Payload.Span[0]<24 && pipelineTime.Payload.Span[1]<60 && pipelineTime.Payload.Span[2]<60,
+              "pipeline World answers game time before character creation");
         string pipelineName=Enumerable.Range(1,100).Select(i=>"LabHero"+i).First(n=>n!=wireName && creationPolicy.AllowsName(n));
         byte[] avatarFrame=new byte[25];
         System.Text.Encoding.ASCII.GetBytes(pipelineName).CopyTo(avatarFrame,1);
@@ -2404,11 +2455,20 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=360) throw new Exception("Unexpected check count");
+if(count!=364) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;
+}
+
+sealed class FixedWorldTime : TimeProvider
+{
+    private DateTimeOffset utc=new(2026,12,12,9,14,59,TimeSpan.Zero);
+    public override DateTimeOffset GetUtcNow()=>utc;
+    public override TimeZoneInfo LocalTimeZone=>TimeZoneInfo.CreateCustomTimeZone("Fixture+4",
+        TimeSpan.FromHours(4),"Fixture+4","Fixture+4");
+    public void Advance(TimeSpan elapsed)=>utc+=elapsed;
 }
 
 sealed class ManualZoneClock : TimeProvider

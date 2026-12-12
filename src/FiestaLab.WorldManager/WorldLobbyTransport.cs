@@ -16,7 +16,7 @@ public static class WorldLobbyTransport
         CharacterStarterCatalog catalog, CharacterCreationPolicy policy,
         Func<int> allocateCharacterId, Func<string,int?> resolveMap,
         Func<int,ushort?> resolveLocalZonePort, ushort seed, CancellationToken ct,
-        Action<string>? diagnostic = null)
+        Action<string>? diagnostic = null, TimeProvider? clock = null)
     {
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
@@ -42,6 +42,15 @@ public static class WorldLobbyTransport
                 WorldLobbyDiagnostic.Report(diagnostic,$"WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
                 switch(packet.Opcode)
                 {
+                    // Native GAMETIME_REQ has no body. Reply with the server's
+                    // local wall-clock time, not the simulation tick counter.
+                    case 0x080D when packet.Payload.IsEmpty:
+                        phase="GameTimeWrite";
+                        var now=(clock ?? TimeProvider.System).GetLocalNow();
+                        await connection.WritePacketAsync(new FiestaPacket(0x080E,
+                            new byte[]{(byte)now.Hour,(byte)now.Minute,(byte)now.Second}),token);
+                        WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=GameTimeWrite; event=GameTimeSent");
+                        break;
                     case 0x1401:
                         phase="CharacterCreation";
                         session.CancelWireTutorial();

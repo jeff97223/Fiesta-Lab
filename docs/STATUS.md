@@ -67,3 +67,6 @@ Le propriétaire rapporte que le transfert Login est envoyé et que le TCP World
 
 ### Initialisation du transport World
 Observation propriétaire : connexion World acceptée, expiration de la première lecture après 15 s. En-tête WorldManager.h et code Pinata corroborent l'initialisation seed avant requête ; ordre natif réel non encore observé. Ajout du seed de transport existant avant lecture, diagnostic SeedSent, ticket obligatoire inchangé. CI et build précédents 48922818081/48922817995 réussis ; nouveaux contrôles 360 World, 71 Host, 73 Transport attendus. Validation et essai local à confirmer. Voir M026.
+
+### Requête heure du serveur après entrée World (12 décembre)
+Observation propriétaire sur 17cfc04 : handshake et admission World réussis, liste envoyée, lobby brièvement affiché puis rejet 0x080D vide. CI précédente 48924185228 et Windows 48924185191 réussies. En-tête WorldManager.h et code Pinata corroborent GAMETIME_REQ/ACK (réponse heure locale sur trois octets). Traitement ajouté uniquement au lobby admis, contrôle de longueur stricte, journal GameTimeSent ; délais et admission inchangés. 364 World, 75 Host, 73 Transport attendus. CI et essai réel du nouveau correctif à confirmer ; aucun parcours Zone réel attesté. Voir M026.

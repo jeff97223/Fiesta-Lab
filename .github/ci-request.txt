@@ -214,3 +214,5 @@ M026 | full | 2026-12-11 | redacted world selection termination and host transit
 M026 | full | 2026-12-11 | redacted World entry and lobby phase diagnostics, deadline regression
 
 M026 | full | 2026-12-11 | initialize World transport seed before mandatory ticket admission
+
+M026 | full | 2026-12-12 | handle authenticated World lobby game-time request and strict length regression

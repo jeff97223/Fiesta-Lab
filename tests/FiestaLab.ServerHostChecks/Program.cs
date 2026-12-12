@@ -453,7 +453,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 71) throw new InvalidOperationException("Unexpected check count");
+    if (count != 75) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -568,6 +568,11 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         await Send(wp, 0x0C0F, worldRequest);
         var list = await Expect(wp, 0x0C14);
         Check(list.Payload.Span[2] == (create ? 0 : 1), "shared store opens the expected persisted roster");
+        await Send(wp, 0x080D, Array.Empty<byte>());
+        var gameTime = await Expect(wp, 0x080E);
+        Check(gameTime.Payload.Length == 3 && gameTime.Payload.Span[0] < 24 &&
+            gameTime.Payload.Span[1] < 60 && gameTime.Payload.Span[2] < 60,
+            "owned synthetic World peer receives game time and continues in lobby");
         var policy = runtime.Data.CreationPolicy;
         string name = Enumerable.Range(1, 100).Select(i => "LabHero" + i).First(policy.AllowsName);
         if (create)
@@ -603,7 +608,10 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             "WorldEntry: phase=InitialRead; event=PacketReceived; opcode=0x0C0F; length=320",
             "WorldEntry: phase=Admission; event=Accepted",
             "WorldEntry: phase=CharacterListWrite; end=CharacterListSent",
-            "WorldLobby: phase=Entry; event=Completed"};
+            "WorldLobby: phase=Entry; event=Completed",
+            "WorldLobby: phase=LobbyRead; event=Waiting",
+            "WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x080D; length=0",
+            "WorldLobby: phase=GameTimeWrite; event=GameTimeSent"};
         if (create)
         {
             expectedDiagnostics.Add("WorldLobby: phase=LobbyRead; event=Waiting");
