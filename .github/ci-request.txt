@@ -202,3 +202,5 @@ M026 | full | 2026-12-11 | local laboratory 32-character ASCII credential fixtur
 M026 | full | 2026-12-11 | numeric merchant tab and Rec validation; all 14 pinned skill merchant fixtures
 
 M026 | full | 2026-12-11 | native merchant first physical table selection; HednisSkillGrunt regression
+
+M026 | full | 2026-12-11 | align expected check counts with 353 World and 63 Host verified passes
