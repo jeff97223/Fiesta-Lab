@@ -85,3 +85,6 @@ CI 48942542329 et Windows 48942542333 réussies. Le propriétaire rapporte MapLo
 
 ### Diagnostic par phase interne du chargement initial (12 décembre)
 CI 48979043862 et Windows 48979043848 réussies sur 6f542b8. Ajout de traces structurelles facultatives de préparation, écriture, attente de lecture et finalisation, avec motif agrégé de fin ; aucun détail par paquet, durée et admission inchangées. Assertions de réussite Host actualisées ; 107 Host/364 World/73 Transport attendus. CI/build et chemins d'erreur internes à confirmer. Voir M026.
+
+### Test synthétique d'expiration en lecture InitialLoad (12 décembre)
+CI 48981667299 et Windows 48981667374 réussies sur df3c233. Le propriétaire rapporte Read/DeadlineExpired ; les écritures sont achevées avant cette phase, mais interprétation client non attestée. Ajout d'un scénario hôte synthétique de silence jusqu'au délai de production, vérifiant traces de fin, absence de gameplay, fermeture et identité conservée, puis reconnexion valide. Aucun changement moteur, admission ou trace individuelle ; 115 Host attendus, 364 World/73 Transport inchangés. CI/build à confirmer. Voir M026.

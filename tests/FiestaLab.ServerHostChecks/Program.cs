@@ -152,9 +152,11 @@ try
         }
         finally { AppContext.SetSwitch("FiestaLab.Tests.ZoneAdmission.ProviderFailure", false); }
         AppContext.SetData("FiestaLab.Tests.ZoneAdmission.Invoked", null);
+        int timedOutId = await Scenario(preparation, listeners, false, AdmissionCase.InitialLoadTimeout);
         int secondId = await Scenario(preparation, listeners, false, AdmissionCase.Authorized);
         Check(firstId == deniedId && firstId == invalidDataId && firstId == missingPluginId &&
-            firstId == rejectedPluginId && firstId == failedPluginId && firstId == secondId,
+            firstId == rejectedPluginId && firstId == failedPluginId && firstId == timedOutId &&
+            firstId == secondId,
             "restart and refused admissions retain identity; subsequent valid connection succeeds on same host");
     }
     // Same preparation method as the executable's two-map scenario, no network
@@ -503,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 107) throw new InvalidOperationException("Unexpected check count");
+    if (count != 115) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -736,6 +738,33 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             return entry.Reservation.CharacterId;
         }
         var initial = await Until(zp, 0x1802);
+        if (admission == AdmissionCase.InitialLoadTimeout)
+        {
+            // Existing owned synthetic peer deliberately sends no completion.
+            // Observe the actual production deadline, not a shortened test timer.
+            bool expired = false;
+            try { _ = await host.WaitAsync(ct); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { expired = true; }
+            Check(expired && !entered.Task.IsCompleted && runtime.World.PlayerCount == 0 &&
+                !entry.Session.IsZoneLoaded && entry.Session.ListCharacters().Count == 0 &&
+                runtime.Roster.SavedCharacter(accountId, 1, 0) is { } savedAfterTimeout &&
+                savedAfterTimeout.CharacterId == entry.Reservation.CharacterId,
+                "silent owned synthetic peer expires at initial-load deadline and session closes with saved identity");
+            CheckTransitions(
+                "ZoneEntry: phase=Provider; event=Waiting",
+                "ZoneEntry: phase=Provider; event=TransportReturned",
+                "ZoneEntry: phase=MapLoginRead; event=Waiting",
+                $"ZoneEntry: phase=MapLoginRead; event=PacketReceived; opcode=0x1801; length={request.Length}",
+                "ZoneEntry: phase=MapLoginValidation; event=Completed",
+                "ZoneEntry: phase=InitialLoad; event=Waiting",
+                "ZoneEntry: phase=InitialLoad; event=DeadlineConfigured; timeoutSeconds=15",
+                "ZoneInitialLoad: phase=Preparation; event=Started",
+                "ZoneInitialLoad: phase=InitialWrite; event=Started",
+                "ZoneInitialLoad: phase=Read; event=Waiting",
+                "ZoneInitialLoad: phase=Read; end=DeadlineExpired",
+                "ZoneEntry: phase=InitialLoad; end=DeadlineExpired");
+            return entry.Reservation.CharacterId;
+        }
         await Send(zp, 0x1803, Array.Empty<byte>());
         var postLoad = await Until(zp, 0x245F);
         var loaded = await entered.Task.WaitAsync(ct);
@@ -799,7 +828,7 @@ static TcpClient BoundPeer()
     catch { peer.Dispose(); throw; }
 }
 
-enum AdmissionCase { Authorized, UnownedPeer, InvalidData, ExternalDenied }
+enum AdmissionCase { Authorized, UnownedPeer, InvalidData, ExternalDenied, InitialLoadTimeout }
 
 sealed record CombatRouteAndPosition(int Id, int Map, PursuitPoint? Position, bool Loaded);
 

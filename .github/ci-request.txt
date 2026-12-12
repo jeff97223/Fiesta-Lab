@@ -226,3 +226,5 @@ M026 | full | 2026-12-12 | redacted Zone entry phase and transport diagnostics w
 M026 | full | 2026-12-12 | clarify initial-load deadline diagnostics without packet traces or admission changes
 
 M026 | full | 2026-12-12 | add coarse initial-load phase diagnostics without changing admission or wire protocol
+
+M026 | full | 2026-12-12 | regression check for silent synthetic peer and initial-load deadline cleanup
