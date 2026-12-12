@@ -130,14 +130,18 @@ var badName = AccountRequest("other", "fixture-password");
 var security = new FiestaPacket(0x0C04, new byte[] {2,0xA1,0xB2});
 var badSecurity = new FiestaPacket(0x0C04, new byte[] {3,0xA1,0xB2});
 Check(testAccount.Matches(correct), "local fixture account matches");
-const string ascii32Fixture = "098F6BCD4621D373CADE4E832627B4F6";
+const string ascii32Fixture = "098f6bcd4621d373cade4e832627b4f6";
 var ascii32Account = new LocalTestAccount("test", System.Text.Encoding.ASCII.GetBytes(ascii32Fixture));
-Check(ascii32Fixture.Length == 32 && ascii32Account.Matches(AccountRequest("test", ascii32Fixture)),
-    "32 ASCII character laboratory secret accepted by the existing verifier");
+Check(ascii32Fixture.Length == 32 &&
+      ascii32Fixture.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) &&
+      ascii32Fixture.Any(c => c >= 'a' && c <= 'f') &&
+      ascii32Account.Matches(AccountRequest("test", ascii32Fixture)),
+    "32 lowercase ASCII hex character laboratory fixture accepted by the existing verifier");
 Check(!ascii32Account.Matches(AccountRequest("test", "test")) &&
       !ascii32Account.Matches(AccountRequest("test", ascii32Fixture[..31] + "0")) &&
+      !ascii32Account.Matches(AccountRequest("test", ascii32Fixture.ToUpperInvariant())) &&
       !ascii32Account.Matches(AccountRequest("other", ascii32Fixture)),
-    "32 ASCII character laboratory account rejects incorrect credentials");
+    "32 ASCII character laboratory account rejects incorrect credentials and uppercase variant");
 Check(new LoginAccountGate(ascii32Account).Evaluate(VersionGateResult.VersionAccepted,
       AccountRequest("test", ascii32Fixture), security, null) == AccountGateResult.SecurityUnavailable,
     "32 ASCII character laboratory credential does not replace security admission");

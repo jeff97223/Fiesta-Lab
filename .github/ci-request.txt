@@ -206,3 +206,5 @@ M026 | full | 2026-12-11 | native merchant first physical table selection; Hedni
 M026 | full | 2026-12-11 | align expected check counts with 353 World and 63 Host verified passes
 
 M026 | full | 2026-12-11 | opt-in redacted laboratory login rejection metadata and transport regression checks
+
+M026 | full | 2026-12-11 | lowercase laboratory account fixture and exact-case regression assertions

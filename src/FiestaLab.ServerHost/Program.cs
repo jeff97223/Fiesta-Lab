@@ -162,7 +162,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     var runtime = preparation.Runtime;
 
     // Local laboratory fixture only: the 32 ASCII characters are the test secret.
-    var password = Encoding.ASCII.GetBytes("098F6BCD4621D373CADE4E832627B4F6");
+    var password = Encoding.ASCII.GetBytes("098f6bcd4621d373cade4e832627b4f6");
     LocalTestAccount account;
     try { account = new LocalTestAccount("test", password); }
     finally { CryptographicOperations.ZeroMemory(password); }

@@ -46,3 +46,6 @@ Le propriétaire rapporte que son fournisseur valide la session puis LoginReject
 
 ### Clôture CI du diagnostic Login
 Les trois workflows du commit 9e38691 réussissent ; les quatre nouveaux contrôles Transport passent sur Linux et Windows. Artefacts publiés, diagnostics empaquetés réussis. L'origine du rejet local n'est pas encore confirmée ; aucune admission réelle validée par ces tests. Voir M026 pour preuves et limites.
+
+### Alignement de la casse de la fixture Login (11 décembre)
+Le propriétaire observe un champ de 36 octets, 32 caractères ASCII imprimables hexadécimaux minuscules avant NUL, remplissage zéro. Les deux hôtes configuraient la fixture en majuscules ; sur demande, passage de cette seule valeur de laboratoire en minuscules. Assertions Transport renforcées (format et correspondance exacte, refus de la variante majuscule) ; 66 contrôles attendus, diagnostic des deux casses conservé. Aucun changement du vérificateur ni de l'admission. CI et builds Windows demandés ; résolution du rejet à confirmer sur l'installation du propriétaire. Voir M026.
