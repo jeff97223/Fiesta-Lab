@@ -43,6 +43,32 @@ public sealed class LocalTestAccount
         return end < 0 ? bytes : bytes[..end];
     }
 
+    // Structural metadata only: do not copy, decode to text, hash for logs, or
+    // print any received credential bytes. This is not a second verifier.
+    internal static string DescribePasswordField(FiestaPacket request)
+    {
+        if (request.Opcode != 0x0C5A || request.Payload.Length != 316)
+            return "LoginRejected: malformed credential field";
+        var field = request.Payload.Span.Slice(260, 36);
+        var value = UntilNull(field);
+        bool printable = !value.IsEmpty, hex = !value.IsEmpty;
+        bool upper = false, lower = false, nonzeroPadding = false;
+        foreach (byte b in value)
+        {
+            printable &= b >= 0x20 && b <= 0x7e;
+            bool upperHex = b >= (byte)'A' && b <= (byte)'F';
+            bool lowerHex = b >= (byte)'a' && b <= (byte)'f';
+            upper |= upperHex;
+            lower |= lowerHex;
+            hex &= (b >= (byte)'0' && b <= (byte)'9') || upperHex || lowerHex;
+        }
+        foreach (byte b in field[value.Length..]) nonzeroPadding |= b != 0;
+        string ascii = value.IsEmpty ? "empty" : printable ? "printable" : "non-printable";
+        string hexCase = !hex ? "not-hex" : upper && lower ? "mixed" : upper ? "upper" : lower ? "lower" : "digits-only";
+        string padding = value.Length == field.Length ? "none" : nonzeroPadding ? "nonzero" : "zero";
+        return $"LoginRejected: password-field width={field.Length}; length={value.Length}; ascii={ascii}; hex-case={hexCase}; padding={padding}; credential redacted";
+    }
+
     /// <summary>Checks only a decoded local fixture; no password or payload logging.</summary>
     public bool Matches(FiestaPacket request)
     {

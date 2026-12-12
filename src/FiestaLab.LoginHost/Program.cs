@@ -38,7 +38,8 @@ var password = Encoding.ASCII.GetBytes("098F6BCD4621D373CADE4E832627B4F6");
 LocalTestAccount account;
 try { account = new LocalTestAccount("test", password); }
 finally { CryptographicOperations.ZeroMemory(password); }
-var session = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account));
+var session = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account),
+        Environment.GetEnvironmentVariable("FIESTALAB_LOGIN_DIAGNOSTICS") == "1" ? Console.Error.WriteLine : null);
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };

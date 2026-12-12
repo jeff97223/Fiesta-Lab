@@ -21,7 +21,8 @@ public enum LoginSessionResult
 }
 
 /// <summary>Orchestrates a single Login connection. Does not grant world access.</summary>
-public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate accountGate)
+public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate accountGate,
+    Action<string>? rejectionDiagnostic = null)
 {
     // One local laboratory world. Only a genuine successful security/account decision
     // on this same connection can issue a reservation. The host supplies the account ID
@@ -136,7 +137,15 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
             return LoginSessionResult.InvalidRequest;
         if (securityResult != AccountGateResult.Accepted)
             return LoginSessionResult.SecurityRejected;
-        return (await pending) switch
+        var accountResult = await pending;
+        // Opt-in local diagnostics only after the configured provider validates.
+        // Never send this metadata to the peer or change the account decision.
+        if (accountResult == AccountGateResult.Rejected && rejectionDiagnostic is not null)
+        {
+            try { rejectionDiagnostic(LocalTestAccount.DescribePasswordField(login)); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        }
+        return accountResult switch
         {
             AccountGateResult.Accepted => LoginSessionResult.AccountVerified,
             AccountGateResult.Blocked => LoginSessionResult.AccountBlocked,

@@ -150,7 +150,8 @@ Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security,
 Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, _ => false) == AccountGateResult.SecurityRejected, "negative security decision denies session");
 Check(accountGate.Evaluate(VersionGateResult.VersionAccepted, correct, security, x => x.Span.SequenceEqual(new byte[] {0xA1,0xB2})) == AccountGateResult.Accepted, "synthetic combined decision");
 // Assembled session: exercise the observed sequence on synthetic local sockets.
-var assembled = new LoginSession(gate, accountGate);
+var rejectionDiagnostics = new List<string>();
+var assembled = new LoginSession(gate, accountGate, rejectionDiagnostics.Add);
 async Task<bool> ExerciseSession(ISecurityAdmissionProvider? provider, FiestaPacket login,
     FiestaPacket request, LoginSessionResult expected)
 {
@@ -213,7 +214,19 @@ finally
 }
 Check(await ExerciseSession(null, correct, security, LoginSessionResult.SecurityUnavailable), "assembled session fails closed without security");
 Check(await ExerciseSession(new SimulatedLoginSecuritySession(), correct, security, LoginSessionResult.AccountVerified), "assembled synthetic login decision");
+Check(rejectionDiagnostics.Count == 0, "accepted session and missing provider emit no credential diagnostic");
 Check(await ExerciseSession(new SimulatedLoginSecuritySession(), badPassword, security, LoginSessionResult.AccountRejected), "assembled session rejects wrong credentials");
+Check(rejectionDiagnostics.SequenceEqual(new[]{"LoginRejected: password-field width=36; length=11; ascii=printable; hex-case=not-hex; padding=zero; credential redacted"}),
+    "rejection diagnostic reports only structural metadata and no received credential");
+Check(await ExerciseSession(new SimulatedLoginSecuritySession(), badPassword,
+    new FiestaPacket(0x0C04, new byte[]{2,0xA1,0x00}), LoginSessionResult.SecurityRejected) &&
+    rejectionDiagnostics.Count == 1, "negative provider decision emits no credential diagnostic");
+Check(await ExerciseSession(new SimulatedLoginSecuritySession(), AccountRequest("fixture",new string('A',32)),security,LoginSessionResult.AccountRejected) &&
+    await ExerciseSession(new SimulatedLoginSecuritySession(), AccountRequest("fixture",new string('a',32)),security,LoginSessionResult.AccountRejected) &&
+    rejectionDiagnostics.Count == 3 &&
+    rejectionDiagnostics[1] == "LoginRejected: password-field width=36; length=32; ascii=printable; hex-case=upper; padding=zero; credential redacted" &&
+    rejectionDiagnostics[2] == "LoginRejected: password-field width=36; length=32; ascii=printable; hex-case=lower; padding=zero; credential redacted",
+    "synthetic hex case classification does not change rejection or reveal credential bytes");
 // Candidate NA2016 world-list encoding and server-internal handoff reservations.
 var worldList = LoginWorldList.Encode(new LoginWorld[] { new(1, "Enid", 6), new(2, "E bijou", 0) });
 var expectedWorlds = new byte[37];
@@ -389,7 +402,7 @@ native[0] ^= 0xFF;
 Check(Na2016ProtocolTable.LoadVerified().SequenceEqual(nativeCycle),
     "native table loader returns an independent verified copy");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 62) throw new InvalidOperationException("Unexpected check count");
+if (count != 66) throw new InvalidOperationException("Unexpected check count");
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {

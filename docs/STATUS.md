@@ -37,3 +37,6 @@ Sur e787ce9, [CI 48909999688](https://github.com/jeff97223/Fiesta-Lab/actions/ru
 
 ### Clôture CI du correctif Tab08
 Les deux workflows du commit 65ab9a4 sont réussis ; 353 World et 63 Host, 14 marchands chargés, premier Tab08 Hednis vérifié, diagnostics empaquetés réussis. Nouvel exécutable publié dans l'artefact ci-dessus. Aucun essai réel du propriétaire encore confirmé. Détails et empreinte de l'archive dans M026.
+
+### Diagnostic du rejet Login (11 décembre)
+Le propriétaire rapporte que son fournisseur valide la session puis LoginRejected. Diagnostic local facultatif, FIESTALAB_LOGIN_DIAGNOSTICS=1, ajouté aux deux hôtes pour signaler uniquement la forme du champ mot de passe reçu (longueur, ASCII, profil hexadécimal, remplissage). Aucun octet ni identifiant exposé, aucune modification du contrôle d'admission ou du vérificateur. Quatre contrôles Transport, 66 attendus ; résultats CI et essai local à confirmer. Voir M026.
