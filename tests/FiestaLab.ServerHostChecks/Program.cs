@@ -768,6 +768,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             $"ZoneEntry: phase=MapLoginRead; event=PacketReceived; opcode=0x1801; length={request.Length}",
             "ZoneEntry: phase=MapLoginValidation; event=Completed",
             "ZoneEntry: phase=InitialLoad; event=Waiting",
+            "ZoneEntry: phase=InitialLoad; event=DeadlineConfigured; timeoutSeconds=15",
             "ZoneEntry: phase=InitialLoad; event=Completed");
         return loaded.Id;
     }

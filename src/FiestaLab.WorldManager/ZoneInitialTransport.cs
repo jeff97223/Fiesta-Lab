@@ -41,17 +41,27 @@ public static class ZoneInitialTransport
         }
     }
 
-    public static async ValueTask<bool> ExchangeAsync(FiestaConnection connection,
+    internal const int InitialLoadTimeoutSeconds = 15;
+
+    public static ValueTask<bool> ExchangeAsync(FiestaConnection connection,
         WorldSessions.Session session, CombatRoute route, Func<int,string?> resolveMap,
         StarterSkillCatalog skills, Func<InitialItemCell,byte[]?> attributes,
-        NpcPortalCatalog npcs, MobCatalog mobs, int sightRadius, CancellationToken ct)
+        NpcPortalCatalog npcs, MobCatalog mobs, int sightRadius, CancellationToken ct) =>
+        ExchangeAsync(connection, session, route, resolveMap, skills, attributes,
+            npcs, mobs, sightRadius, ct, null);
+
+    internal static async ValueTask<bool> ExchangeAsync(FiestaConnection connection,
+        WorldSessions.Session session, CombatRoute route, Func<int,string?> resolveMap,
+        StarterSkillCatalog skills, Func<InitialItemCell,byte[]?> attributes,
+        NpcPortalCatalog npcs, MobCatalog mobs, int sightRadius, CancellationToken ct,
+        Action? onDeadlineExpired)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(session);
         bool success = false;
         bool prepared = false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(TimeSpan.FromSeconds(InitialLoadTimeoutSeconds));
         var token = deadline.Token;
         try
         {
@@ -75,6 +85,12 @@ public static class ZoneInitialTransport
 
             success = true;
             return true;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            // Internal observer only. Preserve the original cancellation and cleanup.
+            onDeadlineExpired?.Invoke();
+            throw;
         }
         finally
         {

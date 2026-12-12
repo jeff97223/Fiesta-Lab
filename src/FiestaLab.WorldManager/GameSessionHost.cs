@@ -167,6 +167,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                 using var zoneDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 zoneDeadline.CancelAfter(TimeSpan.FromSeconds(30));
                 string phase = "Provider";
+                bool initialLoadDeadlineExpired = false;
                 try
                 {
                     Report("ZoneEntry: phase=Provider; event=Waiting");
@@ -194,9 +195,11 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                     Report("ZoneEntry: phase=MapLoginValidation; event=Completed");
                     phase = "InitialLoad";
                     Report("ZoneEntry: phase=InitialLoad; event=Waiting");
+                    Report($"ZoneEntry: phase=InitialLoad; event=DeadlineConfigured; timeoutSeconds={ZoneInitialTransport.InitialLoadTimeoutSeconds}");
                     if (!await ZoneInitialTransport.ExchangeAsync(zone, lobby.Session, route.Value,
                             configuration.ResolveMapName, configuration.Skills, configuration.Attributes,
-                            configuration.Npcs, configuration.Mobs, configuration.SightRadius, ct))
+                            configuration.Npcs, configuration.Mobs, configuration.SightRadius, ct,
+                            () => initialLoadDeadlineExpired = true))
                     {
                         Report("ZoneEntry: phase=InitialLoad; end=LoadFailed");
                         return GameSessionResult.ZoneLoadFailed;
@@ -211,8 +214,8 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                 catch (OperationCanceledException) when (phase != "Gameplay")
                 {
                     string reason = ct.IsCancellationRequested ? "Cancelled" :
-                        phase != "InitialLoad" && zoneDeadline.IsCancellationRequested ? "DeadlineExpired" :
-                        "OperationCancelled";
+                        (phase == "InitialLoad" ? initialLoadDeadlineExpired : zoneDeadline.IsCancellationRequested)
+                            ? "DeadlineExpired" : "OperationCancelled";
                     Report($"ZoneEntry: phase={phase}; end={reason}");
                     throw;
                 }

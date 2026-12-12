@@ -222,3 +222,5 @@ M026 | full | 2026-12-12 | fix GAMETIME test local variable shadowing; no runtim
 M026 | full | 2026-12-12 | independent external Zone admission contract and fail-closed loader checks
 
 M026 | full | 2026-12-12 | redacted Zone entry phase and transport diagnostics without admission changes
+
+M026 | full | 2026-12-12 | clarify initial-load deadline diagnostics without packet traces or admission changes
