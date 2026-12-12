@@ -118,6 +118,12 @@ try
     Check(skillMerchants.Length==14 && two.Portals?.Merchants is { } allMerchants &&
         skillMerchants.All(name=>allMerchants.Find(name) is not null),
         "assembled two-map host loads all 14 original skill merchant lists including high tabs");
+    var hednisTab=two.Portals?.Merchants?.Find("HednisSkillGrunt")?.Where(o=>o.Tab==8).ToArray();
+    Check(hednisTab is {Length:34} &&
+        hednisTab[0] is {Position:0,IndexName:"BenTear03"} &&
+        hednisTab[^1] is {Position:66,IndexName:"ResistPoison01"} &&
+        hednisTab.All(o=>o.IndexName!="Mining"),
+        "original HednisSkillGrunt Tab08 selects Joker skills, not shadowed alchemy block");
     int forest = two.ForestMapId ?? throw new Exception("Missing forest");
     Check(rt.World.RegisteredCount==2 && rt.World.LoadedCount==0 && two.Portals is not null &&
           rt.Settings.ResolveMapId("RouCos01")==forest && rt.Settings.ResolveZonePort(forest)==9011,

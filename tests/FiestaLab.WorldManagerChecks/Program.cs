@@ -294,8 +294,27 @@ try
         "high merchant tab retains its position in native shop packet");
     Check(MerchantRejected("Duplicate merchant Rec",MerchantTab("Tab08",MerchantRow("0","PowerShot01"),MerchantRow("0","AimingShot01"))),
         "duplicate numeric merchant rows rejected");
-    Check(MerchantRejected("Duplicate merchant tab",MerchantTab("Tab08"),MerchantTab("tab08")),
-        "duplicate numeric merchant tabs rejected");
+    var shadowed=NpcMerchantCatalog.Parse(new[]{
+        MerchantTab("Tab08",MerchantRow("0","PowerShot01")),
+        MerchantTab("Tab09",MerchantRow("0","AimingShot02")),
+        MerchantTab("Tab08",MerchantRow("0","AimingShot01"))},itemCatalog);
+    Check(shadowed.Select(o=>(o.Tab,o.Position,o.ItemId)).SequenceEqual(new (byte,byte,ushort?)[]{
+        (8,0,6220),(9,0,6201)}),
+        "native named lookup selects first physical tab; later declaration is shadowed");
+    string merchantColumns="#ColumnName\tRec\tColumn00\tColumn01\tColumn02\tColumn03\tColumn04\tColumn05\n";
+    string merchantText="#Table\tTab08\n"+merchantColumns+"#Record\t0\tPowerShot01\t-\t-\t-\t-\t-\n"+
+        "#Table\tTab09\n"+merchantColumns+"#Record\t0\tAimingShot02\t-\t-\t-\t-\t-\n"+
+        "#Table\tTab08\n"+merchantColumns+"#Record\t0\tAimingShot01\t-\t-\t-\t-\t-\n"+
+        "#RecordIn\tTab08\t2\tAimingShot02\t-\t-\t-\t-\t-\n#End\n";
+    using var merchantReader=new StringReader(merchantText);
+    var physicalOffers=NpcMerchantCatalog.Parse(merchantReader,itemCatalog);
+    Check(physicalOffers.Select(o=>(o.Tab,o.Position,o.ItemId)).SequenceEqual(new (byte,byte,ushort?)[]{
+        (8,0,6220),(8,12,6201),(9,0,6201)}),
+        "raw merchant reader preserves repeated blocks and targets first block for RecordIn");
+    using var emptyFirstReader=new StringReader("#Table\tTab08\n"+merchantColumns+
+        "#Table\tTab08\n"+merchantColumns+"#Record\t0\tPowerShot01\t-\t-\t-\t-\t-\n#End\n");
+    Check(NpcMerchantCatalog.Parse(emptyFirstReader,itemCatalog).Count==0,
+        "an empty first tab still shadows later declarations");
     Check(MerchantRejected("expected 7 fields, got 2",MerchantTab("Tab08",new[]{"0","PowerShot01"})),
         "truncated merchant row refused with actionable field count");
     Check(MerchantRejected("Invalid merchant Rec",MerchantTab("Tab08",MerchantRow("-1","PowerShot01"))),

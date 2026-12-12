@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Fiesta.Emu.Zone.Data;
 
 namespace FiestaLab.Content;
@@ -34,7 +35,9 @@ public sealed class NpcMerchantCatalog
             if(new FileInfo(path).Length>16*1024*1024) throw new InvalidDataException("Merchant list too large");
             try
             {
-                lists.Add(name,Parse(ShineTable.ParseFile(path),items));
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                using var reader=new StreamReader(path,Encoding.GetEncoding(949));
+                lists.Add(name,Parse(reader,items));
             }
             catch(InvalidDataException ex)
             {
@@ -44,6 +47,64 @@ public sealed class NpcMerchantCatalog
         return new(lists);
     }
 
+    // The shared ShineTable reader merges identically named declarations. Native
+    // OptionReader creates a new physical table for each #Table, and named lookup
+    // selects the first matching block. Keep those boundaries for NPC shops only.
+    private sealed record MerchantTableBlock(string Name,List<string> Columns,List<IReadOnlyList<string>> Rows);
+
+    public static IReadOnlyList<NpcMerchantOffer> Parse(TextReader reader,InventoryItemCatalog items)
+    {
+        var blocks=new List<MerchantTableBlock>();
+        var firstByName=new Dictionary<string,MerchantTableBlock>(StringComparer.OrdinalIgnoreCase);
+        MerchantTableBlock? current=null;
+        bool spaceDelimits=false,hashIsSpace=false;
+        while(reader.ReadLine() is { } raw)
+        {
+            string line=raw.Trim();
+            if(line.Length==0 || line.StartsWith(';')) continue;
+            var fields=line.Split(spaceDelimits ? new[]{'\t',' '} : new[]{'\t'},
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if(fields.Length==0) continue;
+            if(hashIsSpace)
+                for(int i=1;i<fields.Length;i++) fields[i]=fields[i].Replace('#',' ').Trim();
+            switch(fields[0].ToLowerInvariant())
+            {
+                case "#delimiter":
+                    if(fields.Length>1 && fields[1].Equals("\\x20",StringComparison.OrdinalIgnoreCase)) spaceDelimits=true;
+                    break;
+                case "#exchange":
+                    if(fields.Length>2 && fields[1]=="#" && fields[2].Equals("\\x20",StringComparison.OrdinalIgnoreCase)) hashIsSpace=true;
+                    break;
+                case "#table":
+                    if(fields.Length<2 || blocks.Count>=256) throw new InvalidDataException("Invalid merchant table declaration");
+                    current=new(fields[1],[],[]);
+                    blocks.Add(current);
+                    firstByName.TryAdd(current.Name,current);
+                    break;
+                case "#columnname":
+                    if(current is null) throw new InvalidDataException("Merchant columns without table");
+                    current.Columns.Clear();
+                    current.Columns.AddRange(fields.Skip(1));
+                    break;
+                case "#record":
+                    if(current is null) throw new InvalidDataException("Merchant record without table");
+                    current.Rows.Add(fields.Skip(1).ToArray());
+                    break;
+                case "#recordin":
+                    if(fields.Length<2 || !firstByName.TryGetValue(fields[1],out var target))
+                        throw new InvalidDataException("Unknown merchant #recordin table");
+                    target.Rows.Add(fields.Skip(2).ToArray());
+                    break;
+                case "#end":
+                    return Project();
+            }
+        }
+        return Project();
+
+        IReadOnlyList<NpcMerchantOffer> Project() =>
+            Parse(blocks.Select(b=>new ShineTable {Name=b.Name,Columns=b.Columns,Rows=b.Rows}).ToArray(),items);
+    }
+
     public static IReadOnlyList<NpcMerchantOffer> Parse(IReadOnlyList<ShineTable> tables,InventoryItemCatalog items)
     {
         var offers=new List<NpcMerchantOffer>();
@@ -51,7 +112,7 @@ public sealed class NpcMerchantCatalog
         if(tables.Count==0 || tables.Count>256) throw new InvalidDataException("Invalid merchant table count");
         // The numeric tab identifier, not the table's position in the file, identifies
         // the grid. Accept omitted/empty tabs and sort explicitly; do not renumber.
-        var tabs=new SortedDictionary<byte,ShineTable>();
+        var tabs=new SortedDictionary<byte,SortedDictionary<byte,IReadOnlyList<string>>>();
         foreach(var table in tables)
         {
             string name=table.Name;
@@ -59,12 +120,6 @@ public sealed class NpcMerchantCatalog
                 !byte.TryParse(name.AsSpan(3),NumberStyles.None,CultureInfo.InvariantCulture,out byte tab) ||
                 !name.Equals("Tab"+tab.ToString("D2",CultureInfo.InvariantCulture),StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Invalid merchant tab name "+name+" (expected Tab00 through Tab255)");
-            if(!tabs.TryAdd(tab,table))
-                throw new InvalidDataException("Duplicate merchant tab "+name);
-        }
-        foreach(var (tab,table) in tabs)
-        {
-            string name=table.Name;
             if(!table.Columns.SequenceEqual(columns,StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("Invalid merchant schema "+name);
             // Zone's ilo_PacketMake selects by the numeric Rec key. Physical file
@@ -80,6 +135,13 @@ public sealed class NpcMerchantCatalog
                 if(!rows.TryAdd(rec,values))
                     throw new InvalidDataException($"Duplicate merchant Rec {name}: {rec}");
             }
+            // A later physical declaration of the same tab is shadowed, not merged
+            // or renumbered. Validate each block independently before selecting it.
+            tabs.TryAdd(tab,rows);
+        }
+        foreach(var (tab,rows) in tabs)
+        {
+            string name="Tab"+tab.ToString("D2",CultureInfo.InvariantCulture);
             foreach(var (rec,values) in rows)
             {
                 for(int col=0;col<6;col++)
