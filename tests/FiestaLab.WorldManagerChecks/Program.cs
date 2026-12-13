@@ -468,10 +468,14 @@ try
           world.PlayerCount==0,"missing Zone route refuses selection");
     var wireSelection=await SelectWire(0,_=>presentation,map=>map==1?(ushort)9011:null);
     Check(wireSelection.Reservation is not null &&
-          wireSelection.Replies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7032,0x7033,0x7034}) &&
+          wireSelection.Replies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7005,0x700D,0x700F,0x7032,0x7033,0x7034}) &&
           wireSelection.Replies[0].Payload.Span.SequenceEqual(ZoneEntryCodec.SelectionAck(System.Net.IPAddress.Loopback,9011).Payload.Span) &&
-          wireSelection.Replies.Skip(1).All(p=>p.Payload.Span.SequenceEqual(new byte[2])) &&
-          world.PlayerCount==0,"World selection sends endpoint and three empty option lists without entering map");
+          wireSelection.Replies[1].Payload.Span.SequenceEqual(new byte[25] {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}) &&
+          wireSelection.Replies[2].Payload.Length==393 && wireSelection.Replies[2].Payload.Span[0]==1 &&
+          wireSelection.Replies[2].Payload.Span[1..].SequenceEqual(new byte[392]) &&
+          wireSelection.Replies[3].Payload.Span.SequenceEqual(new byte[309]) &&
+          wireSelection.Replies.Skip(4).All(p=>p.Payload.Span.SequenceEqual(new byte[2])) &&
+          world.PlayerCount==0,"World selection sends endpoint and six default UI options without entering map");
     var reservation=wireSelection.Reservation ?? throw new Exception("Missing zone reservation");
     Check(reservation.CharacterId==10 && reservation.MapId==1 && reservation.WorldHandle==zoneSession.Handle &&
           world.PlayerCount==0,"selection reserves saved map without entering it");
@@ -2103,7 +2107,7 @@ try
     _=await TutorialWire(0x1001,0);
     var skipped=await TutorialWire(0x1111,1);
     Check(skipped.Reservation is {CharacterId:16,MapId:1} &&
-        skipped.Replies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7032,0x7033,0x7034}) &&
+        skipped.Replies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7005,0x700D,0x700F,0x7032,0x7033,0x7034}) &&
         tutorialSession.ListCharacters().Single().TutorialState==2 && world.PlayerCount==0,
         "explicit skip persists and reserves original starting map");
     var replayedSkip=await TutorialWire(0x1111,1);
@@ -2242,6 +2246,12 @@ try
         Check(pipelineTime.Opcode==0x080E && pipelineTime.Payload.Length==3 &&
               pipelineTime.Payload.Span[0]<24 && pipelineTime.Payload.Span[1]<60 && pipelineTime.Payload.Span[2]<60,
               "pipeline World answers game time before character creation");
+        await Send(pipelineWorldPeer,0x7C06,Array.Empty<byte>());
+        var lobbyPrisonInfo=await pipelineWorldPeer.ReadPacketAsync(pipelineToken);
+        Check(lobbyPrisonInfo.Opcode==0x7C07 &&
+              lobbyPrisonInfo.Payload.Span.SequenceEqual(new byte[]{0xB1,0x0D,0,0}) &&
+              world.PlayerCount==0,
+              "authenticated lobby answers prison query with no active character before selection");
         string pipelineName=Enumerable.Range(1,100).Select(i=>"LabHero"+i).First(n=>n!=wireName && creationPolicy.AllowsName(n));
         byte[] avatarFrame=new byte[25];
         System.Text.Encoding.ASCII.GetBytes(pipelineName).CopyTo(avatarFrame,1);
@@ -2252,13 +2262,13 @@ try
         var tutorialPrompt=await pipelineWorldPeer.ReadPacketAsync(pipelineToken);
         await Send(pipelineWorldPeer,0x1111,new byte[]{1});
         var worldReplies=new List<FiestaLibReloaded.Networking.FiestaPacket>();
-        for(int i=0;i<4;i++)worldReplies.Add(await pipelineWorldPeer.ReadPacketAsync(pipelineToken));
+        for(int i=0;i<7;i++)worldReplies.Add(await pipelineWorldPeer.ReadPacketAsync(pipelineToken));
         using var pipelineZonePeer=await ConnectPipelinePeer(pipelineListeners.ZonePort);
         var lobby=await lobbySource.Task.WaitAsync(pipelineToken);
         try
         {
             Check(newAvatar.Opcode==0x1406 && tutorialPrompt.Opcode==0x1110 &&
-                worldReplies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7032,0x7033,0x7034}) &&
+                worldReplies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1003,0x7005,0x700D,0x700F,0x7032,0x7033,0x7034}) &&
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(worldReplies[0].Payload.Span[16..])==pipelineListeners.ZonePort &&
                 lobby.Session.AccountId==707 && lobby.Reservation.CharacterId==17 && world.PlayerCount==0,
                 "pipeline World creates avatar, persists tutorial choice and reserves Zone");
@@ -2472,7 +2482,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=366) throw new Exception("Unexpected check count");
+if(count!=367) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

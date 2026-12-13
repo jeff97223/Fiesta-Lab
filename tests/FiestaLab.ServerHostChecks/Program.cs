@@ -505,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 115) throw new InvalidOperationException("Unexpected check count");
+    if (count != 123) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -651,7 +651,21 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             await Send(wp, 0x1111, new byte[] {1});
         }
         var link = await Expect(wp, 0x1003);
-        await Expect(wp, 0x7032); await Expect(wp, 0x7033); await Expect(wp, 0x7034);
+        var shortcutSize = await Expect(wp, 0x7005);
+        var windowPosition = await Expect(wp, 0x700D);
+        var shortcuts = await Expect(wp, 0x700F);
+        var keyMap = await Expect(wp, 0x7032);
+        var gameOptions = await Expect(wp, 0x7033);
+        var coinInfo = await Expect(wp, 0x7034);
+        Check(shortcutSize.Payload.Length == 25 && shortcutSize.Payload.Span[0] == 1 &&
+            shortcutSize.Payload.Span[1..].SequenceEqual(new byte[24]) &&
+            windowPosition.Payload.Length == 393 && windowPosition.Payload.Span[0] == 1 &&
+            windowPosition.Payload.Span[1..].SequenceEqual(new byte[392]) &&
+            shortcuts.Payload.Span.SequenceEqual(new byte[309]) &&
+            keyMap.Payload.Span.SequenceEqual(new byte[2]) &&
+            gameOptions.Payload.Span.SequenceEqual(new byte[2]) &&
+            coinInfo.Payload.Span.SequenceEqual(new byte[2]),
+            "authenticated World receives exact local default UI profile");
         var selectedPeer = admission == AdmissionCase.UnownedPeer ? unownedPeer : zonePeer;
         await selectedPeer.ConnectAsync(IPAddress.Loopback, listeners.ZonePort, ct);
         var entry = await lobby.Task.WaitAsync(ct);
@@ -801,6 +815,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             "ZoneInitialLoad: phase=Preparation; event=Started",
             "ZoneInitialLoad: phase=InitialWrite; event=Started",
             "ZoneInitialLoad: phase=Read; event=Waiting",
+            "ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x1803; length=0",
             "ZoneInitialLoad: phase=Finalization; event=Started",
             "ZoneInitialLoad: phase=FinalWrite; event=Started",
             "ZoneInitialLoad: phase=FinalWrite; end=Completed",

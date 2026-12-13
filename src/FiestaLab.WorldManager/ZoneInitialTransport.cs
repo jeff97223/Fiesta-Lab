@@ -88,6 +88,7 @@ public static class ZoneInitialTransport
             phase = "Read";
             Report("ZoneInitialLoad: phase=Read; event=Waiting");
             var completion = await connection.ReadPacketAsync(token);
+            Report($"ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x{completion.Opcode:X4}; length={completion.Payload.Length}");
             phase = "Finalization";
             Report("ZoneInitialLoad: phase=Finalization; event=Started");
             if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))

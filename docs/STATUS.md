@@ -97,3 +97,6 @@ Lecture des structures natives et de la projection partagée : paramètres P1 in
 
 ### Audit des données de classe (13 décembre)
 CI 49047827200 de 5aa16a3 réussie (366 World attendus). Inventaire de 27 tables originales, en-têtes et début de cinq tables de classes effectivement lus : catalogue actuel projette 10 des 33 colonnes communes. Pierres, résistances et autres paramètres de classe non chargés par ce catalogue ; impact sur InitialLoad non démontré. Analyse exhaustive des 27 tables non achevée (limite d'appels). Aucun changement moteur ou protocole ; voir M026.
+
+### Options d'interface World et diagnostic de lecture Zone (13 décembre)
+Sources WorldManager.c/h examinées. Six options UI par défaut après sélection World réussie (trois nouvelles, raccourcis en format natif fixe 309 octets) ; réponse PrisonInfo uniquement dans le lobby sans personnage actif ; aucune réponse de sanction pour un personnage sélectionné ou via Zone. Trace opcode/longueur de la première trame reçue pendant InitialLoad:Read, séquence et délai inchangés. Pas de lecture World après transfert ajoutée, pas de validation client réel. 367 World/123 Host/73 Transport attendus ; CI et build à confirmer. Voir M026.

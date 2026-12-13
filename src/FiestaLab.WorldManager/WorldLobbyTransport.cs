@@ -51,6 +51,15 @@ public static class WorldLobbyTransport
                             new byte[]{(byte)now.Hour,(byte)now.Minute,(byte)now.Second}),token);
                         WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=GameTimeWrite; event=GameTimeSent");
                         break;
+                    // Native WorldManager handles this query even without a
+                    // selected character. The lobby has no active character.
+                    // Do not infer the punishment state of a selected character.
+                    case 0x7C06 when packet.Payload.IsEmpty:
+                        phase="PrisonInfoWrite";
+                        await connection.WritePacketAsync(new FiestaPacket(0x7C07,
+                            new byte[]{0xB1,0x0D,0,0}),token);
+                        WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=PrisonInfoWrite; event=NoActiveCharacter");
+                        break;
                     case 0x1401:
                         phase="CharacterCreation";
                         session.CancelWireTutorial();
