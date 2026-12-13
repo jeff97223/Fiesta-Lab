@@ -477,6 +477,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     handles.Mob(old.RuntimeId) is ushort handle)
                 {
                     removals.Add((old.RuntimeId,handle));
+                    // A stable wire handle can refer to a new incarnation.
+                    // It must not preserve a previous selection/auto-attack.
+                    if(selectedTarget==handle)
+                    {
+                        selectedTarget=null;
+                        normalAttackActive=false;
+                    }
                     if(respawned.Contains(old.RuntimeId))
                     {
                         packets.Add(ZoneLootCodec.Remove(handle));
@@ -912,6 +919,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 // XP and level events are queued by the reference client against the dying monster.
                 int xpIndex = packets.FindIndex(p => p.Opcode == 0x240B);
                 packets.Insert(xpIndex + 1, ZoneMapLoadCodec.EncodeLevelUp(character, after, defender));
+                if(after.FreeRemaining is byte remain)
+                    packets.Insert(xpIndex + 2,new FiestaPacket(0x105B,new[]{remain}));
                 reply = packets.AsReadOnly();
             }
             return result;
@@ -1346,6 +1355,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     var parameters = owner.Roster.CaptureOwnedParameters(AccountId, WorldNumber, route)
                         ?? throw new InvalidOperationException("Missing level-up parameter snapshot");
                     packets.Add(ZoneMapLoadCodec.EncodeLevelUp(character, parameters, request.TargetHandle));
+                    if(parameters.FreeRemaining is byte remain)
+                        packets.Add(new FiestaPacket(0x105B,new[]{remain}));
                 }
             }
             // Blast was sent at launch, before this authoritative damage result.

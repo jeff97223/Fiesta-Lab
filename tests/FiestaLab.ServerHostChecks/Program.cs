@@ -211,13 +211,13 @@ try
           "visible monsters and current original class/weapon profile are available");
     Check(rt.Roster.ChangeOwnedFreeStat(800,1,forestRoute,0,false)==0 &&
           rt.Roster.CombatLoadout(forestRoute.Identity) is {FreeEffects:{Wc:1}} &&
-          rt.Roster.SavedCharacter(800,1,0) is {FreeStats:{Strength:1}},
+          rt.Roster.CaptureOwned(800,1,forestRoute) is {FreeStats:{Strength:1}},
           "production combat callback receives persisted free STR effect from original table");
     Check(rt.Roster.Disconnect(800,1,forestRoute)==Outcome.Ok && rt.World.PlayerCount==0 &&
-          rt.Roster.SavedCharacter(800,1,0) is { } forestSave && forestSave.MapId==forest,
+          rt.Roster.SavedCharacter(800,1,0) is {FreeStats:{Strength:1}} forestSave && forestSave.MapId==forest,
           "actual destination and original inventory persist");
     Check(rt.Roster.Connect(800,1,0,2,out var reentered)==Outcome.Ok &&
-          reentered!.Value.MapId==forest && rt.Roster.CombatLoadout(reentered.Value.Identity) is not null &&
+          reentered!.Value.MapId==forest && rt.Roster.CombatLoadout(reentered.Value.Identity) is {FreeEffects:{Wc:1}} &&
           rt.Roster.Disconnect(800,1,reentered.Value)==Outcome.Ok,
           "reconnection can restore a character in the populated map");
     // Same production composition, real spawn/catalogue data and ordinary starter
@@ -393,6 +393,25 @@ try
     Check(killed && killPackets.Any(p=>p.Opcode==0x240B) &&
         afterKill.State.Progress.Experience>before.State.Progress.Experience,
         "actual original mob dies and grants original XP");
+    int killingTick=now-1;
+    var regenSlot=originalPopulation.Slots.Single(s=>s.Id==candidate.RuntimeId);
+    int respawnDue=checked(killingTick+regenSlot.DelayTenths);
+    var xpPackets=killPackets.Where(p=>p.Opcode==0x240B).ToArray();
+    Check(xpPackets.Length==1 && xpPackets[0].Payload.Length==6 &&
+        BinaryPrimitives.ReadUInt32LittleEndian(xpPackets[0].Payload.Span)==(uint)definition.Experience &&
+        afterKill.State.Progress.Experience-before.State.Progress.Experience==definition.Experience &&
+        killPackets.Count(p=>p.Opcode==0x244A)==1 &&
+        combat.ResolveVisibleMob(target,10000) is null && regenSlot.DelayTenths>0,
+        "real forest death grants exactly the original XP once, emits death once and invalidates dead target");
+    var expectedBand=rt.Data.Experience!.Resolve(afterKill.State.Progress.Experience,rt.Data.Experience.ConfiguredLevelLimit);
+    var levelPackets=killPackets.Where(p=>p.Opcode==0x240C).ToArray();
+    Check(afterKill.Level==expectedBand.Level &&
+        (expectedBand.Level>before.Level
+            ? levelPackets.Length==1 && levelPackets[0].Payload.Span[0]==expectedBand.Level &&
+                killPackets.Any(p=>p.Opcode==0x105B && p.Payload.Length==1 &&
+                    p.Payload.Span[0]==rt.Data.FreeStats!.Budget(16,expectedBand.Level)-afterKill.FreeStats.Spent)
+            : levelPackets.Length==0),
+        "real forest XP advances only at the original threshold and refreshes free budget");
     var ground=rt.Roster.CaptureOwnedVisibleItemDrops(combatAccount,1,combatRoute.Value,10000)!
         .Single(d=>d.MobId==candidate.RuntimeId && d.Owner==combatRoute.Value.Identity);
     // The pinned fixture's seeded random stream selects its first Potion01
@@ -511,6 +530,23 @@ try
         !rt.Roster.CaptureOwnedInventory(combatAccount,1,restoredSale.Value)!.Cells.Any(c=>c.Box==9 && c.Slot==lootCell.Slot) &&
         rt.Roster.Disconnect(combatAccount,1,restoredSale.Value)==Outcome.Ok,
         "actual merchant proceeds and consumed loot persist after reconnect");
+    // No character is exposed to combat while the clock advances to the
+    // real MobRegen deadline. Preserve all prior loot and merchant checks.
+    if(rt.World.LastTickTenths<respawnDue-1)
+        _=rt.World.Tick(respawnDue-1);
+    if(rt.World.LastTickTenths<respawnDue)
+    {
+        if(rt.World.Health(forest,candidate.RuntimeId).Alive)
+            throw new InvalidOperationException("Original mob respawned before its configured delay");
+        _=rt.World.Tick(respawnDue);
+    }
+    // A blocked randomized spawn is retried once per tick by the existing engine.
+    for(int retry=0;retry<32&&!rt.World.Health(forest,candidate.RuntimeId).Alive;retry++)
+        _=rt.World.Tick(rt.World.LastTickTenths+1);
+    var respawnHealth=rt.World.Health(forest,candidate.RuntimeId);
+    Check(respawnHealth.Alive && respawnHealth.Hp==definition.MaxHp &&
+        rt.Roster.SavedCharacter(combatAccount,1,0)!.Experience==afterKill.State.Progress.Experience,
+        "real MobRegen slot respawns at full original HP without granting another reward");
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     var optionLengths = new (ushort Opcode,int Length)[] {(0x7010,1024),(0x7011,24),(0x7012,60),
@@ -522,7 +558,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 167) throw new InvalidOperationException("Unexpected check count");
+    if (count != 170) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
