@@ -103,3 +103,6 @@ Sources WorldManager.c/h examinées. Six options UI par défaut après sélectio
 
 ### Lecture World durant le chargement Zone (13 décembre)
 Base 539e2a7 ; ses deux CI réussies. Ajout lecteur World borné après sélection jusqu'au gameplay, journal opcode/longueur, traitement requêtes options et PrisonInfo du personnage local sur World et Zone. Handoff sans perte de trame partielle via patch de lecture asynchrone ; statut de prison local persistant facultatif et projection BASE_CMD, sans gestion des sanctions/expiration. Tests adaptés et étendus ; 368 World/125 Host/75 Transport attendus, CI/build à confirmer. Aucun changement de la validation d'admission ni délai initial. Voir M026.
+
+### Première apparition réelle rapportée et heartbeat World (13 décembre)
+Base 8a20b37 : trois workflows précédents réussis. Le propriétaire rapporte JTaiM visible sur RouN avec le client réel, suivi d'une coupure sur ACK heartbeat 0805 vide pendant WorldLoading. Contrat natif vérifié : ACK 0805 sans réponse ; REQ 0804 avec ACK vide. Traitement partagé dans World loading et gameplay ; tests TCP avant et après 1803, aucune modification admission/format/délai. 129 Host/368 World/75 Transport attendus. Nouvelle CI/build et maintien de session client réel à confirmer. P1 continue. Voir M026.

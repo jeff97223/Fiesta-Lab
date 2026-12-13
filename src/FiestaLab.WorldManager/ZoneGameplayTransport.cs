@@ -63,10 +63,16 @@ public static class ZoneGameplayTransport
                 if (worldRead.IsCompleted)
                 {
                     var packet = await worldRead;
-                    var character = session.SelectedCharacter();
-                    if (character is null || WorldCharacterOptions.Reply(character, packet) is not { } response)
-                        return new(GameplayTransportEnd.UnsupportedWorldPacket, packet.Opcode);
-                    await world.WritePacketAsync(response, token);
+                    FiestaPacket? response;
+                    if (!WorldCharacterOptions.TryHeartbeat(packet, out response))
+                    {
+                        var character = session.SelectedCharacter();
+                        if (character is null || WorldCharacterOptions.Reply(character, packet) is not { } optionReply)
+                            return new(GameplayTransportEnd.UnsupportedWorldPacket, packet.Opcode);
+                        response = optionReply;
+                    }
+                    if (response is not null)
+                        await world.WritePacketAsync(response, token);
                     worldRead = world.ReadPacketAsync(token).AsTask();
                 }
                 if (zoneRead.IsCompleted)

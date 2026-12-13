@@ -35,6 +35,18 @@ public static class WorldCharacterOptions
         return new FiestaPacket(0x7C07, body);
     }
 
+    // Native NC_MISC_HEARTBEAT_REQ/ACK are distinct, empty-body packets.
+    // An ACK is consumed without producing another ACK.
+    internal static bool TryHeartbeat(FiestaPacket packet, out FiestaPacket? response)
+    {
+        response = null;
+        if (!packet.Payload.IsEmpty) return false;
+        if (packet.Opcode == 0x0805) return true;
+        if (packet.Opcode != 0x0804) return false;
+        response = new FiestaPacket(0x0805, Array.Empty<byte>());
+        return true;
+    }
+
     internal static FiestaPacket? Reply(OwnedCharacter character, FiestaPacket request)
     {
         if (!request.Payload.IsEmpty) return null;
@@ -64,8 +76,14 @@ internal static class WorldLoadingTransport
                 try { packet = await world.ReadPacketAsync(stop); }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
                 diagnostic($"WorldLoading: event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
-                if (WorldCharacterOptions.Reply(character, packet) is not { } response)
-                    throw new InvalidDataException("Unexpected World loading request");
+                FiestaPacket? response;
+                if (!WorldCharacterOptions.TryHeartbeat(packet, out response))
+                {
+                    response = WorldCharacterOptions.Reply(character, packet);
+                    if (response is null)
+                        throw new InvalidDataException("Unexpected World loading request");
+                }
+                if (response is null) continue;
                 // Finish any response already started before relinquishing the socket.
                 using var writeDeadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
                 writeDeadline.CancelAfter(TimeSpan.FromSeconds(5));

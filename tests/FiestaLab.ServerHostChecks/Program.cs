@@ -505,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 125) throw new InvalidOperationException("Unexpected check count");
+    if (count != 129) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -796,6 +796,19 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 throw new InvalidDataException("Unexpected loading query reply");
             expectedWorldLoading.Add($"WorldLoading: event=PacketReceived; opcode=0x{query.Request:X4}; length=0");
         }
+        // Reproduce the observed loading ACK, then request a heartbeat and
+        // use the next option reply as a barrier (no unsolicited extra ACK).
+        await Send(wp, 0x0805, Array.Empty<byte>());
+        await Send(wp, 0x0804, Array.Empty<byte>());
+        await Send(wp, 0x7004, Array.Empty<byte>());
+        var loadingHeartbeat = await Expect(wp, 0x0805);
+        var loadingOption = await Expect(wp, 0x7005);
+        Check(loadingHeartbeat.Payload.IsEmpty && loadingOption.Payload.Length == 25 &&
+            loadingOption.Payload.Span[0] == 1 && !entered.Task.IsCompleted && !host.IsCompleted,
+            "WorldLoading consumes heartbeat ACK and answers REQ without ending initial load");
+        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x0805; length=0");
+        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x0804; length=0");
+        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7004; length=0");
         await Send(zp, 0x7C06, Array.Empty<byte>());
         var zonePrison = await Expect(zp, 0x7C07);
         Check(zonePrison.Payload.Span.SequenceEqual(new byte[]{0xB1,0x0D,0,0}) &&
@@ -818,6 +831,17 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 stored.MapId==loaded.Map && runtime.World.PlayerCount==1 && !host.IsCompleted,
                 "gameplay tick autosaves changed SP to the real JSON store before disconnect");
         }
+        // Once the loading reader has relinquished World, its gameplay
+        // successor must also accept the same keepalive traffic.
+        await Send(wp, 0x0805, Array.Empty<byte>());
+        await Send(wp, 0x0804, Array.Empty<byte>());
+        await Send(wp, 0x7004, Array.Empty<byte>());
+        var gameplayHeartbeat = await Expect(wp, 0x0805);
+        var gameplayOption = await Expect(wp, 0x7005);
+        Check(gameplayHeartbeat.Payload.IsEmpty && gameplayOption.Payload.Length == 25 &&
+            gameplayOption.Payload.Span[0] == 1 && entry.Session.IsZoneLoaded &&
+            runtime.World.PlayerCount == 1 && !host.IsCompleted,
+            "World gameplay consumes heartbeat ACK and answers REQ after 0x1803");
         await Send(wp, 0xFFFF, Array.Empty<byte>());
         var ended = await gameplay.Task.WaitAsync(ct);
         Check(ended.End == GameplayTransportEnd.UnsupportedWorldPacket &&
