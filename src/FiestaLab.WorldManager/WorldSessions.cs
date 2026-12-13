@@ -42,7 +42,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     public sealed class Session
     {
         private readonly WorldSessions owner;
-        internal WorldKqRefresh KqRefresh { get; } = new();
+        internal WorldKqRefresh KqRefresh { get; private set; } = new();
+        internal bool ReturnedToLobby { get; private set; }
+        private bool logoutReady;
         private CombatRoute? selected;
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;
@@ -1357,6 +1359,83 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var result = owner.Roster.Connect(AccountId, WorldNumber, slot, Handle, out route);
             if (result == Outcome.Ok) selected = route;
             return result;
+        }
+
+        // 1071 is only the native logout preparation, also used for full exit.
+        // Do not infer the destination or disconnect before World confirms 0C18.
+        internal void SetLogoutReady(bool ready) => logoutReady = ready;
+        internal bool LogoutReady => logoutReady;
+
+        internal Outcome ReturnToLobby()
+        {
+            if (!IsZoneLoaded || selected is not CombatRoute route) return Outcome.Invalid;
+            var result = owner.Roster.Disconnect(AccountId, WorldNumber, route);
+            if (result != Outcome.Ok) return result;
+            selected = null;
+            pending = null;
+            tutorialQuestion = null;
+            ResetZoneLoad();
+            logoutReady = false;
+            KqRefresh = new();
+            ReturnedToLobby = true;
+            return Outcome.Ok;
+        }
+
+        internal bool ConsumeLobbyReturn()
+        {
+            if (!ReturnedToLobby) return false;
+            ReturnedToLobby = false;
+            return true;
+        }
+
+        // Laboratory commands are invoked only by the explicitly authorized host
+        // dispatcher. Validate the original item and projection before any grant.
+        internal bool TryLaboratoryItem(ushort itemId, int count, ZoneInventorySettings settings,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply = Array.Empty<FiestaPacket>();
+            if (!IsZoneLoaded || selected is not CombatRoute route ||
+                settings.Catalog is not { } catalog ||
+                catalog.Find(itemId) is not { MaxLot: > 0 } def ||
+                count <= 0 || count > def.MaxLot.Value || settings.BagCapacity is < 1 or > 1024)
+                return false;
+            var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route);
+            if (inventory is null) return false;
+            var occupied = inventory.Cells.Where(c => c.Box == 9).Select(c => (int)c.Slot).ToHashSet();
+            int slot = Enumerable.Range(0, settings.BagCapacity).FirstOrDefault(i => !occupied.Contains(i), -1);
+            if (slot < 0) return false;
+            var address = new ZoneItemAddress(9, (ushort)slot);
+            var delta = ZoneInventoryCodec.Cell(address, address,
+                new CharacterItemCell(9, (ushort)slot, itemId, count), settings.Attributes);
+            if (delta is null || owner.Roster.GrantLaboratoryItem(AccountId, WorldNumber, route,
+                itemId, count, catalog, settings.BagCapacity) != Outcome.Ok) return false;
+            reply = new[] { delta };
+            return true;
+        }
+
+        internal bool TryLaboratoryLink(string mapName, PursuitPoint arrival, ZonePortalSettings settings,
+            out ZonePortalTransition? transition)
+        {
+            transition = null;
+            if (!IsZoneLoaded || selected is not CombatRoute route ||
+                arrival.X is < 0 or > 1_000_000 || arrival.Y is < 0 or > 1_000_000 ||
+                settings.ResolveMapId(mapName) is not int destination ||
+                (destination != route.MapId && !settings.CanReloadOnCurrentZone(route.MapId, destination)))
+                return false;
+            var map = settings.Catalog.Maps.SingleOrDefault(m =>
+                string.Equals(m.MapName, mapName, StringComparison.OrdinalIgnoreCase));
+            if (map is null || map.Id is < 0 or > ushort.MaxValue) return false;
+            var result = owner.Roster.TeleportLaboratory(AccountId, WorldNumber, route,
+                destination, arrival, out var next);
+            if (result != Outcome.Ok || next is not CombatRoute moved) return false;
+            selected = moved;
+            ResetZoneLoad();
+            var body = new byte[10];
+            BinaryPrimitives.WriteUInt16LittleEndian(body, (ushort)map.Id);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2), (uint)arrival.X);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(6), (uint)arrival.Y);
+            transition = new(moved, new FiestaPacket(0x1809, body), false);
+            return true;
         }
 
         // A trusted Zone owner will provide the latest route after map transfers.

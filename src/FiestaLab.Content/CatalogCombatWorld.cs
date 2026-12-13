@@ -211,6 +211,36 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Trusted laboratory grant: durable inventory snapshot before publish.
+    internal Outcome GrantLaboratoryItem(CombatRoute route, ushort itemId, int count, int capacity,
+        Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
+            return Outcome.Missing;
+        var state = Capture(route).State;
+        if (!state.Eligible || state.Hp == 0) return Outcome.Invalid;
+        var next = inventory.AddDrop(new MapItemReward(itemId, count), capacity);
+        if (next is null) return Outcome.Full;
+        save(CaptureSnapshot(route) with { Inventory = next });
+        inventories[route.CharacterId] = next;
+        return Outcome.Ok;
+    }
+
+    // Same-field laboratory teleport; normal movement retains its step budget.
+    internal Outcome RelocateLaboratory(CombatRoute route, PursuitPoint arrival)
+    {
+        OutsideTick();
+        if (!Current(route)) return Outcome.Missing;
+        var result = loaded[route.MapId].RelocateLaboratory(route.Identity, arrival);
+        if (result == Outcome.Ok)
+        {
+            pendingMagic.Remove(route.CharacterId);
+            prompts.Remove(route.CharacterId);
+        }
+        return result;
+    }
+
     // Atomic local sale of a plain stack; the merchant facade resolves the
     // original unit price, permission and effective quantity before calling.
     internal Outcome SellMerchantLot(CombatRoute route,ushort slot,ushort itemId,int quantity,long proceeds,

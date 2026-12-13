@@ -193,6 +193,30 @@ public sealed class AccountCharacterRoster
         return world.CaptureInventory(route);
     }
 
+    // Only the trusted host laboratory dispatcher calls these operations.
+    public Outcome GrantLaboratoryItem(long accountId, byte worldNumber, CombatRoute route,
+        ushort itemId, int count, InventoryItemCatalog catalog, int capacity)
+    {
+        if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
+        if (catalog.Find(itemId) is not { MaxLot: > 0 } def ||
+            count <= 0 || count > def.MaxLot.Value || capacity is < 1 or > 1024) return Outcome.Invalid;
+        return world.GrantLaboratoryItem(route, itemId, count, capacity, store.Save);
+    }
+
+    public Outcome TeleportLaboratory(long accountId, byte worldNumber, CombatRoute route,
+        int destinationId, PursuitPoint arrival, out CombatRoute? next)
+    {
+        next = null;
+        var state = CaptureOwned(accountId, worldNumber, route);
+        if (state is null || !state.Value.State.Eligible || state.Value.State.Hp == 0)
+            return Outcome.Invalid;
+        if (destinationId != route.MapId)
+            return Transfer(accountId, worldNumber, route, destinationId, arrival, out next);
+        var result = world.RelocateLaboratory(route, arrival);
+        if (result == Outcome.Ok) next = route;
+        return result;
+    }
+
     // Called by trusted gameplay code only; no new wire command is introduced here.
     public Outcome MoveOwnedBagStack(long accountId, byte worldNumber, CombatRoute route,
         ushort source, ushort destination)

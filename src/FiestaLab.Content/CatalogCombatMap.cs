@@ -192,6 +192,16 @@ public sealed class CatalogCombatMap
     // A single authoritative step. The world owner controls cadence and the clock.
     internal bool PortalVisible(PursuitPoint from, PursuitPoint to) => portalVisibility(MapId,from,to);
 
+    internal Outcome RelocateLaboratory(TargetIdentity id, PursuitPoint target)
+    {
+        if (Roster.Find(id) is not TargetCandidate p || !p.Alive || !p.Eligible)
+            return Outcome.Missing;
+        if (target.X is < 0 or > 1_000_000 || target.Y is < 0 or > 1_000_000 ||
+            !navigation.CanTraverse(MapId, target, target)) return Outcome.Blocked;
+        Roster.Move(id, target.X, target.Y);
+        return Outcome.Ok;
+    }
+
     internal Outcome TryMove(TargetIdentity id, PursuitPoint target)
     {
         if (Roster.Find(id) is not TargetCandidate p || !p.Alive || !p.Eligible)

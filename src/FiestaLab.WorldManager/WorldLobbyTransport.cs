@@ -16,7 +16,8 @@ public static class WorldLobbyTransport
         CharacterStarterCatalog catalog, CharacterCreationPolicy policy,
         Func<int> allocateCharacterId, Func<string,int?> resolveMap,
         Func<int,ushort?> resolveLocalZonePort, ushort seed, CancellationToken ct,
-        Action<string>? diagnostic = null, TimeProvider? clock = null)
+        Action<string>? diagnostic = null, TimeProvider? clock = null,
+        WorldSessions.Session? resumedSession = null)
     {
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
@@ -27,7 +28,7 @@ public static class WorldLobbyTransport
         string reason="UnexpectedError";
         try
         {
-            session=await WorldEntryTransport.AcceptAsync(connection,manager,resolveProfile,seed,token,diagnostic);
+            session=resumedSession ?? await WorldEntryTransport.AcceptAsync(connection,manager,resolveProfile,seed,token,diagnostic);
             if(session is null)
             {
                 reason="EntryRejected";
@@ -42,6 +43,20 @@ public static class WorldLobbyTransport
                 WorldLobbyDiagnostic.Report(diagnostic,$"WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
                 switch(packet.Opcode)
                 {
+                    // Native client sends one unused byte with AVATAR_LIST_REQ after
+                    // returning from Zone. The roster remains bound to this World.
+                    case 0x0C1F when packet.Payload.Length == 1:
+                        phase="CharacterListWrite";
+                        await connection.WritePacketAsync(session.BuildCharacterList(resolveProfile),token);
+                        break;
+                    case 0x0804 when packet.Payload.IsEmpty:
+                        await connection.WritePacketAsync(new FiestaPacket(0x0805,Array.Empty<byte>()),token);
+                        break;
+                    case 0x0805 when packet.Payload.IsEmpty:
+                        break;
+                    case 0x0C18 when packet.Payload.Length == 1 && packet.Payload.Span[0] == 0:
+                        reason="Logout";
+                        return null;
                     // Native GAMETIME_REQ has no body. Reply with the server's
                     // local wall-clock time, not the simulation tick counter.
                     case 0x080D when packet.Payload.IsEmpty:
@@ -104,7 +119,7 @@ public static class WorldLobbyTransport
                 {
                     try
                     {
-                        if(session is not null && session.Close()!=Outcome.Ok)
+                        if(resumedSession is null && session is not null && session.Close()!=Outcome.Ok)
                             throw new InvalidOperationException("World lobby session could not be closed");
                     }
                     finally { connection.Dispose(); }

@@ -505,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 147) throw new InvalidOperationException("Unexpected check count");
+    if (count != 151) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -567,7 +567,9 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                     var saved = runtime.Autosave.Advance();
                     if (create && saved.Saved > 0 && !autosaveProof.Task.IsCompleted)
                         autosaveProof.TrySetResult(new JsonCombatCharacterStore(temporary.FullName).Load(route.CharacterId));
-                }, packetDiagnostic: gameplayDiagnostics.Add);
+                }, packetDiagnostic: gameplayDiagnostics.Add,
+                inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
+                laboratoryAccountId: create ? accountId : null);
             gameplay.TrySetResult(result);
         }, ct, transitionDiagnostics.Add);
 
@@ -969,19 +971,71 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             gameplayOption.Payload.Span[0] == 1 && entry.Session.IsZoneLoaded &&
             runtime.World.PlayerCount == 1 && !host.IsCompleted,
             "World gameplay consumes heartbeat ACK and answers REQ after 0x1803");
-        // Unknown opcodes and malformed KQ refreshes still fail closed.
-        ushort rejectedOpcode = create ? (ushort)0xFFFF : (ushort)0x581B;
-        await Send(wp, rejectedOpcode, create ? Array.Empty<byte>() : new byte[] { 1 });
-        var ended = await gameplay.Task.WaitAsync(ct);
-        Check(ended.End == GameplayTransportEnd.UnsupportedWorldPacket && ended.Opcode == rejectedOpcode &&
-            await host == GameSessionResult.Completed && runtime.World.PlayerCount == 0 &&
+        // Verify the exact original NPC catalogue projection (monsters are separate).
+        var expectedNpcs = runtime.Data.Npcs.Npcs.Count(n => n.Map.Equals("RouN", StringComparison.OrdinalIgnoreCase) &&
+            (!n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase) ||
+                runtime.Data.Npcs.Gates.Any(g => g.Npc.RowId == n.RowId)));
+        Check(expectedNpcs > 0 && postLoad.Where(p => p.Opcode == 0x1C09).Sum(p => (int)p.Payload.Span[0]) == expectedNpcs,
+            "RouN has zero regen monsters but its original NPC and ordinary gate records are projected");
+
+        // Test an actual laboratory grant with an original supported starter item.
+        ushort grantId = runtime.Data.Characters.Find(1)!.WeaponId;
+        byte[] commandText = Encoding.ASCII.GetBytes("&makeitem " + grantId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var commandBody = new byte[2 + commandText.Length];
+        commandBody[1] = (byte)commandText.Length;
+        commandText.CopyTo(commandBody, 2);
+        await Send(zp, 0x2001, commandBody);
+        if (create)
+        {
+            var delta = await Expect(zp, 0x3001);
+            Check(BinaryPrimitives.ReadUInt16LittleEndian(delta.Payload.Span[4..]) == grantId &&
+                new JsonCombatCharacterStore(temporary.FullName).Load(loaded.Id)?.Inventory?.Cells.Any(c => c.Box == 9 && c.ItemId == grantId && c.Lot == 1) == true,
+                "authorized laboratory item grant sends cell delta and persists before reply");
+        }
+        else
+        {
+            await Send(zp, 0x0804, Array.Empty<byte>());
+            var deniedBarrier = await Expect(zp, 0x0805);
+            Check(deniedBarrier.Payload.IsEmpty && !host.IsCompleted,
+                "unconfigured laboratory command is denied without closing the game");
+        }
+
+        GameplayTransportResult ended;
+        if (create)
+        {
+            // The original client first prepares, can cancel, then confirms
+            // character selection on World and requests the list on that socket.
+            await Send(zp, 0x1071, Array.Empty<byte>());
+            await Send(zp, 0x1072, Array.Empty<byte>());
+            await Send(zp, 0x1071, Array.Empty<byte>());
+            await Send(zp, 0x0804, Array.Empty<byte>());
+            _ = await Expect(zp, 0x0805);
+            await Send(zp, 0x0C18, new byte[] {1});
+            await Send(wp, 0x0C18, new byte[] {1});
+            await Send(wp, 0x0C1F, new byte[] {0});
+            var returned = await Expect(wp, 0x0C14);
+            ended = await gameplay.Task.WaitAsync(ct);
+            if (ended.End != GameplayTransportEnd.ReturnedToLobby || returned.Payload.Span[2] != 1 ||
+                runtime.World.PlayerCount != 0 || host.IsCompleted)
+                throw new InvalidDataException("Lobby return lost the authenticated World or roster");
+            await Send(wp, 0x0C18, new byte[] {0});
+        }
+        else
+        {
+            await Send(wp, 0x581B, new byte[] {1});
+            ended = await gameplay.Task.WaitAsync(ct);
+            if (ended.End != GameplayTransportEnd.UnsupportedWorldPacket || ended.Opcode != 0x581B)
+                throw new InvalidDataException("Malformed KQ refresh was not rejected");
+        }
+        Check(await host == GameSessionResult.Completed && runtime.World.PlayerCount == 0 &&
             runtime.Roster.SavedCharacter(accountId, 1, 0) is { } saved &&
             saved.CharacterId == loaded.Id && saved.MapId == preparation.MapId,
             "session closes and saves the real field binding");
         Check(gameplayDiagnostics.Count(s => s.StartsWith("ZoneGameplay: event=UnsupportedPacketIgnored;", StringComparison.Ordinal)) == 4 &&
             gameplayDiagnostics.Count(s => s == "ZoneGameplay: event=RewardInventoryPageSent; count=0") == 2,
             "secondary UI and reward projection diagnostics are complete and distinct");
-        Check(gameplayDiagnostics.SequenceEqual(new[]
+        // Prefix is the unchanged original gameplay diagnostic contract.
+        Check(gameplayDiagnostics.Take(41).SequenceEqual(new[]
         {
             "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=13",
             "ZoneGameplay: event=Chat; disposition=DroppedCommand",
@@ -1025,6 +1079,16 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             "ZoneGameplay: event=PacketReceived; opcode=0x0804; length=0",
             "ZoneGameplay: event=HeartbeatAck"
         }), "Zone gameplay diagnostics record only ordered structural metadata and dispositions");
+        // The return-lobby diagnostics are a new suffix after initial load.
+        if (create)
+        {
+            int returnedIndex = transitionDiagnostics.IndexOf("GameSession: phase=WorldLobby; event=Returned");
+            if (returnedIndex < 0 || !transitionDiagnostics.Skip(returnedIndex).Contains(
+                    "WorldLobby: phase=CharacterListWrite; end=Logout") &&
+                !transitionDiagnostics.Skip(returnedIndex).Contains("WorldLobby: phase=LobbyRead; end=Logout"))
+                throw new InvalidDataException("Missing resumed lobby logout diagnostics");
+            transitionDiagnostics.RemoveRange(returnedIndex, transitionDiagnostics.Count - returnedIndex);
+        }
         CheckTransitions(
             "ZoneEntry: phase=Provider; event=Waiting",
             "ZoneEntry: phase=Provider; event=TransportReturned",

@@ -69,6 +69,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                 {
                     if (configuration.ResolveZonePort(entry.Reservation.MapId) != listeners.ZonePort)
                         return null;
+                    zoneSocket?.Dispose();
                     zoneSocket = await listeners.AcceptZoneAsync(token);
                     return await admitZone(zoneSocket, entry, token);
                 },
@@ -166,6 +167,11 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                 return GameSessionResult.WorldRejected;
             }
             Report("GameSession: phase=WorldLobby; event=Completed");
+            var activeSession = lobby.Session;
+            try
+            {
+            while (true)
+            {
             // Immutable snapshot of the exact selected local character; the loading
             // reader does not access or mutate the simulation on another thread.
             using var loadLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -230,7 +236,8 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
 
                     // Both transports remain owned and open throughout the caller's serial gameplay loop.
                     await runGameplay(world, zone, lobby.Session, route.Value, ct);
-                    return GameSessionResult.Completed;
+                    if (!activeSession.ConsumeLobbyReturn())
+                        return GameSessionResult.Completed;
                 }
                 catch (OperationCanceledException) when (phase != "Gameplay")
                 {
@@ -263,13 +270,22 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
             }
             finally
             {
-                try { await StopWorldReader(); }
-                finally
-                {
-                    // Saving uses the current route, including any successful transfer.
-                    if (lobby.Session.Close() != Outcome.Ok)
-                        throw new InvalidOperationException("Game session could not be closed and saved.");
-                }
+                await StopWorldReader();
+            }
+            // Zone has been disposed, and all old gameplay readers observed.
+            // Reuse the already authenticated World socket without redeeming a ticket again.
+            Report("GameSession: phase=WorldLobby; event=Returned");
+            lobby = await WorldLobbyTransport.RunAsync(world, worldManager,
+                configuration.ResolveProfile, configuration.Characters, configuration.CreationPolicy,
+                configuration.AllocateCharacterId, configuration.ResolveMapId,
+                configuration.ResolveZonePort, seed, ct, transitionDiagnostic, resumedSession: activeSession);
+            if (lobby is null) return GameSessionResult.Completed;
+            }
+            }
+            finally
+            {
+                if (activeSession.Close() != Outcome.Ok)
+                    throw new InvalidOperationException("Game session could not be closed and saved.");
             }
         }
         finally { Volatile.Write(ref running, 0); }

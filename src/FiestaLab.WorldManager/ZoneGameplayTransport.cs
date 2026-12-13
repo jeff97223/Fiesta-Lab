@@ -6,7 +6,7 @@ namespace FiestaLab.WorldManager;
 public enum GameplayTransportEnd
 {
     ConnectionClosed, Cancelled, UnsupportedWorldPacket, UnsupportedZonePacket,
-    InvalidZoneCommand, ZoneNotLoaded, CrossZoneUnavailable, CrossZoneRejected
+    InvalidZoneCommand, ZoneNotLoaded, CrossZoneUnavailable, CrossZoneRejected, ReturnedToLobby
 }
 
 public sealed record GameplayTransportResult(GameplayTransportEnd End, ushort? Opcode = null);
@@ -22,7 +22,8 @@ public static class ZoneGameplayTransport
         Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null,
         ZoneInventorySettings? inventorySettings = null,
         Func<IReadOnlyList<MapCombatTick>>? combatFrames = null, int previousWorldTick = -1,
-        Action? afterWorldTick = null, Action<string>? packetDiagnostic = null)
+        Action? afterWorldTick = null, Action<string>? packetDiagnostic = null,
+        long? laboratoryAccountId = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
@@ -63,6 +64,14 @@ public static class ZoneGameplayTransport
                 if (worldRead.IsCompleted)
                 {
                     var packet = await worldRead;
+                    // Native NA2016 sends 0C18/1 to World, then Zone, followed
+                    // by AVATAR_LIST_REQ on the still authenticated World.
+                    if (packet.Opcode == 0x0C18 && packet.Payload.Length == 1 && packet.Payload.Span[0] == 1)
+                    {
+                        if (session.ReturnToLobby() != Outcome.Ok)
+                            return new(GameplayTransportEnd.InvalidZoneCommand, packet.Opcode);
+                        return new(GameplayTransportEnd.ReturnedToLobby, packet.Opcode);
+                    }
                     FiestaPacket? response;
                     if (!WorldCharacterOptions.TryHeartbeat(packet, out response))
                     {
@@ -92,8 +101,28 @@ public static class ZoneGameplayTransport
                                     ? "ZoneGameplay: event=HeartbeatAck"
                                     : "ZoneGameplay: event=HeartbeatConsumed");
                             break;
+                        case 0x1071:
+                        case 0x1072:
+                            accepted = packet.Payload.IsEmpty;
+                            reply = Array.Empty<FiestaPacket>();
+                            if (accepted)
+                            {
+                                session.SetLogoutReady(packet.Opcode == 0x1071);
+                                packetDiagnostic?.Invoke(session.LogoutReady
+                                    ? "ZoneGameplay: event=LogoutReady"
+                                    : "ZoneGameplay: event=LogoutCancelled");
+                            }
+                            break;
+                        case 0x0C18:
+                            // Zone copy of the native confirmation. World owns the
+                            // lobby transition, irrespective of inter-socket ordering.
+                            accepted = packet.Payload.Length == 1 && packet.Payload.Span[0] == 1;
+                            reply = Array.Empty<FiestaPacket>();
+                            break;
                         case 0x2001:
-                            var chatDisposition = ZoneChatTransport.Handle(packet, session.Handle, out reply);
+                            var chatDisposition = ZoneLaboratoryCommands.TryHandle(packet, session,
+                                laboratoryAccountId, inventorySettings, portalSettings, out reply, out transition)
+                                ?? ZoneChatTransport.Handle(packet, session.Handle, out reply);
                             packetDiagnostic?.Invoke($"ZoneGameplay: event=Chat; disposition={chatDisposition}");
                             accepted = true;
                             break;

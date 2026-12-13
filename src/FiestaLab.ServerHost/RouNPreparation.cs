@@ -138,8 +138,16 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)
                 throw new InvalidDataException("Incomplete population accounting");
             reports[field.RuntimeId]=result;
-            Console.WriteLine($"{field.ClientMap}: {result.Spawned}/{plan.DeclaredPopulation} placed; " +
+            Console.WriteLine($"{field.ClientMap}: monsters {result.Spawned}/{plan.DeclaredPopulation} placed; " +
                 $"{plan.Exclusions.Sum(e=>e.Count)} excluded; {result.Failures.Count} unplaced");
+            var npcs = data.Npcs.Npcs.Where(n => string.Equals(n.Map, field.ClientMap,
+                StringComparison.OrdinalIgnoreCase)).ToArray();
+            int gateCount = data.Npcs.Gates.Count(g => npcs.Any(n => n.RowId == g.Npc.RowId));
+            int routable = portalPlan.Portals.Count(p => p.SourceMapId == field.RuntimeId &&
+                (p.DestinationMapId == town || p.DestinationMapId == forest));
+            int projected = npcs.Count(n => !n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase)) + gateCount;
+            Console.WriteLine($"{field.ClientMap}: NPC projection {projected}/{npcs.Length}; " +
+                $"ordinary gates {gateCount}; routable gates {routable} (prepared maps only)");
         });
         var world = assembly.World;
         var runtime = ServerRuntime.Compose(data,integrity,world,persistenceDirectory,

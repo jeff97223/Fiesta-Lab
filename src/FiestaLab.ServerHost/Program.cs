@@ -218,7 +218,11 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                                     var saved = runtime.Autosave.Advance();
                                     foreach (var failure in saved.Failures)
                                         Console.Error.WriteLine($"Autosave echouee : personnage {failure.CharacterId}, {failure.ErrorType}");
-                                }, packetDiagnostic: loginDiagnostic);
+                                }, packetDiagnostic: loginDiagnostic,
+                                // This local host only admits its configured test account (ID 1).
+                                // Explicit opt-in; disabled for every other host and account.
+                                laboratoryAccountId: Environment.GetEnvironmentVariable("FIESTALAB_LAB_COMMANDS") == "1"
+                                    ? 1L : null);
                             // Report the exact gameplay stop reason; no packet bodies, login
                             // credentials or security data are written to the console.
                             Console.WriteLine("Fin gameplay : " + gameplay.End +
