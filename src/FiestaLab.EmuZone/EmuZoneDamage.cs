@@ -10,11 +10,15 @@ public readonly record struct PhysicalAttackProfile(int Level, int Strength, int
 {
     public int Dexterity { get; init; }
     public int Aim { get; init; }
+    public int FreeDamage { get; init; }
+    public int FreeAim { get; init; }
 }
 public readonly record struct PhysicalDefenseProfile(int Level, int Constitution, int Armour)
 {
     public int Dexterity { get; init; }
     public int Evasion { get; init; }
+    public int FreeArmour { get; init; }
+    public int FreeEvasion { get; init; }
 }
 
 public sealed class EmuZoneDamage : IAttackDamage
@@ -92,7 +96,10 @@ public sealed class EmuZoneDamage : IAttackDamage
     {
         var source=Combatant.FromBaseStats(a.Level,[new(Stat.Dex,a.Dexterity),new(Stat.TH,a.Aim)]);
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
-        return DamageCalculator.HitRate(source,target);
+        // The native free DEX contributions are applied AFTER the accessor floor;
+        // folding them into gear or natural DEX would change low-stat results.
+        return DamageCalculator.HitRate(new FreeAccuracyCombatant(source,a.FreeAim,0),
+            new FreeAccuracyCombatant(target,0,d.FreeEvasion));
     }
     public static int ResolvePhysicalWithAccuracy(PhysicalAttackProfile a,PhysicalDefenseProfile d,
         int accuracyRoll,int damageRoll)
@@ -102,14 +109,29 @@ public sealed class EmuZoneDamage : IAttackDamage
         return accuracyRoll>=NormalAccuracyPermille(a,d) ? 0 : ResolvePhysical(a,d,damageRoll);
     }
 
+    private sealed class FreeAccuracyCombatant(Combatant source,int aim,int evasion) : ICombatant
+    {
+        public int Level=>source.Level;
+        public ParameterContainer Parameters=>source.Parameters;
+        public int FreeStatDexTHRate=>aim;
+        public int FreeStatDexTBRate=>evasion;
+    }
+
     public static int ResolvePhysical(PhysicalAttackProfile a, PhysicalDefenseProfile d, int rollPermille)
     {
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
         if (a.Level <= 0 || d.Level <= 0 || a.Strength < 0 || a.Minimum < 0 ||
-            a.Maximum < a.Minimum || d.Constitution < 0 || d.Armour < 0)
+            a.Maximum < a.Minimum || d.Constitution < 0 || d.Armour < 0 ||
+            a.FreeDamage<0 || d.FreeArmour<0 || a.FreeAim<0 || d.FreeEvasion<0)
             throw new InvalidDataException("Invalid physical profile");
         var source = Combatant.FromBaseStats(a.Level, [new(Stat.Str, a.Strength), new(Stat.WCmin, a.Minimum), new(Stat.WCmax, a.Maximum)]);
         var target = Combatant.FromBaseStats(d.Level, [new(Stat.Con, d.Constitution), new(Stat.AC, d.Armour)]);
-        return DamageCalculator.ResolveDamage(source, target, new AttackModifiers { RollPermille = rollPermille, ForceCritical = false });
+        return DamageCalculator.ResolveDamage(source, target, new AttackModifiers
+        {
+            RollPermille = rollPermille, ForceCritical = false,
+            // These are the table's WCAbsolute/ACAbsoulte, not allocated point counts.
+            // Apply once through the native per-rule post-core adjustment.
+            AttackerFreeStat=a.FreeDamage, DefenderFreeStat=d.FreeArmour
+        });
     }
 }

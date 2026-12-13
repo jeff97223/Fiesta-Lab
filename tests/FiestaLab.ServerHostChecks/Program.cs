@@ -209,6 +209,10 @@ try
           loadout.Stats.Level==1 && loadout.Inventory.Cells.Any(c=>c.ItemId==kit.WeaponId && c.Box==8) &&
           rt.Data.InventoryItems!.Find(kit.WeaponId) is {MinPhysical:>=0,MaxPhysical:>=0},
           "visible monsters and current original class/weapon profile are available");
+    Check(rt.Roster.ChangeOwnedFreeStat(800,1,forestRoute,0,false)==0 &&
+          rt.Roster.CombatLoadout(forestRoute.Identity) is {FreeEffects:{Wc:1}} &&
+          rt.Roster.SavedCharacter(800,1,0) is {FreeStats:{Strength:1}},
+          "production combat callback receives persisted free STR effect from original table");
     Check(rt.Roster.Disconnect(800,1,forestRoute)==Outcome.Ok && rt.World.PlayerCount==0 &&
           rt.Roster.SavedCharacter(800,1,0) is { } forestSave && forestSave.MapId==forest,
           "actual destination and original inventory persist");
@@ -518,7 +522,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 166) throw new InvalidOperationException("Unexpected check count");
+    if (count != 167) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -134,12 +134,13 @@ public sealed class CatalogCombatWorld
 
     // Read-only inputs for damage callbacks, also during the serial simulation tick.
     // No map/roster mutation or client-supplied identity is involved.
-    internal (int CharacterId, byte Level, CharacterInventory? Inventory)? CombatInputs(TargetIdentity identity)
+    internal (int CharacterId, byte Level, CharacterInventory? Inventory, CharacterFreeStats FreeStats)? CombatInputs(TargetIdentity identity)
     {
         foreach (var route in routes.Values)
             if (route.Identity == identity)
                 return (route.CharacterId, levels.GetValueOrDefault(route.CharacterId,(byte)1),
-                    inventories.TryGetValue(route.CharacterId,out var inventory) ? inventory.Copy() : null);
+                    inventories.TryGetValue(route.CharacterId,out var inventory) ? inventory.Copy() : null,
+                    freeStats.GetValueOrDefault(route.CharacterId));
         return null;
     }
 

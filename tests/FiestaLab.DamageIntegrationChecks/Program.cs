@@ -47,9 +47,26 @@ Check(rejected && negative.Mob(1).Hp == 10 && negative.Player(1).Experience == 0
 var zero = new World(new ConstantDamage(0));
 zero.Join(1, new(0, 0)); zero.Spawn(1, new(1, 0), 10);
 Check(zero.Attack(1, 1) == Outcome.Ok && zero.Mob(1).Hp == 10 && zero.Attack(1, 1) == Outcome.Cooldown, "zero damage is not a kill and consumes cooldown");
+// Deliberately use unequal table effects and a fixed damage roll. Natural
+// STR/CON and equipment remain unchanged; free bonuses must be applied once.
+Check(EmuZoneDamage.ResolvePhysical(attack with {FreeDamage=36},weak with {FreeArmour=15},500)==weakDamage+21,
+    "physical damage applies native flat free WC minus free AC once");
+var accuracyAttack=attack with {Dexterity=10,Aim=20};
+var accuracyDefense=weak with {Dexterity=10,Evasion=30};
+double neutralRate=EmuZoneDamage.NormalAccuracyPermille(accuracyAttack,accuracyDefense);
+double improvedRate=EmuZoneDamage.NormalAccuracyPermille(accuracyAttack with {FreeAim=30},accuracyDefense);
+double reducedRate=EmuZoneDamage.NormalAccuracyPermille(accuracyAttack,accuracyDefense with {FreeEvasion=30});
+Check(improvedRate>neutralRate && reducedRate<neutralRate &&
+    EmuZoneDamage.NormalAccuracyPermille(accuracyAttack with {FreeAim=30},accuracyDefense with {FreeEvasion=30})!=neutralRate,
+    "free DEX hit and evasion ratings affect native accuracy independently");
+int boundary=(int)neutralRate;
+Check(boundary>=0 && boundary<999 &&
+    EmuZoneDamage.ResolvePhysicalWithAccuracy(accuracyAttack,accuracyDefense,boundary,500)==0 &&
+    EmuZoneDamage.ResolvePhysicalWithAccuracy(accuracyAttack with {FreeAim=30},accuracyDefense,boundary,500)>0,
+    "same server accuracy roll misses before allocation and lands after allocation");
 Console.WriteLine($"Fixture damage: weak={weakDamage}, strong={strongDamage}");
 Console.WriteLine($"{count} damage integration checks passed");
-if (count != 13) throw new Exception("Unexpected check count");
+if (count != 16) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int value) : IAttackDamage
 {

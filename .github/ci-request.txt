@@ -252,3 +252,5 @@ P1-01 | full | 2026-12-13 | native 232-byte map parameter base/total projection 
 P1-02 | full | 2026-12-13 | native 1035 refresh matches map/level totals, max/current resources distinct
 
 P1-03 | full | 2026-12-13 | persisted native free stat allocation and redistribution
+
+P1-04 | full | 2026-12-13 | normal physical attacks apply native free WC/AC and TH/TB

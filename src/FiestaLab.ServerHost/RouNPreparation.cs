@@ -78,7 +78,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         // for reproducible integration tests; the normal runtime uses fresh draws.
         var magicRandom = combatSeed is int seed ? new Random(seed) : Random.Shared;
         AccountCharacterRoster? roster = null;
-        (CharacterClassStats Stats, CharacterInventory Inventory, byte Class) Loadout(TargetIdentity id) =>
+        (CharacterClassStats Stats, CharacterInventory Inventory, byte Class, FreeStatEffects FreeEffects) Loadout(TargetIdentity id) =>
             roster?.CombatLoadout(id) ?? throw new InvalidDataException("Missing authoritative combat loadout");
         InventoryItemDefinition? WornWeapon(CharacterInventory inventory) =>
             inventory.Cells.Where(c=>c.Box==8).Select(c=>itemsCatalog.Find(c.ItemId))
@@ -100,7 +100,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             int min = Math.Max(0,weapon?.MinPhysical ?? 0);
             return new(loadout.Stats.Level,loadout.Stats.Strength,min,Math.Max(min,weapon?.MaxPhysical ?? min))
                 { Dexterity=loadout.Stats.Dexterity, Aim=loadout.Inventory.Cells.Where(c=>c.Box==8)
-                    .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Aim ?? 0)) };
+                    .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Aim ?? 0)),
+                    FreeDamage=loadout.FreeEffects.Wc, FreeAim=loadout.FreeEffects.Aim };
         }
         PhysicalDefenseProfile Defense(TargetIdentity id)
         {
@@ -109,7 +110,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.PhysicalArmour ?? 0));
             return new(loadout.Stats.Level,loadout.Stats.Constitution,armour)
                 { Dexterity=loadout.Stats.Dexterity, Evasion=loadout.Inventory.Cells.Where(c=>c.Box==8)
-                    .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Evasion ?? 0)) };
+                    .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Evasion ?? 0)),
+                    FreeArmour=loadout.FreeEffects.Ac, FreeEvasion=loadout.FreeEffects.Evasion };
         }
         IReadOnlyList<MapItemReward> RollRewards(MobDefinition mob,string? breederGroup,TargetIdentity attacker)
         {
