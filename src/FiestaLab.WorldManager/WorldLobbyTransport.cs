@@ -41,6 +41,12 @@ public static class WorldLobbyTransport
                 WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=LobbyRead; event=Waiting");
                 var packet=await connection.ReadPacketAsync(token);
                 WorldLobbyDiagnostic.Report(diagnostic,$"WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
+                if (WorldCharacterOptions.IsLegacyWrite(packet))
+                {
+                    WorldLobbyDiagnostic.Report(diagnostic,
+                        $"WorldLobby: phase=LobbyRead; event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
+                    continue;
+                }
                 switch(packet.Opcode)
                 {
                     // Native client sends one unused byte with AVATAR_LIST_REQ after

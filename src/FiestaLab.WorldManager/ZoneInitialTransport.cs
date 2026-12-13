@@ -10,7 +10,7 @@ public static class ZoneInitialTransport
     // Same admitted Zone connection, no repeated login or integrity handshake.
     internal static async ValueTask<bool> ReloadAsync(FiestaConnection connection,
         WorldSessions.Session session, ZonePortalTransition transition,
-        ZonePortalSettings settings, int sightRadius, CancellationToken ct)
+        ZonePortalSettings settings, int sightRadius, CancellationToken ct, Action<string>? diagnostic = null)
     {
         bool prepared = false, success = false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -25,7 +25,7 @@ public static class ZoneInitialTransport
             var completion = await connection.ReadPacketAsync(token);
             if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
                 return false;
-            var sight = session.BuildInitialSight(sightRadius, settings.ResolveMapName, settings.Catalog, settings.Mobs);
+            var sight = session.BuildInitialSight(sightRadius, settings.ResolveMapName, settings.Catalog, settings.Mobs, diagnostic);
             foreach (var packet in equipment.Concat(sight).Concat(movement).Concat(refresh))
                 await connection.WritePacketAsync(packet, token);
             success = true;
@@ -103,7 +103,7 @@ public static class ZoneInitialTransport
             if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
                 return false;
 
-            var sight = session.BuildInitialSight(sightRadius, resolveMap, npcs, mobs);
+            var sight = session.BuildInitialSight(sightRadius, resolveMap, npcs, mobs, diagnostic);
             // Only implemented steps; unsupported original post-load packets are not fabricated.
             phase = "FinalWrite";
             Report("ZoneInitialLoad: phase=FinalWrite; event=Started");

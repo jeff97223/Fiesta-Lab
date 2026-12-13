@@ -244,3 +244,5 @@ M026 | full | 2026-12-13 | verify first Zone gameplay chat, heartbeat, movement 
 M026 | full | 2026-12-13 | verify automatic Zone startup reward inventory and inert secondary UI requests
 
 M026 | full | 2026-12-13 | verify retained World lobby, original NPC accounting and authorized laboratory commands
+
+M026 | full | 2026-12-13 | verify legacy option writes across World phases, lab refusal categories and actual sight diagnostics

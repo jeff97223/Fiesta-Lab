@@ -16,33 +16,36 @@ internal static class ZoneLaboratoryCommands
         reply = Array.Empty<FiestaPacket>();
         transition = null;
         var body = packet.Payload.Span;
-        if (packet.Opcode != 0x2001 || body.Length < 3 || body[0] != 0 ||
-            body[1] != body.Length - 2 || body[2] != (byte)'&') return null;
+        if (packet.Opcode != 0x2001 || body.Length < 3 || body[2] != (byte)'&') return null;
+        if (body[0] != 0 || body[1] != body.Length - 2)
+            return "DroppedCommand; reason=InvalidSyntax";
         foreach (byte value in body[2..])
-            if (value is < 0x20 or > 0x7e) return null;
+            if (value is < 0x20 or > 0x7e) return "DroppedCommand; reason=InvalidSyntax";
         string[] words = Encoding.ASCII.GetString(body[2..]).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0) return null;
         bool make = words[0].Equals("&makeitem", StringComparison.OrdinalIgnoreCase);
         bool link = words[0].Equals("&linkto", StringComparison.OrdinalIgnoreCase);
-        if (!make && !link) return null;
+        if (!make && !link) return "DroppedCommand; reason=UnknownCommand";
         if (!session.IsZoneLoaded || authorizedAccountId != session.AccountId)
-            return "LaboratoryCommandDenied";
+            return "LaboratoryCommandDenied; reason=NotAuthorized";
 
         if (make)
         {
             int count = 1;
-            if (inventory is null || words.Length is < 2 or > 3 ||
+            if (words.Length is < 2 or > 3 ||
                 !ushort.TryParse(words[1], NumberStyles.None, CultureInfo.InvariantCulture, out ushort itemId) ||
                 (words.Length == 3 && !int.TryParse(words[2], NumberStyles.None, CultureInfo.InvariantCulture, out count)))
-                return "LaboratoryCommandRejected";
-            return session.TryLaboratoryItem(itemId, count, inventory, out reply)
-                ? "LaboratoryItemGranted" : "LaboratoryCommandRejected";
+                return "LaboratoryCommandRejected; reason=InvalidSyntax";
+            if (inventory is null) return "LaboratoryCommandRejected; reason=InventoryUnavailable";
+            string? rejection = session.LaboratoryItemRejection(itemId, count, inventory, out reply);
+            return rejection is null ? "LaboratoryItemGranted" : "LaboratoryCommandRejected; reason=" + rejection;
         }
-        if (portals is null || words.Length != 4 ||
-            !int.TryParse(words[2], NumberStyles.None, CultureInfo.InvariantCulture, out int x) ||
-            !int.TryParse(words[3], NumberStyles.None, CultureInfo.InvariantCulture, out int y))
-            return "LaboratoryCommandRejected";
-        return session.TryLaboratoryLink(words[1], new PursuitPoint(x, y), portals, out transition)
-            ? "LaboratoryLinkStarted" : "LaboratoryCommandRejected";
+        if (words.Length != 4 ||
+            !int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x) ||
+            !int.TryParse(words[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
+            return "LaboratoryCommandRejected; reason=InvalidSyntax";
+        if (portals is null) return "LaboratoryCommandRejected; reason=PortalSettingsUnavailable";
+        string? linkRejection = session.LaboratoryLinkRejection(words[1], new PursuitPoint(x, y), portals, out transition);
+        return linkRejection is null ? "LaboratoryLinkStarted" : "LaboratoryCommandRejected; reason=" + linkRejection;
     }
 }

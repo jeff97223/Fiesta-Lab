@@ -278,7 +278,12 @@ try
     if(!combat.MarkZoneLoadSent(combatRoute.Value) ||
         !combat.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
         throw new InvalidOperationException("Missing combat zone load");
-    var sight=combat.BuildInitialSight(10000,rt.Settings.ResolveMapName,rt.Data.Npcs,rt.Data.Mobs);
+    var forestSightLog = new List<string>();
+    var sight=combat.BuildInitialSight(10000,rt.Settings.ResolveMapName,rt.Data.Npcs,rt.Data.Mobs,forestSightLog.Add);
+    Check(forestSightLog.Any(s=>s.StartsWith($"ZoneSight: event=Initial; map=RouCos01; x={startPoint.X}; y={startPoint.Y}; radius=10000;",StringComparison.Ordinal)) &&
+        forestSightLog.Any(s=>s.StartsWith("ZoneSight: event=Gate; map=RouCos01;",StringComparison.Ordinal) &&
+            s.Contains("argument=GateRouCos011;",StringComparison.Ordinal) && s.Contains("projected=true;",StringComparison.Ordinal)),
+        "forest sight diagnostic reports authoritative origin and original return gate");
     ushort target=0;
     foreach(var packet in sight.Where(p=>p.Opcode==0x1C09))
         for(int i=0;i<packet.Payload.Span[0];i++)
@@ -504,8 +509,16 @@ try
         "actual merchant proceeds and consumed loot persist after reconnect");
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
+    var optionLengths = new (ushort Opcode,int Length)[] {(0x7010,1024),(0x7011,24),(0x7012,60),
+        (0x7013,1),(0x7014,64),(0x7015,392),(0x7016,308)};
+    Check(optionLengths.All(p=>WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(p.Opcode,new byte[p.Length])) &&
+        !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(p.Opcode,new byte[p.Length-1])) &&
+        !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(p.Opcode,new byte[p.Length+1]))) &&
+        !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7017,new byte[24])) &&
+        !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
+        "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 151) throw new InvalidOperationException("Unexpected check count");
+    if (count != 162) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -718,7 +731,8 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         void CheckTransitions(params string[] zoneEvents)
         {
             expectedDiagnostics.AddRange(zoneEvents);
-            Check(transitionDiagnostics.Where(e=>!e.StartsWith("WorldLoading:",StringComparison.Ordinal)).SequenceEqual(expectedDiagnostics) &&
+            Check(transitionDiagnostics.Where(e=>!e.StartsWith("WorldLoading:",StringComparison.Ordinal) &&
+                    !e.StartsWith("ZoneSight:",StringComparison.Ordinal)).SequenceEqual(expectedDiagnostics) &&
                 transitionDiagnostics.Where(e=>e.StartsWith("WorldLoading:",StringComparison.Ordinal)).SequenceEqual(expectedWorldLoading),
                 "host reports ordered structural metadata on each socket");
         }
@@ -826,6 +840,20 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 "WorldLoading answers first KQ refresh with native time32 and tm before 0x1803");
             expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x581B; length=0");
         }
+        // Every legacy write during loading is consumed, with no wire reply.
+        var legacyWrites = new (ushort Opcode,int Length)[] {(0x7010,1024),(0x7011,24),(0x7012,60),
+            (0x7013,1),(0x7014,64),(0x7015,392),(0x7016,308)};
+        foreach (var write in legacyWrites)
+        {
+            await Send(wp, write.Opcode, new byte[write.Length]);
+            expectedWorldLoading.Add($"WorldLoading: event=PacketReceived; opcode=0x{write.Opcode:X4}; length={write.Length}");
+            expectedWorldLoading.Add($"WorldLoading: event=OptionWriteConsumed; opcode=0x{write.Opcode:X4}; length={write.Length}; persisted=false");
+        }
+        await Send(wp, 0x7004, Array.Empty<byte>());
+        var writeBarrier = await Expect(wp, 0x7005);
+        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7004; length=0");
+        Check(writeBarrier.Payload.Length == 25 && !entered.Task.IsCompleted && !host.IsCompleted,
+            "all seven legacy writes survive WorldLoading without an invented ACK");
         // The next option reply is a barrier: no extra heartbeat or empty KQ delta.
         await Send(wp, 0x0804, Array.Empty<byte>());
         await Send(wp, 0x7004, Array.Empty<byte>());
@@ -971,6 +999,12 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             gameplayOption.Payload.Span[0] == 1 && entry.Session.IsZoneLoaded &&
             runtime.World.PlayerCount == 1 && !host.IsCompleted,
             "World gameplay consumes heartbeat ACK and answers REQ after 0x1803");
+        foreach (var write in legacyWrites)
+            await Send(wp, write.Opcode, new byte[write.Length]);
+        await Send(wp, 0x0804, Array.Empty<byte>());
+        var gameplayWriteBarrier = await Expect(wp, 0x0805);
+        Check(gameplayWriteBarrier.Payload.IsEmpty && entry.Session.IsZoneLoaded && !host.IsCompleted,
+            "all seven legacy writes survive World gameplay without an invented ACK");
         // Verify the exact original NPC catalogue projection (monsters are separate).
         var expectedNpcs = runtime.Data.Npcs.Npcs.Count(n => n.Map.Equals("RouN", StringComparison.OrdinalIgnoreCase) &&
             (!n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase) ||
@@ -978,6 +1012,15 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         Check(expectedNpcs > 0 && postLoad.Where(p => p.Opcode == 0x1C09).Sum(p => (int)p.Payload.Span[0]) == expectedNpcs,
             "RouN has zero regen monsters but its original NPC and ordinary gate records are projected");
 
+        var gateLog = transitionDiagnostics.SingleOrDefault(s=>s.StartsWith("ZoneSight: event=Gate; map=RouN;",StringComparison.Ordinal) &&
+            s.Contains("argument=GateRou2;",StringComparison.Ordinal));
+        var realGate = runtime.Data.Npcs.Gates.Single(g=>g.Npc.Map=="RouN" && g.Npc.Argument=="GateRou2");
+        Check(transitionDiagnostics.Any(s=>s.StartsWith($"ZoneSight: event=Initial; map=RouN; x={start.X}; y={start.Y}; radius=10000;",StringComparison.Ordinal)) &&
+            gateLog is not null && gateLog.Contains($"x={realGate.Npc.Position.X}; y={realGate.Npc.Position.Y};",StringComparison.Ordinal) &&
+            gateLog.Contains("projected=true;",StringComparison.Ordinal) &&
+            transitionDiagnostics.Any(s=>s.StartsWith("ZoneSight: event=Npc; map=RouN;",StringComparison.Ordinal) &&
+                s.Contains("withinRadius=",StringComparison.Ordinal)),
+            "town sight diagnostic identifies actual origin, original gate and nearby projected NPCs");
         // Test an actual laboratory grant with an original supported starter item.
         ushort grantId = runtime.Data.Characters.Find(1)!.WeaponId;
         byte[] commandText = Encoding.ASCII.GetBytes("&makeitem " + grantId.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -1000,6 +1043,22 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 "unconfigured laboratory command is denied without closing the game");
         }
 
+        async Task Command(string command)
+        {
+            byte[] content = Encoding.ASCII.GetBytes(command);
+            var body = new byte[content.Length + 2];
+            body[1] = (byte)content.Length;
+            content.CopyTo(body, 2);
+            await Send(zp, 0x2001, body);
+        }
+        await Command("&makeitem");
+        await Command("&makeitem 65535");
+        await Command("&makeitem " + grantId.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 0");
+        await Command("&linkto invalid-map -1 0");
+        await Command("&not-a-real-command");
+        await Send(zp, 0x0804, Array.Empty<byte>());
+        _ = await Expect(zp, 0x0805);
+
         GameplayTransportResult ended;
         if (create)
         {
@@ -1018,6 +1077,16 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             if (ended.End != GameplayTransportEnd.ReturnedToLobby || returned.Payload.Span[2] != 1 ||
                 runtime.World.PlayerCount != 0 || host.IsCompleted)
                 throw new InvalidDataException("Lobby return lost the authenticated World or roster");
+            // Exact client-reported order: list, game time, legacy writes.
+            await Send(wp, 0x080D, Array.Empty<byte>());
+            _ = await Expect(wp, 0x080E);
+            await Send(wp, 0x7011, new byte[24]);
+            foreach (var write in legacyWrites.Where(w=>w.Opcode!=0x7011))
+                await Send(wp, write.Opcode, new byte[write.Length]);
+            await Send(wp, 0x0C1F, new byte[] {0});
+            var afterWrites = await Expect(wp, 0x0C14);
+            Check(afterWrites.Payload.Span.SequenceEqual(returned.Payload.Span) && !host.IsCompleted,
+                "resumed lobby retains the real character list after all seven late legacy writes");
             await Send(wp, 0x0C18, new byte[] {0});
         }
         else
@@ -1035,10 +1104,10 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             gameplayDiagnostics.Count(s => s == "ZoneGameplay: event=RewardInventoryPageSent; count=0") == 2,
             "secondary UI and reward projection diagnostics are complete and distinct");
         // Prefix is the unchanged original gameplay diagnostic contract.
-        Check(gameplayDiagnostics.Take(41).SequenceEqual(new[]
+        Check(gameplayDiagnostics.Where(s=>s.StartsWith("ZoneGameplay:",StringComparison.Ordinal)).Take(41).SequenceEqual(new[]
         {
             "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=13",
-            "ZoneGameplay: event=Chat; disposition=DroppedCommand",
+            "ZoneGameplay: event=Chat; disposition=DroppedCommand; reason=UnknownCommand",
             "ZoneGameplay: event=PacketReceived; opcode=0x200B; length=0",
             "ZoneGameplay: event=PacketReceived; opcode=0x200B; length=0",
             "ZoneGameplay: event=PacketReceived; opcode=0x200B; length=0",
@@ -1063,7 +1132,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=2",
             "ZoneGameplay: event=Chat; disposition=DroppedEmpty",
             "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=4",
-            "ZoneGameplay: event=Chat; disposition=DroppedCommand",
+            "ZoneGameplay: event=Chat; disposition=DroppedCommand; reason=UnknownCommand",
             "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=106",
             "ZoneGameplay: event=Chat; disposition=DroppedItemLinks",
             "ZoneGameplay: event=PacketReceived; opcode=0x0805; length=0",
@@ -1079,6 +1148,15 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             "ZoneGameplay: event=PacketReceived; opcode=0x0804; length=0",
             "ZoneGameplay: event=HeartbeatAck"
         }), "Zone gameplay diagnostics record only ordered structural metadata and dispositions");
+        Check(gameplayDiagnostics.Contains("ZoneGameplay: event=Chat; disposition=DroppedCommand; reason=UnknownCommand") &&
+            (create
+                ? gameplayDiagnostics.Contains("ZoneGameplay: event=Chat; disposition=LaboratoryCommandRejected; reason=InvalidSyntax") &&
+                  gameplayDiagnostics.Contains("ZoneGameplay: event=Chat; disposition=LaboratoryCommandRejected; reason=ItemNotFound") &&
+                  gameplayDiagnostics.Contains("ZoneGameplay: event=Chat; disposition=LaboratoryCommandRejected; reason=InvalidCount") &&
+                  gameplayDiagnostics.Contains("ZoneGameplay: event=Chat; disposition=LaboratoryCommandRejected; reason=PortalSettingsUnavailable")
+                : gameplayDiagnostics.Contains("ZoneGameplay: event=Chat; disposition=LaboratoryCommandDenied; reason=NotAuthorized")) &&
+            !gameplayDiagnostics.Any(s=>s.Contains("&makeitem",StringComparison.Ordinal) || s.Contains("invalid-map",StringComparison.Ordinal)),
+            "laboratory refusal logs contain fixed reason labels without command arguments");
         // The return-lobby diagnostics are a new suffix after initial load.
         if (create)
         {

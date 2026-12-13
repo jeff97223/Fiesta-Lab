@@ -47,10 +47,26 @@ public static class WorldCharacterOptions
         return true;
     }
 
+    // Legacy SET_*_CMD bodies are fixed-length opaque preferences.
+    // Native handlers forward to CharDB without a client ACK. P1 has no
+    // persisted preference store: consume only the verified shapes, never
+    // invent an ACK or apply a write to an unrelated character in the lobby.
+    public static bool IsLegacyWrite(FiestaPacket packet) => packet.Opcode switch
+    {
+        0x7010 => packet.Payload.Length == 1024, // SHORTCUTDATA
+        0x7011 => packet.Payload.Length == 24,   // SHORTCUTSIZE
+        0x7012 => packet.Payload.Length == 60,   // VIDEO
+        0x7013 => packet.Payload.Length == 1,    // SOUND
+        0x7014 => packet.Payload.Length == 64,   // GAME
+        0x7015 => packet.Payload.Length == 392,  // WINDOWPOS
+        0x7016 => packet.Payload.Length == 308,  // KEYMAPPING
+        _ => false
+    };
+
     internal static bool TryReply(OwnedCharacter character, WorldKqRefresh kq, FiestaPacket request,
         out FiestaPacket? response)
     {
-        if (TryHeartbeat(request, out response) || kq.TryHandle(request, out response))
+        if (TryHeartbeat(request, out response) || IsLegacyWrite(request) || kq.TryHandle(request, out response))
             return true;
         response = Reply(character, request);
         return response is not null;
@@ -120,6 +136,8 @@ internal static class WorldLoadingTransport
                 diagnostic($"WorldLoading: event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
                 if (!WorldCharacterOptions.TryReply(character, kq, packet, out var response))
                     throw new InvalidDataException("Unexpected World loading request");
+                if (WorldCharacterOptions.IsLegacyWrite(packet))
+                    diagnostic($"WorldLoading: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
                 if (response is null) continue;
                 // Finish any response already started before relinquishing the socket.
                 using var writeDeadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime);

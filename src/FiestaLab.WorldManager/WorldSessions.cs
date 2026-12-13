@@ -432,7 +432,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         // P1 host path: one stable registry shared by all viewers of the same map.
         public IReadOnlyList<FiestaPacket> BuildInitialSight(int radius, Func<int,string?> resolveMap,
-            NpcPortalCatalog catalog, MobCatalog definitions)
+            NpcPortalCatalog catalog, MobCatalog definitions, Action<string>? diagnostic = null)
         {
             if (!IsZoneLoaded || selected is not CombatRoute route)
                 throw new InvalidOperationException("Zone load is not complete");
@@ -445,6 +445,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             movingMobs.Clear();
             mobSwingIndices.Clear();
             lastMobFrame = -1;
+            if (diagnostic is not null && ZonePosition() is PursuitPoint origin &&
+                resolveMap(route.MapId) is string mapName)
+                ZoneSightDiagnostics.Report(mapName, origin, radius, catalog, packets, handles.ResolveNpc, diagnostic);
             return packets;
         }
 
@@ -1390,44 +1393,51 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         // Laboratory commands are invoked only by the explicitly authorized host
         // dispatcher. Validate the original item and projection before any grant.
-        internal bool TryLaboratoryItem(ushort itemId, int count, ZoneInventorySettings settings,
+        // Null means success; all other results are fixed diagnostic labels.
+        // Never log command text, arguments, item IDs, account IDs or exceptions.
+        internal string? LaboratoryItemRejection(ushort itemId, int count, ZoneInventorySettings settings,
             out IReadOnlyList<FiestaPacket> reply)
         {
             reply = Array.Empty<FiestaPacket>();
-            if (!IsZoneLoaded || selected is not CombatRoute route ||
-                settings.Catalog is not { } catalog ||
-                catalog.Find(itemId) is not { MaxLot: > 0 } def ||
-                count <= 0 || count > def.MaxLot.Value || settings.BagCapacity is < 1 or > 1024)
-                return false;
+            if (!IsZoneLoaded || selected is not CombatRoute route) return "CharacterNotLoaded";
+            if (settings.Catalog is not { } catalog) return "ItemCatalogUnavailable";
+            if (catalog.Find(itemId) is not { } def) return "ItemNotFound";
+            if (def.MaxLot is not > 0) return "UnsupportedItemType";
+            if (count <= 0 || count > def.MaxLot.Value) return "InvalidCount";
+            if (settings.BagCapacity is < 1 or > 1024) return "InventoryUnavailable";
             var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route);
-            if (inventory is null) return false;
+            if (inventory is null) return "InventoryUnavailable";
             var occupied = inventory.Cells.Where(c => c.Box == 9).Select(c => (int)c.Slot).ToHashSet();
             int slot = Enumerable.Range(0, settings.BagCapacity).FirstOrDefault(i => !occupied.Contains(i), -1);
-            if (slot < 0) return false;
+            if (slot < 0) return "InventoryFull";
             var address = new ZoneItemAddress(9, (ushort)slot);
             var delta = ZoneInventoryCodec.Cell(address, address,
                 new CharacterItemCell(9, (ushort)slot, itemId, count), settings.Attributes);
-            if (delta is null || owner.Roster.GrantLaboratoryItem(AccountId, WorldNumber, route,
-                itemId, count, catalog, settings.BagCapacity) != Outcome.Ok) return false;
+            if (delta is null) return "UnsupportedItemType";
+            var result = owner.Roster.GrantLaboratoryItem(AccountId, WorldNumber, route,
+                itemId, count, catalog, settings.BagCapacity);
+            if (result != Outcome.Ok) return result == Outcome.Full ? "InventoryFull" : "GrantRejected";
             reply = new[] { delta };
-            return true;
+            return null;
         }
 
-        internal bool TryLaboratoryLink(string mapName, PursuitPoint arrival, ZonePortalSettings settings,
+        internal string? LaboratoryLinkRejection(string mapName, PursuitPoint arrival, ZonePortalSettings settings,
             out ZonePortalTransition? transition)
         {
             transition = null;
-            if (!IsZoneLoaded || selected is not CombatRoute route ||
-                arrival.X is < 0 or > 1_000_000 || arrival.Y is < 0 or > 1_000_000 ||
-                settings.ResolveMapId(mapName) is not int destination ||
-                (destination != route.MapId && !settings.CanReloadOnCurrentZone(route.MapId, destination)))
-                return false;
+            if (!IsZoneLoaded || selected is not CombatRoute route) return "CharacterNotLoaded";
+            if (arrival.X is < 0 or > 1_000_000 || arrival.Y is < 0 or > 1_000_000) return "InvalidCoordinates";
             var map = settings.Catalog.Maps.SingleOrDefault(m =>
                 string.Equals(m.MapName, mapName, StringComparison.OrdinalIgnoreCase));
-            if (map is null || map.Id is < 0 or > ushort.MaxValue) return false;
+            if (map is null) return "MapNotFound";
+            if (map.Id is < 0 or > ushort.MaxValue) return "UnsupportedMap";
+            if (settings.ResolveMapId(mapName) is not int destination ||
+                (destination != route.MapId && !settings.CanReloadOnCurrentZone(route.MapId, destination)))
+                return "MapNotPrepared";
             var result = owner.Roster.TeleportLaboratory(AccountId, WorldNumber, route,
                 destination, arrival, out var next);
-            if (result != Outcome.Ok || next is not CombatRoute moved) return false;
+            if (result != Outcome.Ok || next is not CombatRoute moved)
+                return result == Outcome.Blocked ? "BlockedDestination" : "TransferRejected";
             selected = moved;
             ResetZoneLoad();
             var body = new byte[10];
@@ -1435,7 +1445,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2), (uint)arrival.X);
             BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(6), (uint)arrival.Y);
             transition = new(moved, new FiestaPacket(0x1809, body), false);
-            return true;
+            return null;
         }
 
         // A trusted Zone owner will provide the latest route after map transfers.

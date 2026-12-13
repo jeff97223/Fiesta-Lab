@@ -79,6 +79,8 @@ public static class ZoneGameplayTransport
                         if (character is null || !WorldCharacterOptions.TryReply(character, session.KqRefresh, packet, out response))
                             return new(GameplayTransportEnd.UnsupportedWorldPacket, packet.Opcode);
                     }
+                    if (WorldCharacterOptions.IsLegacyWrite(packet))
+                        packetDiagnostic?.Invoke($"WorldGameplay: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
                     if (response is not null)
                         await world.WritePacketAsync(response, token);
                     worldRead = world.ReadPacketAsync(token).AsTask();
@@ -261,11 +263,11 @@ public static class ZoneGameplayTransport
                             }
                             if (!await ZoneInitialTransport.ExchangeAsync(zone, session, transition.Route,
                                     portalSettings.ResolveMapName, cross.Skills, cross.Attributes,
-                                    portalSettings.Catalog, portalSettings.Mobs, sightRadius, token))
+                                    portalSettings.Catalog, portalSettings.Mobs, sightRadius, token, null, packetDiagnostic))
                                 return new(GameplayTransportEnd.ZoneNotLoaded);
                         }
                         else if (!await ZoneInitialTransport.ReloadAsync(zone, session, transition,
-                                portalSettings!, sightRadius, token))
+                                portalSettings!, sightRadius, token, packetDiagnostic))
                             return new(GameplayTransportEnd.ZoneNotLoaded);
                     }
                     if (combatFrames is not null)
