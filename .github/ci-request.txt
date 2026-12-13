@@ -258,3 +258,5 @@ P1-04 | full | 2026-12-13 | normal physical attacks apply native free WC/AC and 
 P1-05 | full | 2026-12-13 | apply native free effects to physical and magical skill impact
 
 P1-06 | full | 2026-12-13 | original forest death XP respawn checks and level-up remaining points
+
+P1-07 | full | 2026-12-13 | native plain armour equip unequip and persisted appearance

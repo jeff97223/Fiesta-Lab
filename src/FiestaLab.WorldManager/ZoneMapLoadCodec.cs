@@ -79,14 +79,15 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(0x240C, body);
     }
 
-    // Plain weapon appearance from the authoritative occupied equipment cells.
+    // Native plain weapon (1C05) and armour (1C03) appearances.
     public static IReadOnlyList<FiestaPacket> EncodeInitialEquipment(OwnedCharacter character,
         CombatCharacterState state, CharacterInventory inventory)
     {
         _ = EncodeAck(character, state);
         ArgumentNullException.ThrowIfNull(inventory);
         var worn = inventory.Cells.Where(c => c.Box == 8).ToArray();
-        if (worn.Any(c => c.Slot is not (10 or 12) || c.Lot != 1 || c.ItemId == ushort.MaxValue) || worn.Length > 1)
+        if (worn.Any(c => !PlainEquipmentLayout.IsSlot(c.Slot) || c.Lot != 1 || c.ItemId == ushort.MaxValue) ||
+            worn.Count(c=>PlainEquipmentLayout.IsWeaponSlot(c.Slot))>1)
             throw new InvalidDataException("Unsupported equipment appearance layout");
         ushort handle = state.Route.Identity.Handle;
         var packets = new List<FiestaPacket>(30);
@@ -99,16 +100,23 @@ public static class ZoneMapLoadCodec
             packets.Add(new FiestaPacket(0x1C04, body));
         }
         foreach (var cell in worn)
-        {
-            var weapon = new byte[9];
-            BinaryPrimitives.WriteUInt16LittleEndian(weapon, handle);
-            BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(2), cell.ItemId);
-            // Domain currently stores plain weapons only: no upgrade, title or licence state.
-            weapon[5] = (byte)cell.Slot;
-            BinaryPrimitives.WriteUInt16LittleEndian(weapon.AsSpan(6), ushort.MaxValue);
-            packets.Add(new FiestaPacket(0x1C05, weapon));
-        }
+            packets.Add(EncodeWornAppearance(handle,cell));
         return packets.AsReadOnly();
+    }
+
+    public static FiestaPacket EncodeWornAppearance(ushort handle,CharacterItemCell cell)
+    {
+        if(cell.Box!=8 || cell.Lot!=1 || !PlainEquipmentLayout.IsSlot(cell.Slot))
+            throw new InvalidDataException("Invalid plain worn cell");
+        bool weapon=PlainEquipmentLayout.IsWeaponSlot(cell.Slot);
+        // Native armour: handle, item ID, upgrade, equipment slot.
+        // Weapon adds title ID and title level.
+        var body=new byte[weapon?9:6];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),cell.ItemId);
+        body[5]=(byte)cell.Slot;
+        if(weapon)BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(6),ushort.MaxValue);
+        return new FiestaPacket(weapon?(ushort)0x1C05:(ushort)0x1C03,body);
     }
 
     // NA2016 ChrCommon.txt, Common table: WalkSpeed=33, RunSpeed=127.

@@ -1090,7 +1090,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     from = new(9, body[0]);
                     var item = At(from);
                     var definition = item is null ? null : settings.Catalog?.Find(item.ItemId);
-                    to = new(8, (ushort)(definition?.EquipCode is 10 or 12 ? definition.EquipCode : 0));
+                    to = new(8, (ushort)(definition is not null && PlainEquipmentLayout.CanWear(definition)
+                        ? definition.EquipCode : 0));
                     break;
                 case 0x3012:
                     if (body.Length != 2) return false;
@@ -1102,7 +1103,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             reply = Array.AsReadOnly(new[] { ZoneInventoryCodec.Ack(ack, failure) });
             bool ValidAddress(ZoneItemAddress a) => a.Box == 9
-                ? a.Slot < settings.BagCapacity : a.Box == 8 && a.Slot is 10 or 12;
+                ? a.Slot < settings.BagCapacity : a.Box == 8 && PlainEquipmentLayout.IsSlot(a.Slot);
             if (state.Value.State.Hp <= 0 || !ValidAddress(from) || !ValidAddress(to)) return true;
             if (packet.Opcode == 0x300B && (from.Box != 9 || to.Box != 9)) return true;
             if (from == to)
@@ -1143,12 +1144,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ushort slot = packet.Opcode == 0x300F ? to.Slot : from.Slot;
                 if (packet.Opcode == 0x300F)
                 {
-                    var appearance = new byte[9];
-                    BinaryPrimitives.WriteUInt16LittleEndian(appearance, Handle);
-                    BinaryPrimitives.WriteUInt16LittleEndian(appearance.AsSpan(2), source.ItemId);
-                    appearance[5] = (byte)slot;
-                    BinaryPrimitives.WriteUInt16LittleEndian(appearance.AsSpan(6), ushort.MaxValue);
-                    packets.Add(new FiestaPacket(0x1C05, appearance));
+                    packets.Add(ZoneMapLoadCodec.EncodeWornAppearance(Handle,moved));
                 }
                 else
                 {

@@ -282,14 +282,14 @@ public sealed class AccountCharacterRoster
         if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
         var entry = entries.Single(c => c.CharacterId == route.CharacterId);
         if (entry.Appearance is not { } appearance) return Outcome.Invalid;
-        return world.ChangeEquipment(route, inventory => inventory.EquipWeapon(source, catalog, appearance.Class, level));
+        return world.ChangeEquipment(route, inventory => inventory.EquipWeapon(source, catalog, appearance.Class, level),store.Save);
     }
 
     public Outcome UnequipOwnedWeapon(long accountId, byte worldNumber, CombatRoute route,
         ushort source, ushort destination)
     {
         if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
-        return world.ChangeEquipment(route, inventory => inventory.UnequipWeapon(source, destination));
+        return world.ChangeEquipment(route, inventory => inventory.UnequipWeapon(source, destination),store.Save);
     }
 
     public Outcome LootOwnedItem(long accountId, byte worldNumber, CombatRoute route, long dropId,

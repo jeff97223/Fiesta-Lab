@@ -46,7 +46,8 @@ public static class Na2016PlainStarterAttributes
     {
         ArgumentNullException.ThrowIfNull(catalog);
         return catalog.Find(cell.ItemId) is { } item
-            ? ResolvePlain(cell, item.ItemClass, item.EquipCode) : null;
+            ? (item.ItemClass is 6 or 8 && !PlainEquipmentLayout.CanWear(item)
+                ? null : ResolvePlain(cell, item.ItemClass, item.EquipCode)) : null;
     }
 
     private static byte[]? ResolvePlain(InitialItemCell cell, int itemClass, int equip)
@@ -63,6 +64,16 @@ public static class Na2016PlainStarterAttributes
             // No monster title; empty user title and three empty gem sockets.
             System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(25), ushort.MaxValue);
             bytes.AsSpan(48, 9).Fill(byte.MaxValue);
+            return bytes;
+        }
+        // Zone.c ItemAttrCls_Armor::iac_fill2buffer returns 13+3*n.
+        // Zone.h ShineItemAttr_Armor/Boot share the same packed fields.
+        // Native plain creation sets the low option-header bit, no options.
+        if (itemClass is 6 or 8 && PlainEquipmentLayout.Supports(itemClass,equip) &&
+            cell.Lot==1 && (cell.Box==9 || (cell.Box==8 && equip==cell.Slot)))
+        {
+            var bytes=new byte[13];
+            bytes[12]=1;
             return bytes;
         }
         // Keep the observed starter vault profile until its class initializer

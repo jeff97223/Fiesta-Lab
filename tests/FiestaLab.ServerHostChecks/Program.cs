@@ -549,6 +549,48 @@ try
         "real MobRegen slot respawns at full original HP without granting another reward");
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
+    // Independent real-item exercise, preserving the original combat RNG,
+    // inventory reward scenario and existing weapon packet assertions above.
+    var armourCatalog=rt.Data.InventoryItems!;
+    var armour=Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i))
+        .First(i=>i is {ItemClass:6,EquipCode:7,MaxLot:>=1,PhysicalArmour:>0} &&
+            PlainEquipmentLayout.CanWear(i) && armourCatalog.CanEquip(i.Id,1,1))!;
+    var armourSession=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"armourfixture",1)),"armourfixture")!;
+    if(armourSession.Select(0,out var armourRoute)!=Outcome.Ok||armourRoute is null)
+        throw new InvalidOperationException("Missing original armour test route");
+    var ar=armourRoute.Value;
+    _=armourSession.PrepareZoneLoadAck();
+    if(!armourSession.MarkZoneLoadSent(ar)||!armourSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidOperationException("Armour scenario map load failed");
+    Check(rt.Roster.GrantLaboratoryItem(800,1,ar,armour.Id,1,armourCatalog,48)==Outcome.Ok,
+        "trusted fixture grants original ordinary level-one body armour");
+    var bag=rt.Roster.CaptureOwnedInventory(800,1,ar)!.Cells.Single(c=>c.Box==9&&c.ItemId==armour.Id);
+    var armourSettings=new ZoneInventorySettings(rt.Settings.Attributes,armourCatalog);
+    int acBefore=rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac;
+    Check(armourSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{(byte)bag.Slot}),armourSettings,out var equipArmour)&&
+        equipArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x3002,0x1C03,0x3011})&&
+        equipArmour[1].Payload.Length==18&&equipArmour[1].Payload.Span[^1]==1&&
+        equipArmour[2].Payload.Length==6&&equipArmour[2].Payload.Span[5]==7&&
+        rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac==acBefore+armour.PhysicalArmour!.Value,
+        "original armour equips with native cell/brief format and contributes catalogue AC");
+    Check(armourSession.Close()==Outcome.Ok &&
+        rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Any(c=>c.Box==8&&c.Slot==7&&c.ItemId==armour.Id),
+        "worn armour persists on disconnect");
+    var armourReload=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"armourfixture",1)),"armourfixture")!;
+    if(armourReload.Select(0,out var reloadRoute)!=Outcome.Ok||reloadRoute is null)
+        throw new InvalidOperationException("Armour reconnect failed");
+    var reload=reloadRoute.Value;
+    var reloadAck=armourReload.PrepareZoneLoadAck();
+    if(!armourReload.MarkZoneLoadSent(reload)||!armourReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidOperationException("Worn armour blocked reconnect");
+    Check(BinaryPrimitives.ReadInt32LittleEndian(reloadAck.Payload.Span.Slice(86,4))==acBefore+armour.PhysicalArmour.Value&&
+        armourReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{7,(byte)bag.Slot}),armourSettings,out var removeArmour)&&
+        removeArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3002,0x3001,0x1C04,0x3013})&&
+        removeArmour[1].Payload.Length==19&&
+        rt.Roster.CaptureOwnedParameters(800,1,reload)!.Value.EquipmentParameters!.Value.Ac==acBefore&&
+        armourReload.Close()==Outcome.Ok&&
+        rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Any(c=>c.Box==9&&c.ItemId==armour.Id),
+        "worn armour survives reconnect, unequip restores bag and original AC");
     var optionLengths = new (ushort Opcode,int Length)[] {(0x7010,1024),(0x7011,24),(0x7012,60),
         (0x7013,1),(0x7014,64),(0x7015,392),(0x7016,308)};
     Check(optionLengths.All(p=>WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(p.Opcode,new byte[p.Length])) &&
@@ -558,7 +600,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 170) throw new InvalidOperationException("Unexpected check count");
+    if (count != 174) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

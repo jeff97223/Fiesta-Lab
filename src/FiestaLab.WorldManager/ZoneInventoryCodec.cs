@@ -31,14 +31,14 @@ public static class ZoneInventoryCodec
     {
         if (location.Box is not (8 or 9) || location.Slot > 1023 ||
             exchange.Box is not (8 or 9) || exchange.Slot > 1023 ||
-            (location.Box == 8 && location.Slot > byte.MaxValue)) return null;
+            (location.Box == 8 && !PlainEquipmentLayout.IsSlot(location.Slot))) return null;
         byte[] attr = Array.Empty<byte>();
         if (item is not null)
         {
             if (item.Box != location.Box || item.Slot != location.Slot || item.ItemId == ushort.MaxValue ||
                 item.Lot <= 0) return null;
             var bytes = attributes(new InitialItemCell(item.Box, item.Slot, item.ItemId, item.Lot));
-            if (bytes is null || bytes.Length > 101 || (location.Box == 8 && bytes.Length != 65)) return null;
+            if (bytes is null || bytes.Length > 101 || (location.Box == 8 && bytes.Length != PlainEquipmentLayout.AttributeLength(location.Slot))) return null;
             attr = bytes;
         }
         int idOffset = location.Box == 8 ? 3 : 4;

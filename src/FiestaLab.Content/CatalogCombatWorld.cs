@@ -162,7 +162,8 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
-    internal Outcome ChangeEquipment(CombatRoute route, Func<CharacterInventory, CharacterInventory?> change)
+    internal Outcome ChangeEquipment(CombatRoute route, Func<CharacterInventory, CharacterInventory?> change,
+        Action<CombatCharacterSnapshot> save)
     {
         OutsideTick();
         if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
@@ -171,6 +172,7 @@ public sealed class CatalogCombatWorld
         if (state.Hp == 0 || !state.Eligible) return Outcome.Invalid;
         var next = change(inventory);
         if (next is null) return Outcome.Invalid;
+        save(CaptureSnapshot(route) with {Inventory=next});
         inventories[route.CharacterId] = next;
         return Outcome.Ok;
     }
