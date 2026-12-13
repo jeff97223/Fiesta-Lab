@@ -260,3 +260,5 @@ P1-05 | full | 2026-12-13 | apply native free effects to physical and magical sk
 P1-06 | full | 2026-12-13 | original forest death XP respawn checks and level-up remaining points
 
 P1-07 | full | 2026-12-13 | native plain armour equip unequip and persisted appearance
+
+P1-07-fix | full | 2026-12-13 | validate nullable armour AC in Windows regression fixture

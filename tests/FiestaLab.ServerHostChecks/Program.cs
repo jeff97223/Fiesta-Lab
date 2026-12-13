@@ -555,6 +555,8 @@ try
     var armour=Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i))
         .First(i=>i is {ItemClass:6,EquipCode:7,MaxLot:>=1,PhysicalArmour:>0} &&
             PlainEquipmentLayout.CanWear(i) && armourCatalog.CanEquip(i.Id,1,1))!;
+    int armourAc=armour.PhysicalArmour is int positiveAc && positiveAc>0
+        ? positiveAc : throw new InvalidDataException("Expected positive original armour AC");
     var armourSession=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"armourfixture",1)),"armourfixture")!;
     if(armourSession.Select(0,out var armourRoute)!=Outcome.Ok||armourRoute is null)
         throw new InvalidOperationException("Missing original armour test route");
@@ -571,7 +573,7 @@ try
         equipArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x3002,0x1C03,0x3011})&&
         equipArmour[1].Payload.Length==18&&equipArmour[1].Payload.Span[^1]==1&&
         equipArmour[2].Payload.Length==6&&equipArmour[2].Payload.Span[5]==7&&
-        rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac==acBefore+armour.PhysicalArmour!.Value,
+        rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac==acBefore+armourAc,
         "original armour equips with native cell/brief format and contributes catalogue AC");
     Check(armourSession.Close()==Outcome.Ok &&
         rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Any(c=>c.Box==8&&c.Slot==7&&c.ItemId==armour.Id),
@@ -583,7 +585,7 @@ try
     var reloadAck=armourReload.PrepareZoneLoadAck();
     if(!armourReload.MarkZoneLoadSent(reload)||!armourReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
         throw new InvalidOperationException("Worn armour blocked reconnect");
-    Check(BinaryPrimitives.ReadInt32LittleEndian(reloadAck.Payload.Span.Slice(86,4))==acBefore+armour.PhysicalArmour.Value&&
+    Check(BinaryPrimitives.ReadInt32LittleEndian(reloadAck.Payload.Span.Slice(86,4))==acBefore+armourAc&&
         armourReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{7,(byte)bag.Slot}),armourSettings,out var removeArmour)&&
         removeArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3002,0x3001,0x1C04,0x3013})&&
         removeArmour[1].Payload.Length==19&&

@@ -142,3 +142,5 @@ Bases 9f4e734/e8fdb1f : Linux 49171462915/49171674313 success, Windows 491714629
 
 ### P1-07 — équipement simple
 Base 4943823 : Controlled CI 49172016872 et Windows 49172016868 success. Extension armures simples tête/corps/jambes/chaussures (classes 6/8), formats 13 octets, 1C03, projection lobby PROTO_EQUIPMENT, sauvegarde avant publication, restrictions classe/niveau/slot préservées. Armures bind-on-equip, boucliers et accessoires non pris en charge ; pas de mise à jour 1035 en cours de jeu (P1-08). 174 Host attendus, nouveaux contrôles objet original, équipement, AC, persistance/reconnexion et retrait. Aucun nouveau chantier avant CI verte.
+
+P1-07 validation : 2255b5d Controlled CI 49172909759 success ; Windows 49172909685 failure, CS8629 Program.cs:586 (AC nullable). Correction du test : extraire et vérifier une seule fois l'AC positif en int non nullable, sans supprimer ni assouplir les assertions. Aucun changement de production. Relance complète requise avant P1-08.
