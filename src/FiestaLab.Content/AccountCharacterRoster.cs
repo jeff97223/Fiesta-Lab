@@ -43,6 +43,7 @@ public sealed class AccountCharacterRoster
     private readonly CharacterClassCatalog? classStats;
     private readonly CombatSkillCatalog? combatSkills;
     private readonly InventoryItemCatalog? parameterItems;
+    private readonly CharacterFreeStatCatalog? freeStatCatalog;
     private readonly int experienceCeiling;
     private readonly string filename;
     private readonly List<OwnedCharacter> entries;
@@ -58,7 +59,7 @@ public sealed class AccountCharacterRoster
     public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store,
         CharacterExperienceCatalog? experience = null, int? experienceCeiling = null,
         CharacterClassCatalog? classStats = null, CombatSkillCatalog? combatSkills = null,
-        InventoryItemCatalog? parameterItems = null)
+        InventoryItemCatalog? parameterItems = null, CharacterFreeStatCatalog? freeStatCatalog = null)
     {
         this.world = world;
         this.store = store;
@@ -66,6 +67,7 @@ public sealed class AccountCharacterRoster
         this.classStats = classStats;
         this.combatSkills = combatSkills;
         this.parameterItems = parameterItems;
+        this.freeStatCatalog=freeStatCatalog;
         this.experienceCeiling = experienceCeiling ?? (int?)experience?.ConfiguredLevelLimit ?? 0;
         if (experience is not null) _ = experience.At(this.experienceCeiling);
         sessions = new CombatCharacterSessions(world, store);
@@ -175,12 +177,42 @@ public sealed class AccountCharacterRoster
     public CombatCharacterState? CaptureOwnedParameters(long accountId, byte worldNumber, CombatRoute route)
     {
         var state = CaptureOwned(accountId, worldNumber, route);
-        if (state is not { } current || parameterItems is null) return state;
+        if (state is not { } current) return state;
+        var entry=entries.Single(c=>c.CharacterId==route.CharacterId);
+        if(freeStatCatalog is not null && entry.Appearance is { } appearance && current.ExperienceBand is { } band &&
+            freeStatCatalog.Budget(appearance.Class,band.Level) is int budget)
+        {
+            current=current with {FreeEffects=freeStatCatalog.Effects(current.FreeStats),
+                FreeRemaining=(byte)Math.Clamp(budget-current.FreeStats.Spent,0,255)};
+        }
         var inventory = world.CaptureInventory(route);
-        return inventory is null ? current : current with
+        return inventory is null || parameterItems is null ? current : current with
         {
             EquipmentParameters = CharacterEquipmentParameters.FromInventory(inventory, parameterItems)
         };
+    }
+
+    // Returns a native failure reason; no points or reset items are accepted from the client.
+    public ushort ChangeOwnedFreeStat(long accountId, byte worldNumber, CombatRoute route,byte index,bool decrease,
+        ushort? resetSlot=null)
+    {
+        if(index>4)return 0xAC3;
+        var state=CaptureOwnedParameters(accountId,worldNumber,route);
+        if(state is not { } current||current.FreeRemaining is not byte remain||freeStatCatalog is null||
+            current.ClassStats is not { } natural||!current.State.Eligible||current.State.Hp==0)return 0xAC7;
+        ushort itemId=0;
+        if(decrease)
+        {
+            if(parameterItems?.FindByIndex("FreeStatusReloadOne") is not { } def||
+                resetSlot is not ushort slot||world.CaptureInventory(route)?.Cells.Any(c=>c.Box==9&&c.Slot==slot&&c.ItemId==def.Id)!=true)
+                return 0xAC6;
+            if(current.FreeStats.At(index)==0)return 0xAC5;
+            itemId=def.Id;
+        }
+        else if(remain==0||current.FreeStats.At(index)>=freeStatCatalog.MaxAllocation)return 0xAC2;
+        var next=current.FreeStats.Change(index,decrease?-1:1);
+        return world.CommitFreeStats(route,next,freeStatCatalog.Effects(next),natural,resetSlot,itemId,store.Save)==Outcome.Ok
+            ? (ushort)0 : (ushort)0xAC7;
     }
 
     // Trusted combat callback: exact generation-qualified identity, immutable snapshot.
@@ -423,7 +455,7 @@ public sealed class AccountCharacterRoster
             {
                 var entry = entries.Single(c => c.CharacterId == route.CharacterId);
                 var stats = entry.Appearance is { } appearance ? classStats?.Find(appearance.Class, next) : null;
-                world.AdvanceLevel(route, next, stats);
+                world.AdvanceLevel(route, next, stats, freeStatCatalog?.Effects(after.FreeStats) ?? default);
             }
         }
     }

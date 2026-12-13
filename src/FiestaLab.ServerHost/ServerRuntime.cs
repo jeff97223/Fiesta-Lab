@@ -56,7 +56,7 @@ public sealed class ServerRuntime
         var store = new JsonCombatCharacterStore(persistenceDirectory);
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
             store, data.Experience, classStats: data.ClassStats, combatSkills: data.CombatSkills,
-            parameterItems: data.InventoryItems);
+            parameterItems: data.InventoryItems, freeStatCatalog: data.FreeStats);
         // Current serial host: one character write per advance, using the same store.
         var autosave = new CombatAutosave(world, store, autosaveIntervalTenths, maxCharactersPerAdvance: 1);
         var fieldNames = data.Fields.Ordinary.ToDictionary(f => f.RuntimeId, f => f.ClientMap);

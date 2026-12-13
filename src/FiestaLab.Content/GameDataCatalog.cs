@@ -8,6 +8,7 @@ public sealed class GameDataCatalog
     public CharacterCreationPolicy CreationPolicy { get; }
     public StarterSkillCatalog Skills { get; }
     public CharacterExperienceCatalog? Experience { get; }
+    public CharacterFreeStatCatalog? FreeStats { get; }
     public CharacterClassCatalog? ClassStats { get; }
     public CombatSkillCatalog? CombatSkills { get; }
     public InventoryItemCatalog? InventoryItems { get; }
@@ -20,7 +21,7 @@ public sealed class GameDataCatalog
     private GameDataCatalog(CharacterStarterCatalog characters, CharacterCreationPolicy policy,
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
         NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
-        CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems)
+        CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems, CharacterFreeStatCatalog? freeStats)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -30,6 +31,7 @@ public sealed class GameDataCatalog
         Npcs = npcs;
         Fields = fields;
         Experience = experience;
+        FreeStats = freeStats;
         ClassStats = classStats;
         CombatSkills = combatSkills;
         InventoryItems = inventoryItems;
@@ -81,7 +83,8 @@ public sealed class GameDataCatalog
             File.Exists(At("View/ActiveSkillView.shn")) ? await CombatSkillCatalog.LoadAsync(root,defaults) : null;
         var inventoryItems = File.Exists(At("ClassName.shn")) && File.Exists(At("UseClassTypeInfo.shn"))
             ? await InventoryItemCatalog.LoadAsync(root) : null;
-        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems);
+        return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,
+            File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null);
     }
 }
 

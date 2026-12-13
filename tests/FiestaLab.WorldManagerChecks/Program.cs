@@ -640,6 +640,26 @@ try
           "level-up projects original XP bounds and distinct maximum HP/SP");
     Check(advancementRoster.Disconnect(910,1,advancementRoute)==Outcome.Ok &&
           advancementStore.Load(91) is {Level:2,Experience:17,MaxHp:74}, "actual earned level persisted");
+    var freeCatalog=CharacterFreeStatCatalog.Load(Path.Combine(fixtureDirectory,"World","ChrCommon.txt"))
+        ?? throw new Exception("Missing original free stat tables");
+    Check(freeCatalog.Budget(1,1)==1 && freeCatalog.Budget(1,2)==2 &&
+        freeCatalog.Effects(new CharacterFreeStats(1,1,1,1,1))==new FreeStatEffects(1,1,1,1,3,2,2,1,5,5),
+        "native class-specific free stat budget and five editable effect tables");
+    var freeRoster=new AccountCharacterRoster(advancementRoot,World(),advancementStore,xpBands,
+        classStats:classCatalog,freeStatCatalog:freeCatalog);
+    Check(freeRoster.Connect(910,1,0,93,out var freeRoute)==Outcome.Ok &&
+        freeRoster.ChangeOwnedFreeStat(910,1,freeRoute!.Value,1,false)==0 &&
+        freeRoster.ChangeOwnedFreeStat(910,1,freeRoute.Value,4,false)==0 &&
+        freeRoster.ChangeOwnedFreeStat(910,1,freeRoute.Value,0,false)==0xAC2 &&
+        freeRoster.ChangeOwnedFreeStat(910,1,freeRoute.Value,5,false)==0xAC3 &&
+        freeRoster.ChangeOwnedFreeStat(910,1,freeRoute.Value,1,true)==0xAC6 &&
+        advancementStore.Load(91) is {FreeStats:{Constitution:1,MentalPower:1},MaxHp:79,Spirit:{Maximum:25}},
+        "free stat allocation enforces budget and reset item, persists maxima before reply");
+    Check(freeRoster.Disconnect(910,1,freeRoute!.Value)==Outcome.Ok &&
+        freeRoster.Connect(910,1,0,94,out var restoredFreeRoute)==Outcome.Ok &&
+        freeRoster.CaptureOwnedParameters(910,1,restoredFreeRoute!.Value) is {FreeRemaining:0,FreeStats:{Constitution:1,MentalPower:1},FreeEffects:{Hp:5,Sp:5}} &&
+        freeRoster.Disconnect(910,1,restoredFreeRoute.Value)==Outcome.Ok,
+        "free stat distribution and effects survive disconnect and reconnect");
     var editedXp=CharacterExperienceCatalog.Parse("#table Common\n#record LevelLimit 3\n#table StatTable\n#columnname level NextExp\n#record 1 100\n#record 2 400\n#record 3 1000");
     var editedRoster=new AccountCharacterRoster(advancementRoot,World(),advancementStore,editedXp,classStats:classCatalog);
     Check(editedRoster.Connect(910,1,0,92,out var editedRoute)==Outcome.Ok &&
@@ -2520,7 +2540,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=369) throw new Exception("Unexpected check count");
+if(count!=372) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

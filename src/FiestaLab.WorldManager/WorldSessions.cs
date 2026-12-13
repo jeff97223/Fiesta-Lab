@@ -1015,6 +1015,44 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        public bool TryHandleFreeStat(FiestaPacket packet, ZoneInventorySettings? settings,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded||selected is not CombatRoute route||packet.Payload.Length!=1||
+                packet.Opcode is not (0x105C or 0x1062))return false;
+            byte index=packet.Payload.Span[0];
+            bool decrease=packet.Opcode==0x1062;
+            bool Fail(ushort error,out IReadOnlyList<FiestaPacket> result)
+            {
+                var body=new byte[2];BinaryPrimitives.WriteUInt16LittleEndian(body,error);
+                result=new[]{new FiestaPacket(decrease?(ushort)0x1067:(ushort)0x1061,body)};
+                return true;
+            }
+            FiestaPacket? cellDelta=null;
+            ushort? slot=null;
+            if(decrease&&settings?.Catalog?.FindByIndex("FreeStatusReloadOne") is { } def)
+            {
+                var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells
+                    .Where(c=>c.Box==9&&c.ItemId==def.Id).OrderBy(c=>c.Slot).FirstOrDefault();
+                if(cell is not null)
+                {
+                    slot=cell.Slot;var address=new ZoneItemAddress(9,cell.Slot);
+                    cellDelta=ZoneInventoryCodec.Cell(address,address,cell.Lot==1?null:cell with {Lot=cell.Lot-1},settings.Attributes);
+                    if(cellDelta is null)return Fail(0xAC7,out reply);
+                }
+            }
+            ushort error=owner.Roster.ChangeOwnedFreeStat(AccountId,WorldNumber,route,index,decrease,slot);
+            if(error!=0)return Fail(error,out reply);
+            var character=ListCharacters().Single(c=>c.CharacterId==route.CharacterId);
+            var state=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)!.Value;
+            var packets=new List<FiestaPacket>{new(decrease?(ushort)0x1065:(ushort)0x105F,new[]{index})};
+            if(cellDelta is not null)packets.Add(cellDelta);
+            packets.AddRange(ZoneMapLoadCodec.EncodeInitialRefresh(character,state).Where(p=>p.Opcode!=0x245F));
+            reply=packets.AsReadOnly();
+            return true;
+        }
+
         public bool TryHandleInventoryCommand(FiestaPacket packet, ZoneInventorySettings settings,
             out IReadOnlyList<FiestaPacket> reply)
         {

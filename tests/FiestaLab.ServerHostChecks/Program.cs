@@ -1036,7 +1036,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             refreshValues[0x10]==(uint)parameterState.State.MaxHp &&
             refreshValues[0x11]==(uint)parameterState.Spirit!.Value.Maximum &&
             BinaryPrimitives.ReadUInt32LittleEndian(postLoad.Single(p=>p.Opcode==0x240F).Payload.Span)==
-                (uint)parameterState.Spirit.Value.Current,
+                BinaryPrimitives.ReadUInt32LittleEndian(initial[0].Payload.Span.Slice(46,4)),
             "TCP final refresh preserves original class and equipment totals and separates current SP from maximum");
         // Verify the exact original NPC catalogue projection (monsters are separate).
         var expectedNpcs = runtime.Data.Npcs.Npcs.Count(n => n.Map.Equals("RouN", StringComparison.OrdinalIgnoreCase) &&

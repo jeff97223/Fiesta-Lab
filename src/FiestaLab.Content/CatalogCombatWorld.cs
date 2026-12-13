@@ -14,6 +14,9 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public CharacterClassStats? ClassStats { get; init; }
     // Transient wire projection only: rebuilt from the current authoritative inventory.
     public CharacterEquipmentParameters? EquipmentParameters { get; init; }
+    public CharacterFreeStats FreeStats { get; init; }
+    public FreeStatEffects FreeEffects { get; init; }
+    public byte? FreeRemaining { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
     public long? Money { get; init; }
@@ -31,6 +34,7 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int,long> money=new();
     private readonly Dictionary<int, CharacterSpirit> spirits = new();
     private readonly Dictionary<int, byte> levels = new();
+    private readonly Dictionary<int,CharacterFreeStats> freeStats = new();
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly Dictionary<int, int> lastMove = new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
@@ -105,6 +109,7 @@ public sealed class CatalogCombatWorld
         {
             Spirit = spirits.TryGetValue(route.CharacterId, out var spirit) ? spirit : null,
             Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null,
+            FreeStats = freeStats.GetValueOrDefault(route.CharacterId),
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
             Money=money.TryGetValue(route.CharacterId,out long balance)?balance:null
         };
@@ -277,7 +282,31 @@ public sealed class CatalogCombatWorld
     }
 
     // Advancement is explicit and monotonic; editing the XP table alone never changes a saved level.
-    internal void AdvanceLevel(CombatRoute route, byte level, CharacterClassStats? stats)
+    internal Outcome CommitFreeStats(CombatRoute route, CharacterFreeStats next, FreeStatEffects effects,
+        CharacterClassStats natural, ushort? consumeSlot, ushort itemId, Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route))return Outcome.Missing;
+        var state=Capture(route);
+        if(!state.State.Eligible||state.State.Hp==0||state.Spirit is not CharacterSpirit sp)return Outcome.Invalid;
+        var inventory=CaptureInventory(route);
+        if(consumeSlot is ushort slot)
+        {
+            inventory=inventory?.ConsumeBagItem(slot,itemId);
+            if(inventory is null)return Outcome.Invalid;
+        }
+        int hpMax=checked(natural.MaxHp+effects.Hp), spMax=checked(natural.MaxSp+effects.Sp);
+        var nextSp=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
+        save(CaptureSnapshot(route) with {FreeStats=next,Inventory=inventory,MaxHp=hpMax,
+            Hp=Math.Min(state.State.Hp,hpMax),Spirit=nextSp});
+        freeStats[route.CharacterId]=next;
+        if(inventory is not null)inventories[route.CharacterId]=inventory;
+        loaded[route.MapId].Roster.SetMaximumHealth(route.Identity,hpMax);
+        spirits[route.CharacterId]=nextSp;
+        return Outcome.Ok;
+    }
+
+    internal void AdvanceLevel(CombatRoute route, byte level, CharacterClassStats? stats, FreeStatEffects effects = default)
     {
         OutsideTick();
         if (!Current(route) || level == 0 ||
@@ -286,9 +315,12 @@ public sealed class CatalogCombatWorld
         if (stats is not null)
         {
             if (stats.Level != level) throw new InvalidDataException("Class parameter level mismatch");
-            loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, stats.MaxHp);
+            loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, checked(stats.MaxHp+effects.Hp));
             if (spirits.TryGetValue(route.CharacterId, out var spirit))
-                spirits[route.CharacterId] = new(Math.Min(spirit.Current, stats.MaxSp), stats.MaxSp);
+            {
+                int maximum=checked(stats.MaxSp+effects.Sp);
+                spirits[route.CharacterId] = new(Math.Min(spirit.Current, maximum), maximum);
+            }
         }
         levels[route.CharacterId] = level;
     }
@@ -306,6 +338,7 @@ public sealed class CatalogCombatWorld
             Money=p.Money,
             Spirit = p.Spirit,
             Level = p.Level,
+            FreeStats = p.FreeStats,
             SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
             Eligible = p.State.Eligible,
             RemainingCooldown = Math.Max(0, p.State.NextAttack - NowTenths)
@@ -332,6 +365,7 @@ public sealed class CatalogCombatWorld
         if(snapshot.Money is long balance) money.Add(snapshot.CharacterId,balance);
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
+        freeStats.Add(snapshot.CharacterId,snapshot.FreeStats);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
             skillCooldowns.Add(snapshot.CharacterId,delays.ToDictionary(k=>k.Key,k=>checked(k.Value+NowTenths)));
         generation = identity.Session;
@@ -408,6 +442,7 @@ public sealed class CatalogCombatWorld
         money.Remove(route.CharacterId);
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
+        freeStats.Remove(route.CharacterId);
         skillCooldowns.Remove(route.CharacterId);
         pendingMagic.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);

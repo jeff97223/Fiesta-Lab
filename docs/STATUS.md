@@ -127,3 +127,6 @@ Base 734678b : CI 49164216327 et Windows 49164216261 success (162 Host). Correct
 
 ### P1-02 — rafraîchissement paramètres (13 décembre)
 Base 95ce2fe : CI/Windows/Data en cours au début de la tâche. 1035 utilise le même snapshot de paramètres que 1802/240C et les IDs natifs 00–03,05–0F (04 réservé), 10/11 maxima HP/SP, 24 LP, 12–1B dérivés libres encore nuls (P1-03). 240E/240F restent valeurs courantes. CaptureOwnedParameters utilisée après confirmation 1803, y compris reload. Test unitaire 369 World attendus (snapshot avec équipements distincts, HP/SP blessé, comparaison 240C), 166 Host attendus (deux scénarios TCP), 75 Transport inchangés. CI et client réel à confirmer. Voir M026.
+
+### P1-03 — points libres
+Base e3ec145 : Controlled CI 49168451733 success ; Windows 49168451677 failure (test SP comparait après dépense). Comparaison corrigée avec BASE_CMD au chargement. Lecture directe ChrCommon.txt (StatTable par ClassID, cinq tables FreeStat*, MaxFreeStat), allocation 105C/105F, retrait 1062/1065 contre FreeStatusReloadOne, erreurs natives, persistance atomique avec inventaire et maxima HP/SP, projection 1038/1035/105B. Pas de modification des formules de dégâts/critique/esquive à ce stade : raccordement combat P1-04/05 requis ; reset effectif et client réel non encore exercés. 372 World et 166 Host attendus. CI à confirmer.

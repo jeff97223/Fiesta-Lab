@@ -149,7 +149,7 @@ public static class ZoneMapLoadCodec
                 <= 0x0F => 20 + 8 * flag, // Total, after the 4-byte PureCharParam
                 _ => -1 // free-stat derived fields 12..1B remain inactive until P1-03
             };
-            uint value = source < 0 ? 0u : BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(source, 4));
+            uint value = source < 0 ? (uint)state.FreeEffects.AtFlag(flag) : BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(source, 4));
             BinaryPrimitives.WriteUInt32LittleEndian(parameters.AsSpan(offset + 1, 4), value);
         }
         return new FiestaPacket(0x1035, parameters);
@@ -167,13 +167,10 @@ public static class ZoneMapLoadCodec
         BinaryPrimitives.WriteUInt16LittleEndian(health.AsSpan(4), 1);
         var spirit = new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(spirit, sp);
-        return Array.AsReadOnly(new[]
-        {
-            parameters,
-            new FiestaPacket(0x240E, health),
-            new FiestaPacket(0x240F, spirit),
-            new FiestaPacket(0x245F, new byte[4])
-        });
+        var packets=new List<FiestaPacket>{parameters,new(0x240E,health),new(0x240F,spirit)};
+        if(state.FreeRemaining is byte remain)packets.Add(new(0x105B,new[]{remain}));
+        packets.Add(new(0x245F,new byte[4]));
+        return packets.AsReadOnly();
     }
 
     public static bool IsLoadComplete(FiestaPacket packet) =>

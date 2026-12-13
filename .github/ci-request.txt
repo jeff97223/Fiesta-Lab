@@ -250,3 +250,5 @@ M026 | full | 2026-12-13 | verify legacy option writes across World phases, lab 
 P1-01 | full | 2026-12-13 | native 232-byte map parameter base/total projection from actual worn items
 
 P1-02 | full | 2026-12-13 | native 1035 refresh matches map/level totals, max/current resources distinct
+
+P1-03 | full | 2026-12-13 | persisted native free stat allocation and redistribution

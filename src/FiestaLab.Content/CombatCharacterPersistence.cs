@@ -29,6 +29,8 @@ public sealed record CombatCharacterSnapshot
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? Money { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public CharacterFreeStats FreeStats { get; init; }
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 

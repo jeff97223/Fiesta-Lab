@@ -43,7 +43,9 @@ public static class ZoneCharacterCodec
         Text(body.AsSpan(66,12), mapName);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(78,4), (uint)state.Position.X);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(82,4), (uint)state.Position.Y);
-        // Direction, unallocated stats, PK and admin flags remain provisional P1 values.
+        // Direction at 86, native CHARSTATDISTSTR at 87..92.
+        for(int i=0;i<5;i++)body[87+i]=state.FreeStats.At(i);
+        // RedistributePoint, PK and admin flags remain provisional P1 values.
         if (character.Prison is { } prison)
         {
             if (!prison.IsValid()) throw new InvalidDataException("Invalid persisted prison status");
