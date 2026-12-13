@@ -505,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 123) throw new InvalidOperationException("Unexpected check count");
+    if (count != 125) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -695,12 +695,14 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         }
         expectedDiagnostics.Add("WorldLobby: phase=CharacterSelection; end=TransferSent");
         expectedDiagnostics.Add("GameSession: phase=WorldLobby; event=Completed");
-        // Compare only after the host has stopped writing to this list.
+        // Parallel socket diagnostics are ordered per reader, not globally.
+        var expectedWorldLoading = new List<string>();
         void CheckTransitions(params string[] zoneEvents)
         {
             expectedDiagnostics.AddRange(zoneEvents);
-            Check(transitionDiagnostics.SequenceEqual(expectedDiagnostics),
-                "host reports only structural World and Zone transition metadata");
+            Check(transitionDiagnostics.Where(e=>!e.StartsWith("WorldLoading:",StringComparison.Ordinal)).SequenceEqual(expectedDiagnostics) &&
+                transitionDiagnostics.Where(e=>e.StartsWith("WorldLoading:",StringComparison.Ordinal)).SequenceEqual(expectedWorldLoading),
+                "host reports ordered structural metadata on each socket");
         }
         Check(entry.Reservation.MapId == preparation.MapId &&
             BinaryPrimitives.ReadUInt16LittleEndian(link.Payload.Span[16..]) == listeners.ZonePort,
@@ -779,6 +781,25 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 "ZoneEntry: phase=InitialLoad; end=DeadlineExpired");
             return entry.Reservation.CharacterId;
         }
+        // The owned peer waits for World replies while Zone remains loading.
+        foreach (var query in new (ushort Request, ushort Reply, int Length)[]
+            { (0x7001,0x700F,309), (0x7004,0x7005,25), (0x700C,0x700D,393), (0x7C06,0x7C07,4) })
+        {
+            await Send(wp, query.Request, Array.Empty<byte>());
+            var reply = await Expect(wp, query.Reply);
+            byte[] expected = query.Request switch {
+                0x7C06 => new byte[]{0xB1,0x0D,0,0},
+                _ => new byte[query.Length]
+            };
+            if (query.Request is 0x7004 or 0x700C) expected[0]=1;
+            if (!reply.Payload.Span.SequenceEqual(expected))
+                throw new InvalidDataException("Unexpected loading query reply");
+            expectedWorldLoading.Add($"WorldLoading: event=PacketReceived; opcode=0x{query.Request:X4}; length=0");
+        }
+        await Send(zp, 0x7C06, Array.Empty<byte>());
+        var zonePrison = await Expect(zp, 0x7C07);
+        Check(zonePrison.Payload.Span.SequenceEqual(new byte[]{0xB1,0x0D,0,0}) &&
+            !entered.Task.IsCompleted, "World options and both prison queries complete before Zone confirmation");
         await Send(zp, 0x1803, Array.Empty<byte>());
         var postLoad = await Until(zp, 0x245F);
         var loaded = await entered.Task.WaitAsync(ct);
@@ -814,6 +835,8 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             "ZoneEntry: phase=InitialLoad; event=DeadlineConfigured; timeoutSeconds=15",
             "ZoneInitialLoad: phase=Preparation; event=Started",
             "ZoneInitialLoad: phase=InitialWrite; event=Started",
+            "ZoneInitialLoad: phase=Read; event=Waiting",
+            "ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x7C06; length=0",
             "ZoneInitialLoad: phase=Read; event=Waiting",
             "ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x1803; length=0",
             "ZoneInitialLoad: phase=Finalization; event=Started",

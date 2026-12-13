@@ -50,17 +50,8 @@ public static class WorldSelectionTransport
             // P1 has no persisted custom UI preferences. Send the explicit
             // local default UI profile only on successful owned World selection.
             // Fixed-size legacy options use the native payload lengths.
-            var shortcutSize = new byte[25];
-            shortcutSize[0] = 1;
-            var windowPosition = new byte[393];
-            windowPosition[0] = 1;
-            await connection.WritePacketAsync(new FiestaPacket(0x7005, shortcutSize), token);
-            await connection.WritePacketAsync(new FiestaPacket(0x700D, windowPosition), token);
-            // The original WorldManager send path uses a fixed 0x135-byte
-            // shortcut-data body. A zero count represents no saved shortcuts.
-            await connection.WritePacketAsync(new FiestaPacket(0x700F, new byte[309]), token);
-            foreach (ushort opcode in new ushort[] {0x7032,0x7033,0x7034})
-                await connection.WritePacketAsync(new FiestaPacket(opcode,new byte[2]),token);
+            foreach (ushort opcode in new ushort[] {0x7005,0x700D,0x700F,0x7032,0x7033,0x7034})
+                await connection.WritePacketAsync(WorldCharacterOptions.EncodeDefaultOption(opcode),token);
             sent = true;
             return reservation;
         }

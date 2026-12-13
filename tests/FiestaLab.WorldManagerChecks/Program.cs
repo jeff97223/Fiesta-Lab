@@ -584,6 +584,17 @@ try
           advanced is {Level:2,Spirit:{Current:10,Maximum:20},ClassStats:{Strength:10}} &&
           advanced.State.MaxHp==74 && advanced.State.Hp==52, "actual reward advances level and original maxima without invented refill");
     var advancedCharacter=advancementRoster.List(910,1).Single();
+    var prisoner=advancedCharacter with { Prison=new CharacterPrisonStatus(17,"Test reason","Test remark") };
+    var prisonPacket=WorldCharacterOptions.EncodePrisonInfo(prisoner);
+    var prisonBase=ZoneCharacterCodec.EncodeInitial(prisoner,advanced,"RouN")[0];
+    Check(WorldCharacterOptions.EncodePrisonInfo(advancedCharacter).Payload.Span.SequenceEqual(new byte[]{0xB1,0x0D,0,0}) &&
+          prisonPacket.Opcode==0x7C07 && prisonPacket.Payload.Length==84 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(prisonPacket.Payload.Span)==0xDB0 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(prisonPacket.Payload.Span[2..])==17 &&
+          prisonPacket.Payload.Span.Slice(4,11).SequenceEqual("Test reason"u8) &&
+          prisonPacket.Payload.Span.Slice(20,11).SequenceEqual("Test remark"u8) &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(prisonBase.Payload.Span[98..])==17,
+          "local prison info and BASE_CMD project the same authoritative sentence");
     var levelPacket=ZoneMapLoadCodec.EncodeLevelUp(advancedCharacter,advanced,1);
     Check(levelPacket.Opcode==0x240C && levelPacket.Payload.Length==235 && levelPacket.Payload.Span[0]==2 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span[19..])==10 &&
@@ -2482,7 +2493,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=367) throw new Exception("Unexpected check count");
+if(count!=368) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

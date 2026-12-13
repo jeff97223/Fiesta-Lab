@@ -63,7 +63,11 @@ public static class ZoneGameplayTransport
                 if (worldRead.IsCompleted)
                 {
                     var packet = await worldRead;
-                    return new(GameplayTransportEnd.UnsupportedWorldPacket, packet.Opcode);
+                    var character = session.SelectedCharacter();
+                    if (character is null || WorldCharacterOptions.Reply(character, packet) is not { } response)
+                        return new(GameplayTransportEnd.UnsupportedWorldPacket, packet.Opcode);
+                    await world.WritePacketAsync(response, token);
+                    worldRead = world.ReadPacketAsync(token).AsTask();
                 }
                 if (zoneRead.IsCompleted)
                 {
@@ -73,6 +77,12 @@ public static class ZoneGameplayTransport
                     ZonePortalTransition? transition = null;
                     switch (packet.Opcode)
                     {
+                        case 0x7C06:
+                            var character = session.SelectedCharacter();
+                            accepted = packet.Payload.IsEmpty && character is not null;
+                            reply = accepted ? new[] { WorldCharacterOptions.EncodePrisonInfo(character!) }
+                                : Array.Empty<FiestaPacket>();
+                            break;
                         case 0x2012:
                         case 0x2017:
                         case 0x2019:

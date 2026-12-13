@@ -56,6 +56,20 @@ try
     Check(rejected, "truncated TCP frame fails closed");
 }
 finally { listener.Stop(); }
+// Deterministic interruption after part of an extended header or body.
+// The next serial reader must receive the complete original frame.
+foreach (int split in new[] { 1, 5 })
+{
+    var expected = new FiestaPacket(0x4567, new byte[300]);
+    using var pause = new CancellationTokenSource();
+    using var stream = new PauseOnceStream(expected.ToBytes(), split, pause);
+    using var connection = new FiestaConnection(stream, NullCipher.Instance);
+    bool interrupted = false;
+    try { _ = await connection.ReadPacketAsync(pause.Token); }
+    catch (OperationCanceledException) when (pause.IsCancellationRequested) { interrupted = true; }
+    Check(interrupted && Equal(expected, await connection.ReadPacketAsync(ct)),
+        "serial reader resumes interrupted frame at byte " + split);
+}
 // M026: synthetic directional transform, independent of any game cipher.
 using (var wire = new MemoryStream(new byte[] {3,0xAB ^ 0x55,0x12 ^ 0x55,0x42 ^ 0x55}, writable: false))
 using (var connection = new FiestaConnection(wire, new DiagnosticCipher(), NullCipher.Instance))
@@ -471,7 +485,24 @@ native[0] ^= 0xFF;
 Check(Na2016ProtocolTable.LoadVerified().SequenceEqual(nativeCycle),
     "native table loader returns an independent verified copy");
 Console.WriteLine($"{count} transport, version, account, session, world handoff and rolling checks passed");
-if (count != 73) throw new InvalidOperationException("Unexpected check count");
+if (count != 75) throw new InvalidOperationException("Unexpected check count");
+
+sealed class PauseOnceStream(byte[] data, int split, CancellationTokenSource pause)
+    : MemoryStream(data, writable: false)
+{
+    private bool interrupted;
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+    {
+        if (!interrupted && Position == split)
+        {
+            interrupted = true;
+            pause.Cancel();
+            return ValueTask.FromCanceled<int>(pause.Token);
+        }
+        if (!interrupted) buffer = buffer[..Math.Min(buffer.Length, split - (int)Position)];
+        return base.ReadAsync(buffer, ct);
+    }
+}
 
 sealed class DiagnosticCipher : IFiestaStreamCipher
 {

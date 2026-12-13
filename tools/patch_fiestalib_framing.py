@@ -58,6 +58,54 @@ if c.count(old_transform) != 3:
 c = c.replace(old_transform, "        _receiveCipher.Transform(frameData);", 2)
 c = replace_once(c, old_transform, "        _sendCipher.Transform(frameData);")
 
+# Preserve partial asynchronous frames when a serial reader is paused between
+# host phases. A subsequent async reader resumes from the exact byte position.
+c = replace_once(c, "    private bool _disposed;", """    private bool _disposed;
+    private readonly byte[] _asyncHeader = new byte[3];
+    private int _asyncHeaderCount;
+    private byte[]? _asyncFrame;
+    private int _asyncFrameCount;""")
+c = replace_once(c, """        // Read length prefix. Inline: 1 byte (1..255 inclusive). Extended:""", """        if (_asyncHeaderCount != 0 || _asyncFrame != null)
+            throw new InvalidOperationException("Resume a paused async frame with ReadPacketAsync.");
+        // Read length prefix. Inline: 1 byte (1..255 inclusive). Extended:""")
+start = c.index("        // See ReadPacket above for the framing contract")
+end = c.index("\n    }", start)
+assert c[start:end].count("_receiveCipher.Transform(frameData);") == 1
+c = c[:start] + """        // The connection has exactly one serial reader. Keep progress across
+        // cancellation so an initial-load reader can relinquish the stream.
+        ct.ThrowIfCancellationRequested();
+        while (_asyncHeaderCount < 1 ||
+               (_asyncHeader[0] == 0 && _asyncHeaderCount < 3))
+        {
+            int read = await _stream.ReadAsync(_asyncHeader.AsMemory(_asyncHeaderCount, 1), ct);
+            if (read == 0) throw new EndOfStreamException("Unexpected end of stream reading packet");
+            _asyncHeaderCount += read;
+        }
+        if (_asyncFrame == null)
+        {
+            int frameLen = _asyncHeader[0] != 0 ? _asyncHeader[0] :
+                (_asyncHeader[2] << 8) | _asyncHeader[1];
+            if (frameLen < 2)
+                throw new InvalidDataException($"Packet frame too short: {frameLen}");
+            _asyncFrame = new byte[frameLen];
+        }
+        var frameData = _asyncFrame;
+        while (_asyncFrameCount < frameData.Length)
+        {
+            int read = await _stream.ReadAsync(frameData.AsMemory(_asyncFrameCount), ct);
+            if (read == 0) throw new EndOfStreamException("Unexpected end of stream reading packet");
+            _asyncFrameCount += read;
+        }
+        _asyncHeaderCount = 0;
+        _asyncFrame = null;
+        _asyncFrameCount = 0;
+        _receiveCipher.Transform(frameData);
+        var opcode = (ushort)(frameData[0] | (frameData[1] << 8));
+        var payload = new byte[frameData.Length - 2];
+        if (payload.Length > 0)
+            Buffer.BlockCopy(frameData, 2, payload, 0, payload.Length);
+        return new FiestaPacket(opcode, payload);""" + c[end:]
+
 # All source and context checks complete before any write.
 packet.write_text(p, encoding="utf-8", newline="\n")
 connection.write_text(c, encoding="utf-8", newline="\n")

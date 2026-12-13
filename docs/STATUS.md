@@ -100,3 +100,6 @@ CI 49047827200 de 5aa16a3 réussie (366 World attendus). Inventaire de 27 tables
 
 ### Options d'interface World et diagnostic de lecture Zone (13 décembre)
 Sources WorldManager.c/h examinées. Six options UI par défaut après sélection World réussie (trois nouvelles, raccourcis en format natif fixe 309 octets) ; réponse PrisonInfo uniquement dans le lobby sans personnage actif ; aucune réponse de sanction pour un personnage sélectionné ou via Zone. Trace opcode/longueur de la première trame reçue pendant InitialLoad:Read, séquence et délai inchangés. Pas de lecture World après transfert ajoutée, pas de validation client réel. 367 World/123 Host/73 Transport attendus ; CI et build à confirmer. Voir M026.
+
+### Lecture World durant le chargement Zone (13 décembre)
+Base 539e2a7 ; ses deux CI réussies. Ajout lecteur World borné après sélection jusqu'au gameplay, journal opcode/longueur, traitement requêtes options et PrisonInfo du personnage local sur World et Zone. Handoff sans perte de trame partielle via patch de lecture asynchrone ; statut de prison local persistant facultatif et projection BASE_CMD, sans gestion des sanctions/expiration. Tests adaptés et étendus ; 368 World/125 Host/75 Transport attendus, CI/build à confirmer. Aucun changement de la validation d'admission ni délai initial. Voir M026.

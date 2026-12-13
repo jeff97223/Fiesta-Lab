@@ -232,3 +232,5 @@ M026 | full | 2026-12-12 | regression check for silent synthetic peer and initia
 M026 | full | 2026-12-12 | protect earned-level gameplay parameter projection from layout regression
 
 M026 | full | 2026-12-13 | verify authenticated World local UI defaults and initial read metadata
+
+M026 | full | 2026-12-13 | verify serial World loading reader and preserved frame handoff

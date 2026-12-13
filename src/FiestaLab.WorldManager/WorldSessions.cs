@@ -264,6 +264,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return ZoneStarterInventoryCodec.Encode(character, state.Value, inventory, attributes);
         }
 
+        internal OwnedCharacter? SelectedCharacter() =>
+            owner.IsActive(this) && selected is CombatRoute route
+                ? ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId)
+                : null;
+
         internal bool CanBeginInitialLoad(CombatRoute route) =>
             owner.IsActive(this) && selected == route && !preparedLoad.HasValue &&
             owner.Roster.CaptureOwned(AccountId, WorldNumber, route) is not null;

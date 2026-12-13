@@ -10,6 +10,14 @@ public sealed record CharacterAppearance(byte Gender, byte Class, byte Race, byt
     public bool IsValid() => Gender <= 1 && Class is >= 1 and <= 31 && Race <= 3;
 }
 
+// Local persisted prison information. This record exposes status, not a sentencing or release mechanism.
+public sealed record CharacterPrisonStatus(ushort Minutes, string Reason, string Remark)
+{
+    public bool IsValid() => Minutes > 0 &&
+        Reason is { Length: <= 15 } && Remark is { Length: <= 63 } &&
+        Reason.All(c => c >= ' ' && c <= '~') && Remark.All(c => c >= ' ' && c <= '~');
+}
+
 public sealed record OwnedCharacter(long AccountId, byte WorldNumber, byte Slot, int CharacterId, string Name)
 {
     // Legacy roster entries deliberately retain null instead of fabricated appearance.
@@ -19,6 +27,9 @@ public sealed record OwnedCharacter(long AccountId, byte WorldNumber, byte Slot,
     public CharacterStarterKit? StarterKit { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public uint? TutorialState { get; init; }
+    // Existing local P1 characters have no prison sentence.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CharacterPrisonStatus? Prison { get; init; }
 }
 
 /// <summary>Single-owner, local P1 character roster. Account and world are supplied by trusted
@@ -67,6 +78,7 @@ public sealed class AccountCharacterRoster
         entry.Name.All(c => char.IsAsciiLetterOrDigit(c)) &&
         (entry.Appearance is null || entry.Appearance.IsValid()) &&
         (entry.TutorialState is null or 0 or 2) &&
+        (entry.Prison is null || entry.Prison.IsValid()) &&
         (entry.StarterKit is null || (entry.Appearance is not null &&
             entry.StarterKit.Class == entry.Appearance.Class && entry.StarterKit.IsValid()));
 
@@ -100,9 +112,10 @@ public sealed class AccountCharacterRoster
     // Character ID, initial map, position and HP are chosen by trusted server code.
     public Outcome Create(long accountId, byte worldNumber, byte slot, int characterId,
         string name, int mapId, PursuitPoint position, int maxHp, CharacterAppearance? appearance = null,
-        CharacterStarterKit? starterKit = null, uint? tutorialState = null)
+        CharacterStarterKit? starterKit = null, uint? tutorialState = null,
+        CharacterPrisonStatus? prison = null)
     {
-        var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name) { Appearance = appearance, StarterKit = starterKit, TutorialState = tutorialState };
+        var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name) { Appearance = appearance, StarterKit = starterKit, TutorialState = tutorialState, Prison = prison };
         if (!Valid(entry) || entries.Any(c => Conflicts(c, entry))) return Outcome.Invalid;
         var next = entries.Append(entry).ToList();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);

@@ -43,7 +43,13 @@ public static class ZoneCharacterCodec
         Text(body.AsSpan(66,12), mapName);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(78,4), (uint)state.Position.X);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(82,4), (uint)state.Position.Y);
-        // Direction 0, unallocated stats, no PK/prison/admin flags: provisional initial P1 values.
+        // Direction, unallocated stats, PK and admin flags remain provisional P1 values.
+        if (character.Prison is { } prison)
+        {
+            if (!prison.IsValid()) throw new InvalidDataException("Invalid persisted prison status");
+            // Packed native BASE_CMD: prisonmin follows the 4-byte pkcount.
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(98,2),prison.Minutes);
+        }
         var shape = new byte[]
         {
             (byte)((appearance.Gender << 7) | (appearance.Class << 2) | appearance.Race),

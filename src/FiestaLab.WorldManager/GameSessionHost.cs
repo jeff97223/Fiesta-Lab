@@ -96,11 +96,15 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
         ArgumentNullException.ThrowIfNull(runGameplay);
         if (Interlocked.CompareExchange(ref running, 1, 0) != 0)
             throw new InvalidOperationException("The serial game session host is already in use.");
+        var diagnosticLock = new object();
         void Report(string message)
         {
             if (transitionDiagnostic is null) return;
-            try { transitionDiagnostic(message); }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            lock (diagnosticLock)
+            {
+                try { transitionDiagnostic(message); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            }
         }
         try
         {
@@ -162,9 +166,23 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                 return GameSessionResult.WorldRejected;
             }
             Report("GameSession: phase=WorldLobby; event=Completed");
+            // Immutable snapshot of the exact selected local character; the loading
+            // reader does not access or mutate the simulation on another thread.
+            using var loadLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var stopWorldRead = CancellationTokenSource.CreateLinkedTokenSource(loadLifetime.Token);
+            Task? worldLoading = null;
+            async Task StopWorldReader()
+            {
+                stopWorldRead.Cancel();
+                if (worldLoading is not null) await worldLoading;
+            }
             try
             {
-                using var zoneDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var character = lobby.Session.ListCharacters().Single(c =>
+                    c.CharacterId == lobby.Reservation.CharacterId && c.Slot == lobby.Reservation.Slot);
+                worldLoading = WorldLoadingTransport.RunAsync(world, character, stopWorldRead.Token,
+                    loadLifetime.Token, loadLifetime.Cancel, Report);
+                using var zoneDeadline = CancellationTokenSource.CreateLinkedTokenSource(loadLifetime.Token);
                 zoneDeadline.CancelAfter(TimeSpan.FromSeconds(30));
                 string phase = "Provider";
                 bool initialLoadDeadlineExpired = false;
@@ -198,12 +216,15 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                     Report($"ZoneEntry: phase=InitialLoad; event=DeadlineConfigured; timeoutSeconds={ZoneInitialTransport.InitialLoadTimeoutSeconds}");
                     if (!await ZoneInitialTransport.ExchangeAsync(zone, lobby.Session, route.Value,
                             configuration.ResolveMapName, configuration.Skills, configuration.Attributes,
-                            configuration.Npcs, configuration.Mobs, configuration.SightRadius, ct,
-                            () => initialLoadDeadlineExpired = true, transitionDiagnostic))
+                            configuration.Npcs, configuration.Mobs, configuration.SightRadius, loadLifetime.Token,
+                            () => initialLoadDeadlineExpired = true, Report))
                     {
                         Report("ZoneEntry: phase=InitialLoad; end=LoadFailed");
                         return GameSessionResult.ZoneLoadFailed;
                     }
+                    // Stop and observe the loading reader before gameplay takes
+                    // ownership. The framing adapter retains any partial read.
+                    await StopWorldReader();
                     Report("ZoneEntry: phase=InitialLoad; event=Completed");
                     phase = "Gameplay";
 
@@ -242,10 +263,13 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
             }
             finally
             {
-                // Saving uses the session's current route (including any successful transfer).
-                // Never silently report success if persistence/close failed.
-                if (lobby.Session.Close() != Outcome.Ok)
-                    throw new InvalidOperationException("Game session could not be closed and saved.");
+                try { await StopWorldReader(); }
+                finally
+                {
+                    // Saving uses the current route, including any successful transfer.
+                    if (lobby.Session.Close() != Outcome.Ok)
+                        throw new InvalidOperationException("Game session could not be closed and saved.");
+                }
             }
         }
         finally { Volatile.Write(ref running, 0); }

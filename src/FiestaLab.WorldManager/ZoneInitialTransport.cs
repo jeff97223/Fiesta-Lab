@@ -86,9 +86,18 @@ public static class ZoneInitialTransport
             if (!session.MarkZoneLoadSent(route)) return false;
 
             phase = "Read";
-            Report("ZoneInitialLoad: phase=Read; event=Waiting");
-            var completion = await connection.ReadPacketAsync(token);
-            Report($"ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x{completion.Opcode:X4}; length={completion.Payload.Length}");
+            FiestaPacket completion;
+            for (int count = 0; ; count++)
+            {
+                if (count >= 64) return false;
+                Report("ZoneInitialLoad: phase=Read; event=Waiting");
+                completion = await connection.ReadPacketAsync(token);
+                Report($"ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x{completion.Opcode:X4}; length={completion.Payload.Length}");
+                if (completion.Opcode != 0x7C06 || !completion.Payload.IsEmpty) break;
+                var character = session.SelectedCharacter();
+                if (character is null) return false;
+                await connection.WritePacketAsync(WorldCharacterOptions.EncodePrisonInfo(character), token);
+            }
             phase = "Finalization";
             Report("ZoneInitialLoad: phase=Finalization; event=Started");
             if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
