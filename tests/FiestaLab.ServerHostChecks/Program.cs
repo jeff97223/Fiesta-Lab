@@ -505,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 133) throw new InvalidOperationException("Unexpected check count");
+    if (count != 141) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -524,6 +524,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
     const string version = "fixture-version";
     const string password = "test-only-password";
     var transitionDiagnostics = new List<string>();
+    var gameplayDiagnostics = new List<string>();
     var login = new LoginSession(new LoginVersionGate(version),
         new LoginAccountGate(new LocalTestAccount(accountName, Encoding.ASCII.GetBytes(password))));
     var fixture = new OwnedFixtureSecurity();
@@ -566,7 +567,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                     var saved = runtime.Autosave.Advance();
                     if (create && saved.Saved > 0 && !autosaveProof.Task.IsCompleted)
                         autosaveProof.TrySetResult(new JsonCombatCharacterStore(temporary.FullName).Load(route.CharacterId));
-                });
+                }, packetDiagnostic: gameplayDiagnostics.Add);
             gameplay.TrySetResult(result);
         }, ct, transitionDiagnostics.Add);
 
@@ -847,6 +848,61 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             loaded.Position == new PursuitPoint(start.X, start.Y) &&
             postLoad.Any(p => p.Opcode == 0x1C09) && runtime.World.PlayerCount == 1,
             "owned synthetic peer reaches actual RouN with original position and NPC projection");
+        // First real gameplay command reported by the owner: ordinary local chat.
+        byte[] chatText = Encoding.ASCII.GetBytes("hello RouN");
+        var chatRequest = new byte[2 + chatText.Length];
+        chatRequest[1] = (byte)chatText.Length;
+        chatText.CopyTo(chatRequest, 2);
+        await Send(zp, 0x2001, chatRequest);
+        var chatReply = await Expect(zp, 0x2002);
+        var expectedChat = new byte[7 + chatText.Length];
+        BinaryPrimitives.WriteUInt16LittleEndian(expectedChat.AsSpan(1), entry.Session.Handle);
+        expectedChat[3] = (byte)chatText.Length;
+        expectedChat[4] = 2;
+        chatText.CopyTo(expectedChat, 7);
+        Check(chatReply.Payload.Span.SequenceEqual(expectedChat) && entry.Session.IsZoneLoaded && !host.IsCompleted,
+            "first Zone gameplay chat returns exact native local SOMEONECHAT body");
+
+        // Invalid/empty chat, ampersand commands and unsupported item links are
+        // non-mutating drops, never echoed or interpreted. Heartbeat is a barrier.
+        await Send(zp, 0x2001, Array.Empty<byte>());
+        await Send(zp, 0x2001, new byte[] {0, 0});
+        await Send(zp, 0x2001, new byte[] {0, 2, (byte)'&', (byte)'x'});
+        var linkedChat = new byte[106];
+        linkedChat[0] = 1; linkedChat[1] = 1; linkedChat[2] = (byte)'x';
+        await Send(zp, 0x2001, linkedChat);
+        await Send(zp, 0x0805, Array.Empty<byte>());
+        await Send(zp, 0x0804, Array.Empty<byte>());
+        var zoneHeartbeat = await Expect(zp, 0x0805);
+        // No second ACK or chat response may precede this ordinary query.
+        await Send(zp, 0x7C06, Array.Empty<byte>());
+        var gameplayPrison = await Expect(zp, 0x7C07);
+        Check(zoneHeartbeat.Payload.IsEmpty &&
+            gameplayPrison.Payload.Span.SequenceEqual(new byte[] {0xB1,0x0D,0,0}) &&
+            entry.Session.IsZoneLoaded && runtime.World.PlayerCount == 1 && !host.IsCompleted,
+            "Zone drops non-mutating chat variants and consumes/answers heartbeat without ending gameplay");
+
+        // Legacy walk/run and existing move variants must all reach the
+        // authoritative position guard; forged origin never changes position.
+        var invalidMove = new byte[16];
+        BinaryPrimitives.WriteUInt32LittleEndian(invalidMove, uint.MaxValue);
+        var expectedPosition = new byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(expectedPosition, (uint)start.X);
+        BinaryPrimitives.WriteUInt32LittleEndian(expectedPosition.AsSpan(4), (uint)start.Y);
+        bool movementGuards = true;
+        foreach (ushort moveOpcode in new ushort[] {0x2003,0x2005,0x2017,0x2019})
+        {
+            await Send(zp, moveOpcode, invalidMove);
+            var correction = await Expect(zp, 0x201B);
+            movementGuards &= correction.Payload.Span.SequenceEqual(expectedPosition);
+        }
+        await Send(zp, 0x2012, expectedPosition);
+        await Send(zp, 0x0804, Array.Empty<byte>());
+        var stopBarrier = await Expect(zp, 0x0805);
+        Check(movementGuards && stopBarrier.Payload.IsEmpty && entry.Session.IsZoneLoaded &&
+            entry.Session.ZonePosition() == loaded.Position && !host.IsCompleted,
+            "legacy and current Zone movement routes retain authoritative correction and stop");
+
         if (create)
         {
             var snapshot = await autosaveProof.Task.WaitAsync(ct);
@@ -891,6 +947,31 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             runtime.Roster.SavedCharacter(accountId, 1, 0) is { } saved &&
             saved.CharacterId == loaded.Id && saved.MapId == preparation.MapId,
             "session closes and saves the real field binding");
+        Check(gameplayDiagnostics.SequenceEqual(new[]
+        {
+            $"ZoneGameplay: event=PacketReceived; opcode=0x2001; length={chatRequest.Length}",
+            "ZoneGameplay: event=Chat; disposition=LocalChatSent",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=0",
+            "ZoneGameplay: event=Chat; disposition=DroppedMalformed",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=2",
+            "ZoneGameplay: event=Chat; disposition=DroppedEmpty",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=4",
+            "ZoneGameplay: event=Chat; disposition=DroppedCommand",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=106",
+            "ZoneGameplay: event=Chat; disposition=DroppedItemLinks",
+            "ZoneGameplay: event=PacketReceived; opcode=0x0805; length=0",
+            "ZoneGameplay: event=HeartbeatConsumed",
+            "ZoneGameplay: event=PacketReceived; opcode=0x0804; length=0",
+            "ZoneGameplay: event=HeartbeatAck",
+            "ZoneGameplay: event=PacketReceived; opcode=0x7C06; length=0",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2003; length=16",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2005; length=16",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2017; length=16",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2019; length=16",
+            "ZoneGameplay: event=PacketReceived; opcode=0x2012; length=8",
+            "ZoneGameplay: event=PacketReceived; opcode=0x0804; length=0",
+            "ZoneGameplay: event=HeartbeatAck"
+        }), "Zone gameplay diagnostics record only ordered structural metadata and dispositions");
         CheckTransitions(
             "ZoneEntry: phase=Provider; event=Waiting",
             "ZoneEntry: phase=Provider; event=TransportReturned",

@@ -22,7 +22,7 @@ public static class ZoneGameplayTransport
         Action<int> advanceWorld, CancellationToken ct, ZonePortalSettings? portalSettings = null,
         ZoneInventorySettings? inventorySettings = null,
         Func<IReadOnlyList<MapCombatTick>>? combatFrames = null, int previousWorldTick = -1,
-        Action? afterWorldTick = null)
+        Action? afterWorldTick = null, Action<string>? packetDiagnostic = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(zone);
@@ -77,17 +77,34 @@ public static class ZoneGameplayTransport
                 if (zoneRead.IsCompleted)
                 {
                     var packet = await zoneRead;
+                    packetDiagnostic?.Invoke($"ZoneGameplay: event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
                     IReadOnlyList<FiestaPacket> reply;
                     bool accepted;
                     ZonePortalTransition? transition = null;
                     switch (packet.Opcode)
                     {
+                        case 0x0804:
+                        case 0x0805:
+                            accepted = WorldCharacterOptions.TryHeartbeat(packet, out var heartbeatReply);
+                            reply = heartbeatReply is null ? Array.Empty<FiestaPacket>() : new[] { heartbeatReply };
+                            if (accepted)
+                                packetDiagnostic?.Invoke(packet.Opcode == 0x0804
+                                    ? "ZoneGameplay: event=HeartbeatAck"
+                                    : "ZoneGameplay: event=HeartbeatConsumed");
+                            break;
+                        case 0x2001:
+                            var chatDisposition = ZoneChatTransport.Handle(packet, session.Handle, out reply);
+                            packetDiagnostic?.Invoke($"ZoneGameplay: event=Chat; disposition={chatDisposition}");
+                            accepted = true;
+                            break;
                         case 0x7C06:
                             var character = session.SelectedCharacter();
                             accepted = packet.Payload.IsEmpty && character is not null;
                             reply = accepted ? new[] { WorldCharacterOptions.EncodePrisonInfo(character!) }
                                 : Array.Empty<FiestaPacket>();
                             break;
+                        case 0x2003:
+                        case 0x2005:
                         case 0x2012:
                         case 0x2017:
                         case 0x2019:

@@ -238,3 +238,5 @@ M026 | full | 2026-12-13 | verify serial World loading reader and preserved fram
 M026 | full | 2026-12-13 | verify World heartbeat before and after Zone load completion
 
 M026 | full | 2026-12-13 | verify native KQ first-refresh clock and empty-schedule delta behavior across World handoff
+
+M026 | full | 2026-12-13 | verify first Zone gameplay chat, heartbeat, movement variants and redacted gameplay diagnostics

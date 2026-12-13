@@ -18,7 +18,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         reply = Array.Empty<FiestaPacket>();
         var body = packet.Payload.Span;
         bool stop = packet.Opcode == 0x2012;
-        if ((!stop && packet.Opcode is not (0x2017 or 0x2019)) ||
+        if ((!stop && packet.Opcode is not (0x2003 or 0x2005 or 0x2017 or 0x2019)) ||
             body.Length != (stop ? 8 : 16) || session.ZonePosition() is not PursuitPoint pos)
             return false;
         var from = ReadPoint(body);
@@ -35,7 +35,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         {
             destination = goal;
             // P1 integer steps at 100 ms: conservatively round the initial 33/127 units/s.
-            stepSize = packet.Opcode == 0x2017 ? 3 : 12;
+            stepSize = packet.Opcode is 0x2003 or 0x2017 ? 3 : 12;
         }
         return true;
     }

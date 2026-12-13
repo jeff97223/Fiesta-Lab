@@ -218,7 +218,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                                     var saved = runtime.Autosave.Advance();
                                     foreach (var failure in saved.Failures)
                                         Console.Error.WriteLine($"Autosave echouee : personnage {failure.CharacterId}, {failure.ErrorType}");
-                                });
+                                }, packetDiagnostic: loginDiagnostic);
                             // Report the exact gameplay stop reason; no packet bodies, login
                             // credentials or security data are written to the console.
                             Console.WriteLine("Fin gameplay : " + gameplay.End +
