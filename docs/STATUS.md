@@ -94,3 +94,6 @@ CI 48988749828 et Windows 48988749898 réussies sur 78008ae. Les exports Zone.h 
 
 ### Contrôle de non-régression des paramètres de progression (12 décembre)
 Lecture des structures natives et de la projection partagée : paramètres P1 incomplets, statistiques de base et HP/SP issus des tables de classe modifiables. Deux assertions ajoutées au scénario de progression hors admission (six statistiques, bornes XP, maxima HP/SP), 366 World attendus ; 115 Host et 73 Transport inchangés. Aucun changement moteur ou résolution du délai client démontrée. CI à confirmer. Voir M026.
+
+### Audit des données de classe (13 décembre)
+CI 49047827200 de 5aa16a3 réussie (366 World attendus). Inventaire de 27 tables originales, en-têtes et début de cinq tables de classes effectivement lus : catalogue actuel projette 10 des 33 colonnes communes. Pierres, résistances et autres paramètres de classe non chargés par ce catalogue ; impact sur InitialLoad non démontré. Analyse exhaustive des 27 tables non achevée (limite d'appels). Aucun changement moteur ou protocole ; voir M026.
