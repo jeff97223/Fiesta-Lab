@@ -1,0 +1,37 @@
+using System.Buffers.Binary;
+using FiestaLibReloaded.Networking;
+
+namespace FiestaLab.WorldManager;
+
+// P1 read-only projections and inert UI requests on an already loaded Zone.
+// No item, quest, merchant, NPC, account or admission state is changed here.
+internal static class ZoneSecondaryRequests
+{
+    internal static bool TryRewardInventory(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
+    {
+        reply = Array.Empty<FiestaPacket>();
+        if (packet.Opcode != 0x302C || packet.Payload.Length != 2) return false;
+        int page = BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span);
+        // Native DB request uses unsigned 16-bit start/end slots, 24 per page.
+        // Do not allow the native arithmetic to wrap into an unrelated page.
+        if (page * 24 + 23 > ushort.MaxValue) return false;
+
+        // No reward-storage entries exist in P1. Native irs_FillBufferItem
+        // initializes count to zero, returns itemarray - count (1 for empty),
+        // and so_ply_FillRewardInven uses returned length + 3 (opcode included).
+        // Thus 4 bytes including opcode; zero the extra byte deterministically.
+        reply = new[] { new FiestaPacket(0x302D, new byte[] { 0, 0 }) };
+        return true;
+    }
+
+    // Only explicitly identified client UI requests with exact native shapes.
+    // These are dropped, not acknowledged as completed; no fake data or actions.
+    internal static bool IsIgnorable(FiestaPacket packet) => packet.Opcode switch
+    {
+        0x201C => packet.Payload.Length == 2, // NC_ACT_NPCMENUOPEN_REQ: mobid
+        0x3020 => packet.Payload.Length == 2, // NC_ITEM_CHARGEDINVENOPEN_REQ: page
+        0x3028 => packet.Payload.Length == 1, // NC_ITEM_OPENSTORAGEPAGE_REQ: page
+        0x4416 => packet.Payload.Length == 2, // NC_QUEST_READ_REQ: nQuestID
+        _ => false
+    };
+}

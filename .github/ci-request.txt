@@ -240,3 +240,5 @@ M026 | full | 2026-12-13 | verify World heartbeat before and after Zone load com
 M026 | full | 2026-12-13 | verify native KQ first-refresh clock and empty-schedule delta behavior across World handoff
 
 M026 | full | 2026-12-13 | verify first Zone gameplay chat, heartbeat, movement variants and redacted gameplay diagnostics
+
+M026 | full | 2026-12-13 | verify automatic Zone startup reward inventory and inert secondary UI requests

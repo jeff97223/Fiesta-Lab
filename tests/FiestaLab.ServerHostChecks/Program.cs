@@ -505,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 141) throw new InvalidOperationException("Unexpected check count");
+    if (count != 147) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -848,7 +848,38 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             loaded.Position == new PursuitPoint(start.X, start.Y) &&
             postLoad.Any(p => p.Opcode == 0x1C09) && runtime.World.PlayerCount == 1,
             "owned synthetic peer reaches actual RouN with original position and NPC projection");
-        // First real gameplay command reported by the owner: ordinary local chat.
+        // Owner reports this burst is automatic, not a manual chat action.
+        // Synthetic ampersand text has the same 13-byte body length; its
+        // real content is unknown and must not be executed or guessed.
+        byte[] startupChat = new byte[13];
+        startupChat[1] = 11;
+        Encoding.ASCII.GetBytes("&test-probe").CopyTo(startupChat, 2);
+        await Send(zp, 0x2001, startupChat);
+        for (int i = 0; i < 3; i++)
+            await Send(zp, 0x200B, Array.Empty<byte>());
+        await Send(zp, 0x302C, new byte[] {0, 0});
+        var firstRewardPage = await Expect(zp, 0x302D);
+        await Send(zp, 0x302C, new byte[] {1, 0});
+        var secondRewardPage = await Expect(zp, 0x302D);
+        Check(firstRewardPage.Payload.Span.SequenceEqual(new byte[] {0, 0}) &&
+            secondRewardPage.Payload.Span.SequenceEqual(new byte[] {0, 0}) &&
+            entry.Session.IsZoneLoaded && !host.IsCompleted,
+            "automatic Zone startup burst and repeated reward page requests return empty native-shaped pages");
+
+        // Unimplemented, native-shaped UI requests are inert and do not close
+        // the connection or generate fictitious responses; heartbeat is a barrier.
+        foreach (var query in new (ushort Opcode, byte[] Body)[]
+        {
+            (0x201C, new byte[] {1,0}), (0x3020, new byte[] {0,0}),
+            (0x3028, new byte[] {0}), (0x4416, new byte[] {1,0})
+        })
+            await Send(zp, query.Opcode, query.Body);
+        await Send(zp, 0x0804, Array.Empty<byte>());
+        var startupBarrier = await Expect(zp, 0x0805);
+        Check(startupBarrier.Payload.IsEmpty && entry.Session.IsZoneLoaded &&
+            runtime.World.PlayerCount == 1 && !host.IsCompleted,
+            "unimplemented secondary UI requests are dropped without replies or gameplay interruption");
+        // Verify a real mapped command after the burst, not merely an open socket.
         byte[] chatText = Encoding.ASCII.GetBytes("hello RouN");
         var chatRequest = new byte[2 + chatText.Length];
         chatRequest[1] = (byte)chatText.Length;
@@ -947,8 +978,30 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             runtime.Roster.SavedCharacter(accountId, 1, 0) is { } saved &&
             saved.CharacterId == loaded.Id && saved.MapId == preparation.MapId,
             "session closes and saves the real field binding");
+        Check(gameplayDiagnostics.Count(s => s.StartsWith("ZoneGameplay: event=UnsupportedPacketIgnored;", StringComparison.Ordinal)) == 4 &&
+            gameplayDiagnostics.Count(s => s == "ZoneGameplay: event=RewardInventoryPageSent; count=0") == 2,
+            "secondary UI and reward projection diagnostics are complete and distinct");
         Check(gameplayDiagnostics.SequenceEqual(new[]
         {
+            "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=13",
+            "ZoneGameplay: event=Chat; disposition=DroppedCommand",
+            "ZoneGameplay: event=PacketReceived; opcode=0x200B; length=0",
+            "ZoneGameplay: event=PacketReceived; opcode=0x200B; length=0",
+            "ZoneGameplay: event=PacketReceived; opcode=0x200B; length=0",
+            "ZoneGameplay: event=PacketReceived; opcode=0x302C; length=2",
+            "ZoneGameplay: event=RewardInventoryPageSent; count=0",
+            "ZoneGameplay: event=PacketReceived; opcode=0x302C; length=2",
+            "ZoneGameplay: event=RewardInventoryPageSent; count=0",
+            "ZoneGameplay: event=PacketReceived; opcode=0x201C; length=2",
+            "ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x201C; length=2",
+            "ZoneGameplay: event=PacketReceived; opcode=0x3020; length=2",
+            "ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3020; length=2",
+            "ZoneGameplay: event=PacketReceived; opcode=0x3028; length=1",
+            "ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3028; length=1",
+            "ZoneGameplay: event=PacketReceived; opcode=0x4416; length=2",
+            "ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x4416; length=2",
+            "ZoneGameplay: event=PacketReceived; opcode=0x0804; length=0",
+            "ZoneGameplay: event=HeartbeatAck",
             $"ZoneGameplay: event=PacketReceived; opcode=0x2001; length={chatRequest.Length}",
             "ZoneGameplay: event=Chat; disposition=LocalChatSent",
             "ZoneGameplay: event=PacketReceived; opcode=0x2001; length=0",

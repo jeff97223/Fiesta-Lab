@@ -120,6 +120,11 @@ public static class ZoneGameplayTransport
                             if(accepted) session.CloseMerchant();
                             reply=Array.Empty<FiestaPacket>();
                             break;
+                        case 0x302C:
+                            accepted = ZoneSecondaryRequests.TryRewardInventory(packet, out reply);
+                            if (accepted)
+                                packetDiagnostic?.Invoke("ZoneGameplay: event=RewardInventoryPageSent; count=0");
+                            break;
                         case 0x3003:
                             if(portalSettings is null || inventorySettings is null)
                                 return new(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
@@ -178,7 +183,14 @@ public static class ZoneGameplayTransport
                             accepted = session.TryHandleNormalAttackCommand(packet, sightRadius, out reply);
                             break;
                         default:
-                            return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
+                            if (!ZoneSecondaryRequests.IsIgnorable(packet))
+                                return new(GameplayTransportEnd.UnsupportedZonePacket, packet.Opcode);
+                            // Explicitly unsupported secondary UI: no domain call,
+                            // no fabricated reply, no interruption of gameplay.
+                            packetDiagnostic?.Invoke($"ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
+                            accepted = true;
+                            reply = Array.Empty<FiestaPacket>();
+                            break;
                     }
                     if (!accepted) return new(GameplayTransportEnd.InvalidZoneCommand, packet.Opcode);
                     foreach (var response in reply)
