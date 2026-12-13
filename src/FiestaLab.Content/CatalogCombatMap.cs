@@ -304,16 +304,21 @@ public sealed class CatalogCombatMap
         int? Resolve()
         {
             if (!instances.TryGetValue(id,out var slot)) return null;
+            // Read the authoritative free-stat effects at impact, just as
+            // the existing equipment accuracy callback does. Do not mix
+            // spent points with the captured natural class/weapon coefficients.
+            var profile=playerAttack(attacker);
             if(skill.IsPhysical)
                 return EmuZoneDamage.ResolvePhysicalSkill(new PhysicalAttackProfile(stats.Level,stats.Strength,weapon.Minimum,weapon.Maximum)
-                    {Dexterity=stats.Dexterity,Aim=playerAttack(attacker).Aim},slot.Definition.Defense,
+                    {Dexterity=stats.Dexterity,Aim=profile.Aim,FreeDamage=profile.FreeDamage,FreeAim=profile.FreeAim},slot.Definition.Defense,
                     skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,skill.HitRate,
                     physicalRoll?.Invoke() ?? roll,physicalRoll?.Invoke() ?? roll);
             if(slot.Definition.MentalPower is not int men || slot.Definition.MagicResistance is not int mr) return null;
             return EmuZoneDamage.ResolveMagicSkill(stats.Level,stats.Intelligence,weapon.Minimum,weapon.Maximum,
                 slot.Definition.Level,men,mr,skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,
                 skill.HitRate,magicRoll?.Invoke() ?? roll,magicRoll?.Invoke(),
-                stats.Dexterity,playerAttack(attacker).Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0);
+                stats.Dexterity,profile.Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0,
+                freeMagicDamage:profile.FreeMagicDamage,freeAim:profile.FreeAim);
         }
         return RegisterKill(id,nowTenths,map.ResolvePlayerSkillImpact(attacker,id,nowTenths,skill.AggroRate,Resolve));
     }

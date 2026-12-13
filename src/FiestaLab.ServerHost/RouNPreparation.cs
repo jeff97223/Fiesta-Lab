@@ -101,7 +101,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new(loadout.Stats.Level,loadout.Stats.Strength,min,Math.Max(min,weapon?.MaxPhysical ?? min))
                 { Dexterity=loadout.Stats.Dexterity, Aim=loadout.Inventory.Cells.Where(c=>c.Box==8)
                     .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Aim ?? 0)),
-                    FreeDamage=loadout.FreeEffects.Wc, FreeAim=loadout.FreeEffects.Aim };
+                    FreeDamage=loadout.FreeEffects.Wc, FreeMagicDamage=loadout.FreeEffects.Ma, FreeAim=loadout.FreeEffects.Aim };
         }
         PhysicalDefenseProfile Defense(TargetIdentity id)
         {

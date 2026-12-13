@@ -64,9 +64,25 @@ Check(boundary>=0 && boundary<999 &&
     EmuZoneDamage.ResolvePhysicalWithAccuracy(accuracyAttack,accuracyDefense,boundary,500)==0 &&
     EmuZoneDamage.ResolvePhysicalWithAccuracy(accuracyAttack with {FreeAim=30},accuracyDefense,boundary,500)>0,
     "same server accuracy roll misses before allocation and lands after allocation");
+// Equal natural stats and rolls, different native free effect layers.
+int Skill(PhysicalAttackProfile a,PhysicalDefenseProfile d,int accuracy=0)=>
+    EmuZoneDamage.ResolvePhysicalSkill(a,d,20,20,1000,1000,1000,accuracy,500);
+int phys=Skill(accuracyAttack,accuracyDefense);
+Check(phys>0 && Skill(accuracyAttack with {FreeDamage=36},accuracyDefense with {FreeArmour=15})==phys+21,
+    "physical skill applies native free WC/AC after its own weapon coefficients");
+int Magic(int free=0,int resist=0,int aim=0,int evasion=0,int accuracy=0)=>
+    EmuZoneDamage.ResolveMagicSkill(60,300,400,400,60,150,120,20,20,1000,1000,1000,accuracy,500,
+        10,20,10,30,free,resist,aim,evasion);
+int magic=Magic();
+Check(magic>0 && Magic(36,15)==magic+21,
+    "magical skill applies native free MA/MR independently of INT/MEN and gear");
+Check(Skill(accuracyAttack,accuracyDefense,999)==0 &&
+      Skill(accuracyAttack with {FreeAim=100},accuracyDefense,999)>0 &&
+      Magic(accuracy:999)==0 && Magic(aim:100,accuracy:999)>0,
+    "free DEX accuracy affects both physical and magical skill hit rolls");
 Console.WriteLine($"Fixture damage: weak={weakDamage}, strong={strongDamage}");
 Console.WriteLine($"{count} damage integration checks passed");
-if (count != 16) throw new Exception("Unexpected check count");
+if (count != 19) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int value) : IAttackDamage
 {

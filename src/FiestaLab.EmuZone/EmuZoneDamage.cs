@@ -11,6 +11,7 @@ public readonly record struct PhysicalAttackProfile(int Level, int Strength, int
     public int Dexterity { get; init; }
     public int Aim { get; init; }
     public int FreeDamage { get; init; }
+    public int FreeMagicDamage { get; init; }
     public int FreeAim { get; init; }
 }
 public readonly record struct PhysicalDefenseProfile(int Level, int Constitution, int Armour)
@@ -44,7 +45,8 @@ public sealed class EmuZoneDamage : IAttackDamage
     public static int ResolveMagicSkill(int level,int intelligence,int minWeapon,int maxWeapon,
         int targetLevel,int mentalPower,int resistance,int minFlat,int maxFlat,int minRate,int maxRate,
         int hitRate,int rollPermille,int? damageRollPermille=null,
-        int attackerDexterity=0,int attackerAim=0,int targetDexterity=0,int targetEvasion=0)
+        int attackerDexterity=0,int attackerAim=0,int targetDexterity=0,int targetEvasion=0,
+        int freeMagicDamage=0,int freeMagicArmour=0,int freeAim=0,int freeEvasion=0)
     {
         if (rollPermille is < 0 or > 1000 || damageRollPermille is < 0 or > 1000)
             throw new ArgumentOutOfRangeException(nameof(rollPermille));
@@ -63,10 +65,14 @@ public sealed class EmuZoneDamage : IAttackDamage
         // enum's AsNormal value is a formula selector, NOT our SHN type value.
         var accuracy = new Fiesta.Emu.Zone.Skill.ActiveSkillInfoServer((uint)hitRate,
             Fiesta.Emu.Zone.Skill.SkillHitType.AsNormal);
-        if (rollPermille >= DamageCalculator.SkillHitRate(source,target,accuracy)) return 0;
+        if (freeMagicDamage<0 || freeMagicArmour<0 || freeAim<0 || freeEvasion<0)
+            throw new ArgumentOutOfRangeException(nameof(freeMagicDamage));
+        if (rollPermille >= DamageCalculator.SkillHitRate(new FreeAccuracyCombatant(source,freeAim,0),
+            new FreeAccuracyCombatant(target,0,freeEvasion),accuracy)) return 0;
         var skill = new Fiesta.Emu.Zone.Skill.ActiveSkillInfo((uint)minFlat,(uint)minRate,(uint)maxFlat,(uint)maxRate);
         return DamageCalculator.ResolveDamage(source,target,
-            new AttackModifiers {RollPermille=damageRollPermille ?? rollPermille,ForceCritical=false,Skill=skill},
+            new AttackModifiers {RollPermille=damageRollPermille ?? rollPermille,ForceCritical=false,Skill=skill,
+                AttackerFreeStat=freeMagicDamage,DefenderFreeStat=freeMagicArmour},
             rule: EngagementRule.MagicalSkill);
     }
 
@@ -84,10 +90,14 @@ public sealed class EmuZoneDamage : IAttackDamage
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Con,d.Constitution),new(Stat.AC,d.Armour),
             new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
         var accuracy=new Fiesta.Emu.Zone.Skill.ActiveSkillInfoServer((uint)hitRate,Fiesta.Emu.Zone.Skill.SkillHitType.AsNormal);
-        if(accuracyRoll>=DamageCalculator.SkillHitRate(source,target,accuracy)) return 0;
+        if(a.FreeDamage<0 || d.FreeArmour<0 || a.FreeAim<0 || d.FreeEvasion<0)
+            throw new ArgumentOutOfRangeException(nameof(a));
+        if(accuracyRoll>=DamageCalculator.SkillHitRate(new FreeAccuracyCombatant(source,a.FreeAim,0),
+            new FreeAccuracyCombatant(target,0,d.FreeEvasion),accuracy)) return 0;
         var skill=new Fiesta.Emu.Zone.Skill.ActiveSkillInfo((uint)minFlat,(uint)minRate,(uint)maxFlat,(uint)maxRate);
         return DamageCalculator.ResolveDamage(source,target,
-            new AttackModifiers {RollPermille=damageRoll,ForceCritical=false,Skill=skill},rule:EngagementRule.PhysicalSkill);
+            new AttackModifiers {RollPermille=damageRoll,ForceCritical=false,Skill=skill,
+                AttackerFreeStat=a.FreeDamage,DefenderFreeStat=d.FreeArmour},rule:EngagementRule.PhysicalSkill);
     }
 
     // NA2016 normal physical branch: 850 * TH/TB before special modifiers.

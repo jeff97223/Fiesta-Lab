@@ -254,3 +254,5 @@ P1-02 | full | 2026-12-13 | native 1035 refresh matches map/level totals, max/cu
 P1-03 | full | 2026-12-13 | persisted native free stat allocation and redistribution
 
 P1-04 | full | 2026-12-13 | normal physical attacks apply native free WC/AC and TH/TB
+
+P1-05 | full | 2026-12-13 | apply native free effects to physical and magical skill impact
