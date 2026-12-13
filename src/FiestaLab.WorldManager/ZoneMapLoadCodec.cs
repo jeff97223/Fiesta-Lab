@@ -38,11 +38,25 @@ public static class ZoneMapLoadCodec
         }
         if (state.ClassStats is CharacterClassStats stats)
         {
-            // H: SHINE_CHAR_STATVAR contains base and change. Only the base is sourced here.
+            // Zone.c so_fill_CHAR_PARAMETER_DATA copies PureCharParam and Total.
+            // "change" is the total, not a delta to add to base. WIS is a
+            // reserved position not populated by this native player function.
             int[] values = [stats.Strength, stats.Constitution, stats.Dexterity,
-                stats.Intelligence, stats.Wisdom, stats.MentalPower];
+                stats.Intelligence, 0, stats.MentalPower];
             for (int i = 0; i < values.Length; i++)
-                BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(18 + i * 8, 4), (uint)values[i]);
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(18 + i * 8, 4), values[i]);
+                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(22 + i * 8, 4), i == 4 ? 0 : Math.Max(1, values[i]));
+            }
+        }
+        if (state.EquipmentParameters is CharacterEquipmentParameters gear)
+        {
+            // Pure weapon/armour slots remain zero. These are native Total
+            // cluster values, not the result of a damage or accuracy roll.
+            int[] values = [gear.WcMin, gear.WcMax, gear.Ac, gear.Aim, gear.Evasion,
+                gear.MaMin, gear.MaMax, gear.Mr, gear.MagicAim, gear.MagicEvasion];
+            for (int i = 0; i < values.Length; i++)
+                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(70 + i * 8, 4), values[i]);
         }
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(146,4), (uint)state.State.MaxHp);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(150,4), (uint)(state.Spirit?.Maximum ?? kit.Sp));

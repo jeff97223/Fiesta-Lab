@@ -42,6 +42,7 @@ public sealed class AccountCharacterRoster
     private readonly CharacterExperienceCatalog? experience;
     private readonly CharacterClassCatalog? classStats;
     private readonly CombatSkillCatalog? combatSkills;
+    private readonly InventoryItemCatalog? parameterItems;
     private readonly int experienceCeiling;
     private readonly string filename;
     private readonly List<OwnedCharacter> entries;
@@ -56,13 +57,15 @@ public sealed class AccountCharacterRoster
 
     public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store,
         CharacterExperienceCatalog? experience = null, int? experienceCeiling = null,
-        CharacterClassCatalog? classStats = null, CombatSkillCatalog? combatSkills = null)
+        CharacterClassCatalog? classStats = null, CombatSkillCatalog? combatSkills = null,
+        InventoryItemCatalog? parameterItems = null)
     {
         this.world = world;
         this.store = store;
         this.experience = experience;
         this.classStats = classStats;
         this.combatSkills = combatSkills;
+        this.parameterItems = parameterItems;
         this.experienceCeiling = experienceCeiling ?? (int?)experience?.ConfiguredLevelLimit ?? 0;
         if (experience is not null) _ = experience.At(this.experienceCeiling);
         sessions = new CombatCharacterSessions(world, store);
@@ -165,6 +168,19 @@ public sealed class AccountCharacterRoster
         var entry = entries.Single(c => c.CharacterId == route.CharacterId);
         return state with { ExperienceBand = band, ClassStats = band is { } b && entry.Appearance is { } a
             ? classStats?.Find(a.Class, b.Level) : null };
+    }
+
+    // Resolve the equipment layer only for outbound parameter snapshots, not
+    // every ownership/targeting check in the simulation's hot path.
+    public CombatCharacterState? CaptureOwnedParameters(long accountId, byte worldNumber, CombatRoute route)
+    {
+        var state = CaptureOwned(accountId, worldNumber, route);
+        if (state is not { } current || parameterItems is null) return state;
+        var inventory = world.CaptureInventory(route);
+        return inventory is null ? current : current with
+        {
+            EquipmentParameters = CharacterEquipmentParameters.FromInventory(inventory, parameterItems)
+        };
     }
 
     // Trusted combat callback: exact generation-qualified identity, immutable snapshot.

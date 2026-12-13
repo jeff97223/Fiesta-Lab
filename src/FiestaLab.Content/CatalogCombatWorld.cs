@@ -12,6 +12,8 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public CharacterSpirit? Spirit { get; init; }
     public byte? Level { get; init; }
     public CharacterClassStats? ClassStats { get; init; }
+    // Transient wire projection only: rebuilt from the current authoritative inventory.
+    public CharacterEquipmentParameters? EquipmentParameters { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
     public long? Money { get; init; }

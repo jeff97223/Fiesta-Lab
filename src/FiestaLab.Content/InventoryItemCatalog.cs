@@ -12,6 +12,11 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? MinPhysical { get; init; }
     public int? MaxPhysical { get; init; }
     public int? PhysicalArmour { get; init; }
+    public int? MinMagic { get; init; }
+    public int? MaxMagic { get; init; }
+    public int? MagicArmour { get; init; }
+    public int? MagicAim { get; init; }
+    public int? MagicEvasion { get; init; }
     public int? AttackRange { get; init; }
     public int? Aim { get; init; }
     public int? Evasion { get; init; }
@@ -160,6 +165,8 @@ public sealed class InventoryItemCatalog
             };
             def = def with { MinPhysical = ReadOptional("MinWC"), MaxPhysical = ReadOptional("MaxWC"),
                 PhysicalArmour = ReadOptional("AC"), AttackRange = ReadOptional("Range"),
+                MinMagic = ReadOptional("MinMA"), MaxMagic = ReadOptional("MaxMA"),
+                MagicArmour = ReadOptional("MR"), MagicAim = ReadOptional("MH"), MagicEvasion = ReadOptional("MB"),
                 Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),
                 MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type"),
                 BuyPrice=ReadPrice("BuyPrice"),BuyDemandLevel=ReadOptional("BuyDemandLv"),

@@ -518,7 +518,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 162) throw new InvalidOperationException("Unexpected check count");
+    if (count != 164) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1005,6 +1005,28 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         var gameplayWriteBarrier = await Expect(wp, 0x0805);
         Check(gameplayWriteBarrier.Payload.IsEmpty && entry.Session.IsZoneLoaded && !host.IsCompleted,
             "all seven legacy writes survive World gameplay without an invented ACK");
+        // Compare the actual TCP 1802 packet against the original class row
+        // and currently worn ItemInfo values (not starter grant assumptions).
+        var parameterRoute = runtime.World.RouteOf(loaded.Id)!.Value;
+        var parameterState = runtime.Roster.CaptureOwned(accountId, 1, parameterRoute)!.Value;
+        var classRow = parameterState.ClassStats ?? throw new InvalidDataException("Missing original class row");
+        var wornItems = runtime.Roster.CaptureOwnedInventory(accountId, 1, parameterRoute)!.Cells
+            .Where(c=>c.Box==8).Select(c=>runtime.Data.InventoryItems!.Find(c.ItemId)!).ToArray();
+        var equippedWeapon = wornItems.FirstOrDefault(i=>i.ItemClass==5);
+        int[] primary = [classRow.Strength,classRow.Constitution,classRow.Dexterity,classRow.Intelligence,0,classRow.MentalPower];
+        int[] itemTotals = [Math.Max(0,equippedWeapon?.MinPhysical ?? 0),Math.Max(0,equippedWeapon?.MaxPhysical ?? 0),
+            wornItems.Sum(i=>Math.Max(0,i.PhysicalArmour ?? 0)),wornItems.Sum(i=>Math.Max(0,i.Aim ?? 0)),
+            wornItems.Sum(i=>Math.Max(0,i.Evasion ?? 0)),Math.Max(0,equippedWeapon?.MinMagic ?? 0),
+            Math.Max(0,equippedWeapon?.MaxMagic ?? 0),wornItems.Sum(i=>Math.Max(0,i.MagicArmour ?? 0)),
+            wornItems.Sum(i=>Math.Max(0,i.MagicAim ?? 0)),wornItems.Sum(i=>Math.Max(0,i.MagicEvasion ?? 0))];
+        var parameterBody = initial.Single(p=>p.Opcode==0x1802).Payload.ToArray();
+        int WireInt(int offset)=>BinaryPrimitives.ReadInt32LittleEndian(parameterBody.AsSpan(offset));
+        Check(parameterBody.Length==242 &&
+            primary.Select((v,i)=>WireInt(18+i*8)==v && WireInt(22+i*8)==(i==4?0:Math.Max(1,v))).All(v=>v) &&
+            itemTotals.Select((v,i)=>WireInt(66+i*8)==0 && WireInt(70+i*8)==v).All(v=>v) &&
+            itemTotals[1]>0 &&
+            WireInt(146)==parameterState.State.MaxHp && WireInt(150)==parameterState.Spirit!.Value.Maximum,
+            "TCP map ACK projects native base/total pairs from real class and current worn item rows");
         // Verify the exact original NPC catalogue projection (monsters are separate).
         var expectedNpcs = runtime.Data.Npcs.Npcs.Count(n => n.Map.Equals("RouN", StringComparison.OrdinalIgnoreCase) &&
             (!n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase) ||

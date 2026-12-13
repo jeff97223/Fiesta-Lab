@@ -296,7 +296,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (!owner.IsActive(this) || selected is not CombatRoute route || preparedLoad.HasValue)
                 throw new InvalidOperationException("No new initial Zone burst to prepare");
             var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
-            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            var state = owner.Roster.CaptureOwnedParameters(AccountId, WorldNumber, route);
             string? mapName = resolveMap(route.MapId);
             if (character is null || state is null || mapName is null)
                 throw new InvalidDataException("Missing authoritative initial Zone state");
@@ -345,7 +345,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (!owner.IsActive(this) || selected is not CombatRoute route || preparedLoad.HasValue)
                 throw new InvalidOperationException("No new map load to acknowledge");
             var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
-            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            var state = owner.Roster.CaptureOwnedParameters(AccountId, WorldNumber, route);
             if (character is null || state is null)
                 throw new InvalidDataException("Missing authoritative map load state");
             var packet = ZoneMapLoadCodec.EncodeAck(character, state.Value);
@@ -904,7 +904,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 targetHpOrder, damageIndex, attackSequence);
             if (hit.ExperienceAwarded > 0 && before?.ExperienceBand is CharacterExperienceBand oldBand &&
                 selected is CombatRoute currentRoute &&
-                owner.Roster.CaptureOwned(AccountId, WorldNumber, currentRoute) is CombatCharacterState after &&
+                owner.Roster.CaptureOwnedParameters(AccountId, WorldNumber, currentRoute) is CombatCharacterState after &&
                 after.ExperienceBand is CharacterExperienceBand newBand && newBand.Level > oldBand.Level)
             {
                 var character = ListCharacters().Single(c => c.CharacterId == currentRoute.CharacterId);
@@ -1305,7 +1305,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     after.ExperienceBand is CharacterExperienceBand newBand && newBand.Level > oldBand.Level)
                 {
                     var character = ListCharacters().Single(c => c.CharacterId == route.CharacterId);
-                    packets.Add(ZoneMapLoadCodec.EncodeLevelUp(character, after, request.TargetHandle));
+                    var parameters = owner.Roster.CaptureOwnedParameters(AccountId, WorldNumber, route)
+                        ?? throw new InvalidOperationException("Missing level-up parameter snapshot");
+                    packets.Add(ZoneMapLoadCodec.EncodeLevelUp(character, parameters, request.TargetHandle));
                 }
             }
             // Blast was sent at launch, before this authoritative damage result.

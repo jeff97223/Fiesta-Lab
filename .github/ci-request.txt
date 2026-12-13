@@ -246,3 +246,5 @@ M026 | full | 2026-12-13 | verify automatic Zone startup reward inventory and in
 M026 | full | 2026-12-13 | verify retained World lobby, original NPC accounting and authorized laboratory commands
 
 M026 | full | 2026-12-13 | verify legacy option writes across World phases, lab refusal categories and actual sight diagnostics
+
+P1-01 | full | 2026-12-13 | native 232-byte map parameter base/total projection from actual worn items
