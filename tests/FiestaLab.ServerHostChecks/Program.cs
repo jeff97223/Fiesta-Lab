@@ -505,7 +505,7 @@ try
     Console.WriteLine($"Original merchant sale: item={lootCell.ItemId}, lot={lootCell.Lot}, unitPrice={price}, wallet={balanceBefore}->{expectedBalance}");
     Console.WriteLine($"Original combat loot: item={groundReward.ItemId}, lot={groundReward.Lot}");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 129) throw new InvalidOperationException("Unexpected check count");
+    if (count != 133) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -577,6 +577,21 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         var p = await peer.ReadPacketAsync(ct);
         if (p.Opcode != opcode) throw new InvalidDataException($"Expected {opcode:X4}, received {p.Opcode:X4}");
         return p;
+    }
+    bool ValidKqTime(FiestaPacket packet)
+    {
+        if (packet.Opcode != 0x581C || packet.Payload.Length != 40) return false;
+        var body = packet.Payload.Span;
+        long epoch = BinaryPrimitives.ReadInt32LittleEndian(body);
+        if (Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - epoch) > 10) return false;
+        var instant = DateTimeOffset.FromUnixTimeSeconds(epoch);
+        var local = instant.LocalDateTime;
+        int[] expected = { local.Second, local.Minute, local.Hour, local.Day,
+            local.Month - 1, local.Year - 1900, (int)local.DayOfWeek,
+            local.DayOfYear - 1, TimeZoneInfo.Local.IsDaylightSavingTime(instant) ? 1 : 0 };
+        for (int i = 0; i < expected.Length; i++)
+            if (BinaryPrimitives.ReadInt32LittleEndian(body[(4 + i * 4)..]) != expected[i]) return false;
+        return true;
     }
     async Task<List<FiestaPacket>> Until(FiestaConnection peer, ushort final)
     {
@@ -796,9 +811,19 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 throw new InvalidDataException("Unexpected loading query reply");
             expectedWorldLoading.Add($"WorldLoading: event=PacketReceived; opcode=0x{query.Request:X4}; length=0");
         }
-        // Reproduce the observed loading ACK, then request a heartbeat and
-        // use the next option reply as a barrier (no unsolicited extra ACK).
+        // Reproduce the observed heartbeat ACK followed by KQ refresh.
+        // On reconnect, defer the first refresh to gameplay to exercise both paths.
         await Send(wp, 0x0805, Array.Empty<byte>());
+        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x0805; length=0");
+        if (create)
+        {
+            await Send(wp, 0x581B, Array.Empty<byte>());
+            var kqTime = await Expect(wp, 0x581C);
+            Check(ValidKqTime(kqTime) && !entered.Task.IsCompleted && !host.IsCompleted,
+                "WorldLoading answers first KQ refresh with native time32 and tm before 0x1803");
+            expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x581B; length=0");
+        }
+        // The next option reply is a barrier: no extra heartbeat or empty KQ delta.
         await Send(wp, 0x0804, Array.Empty<byte>());
         await Send(wp, 0x7004, Array.Empty<byte>());
         var loadingHeartbeat = await Expect(wp, 0x0805);
@@ -806,7 +831,6 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         Check(loadingHeartbeat.Payload.IsEmpty && loadingOption.Payload.Length == 25 &&
             loadingOption.Payload.Span[0] == 1 && !entered.Task.IsCompleted && !host.IsCompleted,
             "WorldLoading consumes heartbeat ACK and answers REQ without ending initial load");
-        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x0805; length=0");
         expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x0804; length=0");
         expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7004; length=0");
         await Send(zp, 0x7C06, Array.Empty<byte>());
@@ -831,6 +855,22 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
                 stored.MapId==loaded.Map && runtime.World.PlayerCount==1 && !host.IsCompleted,
                 "gameplay tick autosaves changed SP to the real JSON store before disconnect");
         }
+        // On a fresh reconnect the first KQ refresh can arrive after the handoff.
+        // On the creation path, the clock was already sent by WorldLoading.
+        if (!create)
+        {
+            await Send(wp, 0x581B, Array.Empty<byte>());
+            var kqTime = await Expect(wp, 0x581C);
+            Check(ValidKqTime(kqTime) && entry.Session.IsZoneLoaded && !host.IsCompleted,
+                "World gameplay answers first KQ refresh on a new session");
+        }
+        await Send(wp, 0x581B, Array.Empty<byte>());
+        await Send(wp, 0x700C, Array.Empty<byte>());
+        var kqBarrier = await Expect(wp, 0x700D);
+        Check(kqBarrier.Payload.Length == 393 && kqBarrier.Payload.Span[0] == 1 &&
+            entry.Session.IsZoneLoaded && runtime.World.PlayerCount == 1 && !host.IsCompleted,
+            "Repeated KQ refresh emits no duplicate clock or empty deltas across handoff and gameplay");
+
         // Once the loading reader has relinquished World, its gameplay
         // successor must also accept the same keepalive traffic.
         await Send(wp, 0x0805, Array.Empty<byte>());
@@ -842,9 +882,11 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             gameplayOption.Payload.Span[0] == 1 && entry.Session.IsZoneLoaded &&
             runtime.World.PlayerCount == 1 && !host.IsCompleted,
             "World gameplay consumes heartbeat ACK and answers REQ after 0x1803");
-        await Send(wp, 0xFFFF, Array.Empty<byte>());
+        // Unknown opcodes and malformed KQ refreshes still fail closed.
+        ushort rejectedOpcode = create ? (ushort)0xFFFF : (ushort)0x581B;
+        await Send(wp, rejectedOpcode, create ? Array.Empty<byte>() : new byte[] { 1 });
         var ended = await gameplay.Task.WaitAsync(ct);
-        Check(ended.End == GameplayTransportEnd.UnsupportedWorldPacket &&
+        Check(ended.End == GameplayTransportEnd.UnsupportedWorldPacket && ended.Opcode == rejectedOpcode &&
             await host == GameSessionResult.Completed && runtime.World.PlayerCount == 0 &&
             runtime.Roster.SavedCharacter(accountId, 1, 0) is { } saved &&
             saved.CharacterId == loaded.Id && saved.MapId == preparation.MapId,

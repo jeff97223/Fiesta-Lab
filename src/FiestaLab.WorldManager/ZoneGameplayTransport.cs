@@ -67,9 +67,8 @@ public static class ZoneGameplayTransport
                     if (!WorldCharacterOptions.TryHeartbeat(packet, out response))
                     {
                         var character = session.SelectedCharacter();
-                        if (character is null || WorldCharacterOptions.Reply(character, packet) is not { } optionReply)
+                        if (character is null || !WorldCharacterOptions.TryReply(character, session.KqRefresh, packet, out response))
                             return new(GameplayTransportEnd.UnsupportedWorldPacket, packet.Opcode);
-                        response = optionReply;
                     }
                     if (response is not null)
                         await world.WritePacketAsync(response, token);

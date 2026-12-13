@@ -42,6 +42,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     public sealed class Session
     {
         private readonly WorldSessions owner;
+        internal WorldKqRefresh KqRefresh { get; } = new();
         private CombatRoute? selected;
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;

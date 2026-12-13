@@ -47,6 +47,15 @@ public static class WorldCharacterOptions
         return true;
     }
 
+    internal static bool TryReply(OwnedCharacter character, WorldKqRefresh kq, FiestaPacket request,
+        out FiestaPacket? response)
+    {
+        if (TryHeartbeat(request, out response) || kq.TryHandle(request, out response))
+            return true;
+        response = Reply(character, request);
+        return response is not null;
+    }
+
     internal static FiestaPacket? Reply(OwnedCharacter character, FiestaPacket request)
     {
         if (!request.Payload.IsEmpty) return null;
@@ -61,10 +70,43 @@ public static class WorldCharacterOptions
     }
 }
 
+// P1: no active KQ schedules or membership system. Native refresh sends the
+// server clock once, then only non-empty list deltas. An empty schedule has
+// no deltas; do not fabricate an empty ADD_ACK or send the clock repeatedly.
+// This state belongs to one World session and survives the reader handoff.
+internal sealed class WorldKqRefresh
+{
+    private bool timeSent;
+
+    internal bool TryHandle(FiestaPacket request, out FiestaPacket? response)
+    {
+        response = null;
+        if (request.Opcode != 0x581B || !request.Payload.IsEmpty) return false;
+        if (timeSent) return true;
+
+        // PROTO_NC_KQ_LIST_TIME_ACK: signed time32 and nine signed tm fields.
+        var instant = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var local = instant.LocalDateTime;
+        int[] fields =
+        {
+            checked((int)instant.ToUnixTimeSeconds()),
+            local.Second, local.Minute, local.Hour, local.Day,
+            local.Month - 1, local.Year - 1900, (int)local.DayOfWeek,
+            local.DayOfYear - 1, TimeZoneInfo.Local.IsDaylightSavingTime(instant) ? 1 : 0
+        };
+        var body = new byte[40];
+        for (int i = 0; i < fields.Length; i++)
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(i * 4), fields[i]);
+        response = new FiestaPacket(0x581C, body);
+        timeSent = true;
+        return true;
+    }
+}
+
 // One World reader during initial loading; no simulation access or Zone admission.
 internal static class WorldLoadingTransport
 {
-    internal static async Task RunAsync(FiestaConnection world, OwnedCharacter character,
+    internal static async Task RunAsync(FiestaConnection world, OwnedCharacter character, WorldKqRefresh kq,
         CancellationToken stop, CancellationToken lifetime, Action abort, Action<string> diagnostic)
     {
         try
@@ -76,13 +118,8 @@ internal static class WorldLoadingTransport
                 try { packet = await world.ReadPacketAsync(stop); }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
                 diagnostic($"WorldLoading: event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
-                FiestaPacket? response;
-                if (!WorldCharacterOptions.TryHeartbeat(packet, out response))
-                {
-                    response = WorldCharacterOptions.Reply(character, packet);
-                    if (response is null)
-                        throw new InvalidDataException("Unexpected World loading request");
-                }
+                if (!WorldCharacterOptions.TryReply(character, kq, packet, out var response))
+                    throw new InvalidDataException("Unexpected World loading request");
                 if (response is null) continue;
                 // Finish any response already started before relinquishing the socket.
                 using var writeDeadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime);

@@ -236,3 +236,5 @@ M026 | full | 2026-12-13 | verify authenticated World local UI defaults and init
 M026 | full | 2026-12-13 | verify serial World loading reader and preserved frame handoff
 
 M026 | full | 2026-12-13 | verify World heartbeat before and after Zone load completion
+
+M026 | full | 2026-12-13 | verify native KQ first-refresh clock and empty-schedule delta behavior across World handoff

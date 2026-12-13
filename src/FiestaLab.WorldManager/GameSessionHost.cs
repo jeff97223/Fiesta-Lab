@@ -180,7 +180,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
             {
                 var character = lobby.Session.ListCharacters().Single(c =>
                     c.CharacterId == lobby.Reservation.CharacterId && c.Slot == lobby.Reservation.Slot);
-                worldLoading = WorldLoadingTransport.RunAsync(world, character, stopWorldRead.Token,
+                worldLoading = WorldLoadingTransport.RunAsync(world, character, lobby.Session.KqRefresh, stopWorldRead.Token,
                     loadLifetime.Token, loadLifetime.Cancel, Report);
                 using var zoneDeadline = CancellationTokenSource.CreateLinkedTokenSource(loadLifetime.Token);
                 zoneDeadline.CancelAfter(TimeSpan.FromSeconds(30));
