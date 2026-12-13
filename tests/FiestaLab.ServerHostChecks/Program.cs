@@ -552,11 +552,51 @@ try
     // Independent real-item exercise, preserving the original combat RNG,
     // inventory reward scenario and existing weapon packet assertions above.
     var armourCatalog=rt.Data.InventoryItems!;
-    var armour=Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i))
-        .First(i=>i is {ItemClass:6,EquipCode:7,MaxLot:>=1,PhysicalArmour:>0} &&
-            PlainEquipmentLayout.CanWear(i) && armourCatalog.CanEquip(i.Id,1,1))!;
+    // RouSmithJames.txt Tab01 lists the original fighter's Leather/Chain
+    // pieces. Prefer these, then other supported fighter armour in ItemInfo.
+    // The test must not assume a body piece is wearable at level one or
+    // that a non-stackable equipment record advertises a positive MaxLot.
+    var originalVendorArmour=new[]{"LeatherShirt","LeatherPants","LeatherHelmet","LeatherBoots",
+        "ChainPants","ChainHelmet","ChainBoots"};
+    var xpTable=rt.Data.Experience ?? throw new InvalidDataException("Missing original XP");
+    bool UsableArmour(InventoryItemDefinition? item)
+    {
+        if(item is not {ItemClass:6 or 8,PhysicalArmour:>0} ||
+            !PlainEquipmentLayout.CanWear(item))return false;
+        int required=Math.Max(1,item.RequiredLevel);
+        return required<=xpTable.ConfiguredLevelLimit &&
+            rt.Data.ClassStats?.Find(1,(byte)required) is not null &&
+            armourCatalog.CanEquip(item.Id,1,required) &&
+            rt.Settings.Attributes(new InitialItemCell(9,0,item.Id,1)) is {Length:13};
+    }
+    var armour=originalVendorArmour.Select(armourCatalog.FindByIndex)
+        .Concat(Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i)))
+        .FirstOrDefault(UsableArmour)
+        ?? throw new InvalidDataException("No supported original fighter armour with positive AC and a valid class/level");
     int armourAc=armour.PhysicalArmour is int positiveAc && positiveAc>0
         ? positiveAc : throw new InvalidDataException("Expected positive original armour AC");
+    byte armourSlot=checked((byte)armour.EquipCode);
+    byte armourLevel=checked((byte)Math.Max(1,armour.RequiredLevel));
+    var armourStats=rt.Data.ClassStats!.Find(1,armourLevel)
+        ?? throw new InvalidDataException("Missing armour fixture class stats");
+    // Isolated offline fixture, not a gameplay grant or level-up. Preserve
+    // original requirements, stats, XP curve, item ID and inventory semantics.
+    var armourSave=rt.Roster.SavedCharacter(800,1,0)
+        ?? throw new InvalidDataException("Missing offline fighter snapshot");
+    var originalInventory=armourSave.Inventory
+        ?? throw new InvalidDataException("Missing original inventory");
+    ushort armourBag=(ushort)Enumerable.Range(0,48).First(i=>
+        !originalInventory.Cells.Any(c=>c.Box==9&&c.Slot==i));
+    var fixtureFree=rt.Data.FreeStats!.Effects(armourSave.FreeStats);
+    var armourStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"two-map"));
+    armourStore.Save(armourSave with {
+        Level=armourLevel,Experience=xpTable.At(armourLevel).PreviousExperience,
+        Hp=armourStats.MaxHp+fixtureFree.Hp,MaxHp=armourStats.MaxHp+fixtureFree.Hp,
+        Spirit=new CharacterSpirit(armourStats.MaxSp+fixtureFree.Sp,armourStats.MaxSp+fixtureFree.Sp),
+        Inventory=new CharacterInventory(originalInventory.Cells.Append(
+            new CharacterItemCell(9,armourBag,armour.Id,1)).ToArray())
+    });
+    Console.WriteLine($"Original armour fixture: {armour.IndexName}, ID={armour.Id}, class={armour.ItemClass}, slot={armourSlot}, level={armourLevel}, MaxLot={armour.MaxLot}, AC={armourAc}");
     var armourSession=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"armourfixture",1)),"armourfixture")!;
     if(armourSession.Select(0,out var armourRoute)!=Outcome.Ok||armourRoute is null)
         throw new InvalidOperationException("Missing original armour test route");
@@ -564,19 +604,22 @@ try
     _=armourSession.PrepareZoneLoadAck();
     if(!armourSession.MarkZoneLoadSent(ar)||!armourSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
         throw new InvalidOperationException("Armour scenario map load failed");
-    Check(rt.Roster.GrantLaboratoryItem(800,1,ar,armour.Id,1,armourCatalog,48)==Outcome.Ok,
-        "trusted fixture grants original ordinary level-one body armour");
+    Check(rt.Roster.CaptureOwned(800,1,ar) is { } armourState &&
+        armourState.Level==armourLevel &&
+        armourCatalog.CanEquip(armour.Id,1,armourLevel) &&
+        rt.Roster.CaptureOwnedInventory(800,1,ar)!.Cells.Any(c=>c.Box==9&&c.Slot==armourBag&&c.ItemId==armour.Id&&c.Lot==1),
+        "offline fixture loads original ordinary armour at its actual required level");
     var bag=rt.Roster.CaptureOwnedInventory(800,1,ar)!.Cells.Single(c=>c.Box==9&&c.ItemId==armour.Id);
     var armourSettings=new ZoneInventorySettings(rt.Settings.Attributes,armourCatalog);
     int acBefore=rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac;
     Check(armourSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{(byte)bag.Slot}),armourSettings,out var equipArmour)&&
         equipArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x3002,0x1C03,0x3011})&&
         equipArmour[1].Payload.Length==18&&equipArmour[1].Payload.Span[^1]==1&&
-        equipArmour[2].Payload.Length==6&&equipArmour[2].Payload.Span[5]==7&&
+        equipArmour[2].Payload.Length==6&&equipArmour[2].Payload.Span[5]==armourSlot&&
         rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac==acBefore+armourAc,
         "original armour equips with native cell/brief format and contributes catalogue AC");
     Check(armourSession.Close()==Outcome.Ok &&
-        rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Any(c=>c.Box==8&&c.Slot==7&&c.ItemId==armour.Id),
+        rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Any(c=>c.Box==8&&c.Slot==armourSlot&&c.ItemId==armour.Id),
         "worn armour persists on disconnect");
     var armourReload=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"armourfixture",1)),"armourfixture")!;
     if(armourReload.Select(0,out var reloadRoute)!=Outcome.Ok||reloadRoute is null)
@@ -586,7 +629,7 @@ try
     if(!armourReload.MarkZoneLoadSent(reload)||!armourReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
         throw new InvalidOperationException("Worn armour blocked reconnect");
     Check(BinaryPrimitives.ReadInt32LittleEndian(reloadAck.Payload.Span.Slice(86,4))==acBefore+armourAc&&
-        armourReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{7,(byte)bag.Slot}),armourSettings,out var removeArmour)&&
+        armourReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{armourSlot,(byte)bag.Slot}),armourSettings,out var removeArmour)&&
         removeArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3002,0x3001,0x1C04,0x3013})&&
         removeArmour[1].Payload.Length==19&&
         rt.Roster.CaptureOwnedParameters(800,1,reload)!.Value.EquipmentParameters!.Value.Ac==acBefore&&
