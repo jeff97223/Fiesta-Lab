@@ -518,7 +518,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 164) throw new InvalidOperationException("Unexpected check count");
+    if (count != 166) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1027,6 +1027,17 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             itemTotals[1]>0 &&
             WireInt(146)==parameterState.State.MaxHp && WireInt(150)==parameterState.Spirit!.Value.Maximum,
             "TCP map ACK projects native base/total pairs from real class and current worn item rows");
+        var refreshBody=postLoad.Single(p=>p.Opcode==0x1035).Payload.ToArray();
+        var refreshValues=Enumerable.Range(0,refreshBody[0]).ToDictionary(i=>refreshBody[1+5*i],
+            i=>BinaryPrimitives.ReadUInt32LittleEndian(refreshBody.AsSpan(2+5*i)));
+        Check(refreshBody.Length==141 && refreshValues.Count==28 && !refreshValues.ContainsKey(4) &&
+            new byte[]{0,1,2,3,5,6,7,8,9,10,11,12,13,14,15}.All(flag=>
+                refreshValues[flag]==(uint)WireInt(22+8*flag)) &&
+            refreshValues[0x10]==(uint)parameterState.State.MaxHp &&
+            refreshValues[0x11]==(uint)parameterState.Spirit!.Value.Maximum &&
+            BinaryPrimitives.ReadUInt32LittleEndian(postLoad.Single(p=>p.Opcode==0x240F).Payload.Span)==
+                (uint)parameterState.Spirit.Value.Current,
+            "TCP final refresh preserves original class and equipment totals and separates current SP from maximum");
         // Verify the exact original NPC catalogue projection (monsters are separate).
         var expectedNpcs = runtime.Data.Npcs.Npcs.Count(n => n.Map.Equals("RouN", StringComparison.OrdinalIgnoreCase) &&
             (!n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase) ||

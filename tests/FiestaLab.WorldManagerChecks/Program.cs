@@ -600,16 +600,37 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span[19..])==10 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span[147..])==74,
           "level-up notification carries original parameter block");
+    // A nontrivial wounded/partially spent snapshot verifies all fields
+    // including distinct equipment totals and current/max resources.
+    var parameterFixture = advanced with
+    {
+        EquipmentParameters = new CharacterEquipmentParameters(11,19,23,29,31,37,41,43,47,53),
+        Spirit = new CharacterSpirit(3,20)
+    };
+    var levelWithGear=ZoneMapLoadCodec.EncodeLevelUp(advancedCharacter,parameterFixture,1);
+    var fullRefresh=ZoneMapLoadCodec.EncodeInitialRefresh(advancedCharacter,parameterFixture);
+    var deltaBody=fullRefresh[0].Payload.ToArray();
+    var delta=Enumerable.Range(0,deltaBody[0]).ToDictionary(i=>deltaBody[1+5*i],
+        i=>System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(deltaBody.AsSpan(2+5*i)));
+    Check(delta.Count==28 && !delta.ContainsKey(4) &&
+        new byte[]{0,1,2,3,5,6,7,8,9,10,11,12,13,14,15}.All(flag=>
+            delta[flag]==System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelWithGear.Payload.Span.Slice(23+8*flag,4))) &&
+        delta[6]==11 && delta[7]==19 && delta[8]==23 && delta[9]==29 && delta[10]==31 &&
+        delta[11]==37 && delta[12]==41 && delta[13]==43 && delta[14]==47 && delta[15]==53 &&
+        delta[0x10]==74 && delta[0x11]==20 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(fullRefresh[1].Payload.Span)==52 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(fullRefresh[2].Payload.Span)==3,
+        "parameter refresh matches level-up totals, includes magical ratings, and keeps current and maximum resources distinct");
     // Gameplay projection regression: the class data is authoritative and editable.
     // These checks exercise an offline earned-level fixture, not Zone admission.
     var expectedLevelStats=classCatalog.Find(1,2)!;
     int[] expectedLevelBases=[expectedLevelStats.Strength, expectedLevelStats.Constitution,
-        expectedLevelStats.Dexterity, expectedLevelStats.Intelligence, expectedLevelStats.Wisdom,
+        expectedLevelStats.Dexterity, expectedLevelStats.Intelligence, 0,
         expectedLevelStats.MentalPower];
     Check(Enumerable.Range(0,expectedLevelBases.Length).All(i=>
         System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span.Slice(19+8*i,4))
             ==(uint)expectedLevelBases[i]),
-        "level-up projects all six original editable class base statistics");
+        "level-up projects five native class base statistics and reserved WIS slot");
     Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(levelPacket.Payload.Span.Slice(3,8))==10 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(levelPacket.Payload.Span.Slice(11,8))==40 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span.Slice(147,4))
@@ -1248,10 +1269,16 @@ try
     Check(refresh.Select(p=>(int)p.Opcode).SequenceEqual(new int[]{0x1035,0x240E,0x240F,0x245F}),
           "post-load parameter refresh packet order");
     var paramBody=refresh[0].Payload.ToArray();
-    Check(paramBody.Length==131 && paramBody[0]==26 && paramBody[1]==0x10 && paramBody[6]==0x11 &&
+    Check(paramBody.Length==141 && paramBody[0]==28 && paramBody[1]==0x10 && paramBody[6]==0x11 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(paramBody.AsSpan(2))==52 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(paramBody.AsSpan(7))==10 &&
-          Enumerable.Range(2,24).All(i=>System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(paramBody.AsSpan(2+5*i))==0),
+          Enumerable.Range(2,26).All(i=>
+          {
+              byte flag=paramBody[1+5*i];
+              uint expected=flag<=0x0F
+                  ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(loadBody.AsSpan(22+8*flag)) : 0u;
+              return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(paramBody.AsSpan(2+5*i))==expected;
+          }),
           "post-load refresh uses initial HP/SP with provisional remaining parameters");
     Check(refresh[1].Payload.Span.SequenceEqual(new byte[]{52,0,0,0,1,0}) &&
           refresh[2].Payload.Span.SequenceEqual(new byte[]{10,0,0,0}) &&
@@ -2493,7 +2520,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=368) throw new Exception("Unexpected check count");
+if(count!=369) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

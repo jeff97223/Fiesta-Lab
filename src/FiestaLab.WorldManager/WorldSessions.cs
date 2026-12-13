@@ -387,7 +387,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 !ZoneMapLoadCodec.IsLoadComplete(packet))
                 return false;
             var character = ListCharacters().SingleOrDefault(c => c.CharacterId == route.CharacterId);
-            var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
+            var state = owner.Roster.CaptureOwnedParameters(AccountId, WorldNumber, route);
             if (character is null || state is null) return false;
             try
             {

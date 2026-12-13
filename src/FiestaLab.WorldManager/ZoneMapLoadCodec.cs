@@ -124,26 +124,44 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(0x203E, body);
     }
 
-    // Final parameter refresh after the client confirms its initial map load.
-    // These are P1 values only; unimplemented parameters remain provisional.
-    public static IReadOnlyList<FiestaPacket> EncodeInitialRefresh(OwnedCharacter character,
-        CombatCharacterState state)
+    // Native c_compare emits Total cluster values with wire stat IDs,
+    // including the gap at WIS (04). Client User::ChangeParam overwrites
+    // its base fields with these values. Use the same parameter snapshot as
+    // MAPLOGIN_ACK / LEVELUP, not another independently calculated profile.
+    public static FiestaPacket EncodeParameterRefresh(OwnedCharacter character, CombatCharacterState state)
     {
-        // Reuse the entry profile validation and current authoritative HP/SP.
-        _ = EncodeAck(character, state);
-        uint hp = (uint)state.State.Hp;
-        uint sp = (uint)(state.Spirit?.Current ?? character.StarterKit!.Sp);
+        var map = EncodeAck(character, state);
+        var block = map.Payload.Span.Slice(2, ParameterSize);
         byte[] flags = { 0x10,0x11,0x24,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
-                         0x00,0x01,0x02,0x03,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D };
+                         0x00,0x01,0x02,0x03,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F };
         var parameters = new byte[1 + 5 * flags.Length];
         parameters[0] = (byte)flags.Length;
         for (int i = 0; i < flags.Length; i++)
         {
             int offset = 1 + 5 * i;
-            parameters[offset] = flags[i];
-            uint value = flags[i] switch { 0x10 => hp, 0x11 => sp, _ => 0u };
+            byte flag = flags[i];
+            parameters[offset] = flag;
+            int source = flag switch
+            {
+                0x10 => 144, // maximum HP, not current
+                0x11 => 148, // maximum SP, not current
+                0x24 => 152, // maximum LP (not implemented)
+                <= 0x0F => 20 + 8 * flag, // Total, after the 4-byte PureCharParam
+                _ => -1 // free-stat derived fields 12..1B remain inactive until P1-03
+            };
+            uint value = source < 0 ? 0u : BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(source, 4));
             BinaryPrimitives.WriteUInt32LittleEndian(parameters.AsSpan(offset + 1, 4), value);
         }
+        return new FiestaPacket(0x1035, parameters);
+    }
+
+    // Final parameter refresh after the client confirms its initial map load.
+    public static IReadOnlyList<FiestaPacket> EncodeInitialRefresh(OwnedCharacter character,
+        CombatCharacterState state)
+    {
+        var parameters = EncodeParameterRefresh(character, state);
+        uint hp = (uint)state.State.Hp;
+        uint sp = (uint)(state.Spirit?.Current ?? character.StarterKit!.Sp);
         var health = new byte[6];
         BinaryPrimitives.WriteUInt32LittleEndian(health, hp);
         BinaryPrimitives.WriteUInt16LittleEndian(health.AsSpan(4), 1);
@@ -151,7 +169,7 @@ public static class ZoneMapLoadCodec
         BinaryPrimitives.WriteUInt32LittleEndian(spirit, sp);
         return Array.AsReadOnly(new[]
         {
-            new FiestaPacket(0x1035, parameters),
+            parameters,
             new FiestaPacket(0x240E, health),
             new FiestaPacket(0x240F, spirit),
             new FiestaPacket(0x245F, new byte[4])
