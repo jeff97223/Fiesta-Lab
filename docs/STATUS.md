@@ -91,3 +91,6 @@ CI 48981667299 et Windows 48981667374 réussies sur df3c233. Le propriétaire ra
 
 ### Audit de longueur du chargement (12 décembre)
 CI 48988749828 et Windows 48988749898 réussies sur 78008ae. Les exports Zone.h et Zone.c confirment que la longueur native 244 inclut l'opcode, contrairement à la longueur du corps du codec C# (242). L'ajout proposé de deux octets de padding n'est pas corroboré ; conserver le codec et la montée de niveau inchangés. Preuve et réserves consignées dans M026 ; cause du délai réel non résolue. Mise à jour documentaire seulement.
+
+### Contrôle de non-régression des paramètres de progression (12 décembre)
+Lecture des structures natives et de la projection partagée : paramètres P1 incomplets, statistiques de base et HP/SP issus des tables de classe modifiables. Deux assertions ajoutées au scénario de progression hors admission (six statistiques, bornes XP, maxima HP/SP), 366 World attendus ; 115 Host et 73 Transport inchangés. Aucun changement moteur ou résolution du délai client démontrée. CI à confirmer. Voir M026.

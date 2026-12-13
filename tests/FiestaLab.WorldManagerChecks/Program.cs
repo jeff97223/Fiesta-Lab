@@ -585,6 +585,23 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span[19..])==10 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span[147..])==74,
           "level-up notification carries original parameter block");
+    // Gameplay projection regression: the class data is authoritative and editable.
+    // These checks exercise an offline earned-level fixture, not Zone admission.
+    var expectedLevelStats=classCatalog.Find(1,2)!;
+    int[] expectedLevelBases=[expectedLevelStats.Strength, expectedLevelStats.Constitution,
+        expectedLevelStats.Dexterity, expectedLevelStats.Intelligence, expectedLevelStats.Wisdom,
+        expectedLevelStats.MentalPower];
+    Check(Enumerable.Range(0,expectedLevelBases.Length).All(i=>
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span.Slice(19+8*i,4))
+            ==(uint)expectedLevelBases[i]),
+        "level-up projects all six original editable class base statistics");
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(levelPacket.Payload.Span.Slice(3,8))==10 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(levelPacket.Payload.Span.Slice(11,8))==40 &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span.Slice(147,4))
+            ==(uint)expectedLevelStats.MaxHp &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelPacket.Payload.Span.Slice(151,4))
+            ==(uint)expectedLevelStats.MaxSp,
+          "level-up projects original XP bounds and distinct maximum HP/SP");
     Check(advancementRoster.Disconnect(910,1,advancementRoute)==Outcome.Ok &&
           advancementStore.Load(91) is {Level:2,Experience:17,MaxHp:74}, "actual earned level persisted");
     var editedXp=CharacterExperienceCatalog.Parse("#table Common\n#record LevelLimit 3\n#table StatTable\n#columnname level NextExp\n#record 1 100\n#record 2 400\n#record 3 1000");
@@ -2455,7 +2472,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=364) throw new Exception("Unexpected check count");
+if(count!=366) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
