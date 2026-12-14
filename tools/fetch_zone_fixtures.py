@@ -142,3 +142,7 @@ print("Reviewed abnormal state save policies verified")
 fetch("9e2a598da3484545b5681eb154ca824b136b8d7b 3360780 ItemInfoServer.shn")
 fetch("b682a2ec51e99e2146296acdb49e873771014986 2562 ItemServerEquipTypeInfo.shn")
 print("Reviewed native item equip authority verified")
+
+# Bracelet upgrade profile, server-only; level zero is not zero bonus.
+fetch("faaf8d01906ed9af9ac15ded9ed101efc4dababc 1888 BRAccUpgradeInfo.shn")
+print("Reviewed native bracelet level-zero profiles verified")

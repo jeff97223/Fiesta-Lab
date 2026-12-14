@@ -65,7 +65,8 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         if(item is null||item.Lot!=1||catalog.Find(item.ItemId) is not {} def||
             !PlainEquipmentLayout.CanWear(def)||!catalog.CanEquip(item.ItemId,classId,level))return null;
         var rules=catalog.EquipmentRules;
-        if(def.ItemClass is 4 or 7&&rules is null)return null;
+        if(def.ItemClass is 4 or 7 or 38&&rules is null)return null;
+        if(def.ItemClass==38&&catalog.BraceletBase(def.Id) is null)return null;
         ushort slot=(ushort)def.EquipCode;
         if(requestedRing.HasValue&&(def.ItemClass!=4||!PlainEquipmentLayout.IsRingSlot(slot)||
             !PlainEquipmentLayout.IsRingSlot(requestedRing.Value)))return null;

@@ -13,6 +13,7 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? MaxPhysical { get; init; }
     public int? PhysicalArmour { get; init; }
     public int? ShieldAc { get; init; }
+    public int? BasicUpgradeIndex { get; init; }
     public int? MinMagic { get; init; }
     public int? MaxMagic { get; init; }
     public int? MagicArmour { get; init; }
@@ -42,6 +43,9 @@ public sealed class InventoryItemCatalog
     private IReadOnlyDictionary<int,bool>? dropPermissions;
     public ItemUseEffectCatalog? UseEffects { get; private set; }
     public NativeEquipmentRules? EquipmentRules { get; private set; }
+    public NativeBraceletUpgradeCatalog? BraceletUpgrades { get; private set; }
+    public NativeBraceletBonus? BraceletBase(ushort id)=>Find(id) is {ItemClass:38,BasicUpgradeIndex:int index}
+        ?BraceletUpgrades?.AtZero(index):null;
     public int Count => items.Count;
     public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
     public int ClassCount => classes.Count;
@@ -141,6 +145,8 @@ public sealed class InventoryItemCatalog
         if(File.Exists(Path.Combine(directory,"ItemServerEquipTypeInfo.shn")))
             catalog.EquipmentRules=NativeEquipmentRules.FromTables(catalog,
                 await Read("ItemInfoServer"),await Read("ItemServerEquipTypeInfo"));
+        if(File.Exists(Path.Combine(directory,"BRAccUpgradeInfo.shn")))
+            catalog.BraceletUpgrades=NativeBraceletUpgradeCatalog.FromTable(await Read("BRAccUpgradeInfo"));
         if(File.Exists(Path.Combine(directory,"ItemUseEffect.shn")))
             catalog.UseEffects=ItemUseEffectCatalog.FromTable(await Read("ItemUseEffect"));
         return catalog;
@@ -199,6 +205,7 @@ public sealed class InventoryItemCatalog
             };
             def = def with { MinPhysical = ReadOptional("MinWC"), MaxPhysical = ReadOptional("MaxWC"),
                 PhysicalArmour = ReadOptional("AC"), ShieldAc=ReadOptional("ShieldAC"), AttackRange = ReadOptional("Range"),
+                BasicUpgradeIndex=ReadOptional("BasicUpInx"),
                 MinMagic = ReadOptional("MinMA"), MaxMagic = ReadOptional("MaxMA"),
                 MagicArmour = ReadOptional("MR"), MagicAim = ReadOptional("MH"), MagicEvasion = ReadOptional("MB"),
                 Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),

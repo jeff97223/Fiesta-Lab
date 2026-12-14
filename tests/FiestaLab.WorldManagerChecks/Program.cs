@@ -425,6 +425,35 @@ try
     Check(ringGear.Ac==2*Math.Max(0,nativeRing.PhysicalArmour??0)&&ringGear.Mr==2*Math.Max(0,nativeRing.MagicArmour??0)&&
         ringGear.Aim==2*Math.Max(0,nativeRing.Aim??0)&&ringGear.Evasion==2*Math.Max(0,nativeRing.Evasion??0),
         "both equipped rings contribute their original flat parameters independently");
+    var braceletCatalog=itemCatalog.BraceletUpgrades??throw new InvalidDataException("Missing BRAccUpgradeInfo");
+    Check(braceletCatalog.Count==6&&Enumerable.Range(0,3).All(i=>braceletCatalog.AtZero(i)==new NativeBraceletBonus(888,0,888,0,0))&&
+        Enumerable.Range(3,3).All(i=>braceletCatalog.AtZero(i)==new NativeBraceletBonus(0,273,0,273,0)),
+        "all six original bracelet level-zero profiles preserve native WC/MA or AC/MR");
+    var originalBracelet=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .FirstOrDefault(d=>d is {ItemClass:38,EquipCode:14}&&PlainEquipmentLayout.CanWear(d)&&
+            nativeEquip.Profile(d.Id)==33&&itemCatalog.BraceletBase(d.Id) is not null&&
+            Enumerable.Range(1,31).Any(c=>itemCatalog.CanEquip(d.Id,c,Math.Max(1,d.RequiredLevel))))
+        ??throw new InvalidDataException("Missing original ordinary bracelet");
+    int braceletLevel=Math.Max(1,originalBracelet.RequiredLevel);
+    int braceletClass=Enumerable.Range(1,31).First(c=>itemCatalog.CanEquip(originalBracelet.Id,c,braceletLevel));
+    var braceletBag=new CharacterInventory(new[]{new CharacterItemCell(9,0,originalBracelet.Id,1)});
+    var braceletPlan=braceletBag.PlanEquip(0,itemCatalog,braceletClass,braceletLevel,1,out var braceletSlot,out var braceletConflicts);
+    var braceletAttr=Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(8,14,originalBracelet.Id,1));
+    var braceletCell=ZoneInventoryCodec.Cell(new(9,0),new(8,14),new CharacterItemCell(8,14,originalBracelet.Id,1),
+        c=>Na2016PlainStarterAttributes.Resolve(itemCatalog,c));
+    Check(braceletPlan is not null&&braceletSlot==14&&braceletConflicts.Count==0&&
+        braceletAttr is {Length:13}&&braceletAttr[12]==1&&braceletAttr.Sum(b=>(int)b)==1&&
+        braceletCell is {Opcode:0x3002}&&braceletCell.Payload.Length==18&&PlainEquipmentLayout.AvatarIndex(14)==-1,
+        "original bracelet uses dedicated slot and 13-byte cell with no avatar field");
+    var braceletGear=CharacterEquipmentParameters.FromInventory(braceletPlan!,itemCatalog);
+    var braceletBonus=itemCatalog.BraceletBase(originalBracelet.Id)!.Value;
+    Check(braceletGear.WcMin==Math.Max(0,originalBracelet.MinPhysical??0)+braceletBonus.Wc&&
+        braceletGear.WcMax==Math.Max(Math.Max(0,originalBracelet.MinPhysical??0),originalBracelet.MaxPhysical??0)+braceletBonus.Wc&&
+        braceletGear.MaMin==Math.Max(0,originalBracelet.MinMagic??0)+braceletBonus.Ma&&
+        braceletGear.Ac==Math.Max(0,originalBracelet.PhysicalArmour??0)+braceletBonus.Ac&&
+        braceletGear.Mr==Math.Max(0,originalBracelet.MagicArmour??0)+braceletBonus.Mr&&
+        braceletGear.ShieldAc==Math.Max(0,originalBracelet.ShieldAc??0)+braceletBonus.ShieldAc,
+        "bracelet level-zero upgrade adds exactly once to original flat stats");
     var effects=itemCatalog.UseEffects ?? throw new Exception("Missing original ItemUseEffect table");
     Check(effects.Count==240 && effects.DirectRecoveryCount==51 &&
         effects.Find("BestLowHpPotion")?.DirectRecovery==new ItemDirectRecovery(250,0) &&
@@ -3370,7 +3399,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=475) throw new Exception("Unexpected check count");
+if(count!=478) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
