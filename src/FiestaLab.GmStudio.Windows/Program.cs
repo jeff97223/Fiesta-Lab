@@ -13,7 +13,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         if (args.Contains("--smoke"))
         {
-            using var form = new MainForm();
+            using var form = new MainForm(restoreSettings: false);
             form.Shown += (_, _) => form.BeginInvoke(new Action(form.Close));
             Application.Run(form);
             return;
@@ -51,6 +51,12 @@ internal sealed class MainForm : Form
     private bool busy;
     private bool changing;
     private bool itemTable;
+    private readonly string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FiestaLab", "GMStudio", "workspace.json");
+    private readonly bool persistSettings;
+    private string? importFolder;
+    private readonly ViewHistory<ViewState> history = new(8, 2_500_000);
+    private sealed record ViewState(DataTable Table, string Details, TableRef? Source, string? DirectFile, bool ItemTable, IReadOnlyList<(TableRef Source, string Field, string Value)> Navigation, string Search, string? Column, bool Exact, ColumnFilter[] Conditions);
+    private bool restoringHistory;
     private TableRef? activeSource;
     private string? iconFolder;
     private IReadOnlyList<(TableRef Source, string Field, string Value)> navigation = [];
@@ -58,9 +64,10 @@ internal sealed class MainForm : Form
     private readonly List<ColumnFilter> conditions = [];
     private readonly Button advanced = new() { Text = "Filtres avancés (0)", AutoSize = true };
 
-    public MainForm()
+    public MainForm(bool restoreSettings = true)
     {
-        Text = "Fiesta GM Studio v0.3 — Data Explorer";
+        persistSettings = restoreSettings;
+        Text = "Fiesta GM Studio v0.4 — Data Explorer";
         Width = 1280; Height = 800; MinimumSize = new(900, 600);
         Font = new Font("Segoe UI", 10);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -77,12 +84,14 @@ internal sealed class MainForm : Form
         AddButton("Actualiser les sources", RefreshSources);
         AddButton("Fiche détaillée", ShowDetails);
         AddButton("Ouvrir résultat", OpenResult);
+        AddButton("Retour", GoBack);
         AddButton("Dossier Icon", ChooseIconFolder);
         AddButton("Comparer deux sources", CompareSources);
         AddButton("Exporter CSV", ExportCsv);
         AddButton("Copier ID", () => CopyField("ID"));
         AddButton("Copier InxName", () => CopyField("InxName"));
-        AddButton("&makeitem", MakeItem);
+        AddButton("Commandes GM", MakeItem);
+        AddButton("Oublier les chemins", ForgetSettings);
 
         var filter = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(6), WrapContents = true };
         filter.Controls.AddRange([search, column, exact, advanced]);
@@ -113,11 +122,51 @@ internal sealed class MainForm : Form
                     col.SortMode = DataGridViewColumnSortMode.Automatic;
                 }
         };
+        status.Text = "Ouvrir le catalogue SQLite ou un SHN. Aucun fichier original n'est modifié.";
+        if (restoreSettings) RestoreSettings();
         try { ReloadTables(); }
         catch (Exception ex) { status.Text = ex.Message; }
-        status.Text = "Ouvrir le catalogue SQLite ou un SHN. Aucun fichier original n'est modifié.";
+        if (restoreSettings && catalogue is not null && tables.Items.Count > 0)
+            Shown += (_, _) => { if (!busy && tables.Items.Count > 0) tables.SelectedIndex = 0; };
+        charset.SelectedIndexChanged += (_, _) => SaveSettings();
+        side.SelectedIndexChanged += (_, _) => SaveSettings();
+        version.Leave += (_, _) => SaveSettings();
     }
 
+    private void RestoreSettings()
+    {
+        try
+        {
+            var s = WorkspaceSettings.Load(settingsPath);
+            catalogue = s.Catalogue;
+            iconFolder = s.IconFolder;
+            importFolder = s.ImportFolder;
+            if (catalogue is not null && !File.Exists(catalogue))
+            {
+                status.Text = "Catalogue mémorisé introuvable : " + catalogue;
+                catalogue = null;
+            }
+            if (side.Items.Contains(s.Side)) side.SelectedItem = s.Side;
+            version.Text = s.Version ?? "NA2016";
+            charset.SelectedIndex = Math.Clamp(s.EncodingIndex, 0, charset.Items.Count - 1);
+        }
+        catch (Exception ex) { status.Text = "Préférences non chargées : " + ex.Message; }
+    }
+    private void SaveSettings()
+    {
+        if (!persistSettings) return;
+        try { new WorkspaceSettings(catalogue, iconFolder, importFolder, side.Text, version.Text, charset.SelectedIndex).Save(settingsPath); }
+        catch (Exception ex) { status.Text = "Préférences non enregistrées : " + ex.Message; }
+    }
+    private void ForgetSettings()
+    {
+        if (MessageBox.Show(this, "Oublier le catalogue et les dossiers mémorisés ? L'index importé et les originaux seront conservés.", "Préférences", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        catalogue = null; iconFolder = null; importFolder = null;
+        history.Clear(); directFile = null;
+        ReloadTables();
+        SetTable(new DataTable("Sources"), "Chemins oubliés ; index local conservé.");
+        history.Clear(); SaveSettings();
+    }
     private void AddButton(string label, Action action)
     {
         var button = new Button { Text = label, AutoSize = true };
@@ -133,6 +182,7 @@ internal sealed class MainForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _ = ExplorerData.Tables(dlg.FileName);
         catalogue = dlg.FileName;
+        SaveSettings();
         ReloadTables();
         if (tables.Items.Count > 0) tables.SelectedIndex = 0;
     }
@@ -166,7 +216,6 @@ internal sealed class MainForm : Form
     }
     private async void LoadTable(TableRef t)
     {
-        directFile = null;
         await RunWork(() => ExplorerData.Load(t), table => {
             SetTable(table, t.Details.Length == 0 ? t.Database : t.Details);
             activeSource = t;
@@ -188,17 +237,19 @@ internal sealed class MainForm : Form
             return (Table: table, Details: $"{file} | SHA256 {t.Sha256} | mode {t.Mode} | {t.Columns.Count(x => x.Interpretation == "raw-unverified")} colonne(s) brute(s)");
         }, result =>
         {
-            directFile = file; tables.ClearSelected();
+            changing = true; tables.ClearSelected(); changing = false;
             SetTable(result.Table, result.Details);
+            directFile = file;
             itemTable = Path.GetFileNameWithoutExtension(file).Equals("ItemInfo", StringComparison.OrdinalIgnoreCase);
         });
     }
     private async void ImportFolder()
     {
-        using var dlg = new FolderBrowserDialog { Description = "Dossier client ou serveur contenant les SHN" };
+        using var dlg = new FolderBrowserDialog { Description = "Dossier client ou serveur contenant les SHN", SelectedPath = importFolder ?? "" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string folder = dlg.SelectedPath, sourceSide = side.Text, sourceVersion = version.Text.Trim();
         if (sourceVersion.Length == 0) { Error(new ArgumentException("Renseigner la version.")); return; }
+        importFolder = folder; SaveSettings();
         var enc = SelectedEncoding();
         await RunWork(() =>
         {
@@ -212,7 +263,7 @@ internal sealed class MainForm : Form
             return result;
         }, results =>
         {
-            directFile = null; ReloadTables();
+            ReloadTables();
             var log = new DataTable("Import");
             log.Columns.Add("Fichier"); log.Columns.Add("État"); log.Columns.Add("Détail");
             foreach (var x in results) log.Rows.Add(x.File, x.Success ? x.Existing ? "Déjà indexé" : "Importé" : "Erreur", x.Message);
@@ -250,7 +301,6 @@ internal sealed class MainForm : Form
         }, result =>
         {
             identityIndex = result.idx;
-            directFile = null;
             SetTable(result.results, $"Index session : {result.idx.IndexedTables} tables, {result.idx.IndexedValues:N0} valeurs ; construction {result.buildMs} ms ; recherche {result.queryMs} ms ; {result.idx.Errors.Count} erreur(s)." +
                 (result.Truncated ? " Limite 5 000 correspondances." : ""));
             navigation = result.nav;
@@ -270,7 +320,6 @@ internal sealed class MainForm : Form
             return ExplorerData.Filter(data, hit.Value, cols[0].ColumnName, true);
         }, result =>
         {
-            directFile = null;
             changing = true; tables.ClearSelected(); changing = false;
             SetTable(result, $"{hit.Source.Label} | {hit.Field} = {hit.Value} | {hit.Source.Details}");
             activeSource = hit.Source;
@@ -280,23 +329,28 @@ internal sealed class MainForm : Form
 
     private void ChooseIconFolder()
     {
-        using var dlg = new FolderBrowserDialog { Description = "Dossier Icon du client Fiesta (atlas DDS)" };
-        if (dlg.ShowDialog(this) == DialogResult.OK) { iconFolder = dlg.SelectedPath; status.Text = "Dossier Icon : " + iconFolder; }
+        using var dlg = new FolderBrowserDialog { Description = "Dossier Icon du client Fiesta (atlas DDS)", SelectedPath = iconFolder ?? "" };
+        if (dlg.ShowDialog(this) == DialogResult.OK) { iconFolder = dlg.SelectedPath; SaveSettings(); status.Text = "Dossier Icon : " + iconFolder; }
     }
 
     private void ShowDetails()
     {
         if (grid.CurrentRow?.DataBoundItem is not DataRowView row) return;
-        using var dlg = new Form { Text = "Fiche — " + row.Row.Table.TableName, Size = new Size(850, 650), StartPosition = FormStartPosition.CenterParent };
+        string logical = activeSource is TableRef selected ? RelatedRecords.LogicalName(selected) :
+            directFile is not null ? Path.GetFileNameWithoutExtension(directFile) : "";
+        ShowRecord(row.Row, logical, details, 0);
+    }
+    private void ShowRecord(DataRow record, string logical, string provenance, int depth)
+    {
+        if (depth >= 8) { status.Text = "Limite de 8 fiches imbriquées ; fermer une fiche pour revenir."; return; }
+        using var dlg = new Form { Text = $"Fiche — {logical} — {RelatedRecords.Field(record, "Name") ?? RelatedRecords.Field(record, "InxName") ?? record.Table.TableName}", Size = new Size(950, 700), StartPosition = FormStartPosition.CenterParent };
         var body = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
             AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
             ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText };
-        body.DataSource = AdvancedQuery.Details(row.Row);
-        var source = new TextBox { Dock = DockStyle.Top, ReadOnly = true, Multiline = true, Height = 62, Text = details };
+        body.DataSource = AdvancedQuery.Details(record);
+        var source = new TextBox { Dock = DockStyle.Top, ReadOnly = true, Multiline = true, Height = 62, Text = provenance };
         var tabs = new TabControl { Dock = DockStyle.Fill };
         var raw = new TabPage("Champs originaux"); raw.Controls.Add(body); tabs.TabPages.Add(raw);
-        string logical = activeSource is TableRef selected ? RelatedRecords.LogicalName(selected) :
-            directFile is not null ? Path.GetFileNameWithoutExtension(directFile) : "";
         var rules = RelatedRecords.Rules(logical);
         var related = new TabPage("Données liées");
         var choices = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -318,7 +372,7 @@ internal sealed class MainForm : Form
             try
             {
                 using var data = ExplorerData.Load(choice.Source);
-                var result = RelatedRecords.Match(row.Row, choice.Rule, choice.Source, data);
+                var result = RelatedRecords.Match(record, choice.Rule, choice.Source, data);
                 relationGrid.DataSource = result.Rows;
                 foreach (DataGridViewColumn col in relationGrid.Columns)
                     if (result.Rows.Columns.Contains(col.DataPropertyName)) col.HeaderText = result.Rows.Columns[col.DataPropertyName]!.Caption;
@@ -328,17 +382,32 @@ internal sealed class MainForm : Form
             }
             catch (Exception e) { relationGrid.DataSource = null; message.Text = e.Message; }
         };
+        var openRelated = new Button { Dock = DockStyle.Bottom, Text = "Ouvrir la fiche liée (double-clic)", Height = 32 };
+        void FollowRelation()
+        {
+            if (choices.SelectedItem is RelationChoice choice && relationGrid.CurrentRow?.DataBoundItem is DataRowView relatedRow)
+                ShowRecord(relatedRow.Row, RelatedRecords.LogicalName(choice.Source), choice.Source.Label + " | " + choice.Source.Details + " | " + choice.Source.Database, depth + 1);
+        }
+        openRelated.Click += (_, _) => FollowRelation();
+        relationGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) FollowRelation(); };
+        related.Controls.Add(openRelated);
+        if (choices.Items.Count > 0) choices.SelectedIndex = 0;
+        var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
+        var commandButton = new Button { Text = "Commandes GM", AutoSize = true };
+        commandButton.Click += (_, _) => ShowCommands(record, logical, dlg);
+        var close = new Button { Text = "Retour / Fermer", AutoSize = true, DialogResult = DialogResult.Cancel };
+        tools.Controls.AddRange([commandButton, close]);
         // Raw icon references from an explicitly selected source are also supported.
-        if (RelatedRecords.Field(row.Row, "IconFile") is not null)
+        if (RelatedRecords.Field(record, "IconFile") is not null)
         {
             var icon = new PictureBox { Dock = DockStyle.Right, Width = 100, SizeMode = PictureBoxSizeMode.Zoom };
             var iconInfo = new Label { Dock = DockStyle.Bottom, Height = 44 };
             raw.Controls.Add(icon); raw.Controls.Add(iconInfo);
-            TryIcon(row.Row, icon, iconInfo);
+            TryIcon(record, icon, iconInfo);
             dlg.FormClosed += (_, _) => icon.Image?.Dispose();
         }
         dlg.FormClosed += (_, _) => preview.Image?.Dispose();
-        dlg.Controls.Add(tabs); dlg.Controls.Add(source); dlg.ShowDialog(this);
+        dlg.Controls.Add(tabs); dlg.Controls.Add(source); dlg.Controls.Add(tools); dlg.CancelButton = close; dlg.ShowDialog(this);
     }
     private sealed record RelationChoice(RelationRule Rule, TableRef Source)
     {
@@ -430,7 +499,7 @@ internal sealed class MainForm : Form
                 catch (Exception ex) { results.Rows.Add(source.Label, "ERREUR", ex.Message, "", "", "", -1); }
             }
             return (results, false, nav);
-        }, result => { directFile = null; SetTable(result.Item1, result.Item2 ? "Recherche globale limitée à 5 000 résultats. Affiner la recherche." : "Recherche globale terminée."); navigation = result.Item3; });
+        }, result => { SetTable(result.Item1, result.Item2 ? "Recherche globale limitée à 5 000 résultats. Affiner la recherche." : "Recherche globale terminée."); navigation = result.Item3; });
     }
     private async void CompareSources()
     {
@@ -461,7 +530,7 @@ internal sealed class MainForm : Form
             using var l = ExplorerData.Load(left);
             using var r = ExplorerData.Load(right);
             return ExplorerData.CompareRows(l, r, field, input);
-        }, result => { directFile = null; SetTable(result, $"A : {left.Label} | B : {right.Label} | {field}={input}"); });
+        }, result => { SetTable(result, $"A : {left.Label} | B : {right.Label} | {field}={input}"); });
     }
     private async Task RunWork<T>(Func<T> work, Action<T> success)
     {
@@ -475,12 +544,36 @@ internal sealed class MainForm : Form
     private string details = "";
     private void SetTable(DataTable table, string description)
     {
+        if (!restoringHistory && current is not null)
+        {
+            var snapshot = new ViewState(current, details, activeSource, directFile, itemTable, navigation,
+                search.Text, (column.SelectedItem as FieldChoice)?.Key, exact.Checked, conditions.ToArray());
+            if (!history.Push(snapshot, (long)current.Rows.Count * Math.Max(1, current.Columns.Count))) history.Clear();
+        }
         changing = true;
-        current = table; details = description; itemTable = false; activeSource = null; navigation = []; search.Clear(); conditions.Clear(); advanced.Text = "Filtres avancés (0)";
+        current = table; details = description; itemTable = false; activeSource = null; directFile = null; navigation = []; search.Clear(); conditions.Clear(); advanced.Text = "Filtres avancés (0)";
         column.Items.Clear(); column.Items.Add(new FieldChoice(null, "Toutes les colonnes"));
         foreach (DataColumn c in table.Columns) if (c.ColumnName != "__gm_hit") column.Items.Add(new FieldChoice(c.ColumnName, c.Caption));
         column.SelectedIndex = 0; changing = false;
         ApplyFilter();
+    }
+    private void GoBack()
+    {
+        if (!history.TryPop(out var previous)) { status.Text = "Aucun historique de consultation."; return; }
+        restoringHistory = true;
+        try
+        {
+            changing = true; tables.ClearSelected(); changing = false;
+            SetTable(previous.Table, previous.Details);
+            changing = true;
+            activeSource = previous.Source; directFile = previous.DirectFile; itemTable = previous.ItemTable; navigation = previous.Navigation;
+            search.Text = previous.Search; exact.Checked = previous.Exact; conditions.AddRange(previous.Conditions);
+            advanced.Text = $"Filtres avancés ({conditions.Count})";
+            foreach (FieldChoice f in column.Items)
+                if (f.Key == previous.Column) { column.SelectedItem = f; break; }
+            changing = false; ApplyFilter();
+        }
+        finally { restoringHistory = false; changing = false; }
     }
     private sealed record FieldChoice(string? Key, string Label) { public override string ToString() => Label; }
     private void QueueFilter() { if (!changing) { debounce.Stop(); debounce.Start(); } }
@@ -518,11 +611,50 @@ internal sealed class MainForm : Form
     }
     private void MakeItem()
     {
-        // Restrict to actual ItemInfo tables, not arbitrary fields or search hits.
-        bool item = itemTable;
-        string name = Field("InxName");
-        if (item && name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
-            Clipboard.SetText("&makeitem " + name);
-        else status.Text = "Sélectionner un objet ItemInfo dont l'InxName est non ambigu et sans espace.";
+        if (grid.CurrentRow?.DataBoundItem is not DataRowView row) return;
+        string logical = activeSource is TableRef selected ? RelatedRecords.LogicalName(selected) :
+            directFile is not null ? Path.GetFileNameWithoutExtension(directFile) : "";
+        ShowCommands(row.Row, logical, this);
+    }
+    private void ShowCommands(DataRow row, string logical, IWin32Window owner)
+    {
+        bool item = logical.Equals("ItemInfo", StringComparison.OrdinalIgnoreCase);
+        bool map = logical.Equals("MapInfo", StringComparison.OrdinalIgnoreCase);
+        bool npc = logical.Equals("ShineNPC", StringComparison.OrdinalIgnoreCase);
+        if (!item && !map && !npc)
+        {
+            MessageBox.Show(owner, "Commandes disponibles sur ItemInfo, MapInfo et ShineNPC.", "GM Studio");
+            return;
+        }
+        using var dlg = new Form { Text = item ? "Préparer &makeitem" : "Préparer &linkto", Size = new Size(650, 310), StartPosition = FormStartPosition.CenterParent };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(12), WrapContents = true };
+        var note = new Label { Dock = DockStyle.Top, Height = 66, Padding = new(8), Text = item
+            ? "ID recommandé. Quantité limitée au MaxLot de cette source. Le serveur vérifie aussi le type, l'autorisation et le sac."
+            : "Coordonnées brutes de la source, à confirmer. Le serveur doit connaître la carte et valider la position." };
+        var preview = new TextBox { Dock = DockStyle.Top, ReadOnly = true };
+        var copy = new Button { Text = "Copier la commande", Dock = DockStyle.Bottom, Height = 38 };
+        var mode = new CheckBox { Text = "Utiliser ID", Checked = true, AutoSize = true };
+        var quantity = new NumericUpDown { Minimum = 1, Maximum = Math.Max(1, int.TryParse(RelatedRecords.Field(row, "MaxLot"), out int max) ? max : 1), Value = 1, Width = 90 };
+        var x = new TextBox { Width = 120, Text = RelatedRecords.Field(row, map ? "RegenX" : "Coord-X") ?? "" };
+        var y = new TextBox { Width = 120, Text = RelatedRecords.Field(row, map ? "RegenY" : "Coord-Y") ?? "" };
+        string mapName = RelatedRecords.Field(row, map ? "MapName" : "Map") ?? "";
+        if (item) flow.Controls.AddRange([mode, new Label { Text = "Quantité", AutoSize = true }, quantity]);
+        else flow.Controls.AddRange([new Label { Text = mapName + "   X", AutoSize = true }, x, new Label { Text = "Y", AutoSize = true }, y]);
+        void Update()
+        {
+            try
+            {
+                preview.Text = item ? GmCommands.MakeItem(row, (int)quantity.Value, mode.Checked)
+                    : GmCommands.LinkTo(mapName, int.Parse(x.Text, System.Globalization.CultureInfo.InvariantCulture),
+                        int.Parse(y.Text, System.Globalization.CultureInfo.InvariantCulture));
+                copy.Enabled = true;
+            }
+            catch (Exception ex) { preview.Text = ex.Message; copy.Enabled = false; }
+        }
+        mode.CheckedChanged += (_, _) => Update(); quantity.ValueChanged += (_, _) => Update();
+        x.TextChanged += (_, _) => Update(); y.TextChanged += (_, _) => Update();
+        copy.Click += (_, _) => { if (copy.Enabled) { Clipboard.SetText(preview.Text); dlg.Close(); } };
+        dlg.Controls.Add(preview); dlg.Controls.Add(flow); dlg.Controls.Add(note); dlg.Controls.Add(copy);
+        Update(); dlg.ShowDialog(owner);
     }
 }

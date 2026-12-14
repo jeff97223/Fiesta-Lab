@@ -185,6 +185,28 @@ try
     Check(ExplorerData.Filter(data, "1250", "ID", true).Rows.Count == 1, "exact ID");
     Check(ExplorerData.Filter(data, "125", "ID", true).Rows.Count == 0, "not substring");
     Check(Hash(db) == hash, "catalogue unchanged");
+    var history = new ViewHistory<string>(2, 5);
+    Check(history.Push("a",2) && history.Push("b",2) && history.Push("c",2) && history.Count == 2, "history bounded");
+    Check(history.TryPop(out var latest) && latest == "c" && history.TryPop(out var previous) && previous == "b" && !history.TryPop(out _), "history LIFO");
+    Check(!history.Push("large",6), "history weight cap");
+    string pref = Path.Combine(root,"prefs","workspace.json");
+    Check(WorkspaceSettings.Load(pref) == new WorkspaceSettings(), "default workspace");
+    var workspace = new WorkspaceSettings(db, root, root, "Client", "test", 2);
+    workspace.Save(pref);
+    Check(WorkspaceSettings.Load(pref) == workspace, "workspace round trip");
+    (workspace with { Catalogue = null }).Save(pref);
+    Check(WorkspaceSettings.Load(pref).Catalogue is null, "workspace atomic replacement");
+    var itemData = data.Copy(); itemData.Columns.Add("MaxLot", typeof(int)); itemData.Rows[0]["MaxLot"] = 20;
+    Check(GmCommands.MakeItem(itemData.Rows[0], 5, true) == "&makeitem 1250 5", "GM item ID");
+    Check(GmCommands.MakeItem(itemData.Rows[0], 1, false) == "&makeitem ShortBow 1", "GM InxName");
+    try { GmCommands.MakeItem(itemData.Rows[0], 21, true); throw new Exception("maxlot accepted"); } catch (ArgumentException) { checks++; }
+    itemData.Rows[0]["InxName"] = "1251";
+    try { GmCommands.MakeItem(itemData.Rows[0], 1, false); throw new Exception("numeric name accepted"); } catch (ArgumentException) { checks++; }
+    Check(GmCommands.LinkTo("RouN",4700,5748) == "&linkto RouN 4700 5748", "GM link syntax");
+    try { GmCommands.LinkTo("RouN", -1, 0); throw new Exception("negative coords accepted"); } catch (ArgumentException) { checks++; }
+    try { GmCommands.LinkTo("RouN other", 0, 0); throw new Exception("space accepted"); } catch (ArgumentException) { checks++; }
+    Check(Hash(db) == hash, "workspace and commands leave catalogue unchanged");
+
     var rule = RelatedRecords.Rules("ItemInfo").Single(r => r.Target == "ItemInfoServer");
     var relatedData = data.Clone();
     relatedData.Rows.Add(1250L, "ShortBow", "matching");
