@@ -12,19 +12,23 @@ public sealed class FieldPopulationSource
     private readonly MobCatalog mobs;
     private readonly MobWeaponCatalog weapons;
     private readonly Func<FieldDefinition,bool>? enableNormalMagic;
+    private readonly AbnormalStateCatalog? curseCatalog;
+    private readonly AbnormalStateSavePolicies? cursePolicies;
     private readonly Dictionary<int,FieldPopulationBinding> byId;
     public IReadOnlyList<FieldPopulationBinding> Bindings {get;}
     public IReadOnlyList<string> UnboundFiles {get;}
     public int AvailableCount => Bindings.Count(b=>b.Filename is not null);
 
     public FieldPopulationSource(string folder,FieldCatalog fields,MobCatalog mobs,MobWeaponCatalog weapons,
-        Func<FieldDefinition,bool>? enableNormalMagic=null)
+        Func<FieldDefinition,bool>? enableNormalMagic=null,
+        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null)
     {
         this.folder=Path.GetFullPath(folder);
         ArgumentNullException.ThrowIfNull(fields);
         this.mobs=mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons=weapons ?? throw new ArgumentNullException(nameof(weapons));
         this.enableNormalMagic=enableNormalMagic;
+        this.curseCatalog=curseCatalog;this.cursePolicies=cursePolicies;
         var files=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(string path in Directory.EnumerateFiles(this.folder))
         {
@@ -51,7 +55,7 @@ public sealed class FieldPopulationSource
         if(binding.Filename is null)throw new FileNotFoundException("No bound MobRegen file",binding.Field.ClientMap);
         var plan=MobRegenPlan.Load(Path.Combine(folder,binding.Filename),mobs,weapons,
             unchecked(seed*16777619u ^ (uint)runtimeId),firstId,maxPopulation,
-            enableNormalMagic?.Invoke(binding.Field)==true);
+            enableNormalMagic?.Invoke(binding.Field)==true,curseCatalog,cursePolicies);
         if(!plan.MapName.Equals(binding.Field.ClientMap,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Regeneration map mismatch");
         return plan;

@@ -32,7 +32,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         bool EnableNormalMagic(FieldDefinition field)=>includeAdjacent &&
             field.ClientMap.Equals("EchoCave",StringComparison.OrdinalIgnoreCase);
         var source = new FieldPopulationSource(Path.Combine(root, "MobRegen"),
-            data.Fields, data.Mobs, data.Weapons,EnableNormalMagic);
+            data.Fields, data.Mobs, data.Weapons,EnableNormalMagic,
+            data.AbnormalStates,data.AbnormalStatePolicies);
         var population = source.LoadPlan(town);
         var nav = EmuZoneBlockNavigation.Load(town, Path.Combine(root, "BlockInfo", "RouN.shbd"));
         byte[]? Attributes(InitialItemCell cell) => data.InventoryItems is { } items
@@ -101,6 +102,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         // Independent random draws for magic hit and damage. Explicit seed only
         // for reproducible integration tests; the normal runtime uses fresh draws.
         var magicRandom = combatSeed is int seed ? new Random(seed) : Random.Shared;
+        // Independent status draws preserve existing hit/damage and loot sequences.
+        var curseRandom=combatSeed is int curseSeed ? new Random(unchecked(curseSeed^0x5a17c9e3)) : new Random();
+        CatalogCombatWorld? combatWorld=null;
         AccountCharacterRoster? roster = null;
         (CharacterClassStats Stats, CharacterInventory Inventory, byte Class, FreeStatEffects FreeEffects) Loadout(TargetIdentity id) =>
             roster?.CombatLoadout(id) ?? throw new InvalidDataException("Missing authoritative combat loadout");
@@ -169,6 +173,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             // Reuse the existing bounded A* and fair per-map scheduler (M019-M021).
             // Each map owns its planner; preserve the original collision/visibility delegate.
             var navigation = new EmuZonePathNavigation(grid);
+            bool enableCurse=EnableNormalMagic(field) && data.AbnormalStates is not null && data.AbnormalStatePolicies is not null;
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,navigation,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
                     new(3,10,5),new(2,5),1),
@@ -176,7 +181,12 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000),
                 rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??
                     throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id),
-                playerMagicDefense:EnableNormalMagic(field)?MagicDefense:null);
+                playerMagicDefense:EnableNormalMagic(field)?MagicDefense:null,
+                curseCatalog:enableCurse?data.AbnormalStates:null,
+                curseImpact:enableCurse?(victim,profile,roll,now)=>
+                    (combatWorld ?? throw new InvalidOperationException("Missing authoritative combat world"))
+                        .ApplyMobTbCurse(victim,profile,roll,now):null,
+                curseRoll:enableCurse?()=>curseRandom.Next(1000):null);
         },portalPlan,selected,(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)
@@ -197,6 +207,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 $"ordinary gates {gateCount}; routable gates {routable} (prepared maps only)");
         });
         var world = assembly.World;
+        combatWorld=world;
         var runtime = ServerRuntime.Compose(data,integrity,world,persistenceDirectory,
             new LoginWorld(1,"FiestaLab",6),worldPort,
             id=>world.IsRegistered(id) ? zonePort : null,Attributes,10000,autosaveIntervalTenths);

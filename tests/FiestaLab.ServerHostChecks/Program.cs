@@ -673,9 +673,20 @@ try
     Check(echoPlan.Slots.Count==70 &&
         echoPlan.Slots.Count(e=>e.MobName=="Ec_PhinoFlie")==61 &&
         echoPlan.Slots.Count(e=>e.MobName=="BigPhinoFlie")==1 &&
-        echoPlan.Exclusions.Where(e=>e.MobName=="Ec_ArchMageBook").Sum(e=>e.Count)==35 &&
-        two.PlacementReports[echoId].Spawned+two.PlacementReports[echoId].Failures.Count==70,
-        "Echo Cave enables 62 original pure magical slots while preserving 35 cursed exclusions");
+        echoPlan.Exclusions.Where(e=>e.MobName=="Ec_ArchMageBook").Sum(e=>e.Count)==35,
+        "Echo Cave without curse tables preserves the 35 cursed exclusions");
+    var echoCurseSource=new FieldPopulationSource(Path.Combine(dataDirectory,"MobRegen"),
+        rt.Data.Fields,rt.Data.Mobs,rt.Data.Weapons,f=>f.ClientMap=="EchoCave",states,savePolicies);
+    var echoCursePlan=echoCurseSource.LoadPlan(echoId);
+    Check(echoCursePlan.DeclaredPopulation==469 && echoCursePlan.Slots.Count==105 &&
+        echoCursePlan.Slots.Count(s=>s.MobName=="Ec_ArchMageBook")==35 &&
+        echoCursePlan.Exclusions.Sum(e=>e.Count)==364 &&
+        two.PlacementReports[echoId].Spawned+two.PlacementReports[echoId].Failures.Count==105,
+        "curse-aware host admits all 35 original book slots while accounting for mineral exclusions and placement");
+    Check(MobMagicalStrikeProfiles.SupportsCurse(nativeBook,bookWeapon,states,savePolicies) &&
+        !MobMagicalStrikeProfiles.SupportsCurse(nativeBook,bookWeapon,states,null) &&
+        !MobMagicalStrikeProfiles.SupportsCurse(nativeBook,bookWeapon with {StatusName="UnknownState"},states,savePolicies),
+        "population admission requires valid native state and save policy tables");
     // All directed links in the four-map profile are bound, including the
     // returns. Use independent characters at actual gate coordinates to avoid
     // inventing a walk or changing saved character state by teleportation.
@@ -1157,7 +1168,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 255) throw new InvalidOperationException("Unexpected check count");
+    if (count != 257) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

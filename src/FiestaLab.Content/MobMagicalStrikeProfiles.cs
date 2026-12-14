@@ -18,6 +18,20 @@ public static class MobMagicalStrikeProfiles
         catch(ArgumentException){return false;}
     }
 
+    // Population admission must use the same validated profile as the map.
+    public static bool SupportsCurse(MobDefinition mob,MobAttackDefinition? weapon,
+        AbnormalStateCatalog? catalog,AbnormalStateSavePolicies? policies)
+    {
+        if(weapon is null || catalog is null || policies is null) return false;
+        try
+        {
+            _=CreateWithCurse(mob,weapon,catalog,out var curse);
+            _=MobTimingProfiles.CreateMagical(weapon);
+            return policies.Find(curse.SaveType) is not null;
+        }
+        catch(ArgumentException){return false;}
+    }
+
     // Only the map's explicit curse-aware path may consume a nonzero status row.
     internal static MagicalAttackProfile CreateWithCurse(MobDefinition mob,MobAttackDefinition weapon,
         AbnormalStateCatalog catalog,out FlatTbCurseProfile curse)
