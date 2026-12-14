@@ -19,6 +19,23 @@ M009 amonts ; M010 noyau, transferts, données, XP ; M011 IA ; M012 combat ; M01
 
 Bibliothèque originale privée : utiliser les références autorisées du projet ChatGPT. Les localisateurs historiques restent dans [l'index avant consolidation](https://github.com/jeff97223/Fiesta-Lab/blob/88ca73a721762e5e60e03bb20a407ca0560668c0/docs/PROJECT-INDEX.md) et [l'ancienne feuille de route](https://github.com/jeff97223/Fiesta-Lab/blob/88ca73a721762e5e60e03bb20a407ca0560668c0/docs/ROADMAP-001.md). Les exports Zone.h/c sont ceux de notre Zone NA2016 (origine confirmée par le propriétaire le 9 décembre ; empreinte/build à vérifier si nécessaire). Aucun déplacement d'archive.
 
+## Bibliothèque privée Google Drive
+[Racine Fiesta Lab](https://drive.google.com/drive/folders/1WklWARMGWPFyyFS6Hdlxp9umN6ULWFKm) — classement vérifié le 14 décembre 2026. Utiliser les identifiants Drive, stables lors des déplacements observés, et les dossiers ciblés ; ne pas parcourir toute la bibliothèque par défaut.
+
+| Catégorie | Dossier |
+|---|---|
+| 01 — Références officielles du jeu | [NA2016, CN2012, TW2008, Fiesta_Files](https://drive.google.com/drive/folders/1vMIyCSyj4P7QgIs0mpuOxhHvSIPzZQew) |
+| 02 — Décompilations et reverse engineering | [C/H, index natif, archives RE](https://drive.google.com/drive/folders/1DrqNcaTuIMfmvVup7ef-j69tzpvk1xda) |
+| 03 — Émulateurs et projets externes | [Astra, Shine Engine, Estrella, Zepheus, DragonFiesta](https://drive.google.com/drive/folders/10bdTk7SwzwJx0z-J4I9HIRDHEXkMASJp) |
+| 04 — Données et catalogues | [Exports SHN](https://drive.google.com/drive/folders/1gb0nOaM0egPxwpOSIGRl3S41Z-PDULo1) |
+| 05 — Outils techniques | [SHN Editor, Launchers, Shine Tools, utilitaires, scripts](https://drive.google.com/drive/folders/1NPHhXA7P-as7K2-Ycj6wd0P3S6ksHSvt) |
+| 06 — Documentation et analyses | [Audits, documentation du jeu, protocole, registres](https://drive.google.com/drive/folders/1UmR5D0wZ7GrCq5emsnVoNBsxwnhzc-T_) |
+| 07 — Développement Fiesta Lab | [Versions, livraisons, tests et validations](https://drive.google.com/drive/folders/1SP2TDnPamDU1O1PG1S1CJzxhmdodvzvx) |
+| 08 — Archives historiques | [Collectes, missions, journaux, sauvegardes](https://drive.google.com/drive/folders/11CZURfTBZ2Id7sr-IrQ9CnIL3C4wCZ_r) |
+
+### Données SHN (04)
+[NA2016_SHN_Exports](https://drive.google.com/drive/folders/101PI_avv-PChTF6_1V4H02WlTRlAlD_M) : [Catalogue actuel](https://drive.google.com/drive/folders/1whIpwSBRbPAFhRAugbVQ1h9t7aLzhsMq) ([v13.3](https://drive.google.com/file/d/1l8GJPaISs7Mpcpl1GWcq-ahJyaU7fnn1/view)), [Exports CSV](https://drive.google.com/drive/folders/15gR98F61i3x7Sstk41QtxxW_-WNSr868) (28), [Audits](https://drive.google.com/drive/folders/117KXkGYaa1h7owynEuOEBte49cfgnVCa) (1), [Versions précédentes](https://drive.google.com/drive/folders/1WycvWjaNUdr2XF-mqIvuVjzdaqY10j9s) (16). Les 46 fichiers ont été retrouvés après déplacement ; leurs identifiants sont conservés. Le propriétaire a supprimé l'ancien dossier de captures d'écran, devenu inutile. Contrôle du classement, pas nouvel audit d'intégrité des contenus.
+
 ## Accès ciblé aux décompilations NA2016
 Les originaux C/H restent dans la bibliothèque privée ; ne pas charger leur intégralité dans le contexte. Si montés localement, rechercher par nom de symbole avec rg ou un script, puis lire uniquement les plages utiles. Sinon utiliser la recherche exacte dans le fichier, puis lecture ciblée. Les localisateurs ci-dessous concernent les exports actuellement disponibles ; vérifier le symbole si les lignes divergent.
 
