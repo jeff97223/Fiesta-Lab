@@ -328,3 +328,5 @@ Chantier-13c3b1 | full | 2026-12-14 | player sight snapshots and generation-awar
 Chantier-13c3b2 | full | 2026-12-14 | loaded session player sight and integration checks
 
 Chantier-13c3c1 | full | 2026-12-14 | shared simulation scheduler and deterministic gameplay leases
+
+Chantier-13c3c2 | full | 2026-12-14 | shared scheduler integration and sampled tick deadline

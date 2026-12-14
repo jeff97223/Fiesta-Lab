@@ -88,6 +88,26 @@ try
         Check(attachedScheduler.TryAdvance() && attachedScheduler.LastTick==41,
             "attached world resumes on the next deadline");
     }
+    var sampledTime=new ManualSimulationTime();
+    var sampledTicks=new List<int>();
+    var sampledScheduler=new SharedSimulationScheduler(now=>{
+        sampledTicks.Add(now);return Array.Empty<MapCombatTick>();
+    },sampledTime);
+    using(var sampledLease=sampledScheduler.EnterGameplay())
+    {
+        sampledTime.Advance(TimeSpan.FromMilliseconds(100));
+        int sampledDeadline=sampledScheduler.NowTenths;
+        sampledTime.Advance(TimeSpan.FromMilliseconds(100));
+        Check(sampledScheduler.TryAdvance(sampledDeadline) &&
+            sampledScheduler.LastTick==1 && sampledScheduler.NowTenths==2 &&
+            !sampledScheduler.TryAdvance(sampledDeadline) &&
+            sampledScheduler.TryAdvance() && sampledTicks.SequenceEqual(new[]{1,2}),
+            "dispatcher keeps one exact sampled deadline across world and player processing");
+        bool futureRejected=false;
+        try{_ = sampledScheduler.TryAdvance(3);}catch(ArgumentOutOfRangeException){futureRejected=true;}
+        Check(futureRejected && sampledScheduler.LastTick==2 && !sampledScheduler.Faulted,
+            "unelapsed deadline is refused without faulting or advancing world");
+    }
     int failedWorldCalls=0;
     var faultScheduler=new SharedSimulationScheduler(_=>{
         failedWorldCalls++;throw new IOException("synthetic partially applied world tick");
@@ -1225,7 +1245,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 266) throw new InvalidOperationException("Unexpected check count");
+    if (count != 268) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -229,7 +229,8 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     Console.WriteLine("Appuyez sur Ctrl+C pour arreter le serveur.");
 
     const ushort seed = 1;
-    var clock = new SerialSimulationClock();
+    var scheduler = new SharedSimulationScheduler(runtime.World.Tick,
+        previousWorldTick: runtime.World.LastTickTenths);
     try
     {
         await SerialHostLoop.RunAsync(
@@ -248,14 +249,12 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                     (socket, entry, token) => zoneAdmissionLoader.AdmitAsync(socket, entry, token, Console.Error.WriteLine),
                     async (w, z, session, _, token) =>
                     {
-                        IReadOnlyList<MapCombatTick> frame = Array.Empty<MapCombatTick>();
-                        clock.Resume();
-                        try
+                        using (scheduler.EnterGameplay())
                         {
                             var gameplay = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                                () => clock.NowTenths, now => { frame = runtime.World.Tick(now); }, token,
+                                () => scheduler.NowTenths, now => { _ = scheduler.TryAdvance(now); }, token,
                                 portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
-                                combatFrames: () => frame, previousWorldTick: runtime.World.LastTickTenths,
+                                combatFrames: () => scheduler.Frames, previousWorldTick: scheduler.LastTick,
                                 afterWorldTick: () =>
                                 {
                                     var saved = runtime.Autosave.Advance();
@@ -271,7 +270,6 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                             Console.WriteLine("Fin gameplay : " + gameplay.End +
                                 (gameplay.Opcode is ushort op ? $" (opcode 0x{op:X4})" : ""));
                         }
-                        finally { clock.Pause(); }
                     },
                     serverToken, loginDiagnostic);
                 Console.WriteLine("Session terminee : " + sessionResult);

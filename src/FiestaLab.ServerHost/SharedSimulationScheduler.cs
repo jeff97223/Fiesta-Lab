@@ -44,12 +44,15 @@ public sealed class SharedSimulationScheduler
 
     // One global tick for a given elapsed deadline. Repeated polls by
     // different sessions do not replay AI, expiration, or combat.
-    public bool TryAdvance()
+    public bool TryAdvance()=>TryAdvance(NowTenths);
+
+    // The dispatcher may already have sampled its deadline for the
+    // session actions. Advance exactly that sample, not a second read.
+    public bool TryAdvance(int now)
     {
         EnsureAvailable();
-        if(active==0)return false;
-        int now=NowTenths;
-        if(now<=LastTick)return false;
+        if(now<0 || now>NowTenths)throw new ArgumentOutOfRangeException(nameof(now));
+        if(active==0 || now<=LastTick)return false;
         advancing=true;
         try
         {
