@@ -31,7 +31,7 @@ try
     }, json));
     if (args[0] == "dump")
         foreach (var row in table.Rows)
-            Console.WriteLine(JsonSerializer.Serialize(row.Cells.Select(c => c.Value(encoding)).ToArray(), json));
+            Console.WriteLine(JsonSerializer.Serialize(row.Cells.Select(c => c.Value(encoding) is float f ? (object)(double)f : c.Value(encoding)).ToArray(), json));
     return 0;
 }
 catch (Exception e)

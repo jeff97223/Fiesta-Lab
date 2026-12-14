@@ -5,6 +5,62 @@ using FiestaLab.GmStudio.Data;
 using FiestaLab.GmStudio.Shn;
 using Microsoft.Data.Sqlite;
 
+
+if (args.Length != 0)
+{
+    if (args.Length != 3 || args[0] != "real")
+        throw new ArgumentException("Usage: real CATALOGUE_SQLITE ITEMINFO_SHN");
+    string dbFile = args[1], shnFile = args[2];
+    string dbBefore = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dbFile)));
+    string shnBefore = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(shnFile)));
+    string work = Path.Combine(Path.GetTempPath(), "gmstudio-real-" + Guid.NewGuid());
+    Directory.CreateDirectory(work);
+    try
+    {
+        var catalogue = ExplorerData.Load(ExplorerData.Tables(dbFile).Single(t => t.Name == "ItemInfo"));
+        var shn = ShnReader.ReadFile(shnFile);
+        var direct = ExplorerData.FromShn(shn);
+        if (catalogue.Rows.Count != direct.Rows.Count || catalogue.Columns.Count != direct.Columns.Count - 1)
+            throw new Exception("ItemInfo shape differs");
+        var oldRows = catalogue.Rows.Cast<System.Data.DataRow>().ToArray();
+        var newRows = direct.Rows.Cast<System.Data.DataRow>().ToArray();
+        long cells = 0;
+        for (int i = 0; i < oldRows.Length; i++)
+            for (int j = 0; j < catalogue.Columns.Count; j++)
+            {
+                object left = oldRows[i][j], right = newRows[i][j + 1];
+                bool equal = left is string ls && right is string rs ? ls == rs :
+                    left is not string && right is not string && Convert.ToDouble(left, System.Globalization.CultureInfo.InvariantCulture) ==
+                    Convert.ToDouble(right, System.Globalization.CultureInfo.InvariantCulture);
+                if (!equal) throw new Exception($"Catalogue/SHN mismatch at row {i+1}, field {j+1}");
+                cells++;
+            }
+        var result = LocalIndex.Import(Path.Combine(work, "index.sqlite"), shnFile, "Client", "NA2016");
+        if (!result.Success) throw new Exception(result.Message);
+        var indexed = ExplorerData.Load(LocalIndex.Tables(Path.Combine(work, "index.sqlite")).Single());
+        long importedCells = 0;
+        for (int i = 0; i < newRows.Length; i++)
+            for (int j = 0; j < indexed.Columns.Count; j++)
+            {
+                object left = newRows[i][j], right = indexed.Rows[i][j];
+                bool equal = left is string ls && right is string rs ? ls == rs :
+                    left is not string && right is not string && Convert.ToDouble(left, System.Globalization.CultureInfo.InvariantCulture) ==
+                    Convert.ToDouble(right, System.Globalization.CultureInfo.InvariantCulture);
+                if (!equal) throw new Exception($"Import mismatch at row {i+1}, field {j+1}");
+                importedCells++;
+            }
+        if (ExplorerData.Filter(catalogue, "ShortBow", "InxName", true).Rows.Count != 1 ||
+            ExplorerData.Filter(indexed, "ShortBow", "c2", true).Rows.Count != 1)
+            throw new Exception("ShortBow not found uniquely");
+        if (dbBefore != Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dbFile))) ||
+            shnBefore != Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(shnFile))))
+            throw new Exception("Original file modified");
+        Console.WriteLine($"PASS real ItemInfo: {newRows.Length} rows, {cells} catalogue values, {importedCells} indexed values; ShortBow found; originals unchanged");
+    }
+    finally { SqliteConnection.ClearAllPools(); Directory.Delete(work, true); }
+    return;
+}
+
 var root = Path.Combine(Path.GetTempPath(), "gmstudio-" + Guid.NewGuid());
 Directory.CreateDirectory(root);
 int checks = 0;

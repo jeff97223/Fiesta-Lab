@@ -1,5 +1,5 @@
 """Run against the owner's LOCAL V13.3 archive; never upload game data to CI.
-Usage: python tools/verify_gm_studio_shn.py PATH_TO_V13_3.zip PATH_TO_CHECKS_DLL
+Usage: python tools/verify_gm_studio_shn.py PATH_TO_V13_3.zip PATH_TO_CHECKS_DLL_OR_EXECUTABLE
 """
 import hashlib
 import json
@@ -37,7 +37,8 @@ with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as temp:
         seen.add((name, digest))
         path = temp / (name + ".shn")
         path.write_bytes(raw)
-        output = subprocess.run(["dotnet", str(dll), "dump", str(path)],
+        command = ["dotnet", str(dll)] if dll.suffix == ".dll" else [str(dll)]
+        output = subprocess.run(command + ["dump", str(path)],
                                 capture_output=True, text=True, encoding="utf-8", check=True)
         lines = output.stdout.splitlines()
         meta = json.loads(lines[0])
