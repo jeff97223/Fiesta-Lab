@@ -16,6 +16,10 @@ try
     using (var c = new SqliteConnection("Data Source=" + db))
     {
         c.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT sqlite_version()";
+        string sqliteVersion = Convert.ToString(q.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture)!;
+        Check(Version.Parse(sqliteVersion) >= new Version(3, 50, 2), "native SQLite patched version");
+        Console.WriteLine("SQLite " + sqliteVersion);
         q.CommandText = "CREATE TABLE ItemInfo(ID INTEGER, InxName TEXT, Name TEXT); INSERT INTO ItemInfo VALUES(1250,'ShortBow','Short Bow'),(1251,'LongBow','Long Bow');";
         q.ExecuteNonQuery();
     }

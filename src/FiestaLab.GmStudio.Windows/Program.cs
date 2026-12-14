@@ -72,7 +72,7 @@ internal sealed class MainForm : Form
 
         var filter = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(6), WrapContents = true };
         filter.Controls.AddRange([search, column, exact]);
-        var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 315, FixedPanel = FixedPanel.Panel1 };
+        var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1100, 650), SplitterDistance = 315, FixedPanel = FixedPanel.Panel1 };
         split.Panel1.Controls.Add(tables); split.Panel2.Controls.Add(grid);
         Controls.Add(split); Controls.Add(filter); Controls.Add(bar); Controls.Add(status);
         tables.DisplayMember = nameof(TableRef.Label);
@@ -221,11 +221,11 @@ internal sealed class MainForm : Form
     private async Task RunWork<T>(Func<T> work, Action<T> success)
     {
         if (busy) return;
-        busy = true; bar.Enabled = false; tables.Enabled = false; UseWaitCursor = true;
+        busy = true; bar.Enabled = false; tables.Enabled = false; search.Enabled = false; column.Enabled = false; exact.Enabled = false; UseWaitCursor = true;
         status.Text = "Chargement local…";
         try { var result = await Task.Run(work); if (!IsDisposed) success(result); }
         catch (Exception ex) { if (!IsDisposed) { status.Text = ex.Message; Error(ex); } }
-        finally { if (!IsDisposed) { busy = false; bar.Enabled = true; tables.Enabled = true; UseWaitCursor = false; } }
+        finally { if (!IsDisposed) { busy = false; bar.Enabled = true; tables.Enabled = true; search.Enabled = true; column.Enabled = true; exact.Enabled = true; UseWaitCursor = false; } }
     }
     private string details = "";
     private void SetTable(DataTable table, string description)
