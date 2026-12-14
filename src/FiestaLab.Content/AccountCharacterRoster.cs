@@ -215,6 +215,8 @@ public sealed class AccountCharacterRoster
             ? (ushort)0 : (ushort)0xAC7;
     }
 
+    public int CombatTbDelta(TargetIdentity identity)=>world.CombatTbDelta(identity);
+
     // Trusted combat callback: exact generation-qualified identity, immutable snapshot.
     public (CharacterClassStats Stats, CharacterInventory Inventory, byte Class, FreeStatEffects FreeEffects)? CombatLoadout(TargetIdentity identity)
     {

@@ -388,6 +388,45 @@ try
     Check(curseDeathWorld.Capture(curseDeathRoute).State.Hp==0 &&
         curseDeathWorld.Capture(curseDeathRoute).TbCurse is null,
         "death during authoritative mob impact clears type-one curse");
+    var tbPhysicalAttack=new PhysicalAttackProfile(20,50,100,100){Aim=50};
+    var tbPhysicalDefence=new PhysicalDefenseProfile(20,1,0){Evasion=100,FreeEvasion=7};
+    var tbMagicalAttack=new MagicalAttackProfile(20,50,100,100){Aim=50};
+    var tbMagicalDefence=new MagicalDefenseProfile(20,1,0){Evasion=100,FreeEvasion=7};
+    var tbPhysicalCursed=tbPhysicalDefence with {AbnormalTbDelta=tbCurse.TbDelta};
+    var tbMagicalCursed=tbMagicalDefence with {AbnormalTbDelta=tbCurse.TbDelta};
+    double tbBefore=EmuZoneDamage.NormalAccuracyPermille(tbPhysicalAttack,tbPhysicalDefence);
+    double tbAfter=EmuZoneDamage.NormalAccuracyPermille(tbPhysicalAttack,tbPhysicalCursed);
+    int tbRoll=(int)Math.Ceiling(tbBefore);
+    Check(tbBefore>=0 && tbRoll<999 && tbRoll<tbAfter &&
+        EmuZoneDamage.ResolvePhysicalWithAccuracy(tbPhysicalAttack,tbPhysicalDefence,tbRoll,500)==0 &&
+        EmuZoneDamage.ResolvePhysicalWithAccuracy(tbPhysicalAttack,tbPhysicalCursed,tbRoll,500)>0,
+        "flat abnormal TB increases ordinary physical accuracy using the native modifier layer");
+    Check(EmuZoneDamage.ResolveNormalMagic(tbMagicalAttack,tbMagicalDefence,tbRoll,500)==0 &&
+        EmuZoneDamage.ResolveNormalMagic(tbMagicalAttack,tbMagicalCursed,tbRoll,500)>0,
+        "ordinary magical hit uses the same cursed TB and unchanged free DEX");
+    Check(EmuZoneDamage.ResolvePhysicalWithAccuracy(tbPhysicalAttack,tbPhysicalDefence,0,500)==
+        EmuZoneDamage.ResolvePhysicalWithAccuracy(tbPhysicalAttack,tbPhysicalCursed,0,500) &&
+        EmuZoneDamage.ResolveNormalMagic(tbMagicalAttack,tbMagicalDefence,0,500)==
+        EmuZoneDamage.ResolveNormalMagic(tbMagicalAttack,tbMagicalCursed,0,500),
+        "flat TB affects accuracy only, never landed physical or magical damage");
+    Check(EmuZoneDamage.EffectiveEvasion(20,0,0,7,tbCurse.TbDelta)==8 &&
+        EmuZoneDamage.EffectiveEvasion(20,0,100,7,0)-
+        EmuZoneDamage.EffectiveEvasion(20,0,100,7,tbCurse.TbDelta)==33,
+        "native accessor floors before free DEX and consumes a signed flat delta");
+    var tbProjectionWorld=CurseTestWorld();
+    Check(tbProjectionWorld.Join(7,901,7,new(5,0),10000)==Outcome.Ok &&
+        tbProjectionWorld.CombatTbDelta(tbProjectionWorld.RouteOf(7)!.Value.Identity)==0,
+        "uncursed character contributes a neutral abnormal TB layer");
+    var tbProjectionRoute=tbProjectionWorld.RouteOf(7)!.Value;
+    _=tbProjectionWorld.TryApplyTbCurse(tbProjectionRoute,tbCurse,0);
+    Check(tbProjectionWorld.CombatTbDelta(tbProjectionRoute.Identity)==-33 &&
+        tbProjectionWorld.Transfer(tbProjectionRoute,902,8,new(5,0))==Outcome.Ok &&
+        tbProjectionWorld.CombatTbDelta(tbProjectionRoute.Identity)==0 &&
+        tbProjectionWorld.CombatTbDelta(tbProjectionWorld.RouteOf(7)!.Value.Identity)==-33,
+        "combat lookup follows the current generation across transfer");
+    tbProjectionWorld.Tick(3010);
+    Check(tbProjectionWorld.CombatTbDelta(tbProjectionWorld.RouteOf(7)!.Value.Identity)==0,
+        "expired curse contributes zero at the next resolution");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -1017,7 +1056,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 233) throw new InvalidOperationException("Unexpected check count");
+    if (count != 240) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

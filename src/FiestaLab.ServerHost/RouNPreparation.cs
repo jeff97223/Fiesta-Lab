@@ -135,7 +135,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new(loadout.Stats.Level,loadout.Stats.Constitution,armour)
                 { Dexterity=loadout.Stats.Dexterity, Evasion=loadout.Inventory.Cells.Where(c=>c.Box==8)
                     .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Evasion ?? 0)),
-                    FreeArmour=loadout.FreeEffects.Ac, FreeEvasion=loadout.FreeEffects.Evasion };
+                    FreeArmour=loadout.FreeEffects.Ac, FreeEvasion=loadout.FreeEffects.Evasion,
+                    AbnormalTbDelta=roster?.CombatTbDelta(id)??0 };
         }
         MagicalDefenseProfile MagicDefense(TargetIdentity id)
         {
@@ -144,7 +145,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new(loadout.Stats.Level,loadout.Stats.MentalPower,gear.Mr)
             {
                 Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
-                FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion
+                FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion,
+                AbnormalTbDelta=roster?.CombatTbDelta(id)??0
             };
         }
         IReadOnlyList<MapItemReward> RollRewards(MobDefinition mob,string? breederGroup,TargetIdentity attacker)

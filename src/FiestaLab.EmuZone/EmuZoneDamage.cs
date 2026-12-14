@@ -20,6 +20,7 @@ public readonly record struct PhysicalDefenseProfile(int Level, int Constitution
     public int Evasion { get; init; }
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
+    public int AbnormalTbDelta { get; init; }
 }
 
 public readonly record struct MagicalAttackProfile(int Level,int Intelligence,int Minimum,int Maximum)
@@ -35,6 +36,7 @@ public readonly record struct MagicalDefenseProfile(int Level,int MentalPower,in
     public int Evasion { get; init; }
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
+    public int AbnormalTbDelta { get; init; }
 }
 
 public sealed class EmuZoneDamage : IAttackDamage
@@ -104,6 +106,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         item[Stat.WCmin]=a.Minimum; item[Stat.WCmax]=a.Maximum; item[Stat.TH]=a.Aim;
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Con,d.Constitution),new(Stat.AC,d.Armour),
             new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=d.AbnormalTbDelta;
         var accuracy=new Fiesta.Emu.Zone.Skill.ActiveSkillInfoServer((uint)hitRate,Fiesta.Emu.Zone.Skill.SkillHitType.AsNormal);
         if(a.FreeDamage<0 || d.FreeArmour<0 || a.FreeAim<0 || d.FreeEvasion<0)
             throw new ArgumentOutOfRangeException(nameof(a));
@@ -131,6 +134,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         item[Stat.MAmax]=a.Maximum;
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Men,d.MentalPower),new(Stat.MR,d.Resistance),
             new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=d.AbnormalTbDelta;
         // Native NormalMA::roe_HitRate reads TH/TB with the ordinary 850 factor.
         if(accuracyRoll>=DamageCalculator.HitRate(new FreeAccuracyCombatant(source,a.FreeAim,0),
             new FreeAccuracyCombatant(target,0,d.FreeEvasion))) return 0;
@@ -146,11 +150,23 @@ public sealed class EmuZoneDamage : IAttackDamage
     {
         var source=Combatant.FromBaseStats(a.Level,[new(Stat.Dex,a.Dexterity),new(Stat.TH,a.Aim)]);
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=d.AbnormalTbDelta;
         // The native free DEX contributions are applied AFTER the accessor floor;
         // folding them into gear or natural DEX would change low-stat results.
         return DamageCalculator.HitRate(new FreeAccuracyCombatant(source,a.FreeAim,0),
             new FreeAccuracyCombatant(target,0,d.FreeEvasion));
     }
+    // Exposes the same accessor used by both normal attack schools.
+    // The free DEX contribution is deliberately added after roe_TB's floor.
+    public static double EffectiveEvasion(int level,int dexterity,int evasion,int freeEvasion,int abnormalTbDelta)
+    {
+        if(level<=0 || dexterity<0 || evasion<0 || freeEvasion<0)
+            throw new ArgumentOutOfRangeException(nameof(evasion));
+        var target=Combatant.FromBaseStats(level,[new(Stat.Dex,dexterity),new(Stat.TB,evasion)]);
+        target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=abnormalTbDelta;
+        return DamageCalculator.ToBlockRating(target)+freeEvasion;
+    }
+
     public static int ResolvePhysicalWithAccuracy(PhysicalAttackProfile a,PhysicalDefenseProfile d,
         int accuracyRoll,int damageRoll)
     {

@@ -90,6 +90,17 @@ public sealed class CatalogCombatWorld
         =>tbCurses.TryGetValue(id,out var slot) && slot.Active is {} active && active.ExpiresAt>NowTenths
             ? active : null;
 
+    // Read-only during serial simulation, generation-qualified like CombatInputs.
+    public int CombatTbDelta(TargetIdentity identity)
+    {
+        if(tbCurses.Count==0) return 0;
+        foreach(var route in routes.Values)
+            if(route.Identity==identity)
+                return loaded[route.MapId].Roster.Hp(identity)>0
+                    ? CurrentTbCurse(route.CharacterId)?.TbDelta??0 : 0;
+        return 0;
+    }
+
     // Trusted domain entry point only; not a network request. The impact
     // scheduler will own the call and its roll in a separate integration.
     public TbCurseTransition? TryApplyTbCurse(CombatRoute route,FlatTbCurseProfile profile,int roll)
