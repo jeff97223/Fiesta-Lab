@@ -2120,6 +2120,10 @@ try
     var sightA=SightPeer(981,181,"SightAlpha",1,new(100,100),out var routeA);
     var sightB=SightPeer(982,182,"SightBeta",1,new(110,100),out var routeB);
     var sightC=SightPeer(983,183,"SightGamma",2,new(100,100),out var routeC);
+    var mailbox=new GameplayCommandMailbox(maxSessions:3,perSession:2,maxPayload:16);
+    bool pendingSourceRefused=false;
+    try{_ = mailbox.Register(sightB);}catch(InvalidOperationException){pendingSourceRefused=true;}
+    Check(pendingSourceRefused,"unloaded session cannot register a gameplay command source");
     Check(sightA.CompleteZoneLoad(mapComplete) && sightA.SyncPlayerSight(10).Count==0,
         "pending peer never appears before its own map completion");
     Check(sightB.CompleteZoneLoad(mapComplete) && sightC.CompleteZoneLoad(mapComplete) &&
@@ -2128,6 +2132,35 @@ try
         sightC.SyncPlayerSight(10).Count==0 &&
         sightA.SyncPlayerSight(10).Count==0,
         "two loaded sessions see each other once at inclusive radius, not another map");
+    var ingressA=mailbox.Register(sightA);
+    var ingressB=mailbox.Register(sightB);
+    var mutableCommand=new byte[]{1};
+    var firstCommand=new FiestaLibReloaded.Networking.FiestaPacket(0x2008,mutableCommand);
+    var nextCommand=new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[]{2});
+    Check(mailbox.TryPost(ingressA,GameplayCommandChannel.Zone,firstCommand)==GameplayPostResult.Queued &&
+        mailbox.TryPost(ingressA,GameplayCommandChannel.Zone,nextCommand)==GameplayPostResult.Queued &&
+        mailbox.TryPost(ingressA,GameplayCommandChannel.Zone,nextCommand)==GameplayPostResult.Full &&
+        mailbox.TryPost(ingressB,GameplayCommandChannel.Zone,nextCommand)==GameplayPostResult.Queued,
+        "bounded ingress isolates an overloaded producer from the other session");
+    mutableCommand[0]=255;
+    var mailboxOrder=new List<(ushort Handle,byte Value)>();
+    void ObserveCommand(QueuedGameplayCommand command)
+    {
+        mailboxOrder.Add((command.Session.Handle,command.Packet.Payload.Span[0]));
+        if(!command.Session.TryHandleStanceCommand(command.Packet,out var stanceReplies) ||
+            stanceReplies.Count!=1 || stanceReplies[0].Opcode!=0x2009)
+            throw new InvalidOperationException("Mailbox must dispatch the actual owned stance command");
+    }
+    Check(mailbox.Drain(2,ObserveCommand)==2 && mailboxOrder.SequenceEqual(new[]{
+        (sightA.Handle,(byte)1),(sightB.Handle,(byte)2)}) &&
+        mailbox.Drain(1,ObserveCommand)==1 && mailboxOrder[^1]==(sightA.Handle,(byte)2) &&
+        mailbox.Drain(1,ObserveCommand)==0,
+        "round-robin owner executes copied packets in per-session FIFO with a bounded budget");
+    Check(mailbox.TryPost(ingressA,GameplayCommandChannel.Zone,
+        new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[17]))==GameplayPostResult.Invalid,
+        "oversized ingress is rejected before queueing");
+    Check(mailbox.TryPost(ingressB,GameplayCommandChannel.Zone,nextCommand)==GameplayPostResult.Queued,
+        "a loaded peer can queue a later owned command");
     playerSightWorld.Tick(0);
     Check(sightB.MoveZoneStep(new(111,100))==Outcome.Ok &&
         sightA.SyncPlayerSight(10).Single().Opcode==0x1C0E &&
@@ -2142,6 +2175,13 @@ try
         sightA.SyncPlayerSight(10).Count==0 && sightA.Close()==Outcome.Ok &&
         sightC.Close()==Outcome.Ok && playerSightWorld.PlayerCount==0,
         "disconnect removes visible peer and all sessions save cleanly");
+    Check(mailbox.Drain(2,_=>throw new Exception("Stale peer command executed"))==1 &&
+        mailbox.TryPost(ingressB,GameplayCommandChannel.Zone,nextCommand)==GameplayPostResult.Closed,
+        "closed scene retires pending commands before world mutation");
+    mailbox.Unregister(ingressA);mailbox.Unregister(ingressA);
+    Check(mailbox.TryPost(ingressA,GameplayCommandChannel.Zone,nextCommand)==GameplayPostResult.Closed &&
+        mailbox.Drain(1,_=>throw new Exception("Retired source executed"))==0,
+        "explicit source teardown is idempotent and removes pending work");
     // Real simulation tick, not synthetic damage packets. A passive mob is provoked
     // by the owned player's physical attack from outside its own weapon reach.
     var mobSyncRoot=Path.Combine(root,"mob-sync");
@@ -3043,7 +3083,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=437) throw new Exception("Unexpected check count");
+if(count!=444) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
