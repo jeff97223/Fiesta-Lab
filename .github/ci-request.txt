@@ -380,3 +380,5 @@ P1-20d-icebolt | full | 2026-12-14 | original IceBolt slow, resistance, movement
 P1-20d-visibility | world | 2026-12-14 | two loaded observer sessions, active state synchronization and expiry
 
 P1-21a | full | 2026-12-14 | native BoneArrow base archer bleed and periodic HP/visibility packets
+
+P1-21b | full | 2026-12-14 | shared native monster HP order for target/strike/skill/DOT

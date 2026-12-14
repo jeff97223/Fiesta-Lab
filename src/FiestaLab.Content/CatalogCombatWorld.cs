@@ -315,6 +315,12 @@ public sealed class CatalogCombatWorld
         return loaded[route.MapId].CaptureVisibleMobs(route.Identity, radius,NowTenths);
     }
 
+    internal ushort? ReserveTargetHpOrder(CombatRoute route,int mobId)
+    {
+        OutsideTick();
+        return Current(route)?loaded[route.MapId].ReserveTargetHpOrder(mobId):null;
+    }
+
     internal IReadOnlyList<MapLootDrop> CaptureVisibleItemDrops(CombatRoute route, int radius)
     {
         OutsideTick();

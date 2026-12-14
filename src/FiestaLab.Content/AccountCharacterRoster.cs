@@ -352,6 +352,12 @@ public sealed class AccountCharacterRoster
         return world.CaptureVisibleMobs(route, radius);
     }
 
+    // Trusted host: call only after resolving a currently visible monster.
+    // A target-info request is an ordered observation, not an HP mutation.
+    public ushort? ReserveOwnedTargetHpOrder(long accountId,byte worldNumber,CombatRoute route,int mobId)
+        =>CaptureOwned(accountId,worldNumber,route) is {State:{Hp:>0,Eligible:true}}
+            ?world.ReserveTargetHpOrder(route,mobId):null;
+
     // Trusted host supplies the simulation clock and a resolved runtime monster ID.
     public PlayerAttackAttempt AttackOwned(long accountId, byte worldNumber, CombatRoute route,
         int mobId, int nowTenths)

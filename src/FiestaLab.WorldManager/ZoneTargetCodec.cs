@@ -26,7 +26,7 @@ public static class ZoneTargetCodec
     {
         if (handle is < 1 or > 7999 || mob.RuntimeId <= 0 ||
             !mob.Health.Alive || mob.Health.Hp > mob.Health.MaxHp ||
-            mob.Level is < 1 or > 255 || hpOrder == 0)
+            mob.Level is < 1 or > 255)
             throw new InvalidDataException("Invalid monster target snapshot");
         var body = new byte[30];
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1), handle);

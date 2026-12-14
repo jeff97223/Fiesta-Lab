@@ -27,7 +27,7 @@ public static class ZoneNormalAttackCodec
         if (attacker is < 8000 or > 9499 || defender is < 1 or > 7999 ||
             hit.AppliedDamage < 0 || hit.Health.Hp < 0 || hit.Health.Hp > hit.Health.MaxHp ||
             hit.Killed != !hit.Health.Alive || hit.ExperienceAwarded < 0 ||
-            attackSpeedMs == 0 || hpOrder == 0)
+            attackSpeedMs == 0)
             throw new InvalidDataException("Invalid normal attack result");
         var packets = new List<FiestaPacket>();
         var start = new byte[9];

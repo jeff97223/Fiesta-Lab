@@ -69,7 +69,7 @@ public static class ZoneMagicSkillCodec
     {
         if (hit.AppliedDamage < 0 || hit.Health.MaxHp <= 0 ||
             hit.Health.Hp < 0 || hit.Health.Hp > hit.Health.MaxHp ||
-            hit.Killed != !hit.Health.Alive || hpOrder == 0 ||
+            hit.Killed != !hit.Health.Alive ||
             (hit.Missed && (hit.AppliedDamage != 0 || hit.Killed)))
             throw new InvalidDataException("Invalid skill result");
         int offset = extendedHeader ? 9 : 5;

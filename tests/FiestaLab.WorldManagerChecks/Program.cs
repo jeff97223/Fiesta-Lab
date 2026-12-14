@@ -1523,6 +1523,37 @@ try
     if(bleedRoster.Connect(981,1,0,301,out var bleedEntry)!=Outcome.Ok||bleedEntry is null)
         throw new InvalidDataException("Missing BoneArrow route");
     var bleedRoute=bleedEntry.Value;
+    var bleedObserverTransfers=new WorldTransferStore();
+    var bleedObserverManager=new WorldSessions(bleedObserverTransfers,bleedRoster,1);
+    WorldSessions.Session OpenBleedObserver(long account,int character,string name)
+    {
+        if(bleedRoster.Create(account,1,0,character,name,1,new(700,0),iceObserverStats.MaxHp,
+            basicAppearance with {Class=16},mageKit)!=Outcome.Ok)
+            throw new InvalidDataException("Missing bleed observer");
+        var viewer=bleedObserverManager.Open(bleedObserverTransfers.Issue(new WorldTransferIdentity(account,name,1)),name)
+            ??throw new InvalidDataException("Missing bleed observer session");
+        var reservation=viewer.PrepareZoneEntry(0)??throw new InvalidDataException("Missing bleed observer reservation");
+        if(viewer.RedeemZoneEntry(reservation,1,out var observerRoute)!=Outcome.Ok||observerRoute is null)
+            throw new InvalidDataException("Missing bleed observer route");
+        _=viewer.PrepareInitialZoneBurst(_=>"RouN",iceObserverSkills,
+            cell=>Na2016PlainStarterAttributes.Resolve(starterCatalog,cell));
+        if(!viewer.MarkZoneLoadSent(observerRoute.Value)||
+            !viewer.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1803,Array.Empty<byte>())))
+            throw new InvalidDataException("Missing loaded bleed observer");
+        return viewer;
+    }
+    var bleedObserverA=OpenBleedObserver(982,302,"BleedViewA");
+    var bleedObserverB=OpenBleedObserver(983,303,"BleedViewB");
+    ushort bleedHandleA=BinaryPrimitives.ReadUInt16LittleEndian(bleedObserverA.SyncMobSight(1000).Single().Payload.Span[1..]);
+    ushort bleedHandleB=BinaryPrimitives.ReadUInt16LittleEndian(bleedObserverB.SyncMobSight(1000).Single().Payload.Span[1..]);
+    byte[] bleedTargetBytes=new byte[2];BinaryPrimitives.WriteUInt16LittleEndian(bleedTargetBytes,bleedHandleA);
+    var bleedTarget=new FiestaLibReloaded.Networking.FiestaPacket(0x2401,bleedTargetBytes);
+    Check(bleedHandleA==bleedHandleB&&
+        bleedObserverA.TryHandleTargetRequest(bleedTarget,1000,out var bleedTargetA)&&
+        bleedObserverB.TryHandleTargetRequest(bleedTarget,1000,out var bleedTargetB)&&
+        BinaryPrimitives.ReadUInt16LittleEndian(bleedTargetA.Single().Payload.Span[28..])==1&&
+        BinaryPrimitives.ReadUInt16LittleEndian(bleedTargetB.Single().Payload.Span[28..])==2,
+        "two loaded viewers reserve the same monster's authoritative target order");
     int bleedSp=bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current;
     var boneHit=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,0);
     var boneVisible=bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single();
@@ -1532,6 +1563,15 @@ try
         "BoneArrow authoritative direct impact applies state after distinct proc/resistance draws and one SP payment");
     var boneFrame=bleedWorld.Tick(1).Single();
     var bonePulse=boneFrame.PeriodicHits.Single();
+    var bleedPacketsA=bleedObserverA.SyncMobSight(1000,boneFrame);
+    var bleedPacketsB=bleedObserverB.SyncMobSight(1000,boneFrame);
+    var bleedWireA=bleedPacketsA.Single(p=>p.Opcode==0x243C);
+    var bleedWireB=bleedPacketsB.Single(p=>p.Opcode==0x243C);
+    Check(boneHit.Hit is {HpOrder:3}&&bonePulse.HpOrder==4&&
+        BinaryPrimitives.ReadUInt16LittleEndian(bleedWireA.Payload.Span[10..])==4&&
+        bleedWireA.Payload.Span.SequenceEqual(bleedWireB.Payload.Span)&&
+        bleedObserverA.SyncMobSight(1000,boneFrame).Count==0&&bleedObserverB.SyncMobSight(1000,boneFrame).Count==0,
+        "one native DOT packet and order are identical for both viewers, independent of their target histories");
     Check(bonePulse is {StateIndex:55,AppliedDamage:11}&&bonePulse.Health.Hp==boneVisible.Health.Hp-11&&
         bleedWorld.Tick(2).Single().PeriodicHits.Count==0&&bleedDraws.Count==2&&
         bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current==bleedSp-24,
@@ -1546,8 +1586,11 @@ try
         BinaryPrimitives.ReadUInt16LittleEndian(dotPacket.Payload.Span[10..])==9&&dotPacket.Payload.Span[12]==0&&
         dotSight.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C09,0x2427,0x1C18}),
         "original DOT damage packet and state sight encode native field widths");
+    Check(bleedObserverB.TryHandleTargetRequest(bleedTarget,1000,out var bleedRetarget)&&
+        BinaryPrimitives.ReadUInt16LittleEndian(bleedRetarget.Single().Payload.Span[28..])==5,
+        "retarget after DOT consumes the next shared monster order");
     var secondBone=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,150);
-    Check(secondBone is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Resisted}}&&
+    Check(secondBone is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,HpOrder:6,SkillStatus:SkillStatusOutcome.Resisted}}&&
         bleedDraws.Count==0&&bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is {ExpiresAt:250},
         "resisted repeat deals direct damage without refreshing the active bleed");
     // Run enough native pulses to reach the nonlethal floor, without a
@@ -2956,7 +2999,7 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(targetBody.AsSpan(1))==mappedMob &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(targetBody.AsSpan(3))==liveHealth.Hp &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(targetBody.AsSpan(7))==liveHealth.MaxHp &&
-          targetBody[27]==60 && targetBody[28]==1 && targetBody[29]==0,
+          targetBody[27]==60,
           "target reply projects authoritative HP and level in exact layout");
     Check(initialSession.TryHandleTargetRequest(TargetRequest(mappedNpc),10000,out var npcTarget) &&
           npcTarget.Count==0 && initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),1,out var farTarget) &&
@@ -2969,8 +3012,9 @@ try
           clearedTarget.Count==1 && clearedTarget[0].Payload.Span[1]==255 && clearedTarget[0].Payload.Span[2]==255 &&
           initialSession.ResolveSelectedMob(10000) is null,"explicit deselection");
     Check(initialSession.TryHandleTargetRequest(TargetRequest(mappedMob),10000,out var retargeted) &&
-          retargeted[0].Payload.Span[28]==2 && initialSession.ResolveSelectedMob(10000)==1,
-          "retarget emits next provisional HP order");
+          BinaryPrimitives.ReadUInt16LittleEndian(retargeted[0].Payload.Span[28..])==
+              unchecked((ushort)(BinaryPrimitives.ReadUInt16LittleEndian(targetBody.AsSpan(28))+1)) && initialSession.ResolveSelectedMob(10000)==1,
+          "retarget emits next authoritative monster HP order");
     var startAttack=new FiestaLibReloaded.Networking.FiestaPacket(0x242B,Array.Empty<byte>());
     var stopAttack=new FiestaLibReloaded.Networking.FiestaPacket(0x2432,Array.Empty<byte>());
     Check(!initialSession.TryHandleNormalAttackCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x242B,new byte[]{1}),10000) &&
@@ -3674,7 +3718,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=508) throw new Exception("Unexpected check count");
+if(count!=511) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

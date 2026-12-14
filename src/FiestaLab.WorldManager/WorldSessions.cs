@@ -100,7 +100,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private ReservedStone? reservedHpStone,reservedSpStone;
         private byte stance = 1;
         private byte attackSequence, damageIndex;
-        private ushort targetHpOrder, skillSequence;
+        private ushort skillSequence;
         private ZoneReservation? pending;
         private OwnedCharacter? tutorialQuestion;
         private long preparedAt;
@@ -626,9 +626,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     if(advertisedMobs.ContainsKey(dot.MobId)&&next.ContainsKey(dot.MobId)&&
                         !respawned.Contains(dot.MobId)&&handles.Mob(dot.MobId) is ushort dotHandle)
                     {
-                        targetHpOrder=targetHpOrder==ushort.MaxValue?(ushort)1:(ushort)(targetHpOrder+1);
                         packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(dotHandle,dot.StateIndex,
-                            dot.AppliedDamage,dot.Health.Hp,targetHpOrder));
+                            dot.AppliedDamage,dot.Health.Hp,dot.HpOrder));
                     }
                 // Reconstruct per-impact HP from final authoritative HP plus the remaining
                 // applied damage in this ordered frame. Never apply damage a second time.
@@ -774,13 +773,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (mobs is null) return true;
             var mob = mobs.FirstOrDefault(m => m.RuntimeId == id.Value);
             if (mob.RuntimeId == 0) return true;
-            ushort order = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
+            if(owner.Roster.ReserveOwnedTargetHpOrder(AccountId,WorldNumber,route,id.Value) is not ushort order)return true;
             FiestaPacket response;
             try { response = ZoneTargetCodec.EncodeMob(handle, mob, order); }
             catch (InvalidDataException) { return false; }
             if (selectedTarget != handle) normalAttackActive = false;
             selectedTarget = handle;
-            targetHpOrder = order;
             reply = Array.AsReadOnly(new[] { response });
             return true;
         }
@@ -1122,10 +1120,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var result = TickNormalAttack(radius, nowTenths);
             if (result.Outcome != Outcome.Ok || result.Hit is not PlayerHitResult hit || target is not ushort defender)
                 return result;
-            targetHpOrder = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
             damageIndex = unchecked((byte)(damageIndex + 1));
             reply = ZoneNormalAttackCodec.EncodeHit(Handle, defender, hit, attackSpeedMs,
-                targetHpOrder, damageIndex, attackSequence);
+                hit.HpOrder, damageIndex, attackSequence);
             if (hit.ExperienceAwarded > 0 && before?.ExperienceBand is CharacterExperienceBand oldBand &&
                 selected is CombatRoute currentRoute &&
                 owner.Roster.CaptureOwnedParameters(AccountId, WorldNumber, currentRoute) is CombatCharacterState after &&
@@ -1773,7 +1770,6 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ?? throw new InvalidOperationException("Missing post-cast character state");
             var spirit = after.Spirit ?? throw new InvalidOperationException("Missing post-cast SP");
             if(includeStart) skillSequence = skillSequence == ushort.MaxValue ? (ushort)1 : (ushort)(skillSequence + 1);
-            targetHpOrder = targetHpOrder == ushort.MaxValue ? (ushort)1 : (ushort)(targetHpOrder + 1);
             normalAttackActive = false;
             if (hit.Killed && selectedTarget == request.TargetHandle) selectedTarget = null;
             var packets = new List<FiestaPacket>();
@@ -1800,7 +1796,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             // Blast was sent at launch, before this authoritative damage result.
             packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,
-                skillSequence, targetHpOrder, hit));
+                skillSequence, hit.HpOrder, hit));
             // Zone.c really-dead mob broadcast (0x244A) applies to skill kills too.
             if(hit.Killed) packets.Add(ZoneNormalAttackCodec.EncodeDeath(Handle,request.TargetHandle));
             return packets.AsReadOnly();
@@ -1826,7 +1822,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             loadCompleted = false;
             selectedTarget = null;
             stance = 1;
-            targetHpOrder = skillSequence = 0;
+            skillSequence = 0;
             attackSequence = damageIndex = 0;
             normalAttackActive = false;
         }

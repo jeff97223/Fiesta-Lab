@@ -42,7 +42,7 @@ public static class ZoneAbnormalStateCodec
     public static FiestaPacket PeriodicDamage(ushort handle,int stateIndex,int damage,int remainingHp,ushort hpOrder)
     {
         ValidateIndex(stateIndex);
-        if(handle==0||damage is <1 or >ushort.MaxValue||remainingHp<=0||hpOrder==0)
+        if(handle==0||damage is <1 or >ushort.MaxValue||remainingHp<=0)
             throw new ArgumentException("Invalid nonlethal periodic damage");
         var body=new byte[13];
         BinaryPrimitives.WriteUInt16LittleEndian(body,handle);

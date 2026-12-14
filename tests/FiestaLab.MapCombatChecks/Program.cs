@@ -51,8 +51,33 @@ m.Roster.Remove(b);
 var empty = m.Tick(7);
 Check(empty.IndexBuilds == 1 && empty.IndexedPlayers == 0 && empty.Mobs.Count == 1, "empty player list still processes actor state");
 Check(m.RemoveMob(20) && m.Tick(8).IndexBuilds == 0, "last actor removal stops snapshot work");
+// Native HP order is per target, shared by target-info, misses, hits and DOT.
+var ordered=Map(3);
+ordered.Roster.Add(a,100,0,1000);
+TargetIdentity secondCaster=new(2,1);
+ordered.Roster.Add(secondCaster,120,0,1000);
+ordered.AddMob(1,Actor(3),new(0,5),new ConstantDamage(0),maxHp:100);
+ordered.AddMob(2,Actor(3),new(0,5),new ConstantDamage(0),maxHp:100);
+Check(ordered.ReserveTargetHpOrder(1)==1&&ordered.ReserveTargetHpOrder(1)==2&&
+    ordered.ReserveTargetHpOrder(2)==1&&ordered.ReserveTargetHpOrder(999)==null,
+    "target observations allocate separate orders per monster");
+var orderedMiss=ordered.ResolvePlayerSkillImpact(a,1,0,1000,()=>0);
+var orderedHit=ordered.ApplyPlayerHit(1,secondCaster,10,1000,0);
+var orderedDot=ordered.ApplyNonlethalPeriodicDamage(1,a,55,11,0);
+Check(orderedMiss.Hit is {Missed:true,HpOrder:3}&&orderedHit.HpOrder==4&&
+    orderedDot is {HpOrder:5,AppliedDamage:11,Health:{Hp:79}}&&ordered.ReserveTargetHpOrder(2)==2,
+    "miss, other caster hit and DOT share one authoritative target order");
+Check(ordered.ApplyNonlethalPeriodicDamage(999,a,55,11,0)==null&&ordered.ReserveTargetHpOrder(1)==6,
+    "invalid periodic target has no order side effect");
+var orderedKill=ordered.ApplyPlayerHit(1,a,100,1000,0);
+ordered.ReplaceDeadMob(1,Actor(3),new(0,5),new ConstantDamage(0));
+Check(orderedKill.HpOrder==7&&ordered.ReserveTargetHpOrder(1)==1&&ordered.Health(1).Hp==100,
+    "fresh spawn generation has independent order");
+for(int i=1;i<ushort.MaxValue;i++)ordered.ReserveTargetHpOrder(1);
+Check(ordered.ReserveTargetHpOrder(1)==0&&ordered.ReserveTargetHpOrder(1)==1,
+    "native WORD order wraps through zero");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 19) throw new Exception("Unexpected check count");
+if (count != 24) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {

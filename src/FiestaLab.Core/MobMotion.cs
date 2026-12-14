@@ -163,6 +163,10 @@ public sealed class MobActor
     private readonly int attackRange;
     private int lastTick = -1;
     private ActiveMobSlow? slow;
+    // Native ShineMobileObject::so_mobile_GetHPChangeOrder increments a WORD.
+    // This counter belongs to the target incarnation, not to any observer.
+    private ushort hpOrder;
+    internal ushort NextHpOrder()=>hpOrder=unchecked((ushort)(hpOrder+1));
     public int MapId => mapId;
     public int AttackRange => attackRange;
     public PursuitPoint Position { get; private set; }

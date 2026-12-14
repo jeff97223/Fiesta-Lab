@@ -265,6 +265,7 @@ public sealed class CatalogCombatMap
     public MobAttackDefinition Weapon(int id) => instances[id].Weapon;
     public PursuitPoint Position(int id) => instances[id].Actor.Position;
     public MapMobHealth Health(int id) => map.Health(id);
+    internal ushort? ReserveTargetHpOrder(int id)=>map.ReserveTargetHpOrder(id);
 
     // Read-only projection for a trusted Zone host. No new spawns or AI updates.
     internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(TargetIdentity viewer, int radius,int nowTenths)

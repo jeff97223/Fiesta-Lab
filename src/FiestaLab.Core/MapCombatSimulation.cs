@@ -39,9 +39,13 @@ public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth He
     public long? DropId { get; init; }
     public bool Missed { get; init; }
     public SkillStatusOutcome SkillStatus { get; init; }
+    public ushort HpOrder { get; init; }
 }
 public readonly record struct MapMobTick(int MobId, MobStrikeTick Result);
-public readonly record struct MobPeriodicHit(int MobId,int StateIndex,int AppliedDamage,MapMobHealth Health);
+public readonly record struct MobPeriodicHit(int MobId,int StateIndex,int AppliedDamage,MapMobHealth Health)
+{
+    public ushort HpOrder { get; init; }
+}
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
     IReadOnlyList<MapMobTick> Mobs)
 {
@@ -161,6 +165,14 @@ public sealed class MapCombatSimulation
     }
     public MapMobHealth Health(int mobId) => mobs[mobId].Health;
 
+    // TargetObject::to_SendInform uses the same native order as damage.
+    // Null means absent/dead; zero is a valid WORD after wraparound.
+    public ushort? ReserveTargetHpOrder(int mobId)
+    {
+        OutsideTick();
+        return mobs.TryGetValue(mobId,out var entry)&&entry.Health.Alive ? entry.Actor.NextHpOrder() : null;
+    }
+
     // Synchronous basic attack intent, on the owning map. Clock and identity must come
     // from the trusted host, not from client-supplied values.
     public PlayerAttackAttempt TryPlayerAttack(TargetIdentity attacker, int mobId, int nowTenths)
@@ -186,7 +198,7 @@ public sealed class MapCombatSimulation
         int damage = playerAttacks.Calculate(attacker, mobId);
         if (damage < 0) throw new InvalidOperationException("Negative resolver damage");
         long next = (long)nowTenths + rules.CooldownTenths;
-        var hit = damage==0 ? new PlayerHitResult(0,entry.Health,false){Missed=true} :
+        var hit = damage==0 ? new PlayerHitResult(0,entry.Health,false){Missed=true,HpOrder=entry.Actor.NextHpOrder()} :
             ApplyPlayerHit(mobId, attacker, damage, rules.ThreatRatePermille, nowTenths);
         Roster.SetNextAttack(attacker, next);
         lastEvent=nowTenths;
@@ -220,7 +232,7 @@ public sealed class MapCombatSimulation
         if(validation!=Outcome.Ok) return new(validation,null);
         var entry=mobs[mobId];
         if (resolveDamage() is not int damage || damage < 0) return new(Outcome.Invalid,null);
-        var hit = damage == 0 ? new PlayerHitResult(0,entry.Health,false){Missed=true} :
+        var hit = damage == 0 ? new PlayerHitResult(0,entry.Health,false){Missed=true,HpOrder=entry.Actor.NextHpOrder()} :
             ApplyPlayerHit(mobId,attacker,damage,rules.ThreatRatePermille,nowTenths);
         Roster.SetNextAttack(attacker,(long)nowTenths+rules.CooldownTenths);
         lastEvent = nowTenths;
@@ -248,7 +260,7 @@ public sealed class MapCombatSimulation
         if(Roster.Find(attacker) is not TargetCandidate p || !p.Alive || !p.Eligible ||
             !mobs.TryGetValue(mobId,out var entry) || !entry.Health.Alive) return new(Outcome.Missing,null);
         if(resolveDamage() is not int damage || damage<0) return new(Outcome.Invalid,null);
-        var hit=damage==0 ? new PlayerHitResult(0,entry.Health,false){Missed=true} :
+        var hit=damage==0 ? new PlayerHitResult(0,entry.Health,false){Missed=true,HpOrder=entry.Actor.NextHpOrder()} :
             ApplyPlayerHit(mobId,attacker,damage,threatRate,nowTenths);
         lastEvent=nowTenths;
         return new(Outcome.Ok,hit);
@@ -274,7 +286,7 @@ public sealed class MapCombatSimulation
         }
         mobs[mobId]=(entry.Actor,entry.Strike,entry.Facing,hp,entry.Reward);
         lastEvent=nowTenths;
-        return new(mobId,stateIndex,applied,hp);
+        return new(mobId,stateIndex,applied,hp){HpOrder=entry.Actor.NextHpOrder()};
     }
 
     // Trusted resolver only: the hit has already been validated and calculated.
@@ -324,7 +336,7 @@ public sealed class MapCombatSimulation
         }
         settledEmpty = false;
         lastEvent = nowTenths;
-        return new(applied, health, !health.Alive) { ExperienceAwarded = xp, DropId = dropId };
+        return new(applied, health, !health.Alive) { ExperienceAwarded = xp, DropId = dropId, HpOrder=entry.Actor.NextHpOrder() };
     }
 
     // Snapshot of actual item drops in the viewer's radius; tokens remain internal.
