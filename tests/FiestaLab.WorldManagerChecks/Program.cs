@@ -1092,13 +1092,14 @@ try
     var spellMobs=MobCatalog.FromTables(Make("MobInfo",ic,spellInfo),
         Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
     var spellWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),spellMobs);
-    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null, bool movementEnabled=false)
+    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null, bool movementEnabled=false, uint? absoluteSize=null)
     {
         var localMobs=spellMobs;
         if(targetHp is int hp)
         {
             var weakInfo=Info(0,"SpellFixture",(uint)hp);weakInfo["Level"]=1u;
-            localMobs=MobCatalog.FromTables(Make("MobInfo",ic,weakInfo),
+            if(absoluteSize is uint size)weakInfo["AbsoluteSize"]=size;
+            localMobs=MobCatalog.FromTables(Make("MobInfo",absoluteSize.HasValue?[..ic,"AbsoluteSize"]:ic,weakInfo),
                 Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
         }
         var w=new CatalogCombatWorld(id=>{
@@ -1127,11 +1128,21 @@ try
         "three original ordinary FireBolt ranks retain class, level, damage and cooldown");
     var fireRoot=Path.Combine(root,"firebolt-owned");
     var fireStore=new JsonCombatCharacterStore(fireRoot);
-    var fireWorld=SpellWorld(targetHp:100000);
+    Check(NativeObjectSkillRange.Resolve(0,1000)==125&&
+        NativeObjectSkillRange.Resolve(0,2000)==187&&NativeObjectSkillRange.Resolve(0,0)==62,
+        "native zero SHN range includes minimum margin and scaled target body with integer rounding");
+    Check(NativeObjectSkillRange.Resolve(400,1000)==560&&
+        NativeObjectSkillRange.Resolve(1000,1000)==1210&&NativeObjectSkillRange.Resolve(100,1000)==250,
+        "native object cast distance adds ten percent or minimum fifty then caps tolerance at sixty");
+    Check(NativeObjectSkillRange.Resolve(0,null) is null&&NativeObjectSkillRange.Resolve(400,null)==400&&
+        NativeObjectSkillRange.Resolve(-1,1000) is null&&NativeObjectSkillRange.Resolve(400,-1) is null&&
+        NativeObjectSkillRange.Resolve(1_000_000,int.MaxValue) is null,
+        "missing body size cannot enable zero range; legacy positive fixtures and safe bounds preserved");
+    var fireWorld=SpellWorld(targetHp:100000,movementEnabled:true,absoluteSize:1000);
     var fireRoster=new AccountCharacterRoster(fireRoot,fireWorld,fireStore,xpBands,
         classStats:classCatalog,combatSkills:combatSkillCatalog);
     var fireStats=classCatalog.Find(16,11)??throw new InvalidDataException("Missing level 11 mage");
-    if(fireRoster.Create(986,1,0,306,"FireMage",1,new(200,0),fireStats.MaxHp,basicAppearance with {Class=16},mageKit)!=Outcome.Ok)
+    if(fireRoster.Create(986,1,0,306,"FireMage",1,new(561,0),fireStats.MaxHp,basicAppearance with {Class=16},mageKit)!=Outcome.Ok)
         throw new InvalidDataException("Missing FireBolt character");
     var fireSaved=fireStore.Load(306)!;
     var fireScroll1=itemCatalog.FindByIndex("FireBolt01")??throw new InvalidDataException("Missing FireBolt01 scroll");
@@ -1158,6 +1169,12 @@ try
         fireRoster.Connect(986,1,0,306,out var fireRestored)!=Outcome.Ok||fireRestored is null)
         throw new InvalidDataException("Missing reconnected FireBolt mage");
     fireRoute=fireRestored.Value;
+    Check(fireRoster.CastOwnedSkill(986,1,fireRoute,6040,1,0).Outcome==Outcome.OutOfRange&&
+        fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Spirit!.Value.Current==fireSp,
+        "native FireBolt boundary plus one rejects before spending SP");
+    fireWorld.Tick(0);
+    Check(fireRoster.MoveOwned(986,1,fireRoute,new(560,0))==Outcome.Ok,
+        "fixture moves one unit to exact native body-adjusted skill boundary");
     var fireResult=fireRoster.CastOwnedSkill(986,1,fireRoute,6040,1,0);
     int fireTick=0;
     for(int tick=1;tick<=10&&fireResult.Outcome==Outcome.Ok&&fireResult.Hit is null;tick++)
@@ -3866,7 +3883,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=529) throw new Exception("Unexpected check count");
+if(count!=534) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

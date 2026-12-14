@@ -13,6 +13,7 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     int Constitution, int Armour, int Experience, bool Fightable)
 {
     // Raw optional source columns; old synthetic fixtures may omit them. No speed conversion yet.
+    public int? AbsoluteSize { get; init; }
     public int? WalkSpeed { get; init; }
     public int? RunSpeed { get; init; }
     public int? TurnSpeed { get; init; }
@@ -133,6 +134,7 @@ public sealed class MobCatalog
                 resIndex.StartsWith("-", StringComparison.Ordinal) ? new MobResistanceProfile() : resistances?.Resolve(resIndex);
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
                 { ResistanceIndex = resIndex, Resistance = resistance, TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
+                  AbsoluteSize = OptionalSpeed(row, "AbsoluteSize"),
                   WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
                   TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), Strength = OptionalSpeed(sr, "Str"), Dexterity = OptionalSpeed(sr, "Dex"), Intelligence = OptionalSpeed(sr, "Int"), Evasion = OptionalSpeed(sr, "TB"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))
                 throw new InvalidDataException("Duplicate mob name");

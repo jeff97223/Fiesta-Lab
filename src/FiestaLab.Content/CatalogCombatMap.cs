@@ -356,15 +356,23 @@ public sealed class CatalogCombatMap
 
     internal Outcome CheckMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill)
     {
-        if((skill.Slow is not null||skill.Bleed is not null) && instances.TryGetValue(id,out var slot) &&
+        if(!instances.TryGetValue(id,out var slot))return Outcome.Missing;
+        if((skill.Slow is not null||skill.Bleed is not null) &&
             (slot.Definition.Resistance is null||mobSkillStatusRoll is null)) return Outcome.Invalid;
-        return map.CheckPlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
+        if(NativeObjectSkillRange.Resolve(skill.Range,slot.Definition.AbsoluteSize) is not int range)
+            return Outcome.Invalid;
+        return map.CheckPlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(range,
             (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100),skill.AggroRate));
     }
 
-    internal Outcome ReserveMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill) =>
-        map.ReservePlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
+    internal Outcome ReserveMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill)
+    {
+        if(!instances.TryGetValue(id,out var slot))return Outcome.Missing;
+        if(NativeObjectSkillRange.Resolve(skill.Range,slot.Definition.AbsoluteSize) is not int range)
+            return Outcome.Invalid;
+        return map.ReservePlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(range,
             Math.Max(1,skill.SwingTimeMs/100),skill.AggroRate));
+    }
 
     internal PlayerAttackAttempt CastMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill,
         CharacterClassStats stats,MagicWeaponPower weapon)
