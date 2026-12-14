@@ -6,6 +6,7 @@ using System.Text;
 using Fiesta.Collab.Shn.Crypto;
 using FiestaLab.Core;
 using FiestaLab.Content;
+using FiestaLab.EmuZone;
 using FiestaLab.Login;
 using FiestaLab.ServerHost;
 using FiestaLab.WorldManager;
