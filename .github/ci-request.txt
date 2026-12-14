@@ -276,3 +276,5 @@ P1-09c | full | 2026-12-13 | item-use direct recovery transport and durable cool
 P1-10a | full | 2026-12-13 | native ordinary merchant table menus
 
 P1-10b | full | 2026-12-13 | ordinary merchant atomic purchase sale and native lot merge
+
+P1-10c1 | full | 2026-12-13 | original soulstone parameters persistence and codecs

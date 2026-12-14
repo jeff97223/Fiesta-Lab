@@ -22,6 +22,8 @@ public sealed record CombatCharacterSnapshot
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CharacterSpirit? Spirit { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CharacterSoulStones? SoulStones { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public byte? Level { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<int,long>? SkillCooldowns { get; init; }
@@ -43,6 +45,7 @@ public sealed record CombatCharacterSnapshot
             throw new InvalidDataException("Invalid combat character snapshot");
         Inventory?.Validate();
         if(Money is <0) throw new InvalidDataException("Invalid persisted money");
+        if(SoulStones is {IsValid:false}) throw new InvalidDataException("Invalid persisted soulstone count");
         if(LearnedSkills is { } known && (known.Count>ushort.MaxValue || known.Contains(ushort.MaxValue) ||
             known.Distinct().Count()!=known.Count)) throw new InvalidDataException("Invalid persisted skill list");
         if (SkillCooldowns is { } delays && (delays.Count>512 || delays.Any(k=>k.Key<0 || k.Key>131071 || k.Value<=0 || k.Value>int.MaxValue)))
@@ -140,6 +143,7 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
             Hp = maxHp, MaxHp = maxHp, Experience = 0, Items = 0, Eligible = true, RemainingCooldown = 0,
             Inventory = starterKit is null ? null : CharacterInventory.FromStarter(starterKit),
             Spirit = starterKit is null ? null : new CharacterSpirit(starterKit.Sp, starterKit.Sp),
+            SoulStones = starterKit is null ? null : new CharacterSoulStones(starterKit.HpStones,starterKit.SpStones),
             LearnedSkills=starterKit?.SkillIds.ToArray(),
             Money=starterKit?.Money,
             Level = level
@@ -164,6 +168,10 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         // Existing characters retain their own historical creation grant; zero is a balance, not a missing value.
         if(state.Money is null && starterKit is not null)
             state=state with {Money=starterKit.Money};
+        // Legacy snapshots inherit historical creation counts once. Explicit
+        // zero is depleted stock, never a request to refill.
+        if(state.SoulStones is null && starterKit is not null)
+            state=state with {SoulStones=new(starterKit.HpStones,starterKit.SpStones)};
         if (state.Level is null && migrateLevel is not null)
             state = state with { Level = migrateLevel(state.Experience) };
         return world.RestoreSnapshot(state, handle);

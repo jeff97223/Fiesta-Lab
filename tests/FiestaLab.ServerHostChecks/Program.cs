@@ -173,6 +173,11 @@ try
         rt.Data.InventoryItems?.FindByIndex("BestLowHpPotion")?.ItemUseSkill=="UsePotion" &&
         rt.Data.InventoryItems?.FindByIndex("BestLowSpPotion")?.ItemUseSkill=="UsePotion",
         "assembled host loads original consumable effects and potion timing references");
+    var realStoneRow=rt.Data.ClassStats?.Find(1,1) ?? throw new InvalidOperationException("Missing native fighter row");
+    Check(realStoneRow.HpStone==new SoulStoneDefinition(36,15,3) &&
+        realStoneRow.SpStone==new SoulStoneDefinition(8,7,1) &&
+        ZoneSoulStoneCodec.Menu(realStoneRow.HpStone!,realStoneRow.SpStone!).Payload.Length==24,
+        "assembled host resolves original stone recovery, limits and prices independently from item inventory");
     var nativePotionTiming=rt.Roster.PotionUseTiming;
     Check(nativePotionTiming is not null && rt.Roster.ScrollUseTiming is { } nativeScrollTiming &&
         nativePotionTiming.Id!=nativeScrollTiming.Id && nativePotionTiming.CastTimeMs>=0 &&
@@ -680,7 +685,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 179) throw new InvalidOperationException("Unexpected check count");
+    if (count != 180) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

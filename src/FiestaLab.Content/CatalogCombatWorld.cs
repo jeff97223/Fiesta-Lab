@@ -7,9 +7,15 @@ public readonly record struct CharacterSpirit(int Current, int Maximum)
     public bool IsValid => Current >= 0 && Maximum >= Current;
 }
 
+public readonly record struct CharacterSoulStones(int Hp,int Sp)
+{
+    public bool IsValid => Hp is >=0 and <=ushort.MaxValue && Sp is >=0 and <=ushort.MaxValue;
+}
+
 public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoint Position, MapPlayerState State)
 {
     public CharacterSpirit? Spirit { get; init; }
+    public CharacterSoulStones? SoulStones { get; init; }
     public byte? Level { get; init; }
     public CharacterClassStats? ClassStats { get; init; }
     // Transient wire projection only: rebuilt from the current authoritative inventory.
@@ -33,6 +39,7 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int,IReadOnlyList<ushort>> learnedSkills=new();
     private readonly Dictionary<int,long> money=new();
     private readonly Dictionary<int, CharacterSpirit> spirits = new();
+    private readonly Dictionary<int, CharacterSoulStones> soulStones = new();
     private readonly Dictionary<int, byte> levels = new();
     private readonly Dictionary<int,CharacterFreeStats> freeStats = new();
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
@@ -108,6 +115,7 @@ public sealed class CatalogCombatWorld
         return new CombatCharacterState(route, new(p.X,p.Y), roster.Capture(route.Identity))
         {
             Spirit = spirits.TryGetValue(route.CharacterId, out var spirit) ? spirit : null,
+            SoulStones = soulStones.TryGetValue(route.CharacterId,out var stones)?stones:null,
             Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null,
             FreeStats = freeStats.GetValueOrDefault(route.CharacterId),
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
@@ -379,6 +387,7 @@ public sealed class CatalogCombatWorld
             LearnedSkills=p.LearnedSkills,
             Money=p.Money,
             Spirit = p.Spirit,
+            SoulStones = p.SoulStones,
             Level = p.Level,
             FreeStats = p.FreeStats,
             SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
@@ -406,6 +415,7 @@ public sealed class CatalogCombatWorld
         if(snapshot.LearnedSkills is { } known) learnedSkills.Add(snapshot.CharacterId,Array.AsReadOnly(known.ToArray()));
         if(snapshot.Money is long balance) money.Add(snapshot.CharacterId,balance);
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
+        if(snapshot.SoulStones is { } stones) soulStones.Add(snapshot.CharacterId,stones);
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
         freeStats.Add(snapshot.CharacterId,snapshot.FreeStats);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
@@ -482,6 +492,7 @@ public sealed class CatalogCombatWorld
         inventories.Remove(route.CharacterId);
         learnedSkills.Remove(route.CharacterId);
         money.Remove(route.CharacterId);
+        soulStones.Remove(route.CharacterId);
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
         freeStats.Remove(route.CharacterId);

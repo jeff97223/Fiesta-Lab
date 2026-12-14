@@ -596,6 +596,23 @@ try
     var classCatalog=await CharacterClassCatalog.LoadAsync(fixtureDirectory);
     Check(classCatalog.Find(1,1) is {MaxHp:52,MaxSp:10} &&
           classCatalog.Find(1,2) is {MaxHp:74,MaxSp:20}, "class ID mapped to original editable parameter rows");
+    var fighterStoneRow=classCatalog.Find(1,1) ?? throw new Exception("Missing original fighter row");
+    Check(fighterStoneRow.HpStone==new SoulStoneDefinition(36,15,3) &&
+        fighterStoneRow.SpStone==new SoulStoneDefinition(8,7,1) &&
+        classCatalog.Find(1,2)?.HpStone==new SoulStoneDefinition(51,15,4),
+        "original editable class table supplies recovery, capacity and unit price per level");
+    var nativeStoneMenu=ZoneSoulStoneCodec.Menu(fighterStoneRow.HpStone!,fighterStoneRow.SpStone!);
+    Check(nativeStoneMenu.Opcode==0x3C05 && nativeStoneMenu.Payload.Length==24 &&
+        Enumerable.Range(0,6).Select(i=>System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(nativeStoneMenu.Payload.Span[(i*4)..]))
+            .SequenceEqual(new uint[]{36,15,3,8,7,1}),
+        "original soulstone menu contains six native u32 values rather than NPCItemList entries");
+    Check(ZoneSoulStoneCodec.TryReadPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x5001,new byte[]{3,0}),out var hpStoneBuy,out var stoneBuyCount) &&
+        hpStoneBuy && stoneBuyCount==3 &&
+        ZoneSoulStoneCodec.TryReadPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x5002,new byte[]{0,0}),out var spStoneBuy,out _) && !spStoneBuy &&
+        !ZoneSoulStoneCodec.TryReadPurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x5001,new byte[]{1}),out _,out _) &&
+        ZoneSoulStoneCodec.TryReadUse(new FiestaLibReloaded.Networking.FiestaPacket(0x5009,Array.Empty<byte>()),out var spStoneUse) && !spStoneUse &&
+        !ZoneSoulStoneCodec.TryReadUse(new FiestaLibReloaded.Networking.FiestaPacket(0x5007,new byte[]{1}),out _),
+        "stone buy and use request codecs match exact native payload sizes");
     string changedParam=Path.Combine(root,"changed-ParamFighterServer.txt");
     var originalParam=File.ReadAllText(Path.Combine(fixtureDirectory,"World","ParamFighterServer.txt"));
     var changedLines=originalParam.Split('\n');
@@ -612,6 +629,12 @@ try
     var advancementStore=new JsonCombatCharacterStore(advancementRoot);
     var advancementRoster=new AccountCharacterRoster(advancementRoot,World(),advancementStore,xpBands,classStats:classCatalog);
     var advancementCreated=advancementRoster.Create(910,1,0,91,"Advance",1,new(10,0),52,basicAppearance,fighterKit);
+    var stoneInitial=advancementStore.Load(91)!;
+    Check(stoneInitial.SoulStones==new CharacterSoulStones(fighterKit.HpStones,fighterKit.SpStones),
+        "character creation persists original HP/SP stone grants");
+    // Save an explicit depleted/partially used state; it must never be refilled
+    // by historical creation defaults on login or level advancement.
+    advancementStore.Save(stoneInitial with {SoulStones=new CharacterSoulStones(0,2)});
     var advancementConnected=advancementRoster.Connect(910,1,0,91,out var advancementEntry);
     Check(advancementCreated==Outcome.Ok && advancementConnected==Outcome.Ok, "advancement character joins");
     var advancementRoute=advancementEntry!.Value;
@@ -622,6 +645,24 @@ try
           advanced is {Level:2,Spirit:{Current:10,Maximum:20},ClassStats:{Strength:10}} &&
           advanced.State.MaxHp==74 && advanced.State.Hp==52, "actual reward advances level and original maxima without invented refill");
     var advancedCharacter=advancementRoster.List(910,1).Single();
+    var stoneBase=ZoneCharacterCodec.EncodeInitial(advancedCharacter,advanced,"RouN")[0];
+    Check(advanced.SoulStones==new CharacterSoulStones(0,2) &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(stoneBase.Payload.Span[38..])==0 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(stoneBase.Payload.Span[40..])==2,
+        "depleted HP stone and partial SP stock survive restore and level up in 1038");
+    var stoneLegacyRoot=Path.Combine(root,"legacy-soulstone");
+    var stoneLegacyWorld=World();
+    var stoneLegacyStore=new JsonCombatCharacterStore(stoneLegacyRoot);
+    var stoneLegacySessions=new CombatCharacterSessions(stoneLegacyWorld,stoneLegacyStore);
+    if(stoneLegacySessions.Create(951,1,new(10,0),52,fighterKit,1)!=Outcome.Ok)
+        throw new Exception("Missing stone migration fixture");
+    stoneLegacyStore.Save(stoneLegacyStore.Load(951)! with {SoulStones=null});
+    if(stoneLegacySessions.Connect(951,125,fighterKit)!=Outcome.Ok || stoneLegacyWorld.RouteOf(951) is not { } stoneLegacyRoute)
+        throw new Exception("Missing migrated stone route");
+    Check(stoneLegacyWorld.Capture(stoneLegacyRoute).SoulStones==new CharacterSoulStones(fighterKit.HpStones,fighterKit.SpStones) &&
+        stoneLegacySessions.Disconnect(stoneLegacyRoute)==Outcome.Ok &&
+        stoneLegacyStore.Load(951)!.SoulStones==new CharacterSoulStones(fighterKit.HpStones,fighterKit.SpStones),
+        "legacy save migrates historical starter stones once and persists them on disconnect");
     var prisoner=advancedCharacter with { Prison=new CharacterPrisonStatus(17,"Test reason","Test remark") };
     var prisonPacket=WorldCharacterOptions.EncodePrisonInfo(prisoner);
     var prisonBase=ZoneCharacterCodec.EncodeInitial(prisoner,advanced,"RouN")[0];
@@ -2783,7 +2824,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=401) throw new Exception("Unexpected check count");
+if(count!=407) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

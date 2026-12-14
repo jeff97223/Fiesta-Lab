@@ -7,8 +7,18 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace FiestaLab.Content;
 
 // The original per-class, per-level BASE values, not the derived combat formula.
+// Native PointSoulStone: soul, maxsoul, buysoul, three u32 fields.
+public sealed record SoulStoneDefinition(int Recovery,int Capacity,int UnitPrice)
+{
+    public bool IsValid => Recovery>=0 && Capacity is >=0 and <=ushort.MaxValue && UnitPrice>=0;
+}
+
 public sealed record CharacterClassStats(byte Level, int Strength, int Constitution, int Dexterity,
-    int Intelligence, int Wisdom, int MentalPower, int MaxHp, int MaxSp, int SkillPowerPoints);
+    int Intelligence, int Wisdom, int MentalPower, int MaxHp, int MaxSp, int SkillPowerPoints)
+{
+    public SoulStoneDefinition? HpStone { get; init; }
+    public SoulStoneDefinition? SpStone { get; init; }
+}
 
 public sealed class CharacterClassCatalog
 {
@@ -72,6 +82,10 @@ public sealed class CharacterClassCatalog
                 throw new InvalidDataException("Invalid class parameter: " + column);
             return n;
         }
+        string[] stoneColumns=["SoulHP","MAXSoulHP","PriceHPStone","SoulSP","MAXSoulSP","PriceSPStone"];
+        bool hasStones=stoneColumns.All(c=>table.Columns.Contains(c,StringComparer.OrdinalIgnoreCase));
+        if(!hasStones && stoneColumns.Any(c=>table.Columns.Contains(c,StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Incomplete soulstone class parameters");
         var result = new Dictionary<byte, CharacterClassStats>();
         foreach (var row in table.Rows)
         {
@@ -81,6 +95,15 @@ public sealed class CharacterClassCatalog
             var stats = new CharacterClassStats((byte)level, N(row, "Strength"), N(row, "Constitution"),
                 N(row, "Dexterity"), N(row, "Intelligence"), N(row, "Wizdom"), N(row, "MentalPower"),
                 N(row, "MaxHP"), N(row, "MaxSP"), N(row, "SkillPwrPt"));
+            if(hasStones)
+            {
+                stats=stats with {
+                    HpStone=new(N(row,"SoulHP"),N(row,"MAXSoulHP"),N(row,"PriceHPStone")),
+                    SpStone=new(N(row,"SoulSP"),N(row,"MAXSoulSP"),N(row,"PriceSPStone"))
+                };
+                if(stats.HpStone is not {IsValid:true} || stats.SpStone is not {IsValid:true})
+                    throw new InvalidDataException("Invalid native soulstone parameters");
+            }
             if (stats.MaxHp <= 0 || !result.TryAdd(stats.Level, stats))
                 throw new InvalidDataException("Invalid or duplicate class parameter row");
         }
