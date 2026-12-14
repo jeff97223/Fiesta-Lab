@@ -27,6 +27,7 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public long? SellPrice { get; init; }
     public int? BelongType { get; init; }
     public int? BuyDemandLevel { get; init; }
+    public string? ItemUseSkill { get; init; }
 }
 
 public sealed class InventoryItemCatalog
@@ -37,6 +38,7 @@ public sealed class InventoryItemCatalog
     private readonly HashSet<ushort> ambiguous;
     private readonly Dictionary<string, InventoryItemDefinition> byIndex;
     private IReadOnlyDictionary<int,bool>? npcSalePermissions;
+    public ItemUseEffectCatalog? UseEffects { get; private set; }
     public int Count => items.Count;
     public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
     public int ClassCount => classes.Count;
@@ -109,6 +111,8 @@ public sealed class InventoryItemCatalog
         var catalog=FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"));
         if(File.Exists(Path.Combine(directory,"BelongTypeInfo.shn")))
             catalog.npcSalePermissions=ReadNpcSalePermissions(await Read("BelongTypeInfo"));
+        if(File.Exists(Path.Combine(directory,"ItemUseEffect.shn")))
+            catalog.UseEffects=ItemUseEffectCatalog.FromTable(await Read("ItemUseEffect"));
         return catalog;
     }
 
@@ -170,7 +174,9 @@ public sealed class InventoryItemCatalog
                 Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),
                 MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type"),
                 BuyPrice=ReadPrice("BuyPrice"),BuyDemandLevel=ReadOptional("BuyDemandLv"),
-                SellPrice=ReadPrice("SellPrice"),BelongType=ReadOptional("BT_Inx") };
+                SellPrice=ReadPrice("SellPrice"),BelongType=ReadOptional("BT_Inx"),
+                ItemUseSkill=row.TryGetValue("ItemUseSkill",out var useSkill) && useSkill is string skillName
+                    ? skillName : null };
             if (!items.TryAdd(def.Id, def)) ambiguous.Add(def.Id);
         }
         foreach (ushort id in ambiguous) items.Remove(id);

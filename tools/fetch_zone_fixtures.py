@@ -79,3 +79,7 @@ print("14 reviewed native NPC merchant tables verified")
 # Server-only item authority table; not a client checksum.
 fetch("1731750c104dc32c5bd196c6258625af63d622bb 576 BelongTypeInfo.shn")
 print("Reviewed native item sale authority verified")
+
+# Server-only consumable effects, independent of the client checksum contract.
+fetch("654387af63062b0663c0bb065d0329a15e22daca 21676 ItemUseEffect.shn")
+print("Reviewed native item use effects verified")

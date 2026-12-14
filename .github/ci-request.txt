@@ -266,3 +266,5 @@ P1-07-fix | full | 2026-12-13 | validate nullable armour AC in Windows regressio
 P1-07-fixture | full | 2026-12-13 | original merchant armour at its required level in isolated fixture
 
 P1-08 | full | 2026-12-13 | immediate native equipment parameter deltas and reconnect parity
+
+P1-09a | full | 2026-12-13 | native item effects data and timing names

@@ -307,6 +307,20 @@ try
           defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
     var starterCatalog=await CharacterStarterCatalog.LoadAsync(defaults,args[1]);
     var itemCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    var effects=itemCatalog.UseEffects ?? throw new Exception("Missing original ItemUseEffect table");
+    Check(effects.Count==240 && effects.DirectRecoveryCount==51 &&
+        effects.Find("BestLowHpPotion")?.DirectRecovery==new ItemDirectRecovery(250,0) &&
+        effects.Find("BestLowSpPotion")?.DirectRecovery==new ItemDirectRecovery(0,230) &&
+        effects.Find("BlackPotion")?.DirectRecovery==new ItemDirectRecovery(473,477),
+        "native item effect catalogue decodes all slots and direct HP/SP values");
+    Check(effects.Find("BestLowConHPPotion") is {A.Type:NativeItemUseEffect.Abstate,DirectRecovery:null} &&
+        effects.Find("KQ_Ice01") is {DirectRecovery:null} && effects.Find("not_an_original_item")==null,
+        "duration, mixed unsupported effects and missing entries do not become immediate recovery");
+    var hpPotion=itemCatalog.FindByIndex("BestLowHpPotion");
+    var spPotion=itemCatalog.FindByIndex("BestLowSpPotion");
+    Check(hpPotion is {ItemUseSkill: {Length:>0}} && spPotion is {ItemUseSkill:{Length:>0}},
+        "original item definitions retain their native ItemUseSkill names");
+    Console.WriteLine($"Native potion timing names: HP={hpPotion?.ItemUseSkill}; SP={spPotion?.ItemUseSkill}");
     var merchantRoot=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"NPCItemList");
     // Real merchant names, roles and coordinates from World/NPC.txt (pinned NA2016).
     var merchants=NpcMerchantCatalog.Load(merchantRoot,new[]{
@@ -2558,7 +2572,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=374) throw new Exception("Unexpected check count");
+if(count!=377) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
