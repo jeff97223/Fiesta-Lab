@@ -18,3 +18,16 @@
 M009 amonts ; M010 noyau, transferts, données, XP ; M011 IA ; M012 combat ; M013 performances/veille ; M014 population/respawn ; M015 persistance ; M016–M021 cartes, portails, navigation ; M022 collecte et fidélité ; M023–M025 timings et impacts. Rapports et validations conservés dans [docs](./).
 
 Bibliothèque originale privée : utiliser les références autorisées du projet ChatGPT. Les localisateurs historiques restent dans [l'index avant consolidation](https://github.com/jeff97223/Fiesta-Lab/blob/88ca73a721762e5e60e03bb20a407ca0560668c0/docs/PROJECT-INDEX.md) et [l'ancienne feuille de route](https://github.com/jeff97223/Fiesta-Lab/blob/88ca73a721762e5e60e03bb20a407ca0560668c0/docs/ROADMAP-001.md). Les exports Zone.h/c sont ceux de notre Zone NA2016 (origine confirmée par le propriétaire le 9 décembre ; empreinte/build à vérifier si nécessaire). Aucun déplacement d'archive.
+
+## Accès ciblé aux décompilations NA2016
+Les originaux C/H restent dans la bibliothèque privée ; ne pas charger leur intégralité dans le contexte. Si montés localement, rechercher par nom de symbole avec rg ou un script, puis lire uniquement les plages utiles. Sinon utiliser la recherche exacte dans le fichier, puis lecture ciblée. Les localisateurs ci-dessous concernent les exports actuellement disponibles ; vérifier le symbole si les lignes divergent.
+
+| Sujet | Client Fiesta2.bin | Zone | WorldManager |
+|---|---|---|---|
+| SHN : chiffrement | .c:658943 | .c:446653 | .c:71129 |
+| SHN : lecture | .c:659014 | .c:447132 | .c:71264 |
+| SHN : lecture versionnée | .c:659177 | .c:447295 | .c:71427 |
+| SHN : types / modes | .h:2612–2650 | rechercher TYPE_LIST | .h:2027–2065 |
+| SHN : HEAD / FIELD | .h:2657–2674 | .h:250401 (HEAD) | .h:2098–2121 |
+
+Catalogue SQLite et exports historiques : [NA2016_SHN_Exports](https://drive.google.com/drive/folders/101PI_avv-PChTF6_1V4H02WlTRlAlD_M). Rechercher les données de jeu dans ce catalogue avant les décompilations. Pour les sources privées, respecter les autorisations existantes ; ne pas republier les fichiers originaux ni les index complets de symboles dans GitHub. Les localisateurs sont des aides de recherche, pas une validation des comportements.
