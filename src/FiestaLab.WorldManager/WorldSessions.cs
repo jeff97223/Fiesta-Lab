@@ -60,7 +60,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private ZoneObjectSkillRequest? pendingSkillRequest;
         private sealed record OpenMerchant(CombatRoute Route,NpcPlacement Npc,PursuitPoint Origin);
         private OpenMerchant? openMerchant;
-        private sealed record PendingScroll(byte Slot,ushort ItemId,ushort SkillId,long Due);
+        private sealed record PendingScroll(byte Slot,ushort ItemId,ushort? SkillId,long Due);
         private PendingScroll? pendingScroll;
         private long nextScrollUseTick;
         private byte stance = 1;
@@ -1173,8 +1173,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
-        // Item use is scheduled from the native UseSkill data row. The original
-        // server rechecks the cell after cast; the local transaction is atomic.
+        // One native item-use reservation for scrolls and direct potions.
+        // Resolve the current owned cell before choosing UseSkill or UsePotion.
+        // The original server rechecks the cell after cast; commit is atomic.
         public bool TryHandleSkillScrollUse(FiestaPacket packet,ZoneInventorySettings settings,int nowTenths,
             out IReadOnlyList<FiestaPacket> reply)
         {
@@ -1186,21 +1187,32 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 reply=new[]{ZoneSkillScrollCodec.Ack(0x702,ushort.MaxValue,box)};
                 return true;
             }
-            if(settings.Catalog is not { } catalog || owner.Roster.ScrollUseTiming is not { } timing)
+            if(settings.Catalog is not { } catalog)
             {
                 reply=new[]{ZoneSkillScrollCodec.Ack(0x70D,ushort.MaxValue,box)};
                 return true;
             }
-            ushort code=owner.Roster.CheckOwnedSkillScroll(AccountId,WorldNumber,route,slot,catalog,
-                out var itemId,out var skillId);
+            var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells
+                .SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
+            bool potion=cell is not null && catalog.Find(cell.ItemId) is {ItemClass:0,ItemUseSkill:"UsePotion"};
+            var timing=potion?owner.Roster.PotionUseTiming:owner.Roster.ScrollUseTiming;
+            if(timing is null)
+            {
+                reply=new[]{ZoneSkillScrollCodec.Ack(0x70D,cell?.ItemId??ushort.MaxValue,box)};
+                return true;
+            }
+            ushort itemId, skillId=ushort.MaxValue;
+            ushort code=potion
+                ? owner.Roster.CheckOwnedPotion(AccountId,WorldNumber,route,slot,catalog,nowTenths,out itemId)
+                : owner.Roster.CheckOwnedSkillScroll(AccountId,WorldNumber,route,slot,catalog,out itemId,out skillId);
             if(code==0x700 && (pendingScroll is not null || pendingSkillRequest.HasValue)) code=0x70E;
-            if(code==0x700 && nowTenths<nextScrollUseTick) code=0x70D;
+            if(code==0x700 && !potion && nowTenths<nextScrollUseTick) code=0x70D;
             if(code!=0x700)
             {
                 reply=new[]{ZoneSkillScrollCodec.Ack(code,itemId,box)};
                 return true;
             }
-            pendingScroll=new(slot,itemId,skillId,(long)nowTenths+timing.CastTimeMs/100);
+            pendingScroll=new(slot,itemId,potion?null:skillId,(long)nowTenths+timing.CastTimeMs/100);
             return true;
         }
 
@@ -1216,11 +1228,16 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             if(pendingScroll is not { } request || nowTenths<request.Due) return Array.Empty<FiestaPacket>();
             pendingScroll=null;
-            if(!IsZoneLoaded || selected is not CombatRoute route || settings.Catalog is not { } catalog ||
-                owner.Roster.ScrollUseTiming is not { } timing) return Array.Empty<FiestaPacket>();
-            ushort code=owner.Roster.CheckOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,
-                out var itemId,out var skillId);
-            if(itemId!=request.ItemId || (code==0x700 && skillId!=request.SkillId)) code=0x702;
+            if(!IsZoneLoaded || selected is not CombatRoute route || settings.Catalog is not { } catalog)
+                return Array.Empty<FiestaPacket>();
+            bool potion=request.SkillId is null;
+            var timing=potion?owner.Roster.PotionUseTiming:owner.Roster.ScrollUseTiming;
+            if(timing is null) return new[]{ZoneSkillScrollCodec.Ack(0x70D,request.ItemId,9)};
+            ushort itemId,skillId=ushort.MaxValue;
+            ushort code=potion
+                ? owner.Roster.CheckOwnedPotion(AccountId,WorldNumber,route,request.Slot,catalog,nowTenths,out itemId)
+                : owner.Roster.CheckOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,out itemId,out skillId);
+            if(itemId!=request.ItemId || (!potion && code==0x700 && skillId!=request.SkillId)) code=0x702;
             if(code!=0x700) return new[]{ZoneSkillScrollCodec.Ack(code,request.ItemId,9)};
             var inventory=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route);
             var cell=inventory?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==request.Slot);
@@ -1229,6 +1246,24 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var delta=ZoneInventoryCodec.Cell(address,address,
                 cell.Lot==1 ? null : cell with {Lot=cell.Lot-1},settings.Attributes);
             if(delta is null) return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
+            if(potion)
+            {
+                var before=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+                if(owner.Roster.ConsumeOwnedPotion(AccountId,WorldNumber,route,request.Slot,request.ItemId,catalog,nowTenths)!=Outcome.Ok)
+                    return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
+                var after=owner.Roster.CaptureOwned(AccountId,WorldNumber,route)
+                    ?? throw new InvalidOperationException("Missing post-potion state");
+                var packets=new List<FiestaPacket>{ZoneSkillScrollCodec.Complete(),delta,
+                    ZoneSkillScrollCodec.Ack(0x700,request.ItemId,9)};
+                if(before?.State.Hp!=after.State.Hp)
+                {
+                    playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                    packets.Add(ZoneMobMotionCodec.Health(after.State.Hp,playerHpOrder));
+                }
+                if(after.Spirit is { } spirit && before?.Spirit?.Current!=spirit.Current)
+                    packets.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current));
+                return packets.AsReadOnly();
+            }
             var result=owner.Roster.LearnOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,out var learned);
             if(result!=Outcome.Ok) return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
             nextScrollUseTick=(long)nowTenths+timing.CooldownMs/100;

@@ -1175,22 +1175,22 @@ try
     if(potionRoster.Connect(941,1,0,121,out var potionRouteValue)!=Outcome.Ok || potionRouteValue is null)
         throw new Exception("Missing potion route");
     var potionRoute=potionRouteValue.Value;
-    Check(potionRoster.CheckOwnedPotion(941,1,potionRoute,20,itemCatalog,out var checkedHp)==0x700 &&
+    Check(potionRoster.CheckOwnedPotion(941,1,potionRoute,20,itemCatalog,0,out var checkedHp)==0x700 &&
         checkedHp==hpDef.Id &&
-        potionRoster.ConsumeOwnedPotion(942,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Missing &&
-        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,spDef.Id,itemCatalog)==Outcome.Invalid &&
+        potionRoster.ConsumeOwnedPotion(942,1,potionRoute,20,hpDef.Id,itemCatalog,0)==Outcome.Missing &&
+        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,spDef.Id,itemCatalog,0)==Outcome.Invalid &&
         potionStore.Load(110)!.Inventory!.Cells.Any(c=>c.Slot==20 && c.Box==9 && c.Lot==2),
         "potion precheck rejects wrong ownership and item identity without consumption");
-    Check(potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Ok &&
+    Check(potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog,0)==Outcome.Ok &&
         potionRoster.CaptureOwned(941,1,potionRoute)!.Value.State.Hp==potionStats.MaxHp &&
         potionStore.Load(110) is { } healed && healed.Hp==potionStats.MaxHp &&
         healed.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==20 && c.Lot==1),
         "HP recovery caps at max and persists the new lot atomically");
-    Check(potionRoster.CheckOwnedPotion(941,1,potionRoute,20,itemCatalog,out _)==0x713 &&
-        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Invalid &&
+    Check(potionRoster.CheckOwnedPotion(941,1,potionRoute,20,itemCatalog,0,out _)==0x713 &&
+        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog,0)==Outcome.Invalid &&
         potionStore.Load(110)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==20 && c.Lot==1),
         "full HP refuses item use with native result and preserves the remaining potion");
-    Check(potionRoster.ConsumeOwnedPotion(941,1,potionRoute,21,spDef.Id,itemCatalog)==Outcome.Ok &&
+    Check(potionRoster.ConsumeOwnedPotion(941,1,potionRoute,21,spDef.Id,itemCatalog,(potionTiming.CooldownMs+99)/100)==Outcome.Ok &&
         potionRoster.CaptureOwned(941,1,potionRoute)!.Value.Spirit?.Current==potionStats.MaxSp &&
         potionStore.Load(110) is { } restored && restored.Spirit?.Current==potionStats.MaxSp &&
         !restored.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==21),
@@ -1199,9 +1199,66 @@ try
         potionRoster.Connect(941,1,0,122,out var potionAgain)==Outcome.Ok && potionAgain is { } again &&
         potionRoster.CaptureOwned(941,1,again) is { } recovered &&
         recovered.State.Hp==potionStats.MaxHp && recovered.Spirit?.Current==potionStats.MaxSp &&
-        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Missing &&
+        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog,0)==Outcome.Missing &&
         potionRoster.Disconnect(941,1,again)==Outcome.Ok,
         "reconnect retains recovery and stale identity cannot consume");
+    // The same domain is now used by the existing 3015/3019 dispatcher.
+    int potionDelay=(potionTiming.CooldownMs+99)/100;
+    Check(potionTiming is {Id:29203,CastTimeMs:0,CooldownMs:3000},
+        "original UsePotion timing is exactly zero cast and thirty simulation ticks");
+    var potionFixture=potionStore.Load(110)!;
+    potionStore.Save(potionFixture with {Hp=potionStats.MaxHp-1,
+        Spirit=new CharacterSpirit(potionStats.MaxSp-1,potionStats.MaxSp),SkillCooldowns=null,
+        Inventory=new CharacterInventory(potionFixture.Inventory!.Cells.Where(c=>c.Box!=9||c.Slot!=20)
+            .Concat(new[]{new CharacterItemCell(9,20,hpDef.Id,2),new CharacterItemCell(9,21,spDef.Id,1)}).ToArray())});
+    var potionManager=new WorldSessions(transfers,potionRoster,1);
+    var potionSession=potionManager.Open(transfers.Issue(new WorldTransferIdentity(941,"potionfighter",1)),"potionfighter")
+        ?? throw new Exception("Missing potion session");
+    var potionReservation=potionSession.PrepareZoneEntry(0) ?? throw new Exception("Missing potion reservation");
+    if(potionSession.RedeemZoneEntry(potionReservation,1,out var wirePotionRoute)!=Outcome.Ok || wirePotionRoute is null)
+        throw new Exception("Missing loaded potion route");
+    var potionSettings=new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(itemCatalog,cell),itemCatalog);
+    _=potionSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,potionSettings.Attributes);
+    if(!potionSession.MarkZoneLoadSent(wirePotionRoute.Value) || !potionSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing potion zone load");
+    var hpRequest=new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{20,9});
+    var spRequest=new FiestaLibReloaded.Networking.FiestaPacket(0x3015,new byte[]{21,9});
+    int potionNow=2*potionDelay;
+    Check(potionSession.TryHandleSkillScrollUse(hpRequest,potionSettings,potionNow,out var potionStart) &&
+        potionStart.Count==0 &&
+        potionSession.TryHandleSkillScrollUse(spRequest,potionSettings,potionNow,out var potionBusy) &&
+        potionBusy.Single().Payload.Span[0]==0x0E &&
+        potionSession.TryHandleItemUseAbort(new FiestaLibReloaded.Networking.FiestaPacket(0x3019,Array.Empty<byte>()),out _) &&
+        potionSession.TickSkillScroll(potionSettings,potionNow).Count==0 &&
+        potionStore.Load(110)!.Hp==potionStats.MaxHp-1,
+        "shared native item reservation and abort leave both potions unconsumed");
+    Check(potionSession.TryHandleSkillScrollUse(hpRequest,potionSettings,potionNow,out var potionAccept) &&
+        potionAccept.Count==0,"native HP potion request reaches item-use reservation");
+    var hpReplies=potionSession.TickSkillScroll(potionSettings,potionNow);
+    Check(hpReplies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x301A,0x3001,0x3016,0x240E}) &&
+        hpReplies[0].Payload.IsEmpty && hpReplies[1].Payload.Span[^1]==1 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(hpReplies[2].Payload.Span)==0x700 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(hpReplies[3].Payload.Span)==(uint)potionStats.MaxHp &&
+        potionStore.Load(110)!.SkillCooldowns?.GetValueOrDefault(potionTiming.Id)==potionDelay,
+        "HP item completion updates lot, native acknowledgement, ordered HP and persistent cooldown");
+    Check(potionSession.TryHandleSkillScrollUse(spRequest,potionSettings,potionNow+potionDelay-1,out var potionCooling) &&
+        potionCooling.Single().Payload.Span[0]==0x0D &&
+        potionStore.Load(110)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==21),
+        "HP and SP potions share the native cooldown before its exact boundary");
+    Check(potionSession.TryHandleSkillScrollUse(spRequest,potionSettings,potionNow+potionDelay,out var potionSpStart) &&
+        potionSpStart.Count==0,"SP potion becomes usable at the cooldown boundary");
+    var spReplies=potionSession.TickSkillScroll(potionSettings,potionNow+potionDelay);
+    Check(spReplies.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x301A,0x3001,0x3016,0x240F}) &&
+        spReplies[1].Payload.Span[^2..].SequenceEqual(new byte[]{255,255}) &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(spReplies[3].Payload.Span)==(uint)potionStats.MaxSp &&
+        potionStore.Load(110)!.Spirit?.Current==potionStats.MaxSp,
+        "SP item completion clears last cell and emits authoritative SP update");
+    Check(potionSession.Close()==Outcome.Ok &&
+        potionRoster.Connect(941,1,0,123,out var resumedPotionRoute)==Outcome.Ok && resumedPotionRoute is { } resumedPotion &&
+        potionRoster.CaptureOwned(941,1,resumedPotion)!.Value.State.Hp==potionStats.MaxHp &&
+        potionStore.Load(110)!.SkillCooldowns?.GetValueOrDefault(potionTiming.Id)==potionDelay &&
+        potionRoster.Disconnect(941,1,resumedPotion)==Outcome.Ok,
+        "wire recovery and cooldown survive session close and reconnect");
     var scrollRoot=Path.Combine(root,"archer-wire-scroll");
     var scrollWorld=SpellWorld(targetHp:500,movementEnabled:true);
     var scrollStore=new JsonCombatCharacterStore(scrollRoot);
@@ -2623,7 +2680,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=383) throw new Exception("Unexpected check count");
+if(count!=391) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -669,7 +669,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 176) throw new InvalidOperationException("Unexpected check count");
+    if (count != 177) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1242,6 +1242,32 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         await Command("&not-a-real-command");
         await Send(zp, 0x0804, Array.Empty<byte>());
         _ = await Expect(zp, 0x0805);
+
+        if(create)
+        {
+            // Actual owned TCP peer; original level-one SP potion, not a synthetic
+            // packet injection into the server session. Existing autosave proof ran earlier.
+            var potion=runtime.Data.InventoryItems?.FindByIndex("BestLowSpPotion")
+                ?? throw new InvalidOperationException("Missing original SP potion");
+            await Command("&makeitem "+potion.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var potionDelta=await Expect(zp,0x3001);
+            byte slot=(byte)(BinaryPrimitives.ReadUInt16LittleEndian(potionDelta.Payload.Span)&1023);
+            await Send(zp,0x3015,new[]{slot,(byte)9});
+            var completedPotion=await Expect(zp,0x301A);
+            var consumedPotion=await Expect(zp,0x3001);
+            var ackPotion=await Expect(zp,0x3016);
+            var updatedSp=await Expect(zp,0x240F);
+            var persistedPotion=new JsonCombatCharacterStore(temporary.FullName).Load(loaded.Id);
+            Check(completedPotion.Payload.IsEmpty &&
+                consumedPotion.Payload.Span[^2..].SequenceEqual(new byte[]{255,255}) &&
+                BinaryPrimitives.ReadUInt16LittleEndian(ackPotion.Payload.Span)==0x700 &&
+                BinaryPrimitives.ReadUInt16LittleEndian(ackPotion.Payload.Span[2..])==potion.Id &&
+                BinaryPrimitives.ReadUInt32LittleEndian(updatedSp.Payload.Span)==(uint)parameterState.Spirit!.Value.Maximum &&
+                persistedPotion?.Spirit?.Current==parameterState.Spirit.Value.Maximum &&
+                persistedPotion.Inventory?.Cells.Any(c=>c.Box==9 && c.Slot==slot)==false &&
+                !host.IsCompleted,
+                "TCP original SP potion restores SP, clears its lot and saves before reply");
+        }
 
         GameplayTransportResult ended;
         if (create)

@@ -370,7 +370,7 @@ public sealed class AccountCharacterRoster
     // First executable recovery family: native byte-lot UsePotion items with
     // pure HP/SP table effects. No partial execution of mixed status effects.
     public ushort CheckOwnedPotion(long accountId,byte worldNumber,CombatRoute route,
-        ushort slot,InventoryItemCatalog catalog,out ushort itemId)
+        ushort slot,InventoryItemCatalog catalog,int nowTenths,out ushort itemId)
     {
         itemId=ushort.MaxValue;
         var state=CaptureOwned(accountId,worldNumber,route);
@@ -380,7 +380,7 @@ public sealed class AccountCharacterRoster
         itemId=cell.ItemId;
         if(catalog.Find(itemId) is not { } item) return 0x703;
         if(item.ItemType!=1) return 0x704;
-        if(item.ItemClass!=0 || item.ItemUseSkill!="UsePotion" || PotionUseTiming is null ||
+        if(item.ItemClass!=0 || item.ItemUseSkill!="UsePotion" || PotionUseTiming is not { } timing ||
             catalog.UseEffects?.Find(item.IndexName)?.DirectRecovery is not { } recovery) return 0x70D;
         if(item.MaxLot is not >0 || cell.Lot<=0 || cell.Lot>item.MaxLot.Value || cell.Lot>byte.MaxValue)
             return 0x702;
@@ -391,18 +391,20 @@ public sealed class AccountCharacterRoster
         if(!catalog.CanUse(item.Id,appearance.Class,stats.Level)) return 0x709;
         if((recovery.Hp==0 || current.State.Hp>=current.State.MaxHp) &&
             (recovery.Sp==0 || spirit.Current>=spirit.Maximum)) return 0x713;
+        if(!world.PotionCooldownAvailable(route,timing.Id,nowTenths)) return 0x70D;
         return 0x700;
     }
 
     public Outcome ConsumeOwnedPotion(long accountId,byte worldNumber,CombatRoute route,
-        ushort slot,ushort expectedItemId,InventoryItemCatalog catalog)
+        ushort slot,ushort expectedItemId,InventoryItemCatalog catalog,int nowTenths)
     {
         if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
-        if(CheckOwnedPotion(accountId,worldNumber,route,slot,catalog,out var itemId)!=0x700 ||
+        if(CheckOwnedPotion(accountId,worldNumber,route,slot,catalog,nowTenths,out var itemId)!=0x700 ||
             itemId!=expectedItemId || catalog.Find(itemId) is not { } item ||
+            PotionUseTiming is not { } timing ||
             catalog.UseEffects?.Find(item.IndexName)?.DirectRecovery is not { } recovery)
             return Outcome.Invalid;
-        return world.ConsumeDirectRecovery(route,slot,itemId,recovery,store.Save);
+        return world.ConsumeDirectRecovery(route,slot,itemId,recovery,timing,nowTenths,store.Save);
     }
 
     // Original NC_ITEM_USE_ACK codes, with a generic unsupported-data refusal

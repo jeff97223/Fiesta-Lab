@@ -273,12 +273,18 @@ public sealed class CatalogCombatWorld
 
     // Persist the consumed lot and resulting resources in one snapshot before
     // publishing to the serial map. Never revive or exceed authoritative maxima.
+    internal bool PotionCooldownAvailable(CombatRoute route,ushort skillId,int nowTenths) =>
+        Current(route) && nowTenths>=NowTenths &&
+        (!skillCooldowns.TryGetValue(route.CharacterId,out var delays) ||
+            delays.GetValueOrDefault(skillId)<=nowTenths);
+
     internal Outcome ConsumeDirectRecovery(CombatRoute route,ushort slot,ushort itemId,
-        ItemDirectRecovery recovery,Action<CombatCharacterSnapshot> save)
+        ItemDirectRecovery recovery,SkillScrollUseTiming timing,int nowTenths,Action<CombatCharacterSnapshot> save)
     {
         OutsideTick();
         if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
             !spirits.TryGetValue(route.CharacterId,out var spirit)) return Outcome.Missing;
+        if(!PotionCooldownAvailable(route,timing.Id,nowTenths)) return Outcome.Cooldown;
         var state=Capture(route).State;
         if(!state.Eligible || state.Hp<=0 || recovery.Hp<0 || recovery.Sp<0) return Outcome.Invalid;
         int hp=(int)Math.Min(state.MaxHp,(long)state.Hp+recovery.Hp);
@@ -287,10 +293,20 @@ public sealed class CatalogCombatWorld
         var next=inventory.ConsumeBagItem(slot,itemId);
         if(next is null) return Outcome.Invalid;
         var nextSpirit=spirit with {Current=sp};
-        save(CaptureSnapshot(route) with {Inventory=next,Hp=hp,Spirit=nextSpirit});
+        // Use the existing persisted skill deadline namespace. Build the next
+        // deadlines without mutating the live map until the snapshot succeeds.
+        var nextDelays=skillCooldowns.TryGetValue(route.CharacterId,out var oldDelays)
+            ? oldDelays.Where(k=>k.Value>nowTenths).ToDictionary(k=>k.Key,k=>k.Value)
+            : new Dictionary<int,long>();
+        if(timing.CooldownMs>0) nextDelays[timing.Id]=(long)nowTenths+(timing.CooldownMs+99L)/100;
+        var remaining=nextDelays.ToDictionary(k=>k.Key,k=>k.Value-nowTenths);
+        save(CaptureSnapshot(route) with {Inventory=next,Hp=hp,Spirit=nextSpirit,
+            SkillCooldowns=remaining.Count==0?null:remaining});
         loaded[route.MapId].Roster.RestoreLivingHealth(route.Identity,hp);
         spirits[route.CharacterId]=nextSpirit;
         inventories[route.CharacterId]=next;
+        skillCooldowns[route.CharacterId]=nextDelays;
+        lastEvent=nowTenths;
         return Outcome.Ok;
     }
 

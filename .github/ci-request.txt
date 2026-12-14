@@ -270,3 +270,5 @@ P1-08 | full | 2026-12-13 | immediate native equipment parameter deltas and reco
 P1-09a | full | 2026-12-13 | native item effects data and timing names
 
 P1-09b | full | 2026-12-13 | native potion timing and atomic direct recovery domain
+
+P1-09c | full | 2026-12-13 | item-use direct recovery transport and durable cooldown
