@@ -4,8 +4,14 @@ namespace FiestaLab.EmuZone;
 // Same authoritative impact scheduler as the physical strike. Defence is
 // resolved from the current victim at the selected policy's resolution point.
 public sealed class EmuZoneMagicalStrike(MagicalAttackProfile attack,
-    Func<TargetIdentity,MagicalDefenseProfile> defence,int rollPermille,Func<int>? random=null) : IMobStrikeDamage
+    Func<TargetIdentity,MagicalDefenseProfile> defence,int rollPermille,Func<int>? random=null,
+    Action<TargetIdentity,int>? afterSurvivingImpact=null) : IMobStrikeDamage
 {
+    public void AfterImpact(TargetIdentity victim,int nowTenths,int appliedDamage,bool survived)
+    {
+        if(survived) afterSurvivingImpact?.Invoke(victim,nowTenths);
+    }
+
     public int Calculate(TargetIdentity victim) =>
         EmuZoneDamage.ResolveNormalMagic(attack,defence(victim),
             random?.Invoke() ?? Math.Min(999,rollPermille),random?.Invoke() ?? rollPermille);

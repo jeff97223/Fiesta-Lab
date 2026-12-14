@@ -107,6 +107,24 @@ public sealed class CatalogCombatWorld
     public TbCurseTransition? TryApplyTbCurse(CombatRoute route,FlatTbCurseProfile profile,int roll)
     {
         OutsideTick();
+        return ApplyTbCurse(route,profile,roll);
+    }
+
+    // Trusted synchronous impact sink. Never run from an incoming packet.
+    public void ApplyMobTbCurse(TargetIdentity identity,FlatTbCurseProfile profile,int roll,int nowTenths)
+    {
+        if(!ticking || nowTenths!=NowTenths)
+            throw new InvalidOperationException("Curse impact must belong to current world tick");
+        foreach(var route in routes.Values)
+            if(route.Identity==identity)
+            {
+                _=ApplyTbCurse(route,profile,roll);
+                return;
+            }
+    }
+
+    private TbCurseTransition? ApplyTbCurse(CombatRoute route,FlatTbCurseProfile profile,int roll)
+    {
         ArgumentNullException.ThrowIfNull(profile);
         if(!Current(route) || loaded[route.MapId].Roster.Hp(route.Identity)<=0) return null;
         if(curseCatalog is null || RequireCursePolicies().Find(profile.SaveType) is null)

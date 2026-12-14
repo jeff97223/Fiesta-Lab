@@ -144,6 +144,9 @@ public sealed class MapCombatRoster
 public interface IMobStrikeDamage
 {
     int Calculate(TargetIdentity victim);
+    // Invoked only for an authoritative, resolved attempt, after HP mutation.
+    // Zero damage can be a miss; the native status roll also follows misses.
+    void AfterImpact(TargetIdentity victim,int nowTenths,int appliedDamage,bool survived) { }
 }
 public readonly record struct MobStrikeTiming(int WindupTenths, int PeriodTenths)
 {
@@ -219,7 +222,7 @@ public sealed class MobStrikeActor
             pending = null;
             int value = impactPolicy == MobImpactPolicy.Committed ? pendingDamage : damage.Calculate(id);
             if (value < 0) throw new InvalidOperationException("Negative strike damage");
-            int applied = roster.ApplyDamage(id, value);
+            int applied = ApplyImpact(roster,id,value,nowTenths);
             return new(motion, MobStrikeEvent.Impact, id, applied);
         }
         if (pending is TargetIdentity victim)
@@ -250,6 +253,13 @@ public sealed class MobStrikeActor
         nextStart = (long)nowTenths + timing.PeriodTenths;
         return timing.WindupTenths == 0 ? Impact(id) : new(motion, MobStrikeEvent.Started, id, 0);
     }
+    private int ApplyImpact(MapCombatRoster roster,TargetIdentity victim,int value,int nowTenths)
+    {
+        int applied=roster.ApplyDamage(victim,value);
+        damage.AfterImpact(victim,nowTenths,applied,roster.Hp(victim)>0);
+        return applied;
+    }
+
     private MobStrikeTick TickQueued(MapCombatRoster roster, MobActorTick motion,
         Func<TargetIdentity,bool> canLaunch, int nowTenths, bool alive)
     {
@@ -266,7 +276,7 @@ public sealed class MobStrikeActor
                 !current.Alive || !current.Eligible || roster.Admission(hit.Victim) != hit.Admission)
                 Record(MobStrikeEvent.Cancelled, hit.Victim);
             else
-                Record(MobStrikeEvent.Impact, hit.Victim, roster.ApplyDamage(hit.Victim,hit.Damage));
+                Record(MobStrikeEvent.Impact, hit.Victim, ApplyImpact(roster,hit.Victim,hit.Damage,nowTenths));
         }
         // At most one new swing per tick: never synthesize missed launches after a clock gap.
         // Due impacts precede the new launch, which rechecks the live roster after lethal hits.
@@ -278,7 +288,7 @@ public sealed class MobStrikeActor
             if (value < 0) throw new InvalidOperationException("Negative strike damage");
             nextStart = (long)nowTenths + timing.PeriodTenths;
             if (timing.WindupTenths == 0)
-                Record(MobStrikeEvent.Impact,id,roster.ApplyDamage(id,value));
+                Record(MobStrikeEvent.Impact,id,ApplyImpact(roster,id,value,nowTenths));
             else
             {
                 (queued ??= new()).Enqueue(new(id,roster.Admission(id),(long)nowTenths+timing.WindupTenths,value));

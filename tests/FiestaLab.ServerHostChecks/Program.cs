@@ -486,6 +486,48 @@ try
         BinaryPrimitives.ReadInt32LittleEndian(tbGearRefresh.Payload.Span[2..])==cursedWireTb+10 &&
         ZoneMapLoadCodec.EncodeEquipmentParameterChange(tbGear,tbGear,cursedParamState) is null,
         "equipment changes cannot overwrite cursed TB with a plain item value");
+    CatalogCombatWorld? bookImpactWorld=null;
+    int bookProcDraws=0,bookProcRoll=9;
+    var bookImpactTestWorld=new CatalogCombatWorld(mapId=> {
+        var map=new CatalogCombatMap(mapId,64,rt.Data.Mobs,rt.Data.Weapons,
+            new MagicCheckNavigation(),(_,_,_)=>true,
+            _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(60,3000,4000,4000),
+            _=>throw new Exception("Unexpected physical attack"),
+            (mob,weapon)=>new MobRuntimeRules(mob.Strength??0,weapon.Range,new(3,10,5),new(2,5),1),
+            0,useDataAttackTiming:true,magicRoll:()=>999,
+            playerMagicDefense:_=>new MagicalDefenseProfile(nativeBook.Level,1,0){Evasion=100000},
+            curseCatalog:states,curseImpact:(victim,profile,roll,now)=>
+                bookImpactWorld!.ApplyMobTbCurse(victim,profile,roll,now),
+            curseRoll:()=>{bookProcDraws++;return bookProcRoll;});
+        map.Spawn(1,nativeBook.Name,new(0,0));
+        return map;
+    });
+    bookImpactWorld=bookImpactTestWorld;
+    bookImpactTestWorld.ConfigureTbCurses(states,savePolicies);
+    bookImpactTestWorld.Register(904);
+    Check(bookImpactTestWorld.Join(9,904,9,new(5,0),10000)==Outcome.Ok,
+        "explicit curse-aware isolated map admits original book without stripping status");
+    var bookImpactRoute=bookImpactTestWorld.RouteOf(9)!.Value;
+    bookImpactTestWorld.Tick(0);
+    bookImpactTestWorld.Tick(6);
+    Check(bookProcDraws==0 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is null,
+        "no status RNG at launch or before authoritative impact");
+    var bookMiss=bookImpactTestWorld.Tick(7).Single().Mobs.Single().Result;
+    Check(bookMiss.Event==MobStrikeEvent.Impact && bookMiss.AppliedDamage==0 &&
+        bookProcDraws==1 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is
+            {StateIndex:125,StartedAt:7,ExpiresAt:3017,TbDelta:-33},
+        "native post-swing roll also triggers on a resolved miss");
+    bookProcRoll=10;
+    bookImpactTestWorld.Tick(25);
+    bookImpactTestWorld.Tick(32);
+    Check(bookProcDraws==2 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is {ExpiresAt:3017},
+        "failed post-impact roll does not extend curse");
+    bookProcRoll=0;
+    bookImpactTestWorld.Tick(50);
+    bookImpactTestWorld.Tick(57);
+    Check(bookProcDraws==3 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is
+        {StartedAt:57,ExpiresAt:3067,TbDelta:-33},
+        "successful later impact renews the same nonstacking state");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -1115,7 +1157,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 250) throw new InvalidOperationException("Unexpected check count");
+    if (count != 255) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

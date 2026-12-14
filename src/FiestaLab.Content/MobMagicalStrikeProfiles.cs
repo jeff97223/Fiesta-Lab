@@ -18,6 +18,15 @@ public static class MobMagicalStrikeProfiles
         catch(ArgumentException){return false;}
     }
 
+    // Only the map's explicit curse-aware path may consume a nonzero status row.
+    internal static MagicalAttackProfile CreateWithCurse(MobDefinition mob,MobAttackDefinition weapon,
+        AbnormalStateCatalog catalog,out FlatTbCurseProfile curse)
+    {
+        curse=FlatTbCurseProfile.Resolve(catalog,weapon) ??
+            throw new ArgumentException("Unsupported magical weapon state");
+        return Create(mob,weapon with {StatusRate=0});
+    }
+
     public static MagicalAttackProfile Create(MobDefinition mob,MobAttackDefinition weapon)
     {
         ArgumentNullException.ThrowIfNull(mob);

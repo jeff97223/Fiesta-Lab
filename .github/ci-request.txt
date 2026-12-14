@@ -314,3 +314,5 @@ Chantier-13c2e1 | full | 2026-12-14 | native abnormal state packets and owner pr
 Chantier-13c2e2 | full | 2026-12-14 | native displayed TB and curse stat refresh
 
 Chantier-13c2e2-fix | full | 2026-12-14 | update legacy world TB projection assertion
+
+Chantier-13c2f1-reprise | full | 2026-12-14 | preserve World TB fix and isolated curse impact
