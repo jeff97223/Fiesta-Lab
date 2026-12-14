@@ -33,11 +33,12 @@ public sealed class FlatTbCurseProfile
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(weapon);
         if(weapon.Index!=0 || weapon.Skill!="-" || weapon.HitType!=1 ||
-            weapon.Issues!=WeaponIssue.None || weapon.StatusStrength is <1 or >255 ||
+            weapon.Issues!=WeaponIssue.None || weapon.StatusStrength is <1 or >39 ||
             weapon.StatusRate is <1 or >1000 || string.IsNullOrWhiteSpace(weapon.StatusName) ||
             weapon.StatusName=="-") return null;
         var profile=catalog.Resolve(weapon.StatusName,(uint)weapon.StatusStrength);
-        if(profile is null || profile.State.Duplicate!=0 || profile.State.KeepTimeRatio!=0 ||
+        if(profile is null || profile.State.StateIndex is <0 or >=0x318 ||
+            profile.State.Duplicate!=0 || profile.State.KeepTimeRatio!=0 ||
             profile.State.KeepTimePower!=0 || profile.SubState.Type!=53 ||
             profile.SubState.SubType!=1 || profile.SubState.KeepTimeMs==0 ||
             profile.SubState.Actions.Count!=4) return null;

@@ -254,6 +254,44 @@ try
     try{_ = tbCurse.ShouldProc(1000);}
     catch(ArgumentOutOfRangeException){invalidCurseRoll=true;}
     Check(invalidCurseRoll,"curse roll rejects out-of-domain RNG input");
+    var curseState=new FlatTbCurseState();
+    var otherCurseState=new FlatTbCurseState();
+    Check(curseState.TryApply(tbCurse,10,0).Kind==TbCurseApplyKind.NoProc &&
+        curseState.Active is null && curseState.TbDelta==0,
+        "failed curse roll leaves a clean character state");
+    var firstCurse=curseState.TryApply(tbCurse,9,10);
+    Check(firstCurse.Kind==TbCurseApplyKind.Applied && firstCurse.Expired is null &&
+        firstCurse.Active is {StartedAt:10,ExpiresAt:3020,TbDelta:-33,StateIndex:125} &&
+        curseState.TbDelta==-33 && otherCurseState.TbDelta==0,
+        "successful curse attaches one timed flat delta to its own character");
+    var renewal=curseState.TryApply(tbCurse,0,100);
+    Check(renewal.Kind==TbCurseApplyKind.Renewed && renewal.Expired is null &&
+        renewal.Active is {StartedAt:100,ExpiresAt:3110,TbDelta:-33} &&
+        curseState.TbDelta==-33,
+        "equal strength refreshes the deadline without stacking the delta");
+    Check(curseState.TryApply(tbCurse,999,200).Kind==TbCurseApplyKind.NoProc &&
+        curseState.Active==renewal.Active && curseState.Advance(3109) is null && curseState.TbDelta==-33,
+        "failed reapplication does not refresh and curse remains before deadline");
+    Check(curseState.Advance(3110)==renewal.Active && curseState.Active is null &&
+        curseState.TbDelta==0 && curseState.Advance(3110) is null,
+        "exact expiry restores the neutral delta once");
+    _=curseState.TryApply(tbCurse,0,3110);
+    var atBoundary=curseState.TryApply(tbCurse,0,6120);
+    Check(atBoundary.Kind==TbCurseApplyKind.Applied &&
+        atBoundary.Expired is {ExpiresAt:6120} &&
+        atBoundary.Active is {StartedAt:6120,ExpiresAt:9130,TbDelta:-33},
+        "impact on the expiry tick reports removal and fresh application");
+    bool reversedCurseTick=false;
+    try{_ = curseState.Advance(6119);}
+    catch(ArgumentOutOfRangeException){reversedCurseTick=true;}
+    Check(reversedCurseTick && curseState.Active==atBoundary.Active,
+        "curse state rejects reversed clock without altering the active effect");
+    bool curseOverflow=false;
+    try{_ = curseState.TryApply(tbCurse,0,long.MaxValue);}
+    catch(OverflowException){curseOverflow=true;}
+    Check(curseOverflow && curseState.Active==atBoundary.Active &&
+        curseState.Advance(6121) is null,
+        "curse deadline overflow leaves state and clock unchanged");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -883,7 +921,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 211) throw new InvalidOperationException("Unexpected check count");
+    if (count != 219) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
