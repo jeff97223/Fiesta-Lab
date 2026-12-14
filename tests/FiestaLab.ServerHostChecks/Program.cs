@@ -1157,6 +1157,57 @@ try
         armourReload.Close()==Outcome.Ok&&
         rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Any(c=>c.Box==9&&c.ItemId==armour.Id),
         "worn armour survives reconnect, unequip restores bag and original AC");
+    // Separate persisted shield fixture, preserving the already-tested armour
+    // scenario and the real original item's class/level and native equip rules.
+    var originalShield=Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i))
+        .Where(d=>d is {ItemClass:7,EquipCode:10,ShieldAc:>0}&&PlainEquipmentLayout.CanWear(d)&&
+            armourCatalog.EquipmentRules?.Profile(d.Id)==19&&
+            d.RequiredLevel<=xpTable.ConfiguredLevelLimit&&armourCatalog.CanEquip(d.Id,1,Math.Max(1,d.RequiredLevel)))
+        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
+        ??throw new InvalidDataException("Missing original shield");
+    var shieldSaved=rt.Roster.SavedCharacter(800,1,0)!;
+    byte shieldFixtureLevel=(byte)Math.Max(1,originalShield.RequiredLevel);
+    var shieldStats=rt.Data.ClassStats!.Find(1,shieldFixtureLevel)!;
+    var shieldInventory=shieldSaved.Inventory!;
+    // This offline fixture explicitly sets the reviewed one-handed starter sword.
+    var shieldCells=shieldInventory.Cells.Where(c=>c.Box!=8||c.Slot is not (10 or 12)).ToList();
+    shieldCells.Add(new CharacterItemCell(8,12,250,1));
+    byte shieldBag=(byte)Enumerable.Range(0,48).First(i=>!shieldCells.Any(c=>c.Box==9&&c.Slot==i));
+    shieldCells.Add(new CharacterItemCell(9,shieldBag,originalShield.Id,1));
+    armourStore.Save(shieldSaved with {Level=shieldFixtureLevel,Experience=xpTable.At(shieldFixtureLevel).PreviousExperience,
+        Hp=shieldStats.MaxHp+fixtureFree.Hp,MaxHp=shieldStats.MaxHp+fixtureFree.Hp,
+        Spirit=new CharacterSpirit(shieldStats.MaxSp+fixtureFree.Sp,shieldStats.MaxSp+fixtureFree.Sp),
+        Inventory=new CharacterInventory(shieldCells.ToArray())});
+    var shieldSession=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"shieldfixture",1)),"shieldfixture")!;
+    if(shieldSession.Select(0,out var shieldRoute)!=Outcome.Ok||shieldRoute is null)
+        throw new InvalidDataException("Missing shield route");
+    var shieldActiveRoute=shieldRoute.Value;
+    _=shieldSession.PrepareZoneLoadAck();
+    if(!shieldSession.MarkZoneLoadSent(shieldActiveRoute)||!shieldSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Shield fixture map load failed");
+    int shieldBefore=rt.Roster.CaptureOwnedParameters(800,1,shieldActiveRoute)!.Value.EquipmentParameters!.Value.ShieldAc;
+    Check(shieldSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{shieldBag}),armourSettings,out var equipShield)&&
+        equipShield.Last().Opcode==0x3011&&BinaryPrimitives.ReadUInt16LittleEndian(equipShield.Last().Payload.Span)==0x281&&
+        equipShield.Any(p=>p.Opcode==0x3002&&p.Payload.Length==18&&p.Payload.Span[^1]==1)&&
+        equipShield.Any(p=>p.Opcode==0x1C03&&p.Payload.Length==6&&p.Payload.Span[5]==10)&&
+        rt.Roster.CaptureOwnedInventory(800,1,shieldActiveRoute)!.Cells.Count(c=>c.Box==8&&c.Slot is 10 or 12)==2&&
+        rt.Roster.CaptureOwnedParameters(800,1,shieldActiveRoute)!.Value.EquipmentParameters!.Value.ShieldAc==shieldBefore+originalShield.ShieldAc.GetValueOrDefault(),
+        "original shield equips alongside one-handed sword with original AC and block contribution");
+    Check(shieldSession.Close()==Outcome.Ok&&rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Any(c=>c.Box==8&&c.Slot==10&&c.ItemId==originalShield.Id),
+        "shield equipment is durably saved");
+    var shieldReload=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"shieldfixture",1)),"shieldfixture")!;
+    if(shieldReload.Select(0,out var shieldReloadRoute)!=Outcome.Ok||shieldReloadRoute is null)
+        throw new InvalidDataException("Shield reconnect failed");
+    var shieldReconnected=shieldReloadRoute.Value;
+    _=shieldReload.PrepareZoneLoadAck();
+    Check(shieldReload.MarkZoneLoadSent(shieldReconnected)&&
+        shieldReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>()),out var shieldEquipment,out _)&&
+        shieldEquipment.Any(p=>p.Opcode==0x1C03&&p.Payload.Span[5]==10)&&
+        shieldEquipment.Any(p=>p.Opcode==0x1C05&&p.Payload.Span[5]==12)&&
+        shieldReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{10,shieldBag}),armourSettings,out var unequipShield)&&
+        unequipShield.Last().Opcode==0x3013&&BinaryPrimitives.ReadUInt16LittleEndian(unequipShield.Last().Payload.Span)==0x2C1&&
+        rt.Roster.CaptureOwnedParameters(800,1,shieldReconnected)!.Value.EquipmentParameters!.Value.ShieldAc==shieldBefore&&shieldReload.Close()==Outcome.Ok,
+        "worn sword and shield reconnect with different native briefs; unequip removes block contribution");
     var optionLengths = new (ushort Opcode,int Length)[] {(0x7010,1024),(0x7011,24),(0x7012,60),
         (0x7013,1),(0x7014,64),(0x7015,392),(0x7016,308)};
     Check(optionLengths.All(p=>WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(p.Opcode,new byte[p.Length])) &&
@@ -1167,7 +1218,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 283) throw new InvalidOperationException("Unexpected check count");
+    if (count != 286) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

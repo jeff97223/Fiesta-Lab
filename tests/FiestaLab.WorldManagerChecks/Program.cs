@@ -353,6 +353,43 @@ try
     Check(reversePlan is not null&&reverseSlot==12&&reverseConflicts.Count==1&&reverseConflicts[0].Worn.ItemId==leftWeapon.Id&&
         reversePlan.Cells.Any(c=>c.Box==9&&c.Slot==1&&c.ItemId==leftWeapon.Id),
         "existing left-hand item's exclusion also displaces it when new right-hand profile has no explicit exclusion");
+    var nativeShield=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .Where(d=>d is {ItemClass:7,EquipCode:10,ShieldAc:>0}&&PlainEquipmentLayout.CanWear(d)&&
+            nativeEquip.Profile(d.Id)==19&&itemCatalog.CanEquip(d.Id,1,Math.Max(1,d.RequiredLevel)))
+        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
+        ??throw new InvalidDataException("Missing original fighter shield");
+    int shieldFixtureLevel=Math.Max(1,nativeShield.RequiredLevel);
+    var swordShield=new CharacterInventory(new[]{new CharacterItemCell(8,12,250,1),
+        new CharacterItemCell(9,0,nativeShield.Id,1)});
+    var shieldPlan=swordShield.PlanEquip(0,itemCatalog,1,shieldFixtureLevel,1,out var shieldSlot,out var shieldConflicts);
+    Check(shieldPlan is not null&&shieldSlot==10&&shieldConflicts.Count==0&&
+        shieldPlan.Cells.Count(c=>PlainEquipmentLayout.IsWeapon(c,itemCatalog))==1&&
+        shieldPlan.Cells.Count(c=>PlainEquipmentLayout.IsShield(c,itemCatalog))==1&&
+        CharacterEquipmentParameters.FromInventory(shieldPlan,itemCatalog).ShieldAc==
+            (nativeShield.ShieldAc??0)+(itemCatalog.Find(250)?.ShieldAc??0),
+        "native shield occupies left hand alongside sword and contributes original ShieldAC");
+    var shieldAttr=Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(8,10,nativeShield.Id,1));
+    var shieldCell=ZoneInventoryCodec.Cell(new(9,0),new(8,10),new CharacterItemCell(8,10,nativeShield.Id,1),
+        c=>Na2016PlainStarterAttributes.Resolve(itemCatalog,c));
+    var shieldAppearance=ZoneMapLoadCodec.EncodeWornAppearance(8000,new(8,10,nativeShield.Id,1),itemCatalog);
+    Check(shieldAttr is {Length:13}&&shieldAttr[12]==1&&shieldCell is {Opcode:0x3002}&&
+        shieldCell.Payload.Length==18&&shieldAppearance.Opcode==0x1C03&&
+        shieldAppearance.Payload.Length==6&&shieldAppearance.Payload.Span[5]==10,
+        "original plain shield has armour-length cell and armour brief rather than weapon title fields");
+    var twoHandWeapon=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .FirstOrDefault(d=>d is {ItemClass:5,EquipCode:12}&&PlainEquipmentLayout.CanWear(d)&&
+            nativeEquip.Profile(d.Id) is 22 or 28&&Enumerable.Range(1,31)
+                .Any(c=>itemCatalog.CanEquip(d.Id,c,Math.Max(1,d.RequiredLevel))))
+        ??throw new InvalidDataException("Missing original two-hand weapon");
+    int twoHandClass=Enumerable.Range(1,31).First(c=>itemCatalog.CanEquip(twoHandWeapon.Id,c,Math.Max(1,twoHandWeapon.RequiredLevel)));
+    var swapShield=new CharacterInventory(shieldPlan!.Cells.Append(new CharacterItemCell(9,0,twoHandWeapon.Id,1)).ToArray());
+    var twoHandPlan=swapShield.PlanEquip(0,itemCatalog,twoHandClass,Math.Max(1,twoHandWeapon.RequiredLevel),2,
+        out var twoHandSlot,out var twoHandConflicts);
+    Check(twoHandPlan is not null&&twoHandSlot==12&&twoHandConflicts.Count==1&&
+        twoHandConflicts[0].Worn.ItemId==nativeShield.Id&&twoHandConflicts[0].Bag.Slot==1&&
+        twoHandPlan.Cells.Any(c=>c.Box==9&&c.ItemId==250)&&
+        swapShield.PlanEquip(0,itemCatalog,twoHandClass,Math.Max(1,twoHandWeapon.RequiredLevel),1,out _,out _)==null,
+        "native two-hand weapon replaces sword and moves shield only when bag has space");
     var effects=itemCatalog.UseEffects ?? throw new Exception("Missing original ItemUseEffect table");
     Check(effects.Count==240 && effects.DirectRecoveryCount==51 &&
         effects.Find("BestLowHpPotion")?.DirectRecovery==new ItemDirectRecovery(250,0) &&
@@ -3298,7 +3335,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=468) throw new Exception("Unexpected check count");
+if(count!=471) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
