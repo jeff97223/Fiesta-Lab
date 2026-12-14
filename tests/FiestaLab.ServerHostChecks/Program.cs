@@ -142,7 +142,7 @@ try
             () => { binds++; return new LocalGameListeners(0, 0, 0); },
             (_, _) => throw new InvalidOperationException("unexpected session"),
             failures.Add, shutdown.Token);
-        Check(binds == 3 && failures.Count == 1, "stopped host does not bind again");
+        Check(binds == 1 && failures.Count == 1, "permanent listeners survive sessions; stopped host does not bind again");
     }
     int failedBinds = 0;
     bool bindRefused = false;
@@ -687,8 +687,8 @@ try
           "assembled gate uses original portal and authoritative access");
     var forestRoute = rt.World.RouteOf(id)!.Value;
     Check(forestRoute.MapId==forest && rt.World.Capture(forestRoute).Position==gate.Link.Arrival &&
-          two.PlacementReports[forest].Spawned==660 && two.PlacementReports[forest].Failures.Count==0,
-          "actual forest loaded with all 660 supported original monsters");
+          two.PlacementReports[forest].Spawned>=660 && two.PlacementReports[forest].Failures.Count==0,
+          "actual forest retains at least the 660 supported original monsters");
     var mobs = rt.Roster.CaptureOwnedVisibleMobs(800,1,forestRoute,10000)!;
     Check(mobs.Count>0 && rt.Roster.CombatLoadout(forestRoute.Identity) is { } loadout &&
           loadout.Stats.Level==1 && loadout.Inventory.Cells.Any(c=>c.ItemId==kit.WeaponId && c.Box==8) &&
@@ -760,6 +760,17 @@ try
         echoCursePlan.Exclusions.Sum(e=>e.Count)==364 &&
         two.PlacementReports[echoId].Spawned+two.PlacementReports[echoId].Failures.Count==105,
         "curse-aware host admits all 35 original book slots while accounting for mineral exclusions and placement");
+    var allMagicSource=new FieldPopulationSource(Path.Combine(dataDirectory,"MobRegen"),
+        rt.Data.Fields,rt.Data.Mobs,rt.Data.Weapons,_=>true,states,savePolicies);
+    foreach(var preparedName in two.PreparedMaps)
+    {
+        int preparedId=rt.Settings.ResolveMapId(preparedName) ?? throw new InvalidOperationException("Missing prepared map");
+        var expectedPlan=allMagicSource.LoadPlan(preparedId);
+        var placement=two.PlacementReports[preparedId];
+        Check(placement.Spawned+placement.Failures.Count==expectedPlan.Slots.Count &&
+            placement.Spawned+placement.Failures.Count+expectedPlan.Exclusions.Sum(e=>e.Count)==expectedPlan.DeclaredPopulation,
+            "all-map normal-magic population coverage: "+preparedName);
+    }
     Check(MobMagicalStrikeProfiles.SupportsCurse(nativeBook,bookWeapon,states,savePolicies) &&
         !MobMagicalStrikeProfiles.SupportsCurse(nativeBook,bookWeapon,states,null) &&
         !MobMagicalStrikeProfiles.SupportsCurse(nativeBook,bookWeapon with {StatusName="UnknownState"},states,savePolicies),
@@ -1245,7 +1256,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 268) throw new InvalidOperationException("Unexpected check count");
+    if (count != 272) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

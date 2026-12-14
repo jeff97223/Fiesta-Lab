@@ -57,8 +57,6 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool deathMenuSent;
         private readonly ZoneOwnedCurseProjection curseProjection=new();
         private ZonePlayerSightProjection playerSightProjection=new();
-        private object loadedSceneIdentity=new();
-        internal object? LoadedSceneIdentity=>IsZoneLoaded?loadedSceneIdentity:null;
         private int lastMobFrame = -1;
         private bool normalAttackActive;
         private ZoneObjectSkillRequest? pendingSkillRequest;
@@ -1578,7 +1576,6 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             advertisedDrops.Clear();
             advertisedMobs.Clear();
             playerSightProjection=new();
-            loadedSceneIdentity=new();
             movingMobs.Clear();
             mobSwingIndices.Clear();
             playerHpOrder=0;

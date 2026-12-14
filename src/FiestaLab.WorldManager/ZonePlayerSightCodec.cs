@@ -13,8 +13,8 @@ public static class ZonePlayerSightCodec
     public const int ElementSize=235;
     public const int StateBitsOffset=91;
     public const int StateBitsSize=99;
-    // Native exchanger allows 28; smaller batches fit the existing transport.
-    public const int BatchSize=16;
+    // Native Zone.c exchanger allows 28 packed player records per packet.
+    public const int BatchSize=28;
 
     public static byte[] EncodeRecord(OwnedCharacter character,CombatCharacterState state,
         CharacterInventory inventory,byte mode,byte direction)

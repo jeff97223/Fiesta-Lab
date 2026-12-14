@@ -28,9 +28,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var integrity = ZoneDataIntegrity.Load(root);
         int town = data.Fields.ResolveOrdinary("RouN") ??
             throw new InvalidDataException("No ordinary RouN field");
-        // Initial rollout is restricted to the reviewed Echo Cave population.
-        bool EnableNormalMagic(FieldDefinition field)=>includeAdjacent &&
-            field.ClientMap.Equals("EchoCave",StringComparison.OrdinalIgnoreCase);
+        // Owner decision 2026-12-14: use the same normal-magic support on every prepared field.
+        // Profile validation still distinguishes unsupported effects from ordinary magic.
+        bool EnableNormalMagic(FieldDefinition _) => true;
         var source = new FieldPopulationSource(Path.Combine(root, "MobRegen"),
             data.Fields, data.Mobs, data.Weapons,EnableNormalMagic,
             data.AbnormalStates,data.AbnormalStatePolicies);
