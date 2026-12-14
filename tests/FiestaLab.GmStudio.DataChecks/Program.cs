@@ -9,6 +9,39 @@ using Microsoft.Data.Sqlite;
 
 
 
+
+if(args.Length==3 && args[0]=="scan")
+{
+    string client=args[1],server=args[2];
+    SourceDiscovery.ValidateRoots(client,server);
+    var c=SourceDiscovery.Scan(client); var s=SourceDiscovery.Scan(server);
+    if(c.Warnings.Count+s.Warnings.Count!=0 || c.ShnFiles.Count==0 || s.ShnFiles.Count==0)
+        throw new Exception("Scan incomplet");
+    string temp=Path.Combine(Path.GetTempPath(),"gmstudio-scan-"+Guid.NewGuid()+".sqlite");
+    try
+    {
+        var before=c.ShnFiles.Concat(s.ShnFiles).ToDictionary(f=>f,f=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f))));
+        int imports=0;
+        foreach(var source in new[]{(Scan:c,Side:"Client"),(Scan:s,Side:"Serveur")})
+            foreach(var file in source.Scan.ShnFiles)
+            {
+                var r=LocalIndex.Import(temp,file,source.Side,"NA2016");
+                if(!r.Success || r.Existing) throw new Exception(r.Message);
+                imports++;
+            }
+        var tables=LocalIndex.Tables(temp);
+        if(tables.Count!=imports) throw new Exception("Import count");
+        var identity=IdentityIndex.Build(tables);
+        if(identity.Errors.Count>0 || !identity.Search("ShortBow",true).Hits.Any(h=>h.Source.Imported))
+            throw new Exception("Identity not found");
+        if(before.Any(p=>p.Value!=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p.Key)))))
+            throw new Exception("Source changed");
+        Console.WriteLine($"PASS root scan and import: client {c.ShnFiles.Count}, server {s.ShnFiles.Count}, indexed {tables.Count}, {identity.IndexedValues} identity values; ShortBow found; originals unchanged");
+    }
+    finally { SqliteConnection.ClearAllPools(); File.Delete(temp); }
+    return;
+}
+
 if (args.Length == 2 && args[0] == "commands")
 {
     string dbFile = args[1];
