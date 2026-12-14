@@ -26,6 +26,7 @@ public sealed class CatalogCombatMap
     private readonly MobWeaponCatalog weapons;
     private readonly Func<MobDefinition, MobAttackDefinition, MobRuntimeRules> runtime;
     private readonly Func<TargetIdentity, PhysicalDefenseProfile> playerDefense;
+    private readonly Func<TargetIdentity,MagicalDefenseProfile>? playerMagicDefense;
     private readonly IMobNavigation navigation;
     private readonly Func<int,PursuitPoint,PursuitPoint,bool> portalVisibility;
     private readonly Func<TargetIdentity, int?>? playerStepBudget;
@@ -57,7 +58,8 @@ public sealed class CatalogCombatMap
         bool sleepEmptyMaps = true, bool fastEmptyFrames = true,
         Func<TargetIdentity, int?>? playerStepBudget = null, bool useDataAttackTiming = false, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate, Func<int>? magicRoll = null, Func<int>? physicalRoll = null,
         Func<MobDefinition,string?,TargetIdentity,IReadOnlyList<MapItemReward>>? rollDrops = null,
-        Func<ushort, MapDropLifetime>? itemLifetime = null)
+        Func<ushort, MapDropLifetime>? itemLifetime = null,
+        Func<TargetIdentity,MagicalDefenseProfile>? playerMagicDefense=null)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -66,6 +68,7 @@ public sealed class CatalogCombatMap
         this.playerStepBudget = playerStepBudget;
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         this.playerDefense = playerDefense ?? throw new ArgumentNullException(nameof(playerDefense));
+        this.playerMagicDefense=playerMagicDefense;
         ArgumentNullException.ThrowIfNull(playerRules);
         this.playerAttack=playerAttack ?? throw new ArgumentNullException(nameof(playerAttack));
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
@@ -92,22 +95,33 @@ public sealed class CatalogCombatMap
             mob.Targeting.DetectRange > 1_000_000 || mob.Targeting.CutDistance > 1_000_000)
             throw new ArgumentException("Unsupported combat mob");
         var weapon = weapons.NormalAgainstPlayer(mob.Name);
-        if (weapon is null || weapon.HitType != 0)
-            throw new ArgumentException("No supported normal physical attack");
+        if (weapon is null || (weapon.HitType!=0 &&
+            (playerMagicDefense is null || !MobMagicalStrikeProfiles.Supports(mob,weapon))))
+            throw new ArgumentException("No supported normal attack");
         var rules = runtime(mob, weapon);
-        if (useDataAttackTiming) rules = rules with { Timing = MobTimingProfiles.Create(weapon, allowOverlappingImpacts: impactPolicy == MobImpactPolicy.QueuedCommitted) };
+        if (useDataAttackTiming) rules = rules with { Timing = weapon.HitType==1
+            ? MobTimingProfiles.CreateMagical(weapon,allowOverlappingImpacts:impactPolicy==MobImpactPolicy.QueuedCommitted)
+            : MobTimingProfiles.Create(weapon, allowOverlappingImpacts: impactPolicy == MobImpactPolicy.QueuedCommitted) };
         if (delay is int value) rules = rules with { RespawnDelayTenths = value };
         if (rules.RespawnDelayTenths < 0) throw new ArgumentException("Negative respawn delay");
-        var profile = MobPhysicalStrikeProfiles.Create(mob, weapon, rules.Strength) with { Dexterity=mob.Dexterity ?? 0, Aim=weapon.PhysicalHit };
+        var strike = CreateStrike(mob,weapon,rules);
         var actor = new MobActor(MapId, position, mob.Targeting, mob.Pursuit,
             rules.Steps, rules.AttackRange, rules.InitialThreat);
         if (!navigation.CanTraverse(MapId, position, position))
             throw new ArgumentException("Blocked spawn position");
-        var strike = new EmuZonePhysicalStrike(profile, playerDefense, roll, physicalRoll);
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
             new MapMobReward(mob.Experience, rules.DropSyntheticToken) { Item = rules.ItemDrop,
                 RollItems = rollDrops is null ? null : attacker => rollDrops(mob,groupIndex,attacker) }, impactPolicy);
         instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
+    }
+
+    private IMobStrikeDamage CreateStrike(MobDefinition mob,MobAttackDefinition weapon,MobRuntimeRules rules)
+    {
+        if(weapon.HitType==1 && playerMagicDefense is not null)
+            return new EmuZoneMagicalStrike(MobMagicalStrikeProfiles.Create(mob,weapon),playerMagicDefense,roll,magicRoll);
+        var profile=MobPhysicalStrikeProfiles.Create(mob,weapon,rules.Strength) with
+            {Dexterity=mob.Dexterity ?? 0,Aim=weapon.PhysicalHit};
+        return new EmuZonePhysicalStrike(profile,playerDefense,roll,physicalRoll);
     }
 
     // The trusted host binds the source map name to this numeric map.
@@ -272,8 +286,7 @@ public sealed class CatalogCombatMap
             var rules = slot.Rules;
             var actor = new MobActor(MapId, spawnPoint, slot.Definition.Targeting,
                 slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
-            var profile = MobPhysicalStrikeProfiles.Create(slot.Definition, slot.Weapon, rules.Strength) with { Dexterity=slot.Definition.Dexterity ?? 0, Aim=slot.Weapon.PhysicalHit };
-            var damage = new EmuZonePhysicalStrike(profile, playerDefense, roll, physicalRoll);
+            var damage=CreateStrike(slot.Definition,slot.Weapon,rules);
             map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing, impactPolicy);
             instances[key.Id] = slot with { Actor = actor };
             respawns.Remove(key);

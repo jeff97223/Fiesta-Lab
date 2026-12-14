@@ -28,8 +28,11 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var integrity = ZoneDataIntegrity.Load(root);
         int town = data.Fields.ResolveOrdinary("RouN") ??
             throw new InvalidDataException("No ordinary RouN field");
+        // Initial rollout is restricted to the reviewed Echo Cave population.
+        bool EnableNormalMagic(FieldDefinition field)=>includeAdjacent &&
+            field.ClientMap.Equals("EchoCave",StringComparison.OrdinalIgnoreCase);
         var source = new FieldPopulationSource(Path.Combine(root, "MobRegen"),
-            data.Fields, data.Mobs, data.Weapons);
+            data.Fields, data.Mobs, data.Weapons,EnableNormalMagic);
         var population = source.LoadPlan(town);
         var nav = EmuZoneBlockNavigation.Load(town, Path.Combine(root, "BlockInfo", "RouN.shbd"));
         byte[]? Attributes(InitialItemCell cell) => data.InventoryItems is { } items
@@ -134,6 +137,16 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                     .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Evasion ?? 0)),
                     FreeArmour=loadout.FreeEffects.Ac, FreeEvasion=loadout.FreeEffects.Evasion };
         }
+        MagicalDefenseProfile MagicDefense(TargetIdentity id)
+        {
+            var loadout=Loadout(id);
+            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
+            return new(loadout.Stats.Level,loadout.Stats.MentalPower,gear.Mr)
+            {
+                Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
+                FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion
+            };
+        }
         IReadOnlyList<MapItemReward> RollRewards(MobDefinition mob,string? breederGroup,TargetIdentity attacker)
         {
             var result=drops.RollPlain(mob.Name,breederGroup,Loadout(attacker).Stats.Level,mob.Level,
@@ -160,7 +173,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 500,playerStepBudget:_=>12,useDataAttackTiming:true,
                 magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000),
                 rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??
-                    throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id));
+                    throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id),
+                playerMagicDefense:EnableNormalMagic(field)?MagicDefense:null);
         },portalPlan,selected,(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)

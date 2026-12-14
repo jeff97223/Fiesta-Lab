@@ -6,6 +6,18 @@ namespace FiestaLab.Content;
 // Active abnormal-state effects are not substituted by a pure damage profile.
 public static class MobMagicalStrikeProfiles
 {
+    public static bool Supports(MobDefinition mob,MobAttackDefinition? weapon)
+    {
+        if(weapon is null) return false;
+        try
+        {
+            _=Create(mob,weapon);
+            _=MobTimingProfiles.CreateMagical(weapon);
+            return true;
+        }
+        catch(ArgumentException){return false;}
+    }
+
     public static MagicalAttackProfile Create(MobDefinition mob,MobAttackDefinition weapon)
     {
         ArgumentNullException.ThrowIfNull(mob);

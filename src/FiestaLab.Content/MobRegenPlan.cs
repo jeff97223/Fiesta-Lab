@@ -44,7 +44,7 @@ public sealed class MobRegenPlan
 
     // Reviewed local TXT only. ShineTable itself is not a hostile-file parser.
     public static MobRegenPlan Load(string path, MobCatalog mobs, MobWeaponCatalog weapons,
-        uint seed = 1, int firstId = 1, int maxPopulation = 10000)
+        uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false)
     {
         if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("Regen file too large");
         var tables = ShineTable.ParseFile(path);
@@ -79,11 +79,11 @@ public sealed class MobRegenPlan
                 N(et,r,"KillNum"), N(et,r,"RegStandard"), N(et,r,"RegMin"), N(et,r,"RegMax"), schedule.AsReadOnly());
         }).ToArray();
         return Build(new MobRegenData { MapName = Path.GetFileNameWithoutExtension(path),
-            Groups = groups, Entries = entries }, mobs, weapons, seed, firstId, maxPopulation);
+            Groups = groups, Entries = entries }, mobs, weapons, seed, firstId, maxPopulation,includeNormalMagic);
     }
 
     public static MobRegenPlan Build(MobRegenData data, MobCatalog mobs, MobWeaponCatalog weapons,
-        uint seed = 1, int firstId = 1, int maxPopulation = 10000)
+        uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false)
     {
         ArgumentNullException.ThrowIfNull(data); ArgumentNullException.ThrowIfNull(mobs);
         ArgumentNullException.ThrowIfNull(weapons);
@@ -131,8 +131,14 @@ public sealed class MobRegenPlan
                         mob.Pursuit.ResetCode is < 0 or > 1 || mob.Pursuit.ReturnCode is < 0 or > 1 ||
                         mob.Pursuit.FollowDistance > 1_000_000 || mob.Pursuit.WalkChaseDistance > 1_000_000)
                         reason = "Unsupported combat definition";
-                    else if (weapons.NormalAgainstPlayer(mob.Name) is not { HitType: 0 })
-                        reason = "No supported physical weapon";
+                    else
+                    {
+                        var weapon=weapons.NormalAgainstPlayer(mob.Name);
+                        if(weapon is not {HitType:0} &&
+                            !(includeNormalMagic && MobMagicalStrikeProfiles.Supports(mob,weapon)))
+                            reason=weapon is {HitType:1} && includeNormalMagic
+                                ? "Unsupported normal magic profile or abnormal state" : "No supported physical weapon";
+                    }
                 }
             }
             if (reason is not null)

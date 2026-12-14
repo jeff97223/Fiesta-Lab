@@ -194,6 +194,34 @@ try
         EmuZoneDamage.ResolveNormalMagic(normalMagic,neutralMagicDefense with {Resistance=1000},0,500)<magicHit &&
         EmuZoneDamage.ResolveNormalMagic(normalMagic,neutralMagicDefense with {Evasion=10000},999,500)==0,
         "normal magic resolver consumes resistance and TH/TB rather than physical armour");
+    // Isolated combat uses an original mob definition with explicit test-owned
+    // player stats, open navigation, and deterministic independent rolls.
+    int magicDefenceReads=0;
+    var magicMap=new CatalogCombatMap(900,64,rt.Data.Mobs,rt.Data.Weapons,
+        new MagicCheckNavigation(),(_,_,_)=>true,
+        _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(60,3000,4000,4000),
+        _=>throw new Exception("Magical attack must not use physical defence"),
+        (mob,weapon)=>new MobRuntimeRules(mob.Strength??0,weapon.Range,new(3,10,5),new(2,5),1,
+            RespawnDelayTenths:10),0,useDataAttackTiming:true,magicRoll:()=>0,
+        playerMagicDefense:_=>{magicDefenceReads++;return new MagicalDefenseProfile(nativeBigFly.Level,1,0);});
+    TargetIdentity magicVictim=new(1,1);
+    magicMap.Roster.Add(magicVictim,5,0,10000);
+    magicMap.Spawn(1,nativeBigFly.Name,new(0,0));
+    Check(magicMap.Tick(0).Mobs.Single().Result.Event==MobStrikeEvent.Started &&
+        magicMap.Tick(5).Mobs.Single().Result.Event==MobStrikeEvent.None && magicDefenceReads==0,
+        "normal magic starts and waits for original impact time");
+    var magicImpact=magicMap.Tick(6).Mobs.Single().Result;
+    Check(magicImpact.Event==MobStrikeEvent.Impact && magicImpact.AppliedDamage>0 &&
+        magicMap.Roster.Hp(magicVictim)==10000-magicImpact.AppliedDamage && magicDefenceReads==1,
+        "normal magic reaches authoritative player HP via magical defence callback");
+    var magicKill=magicMap.Attack(magicVictim,1,7).Hit;
+    Check(magicKill?.Killed==true && magicMap.PendingRespawns==1 &&
+        magicMap.Tick(17).RespawnedMobIds.SequenceEqual(new[]{1}) &&
+        magicMap.Health(1).Alive && magicMap.Weapon(1).HitType==1,
+        "magical mob death uses existing respawn policy and preserves weapon school");
+    Check(magicMap.Tick(18).Mobs.Single().Result.Event==MobStrikeEvent.Started &&
+        magicMap.Tick(24).Mobs.Single().Result.AppliedDamage>0 && magicDefenceReads==2,
+        "respawned magical mob still uses magical impact resolution");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -332,6 +360,16 @@ try
             rt.Roster.Disconnect(ownerId,1,loadedAdjacent)==Outcome.Ok,
             "adjacent field arrival persists and restores: "+adjacentName);
     }
+    var echoSource=new FieldPopulationSource(Path.Combine(dataDirectory,"MobRegen"),
+        rt.Data.Fields,rt.Data.Mobs,rt.Data.Weapons,f=>f.ClientMap=="EchoCave");
+    int echoId=rt.Settings.ResolveMapId("EchoCave")!.Value;
+    var echoPlan=echoSource.LoadPlan(echoId);
+    Check(echoPlan.Slots.Count==70 &&
+        echoPlan.Slots.Count(e=>e.MobName=="Ec_PhinoFlie")==61 &&
+        echoPlan.Slots.Count(e=>e.MobName=="BigPhinoFlie")==1 &&
+        echoPlan.Exclusions.Where(e=>e.MobName=="Ec_ArchMageBook").Sum(e=>e.Count)==35 &&
+        two.PlacementReports[echoId].Spawned+two.PlacementReports[echoId].Failures.Count==70,
+        "Echo Cave enables 62 original pure magical slots while preserving 35 cursed exclusions");
     // All directed links in the four-map profile are bound, including the
     // returns. Use independent characters at actual gate coordinates to avoid
     // inventing a walk or changing saved character state by teleportation.
@@ -813,7 +851,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 199) throw new InvalidOperationException("Unexpected check count");
+    if (count != 204) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1582,4 +1620,9 @@ sealed class ManualSimulationTime : TimeProvider
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     public override long GetTimestamp() => timestamp;
     public void Advance(TimeSpan interval) => timestamp = checked(timestamp + interval.Ticks);
+}
+
+sealed class MagicCheckNavigation:IMobNavigation
+{
+    public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;
 }
