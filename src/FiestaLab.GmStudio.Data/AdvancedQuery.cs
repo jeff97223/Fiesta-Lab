@@ -63,7 +63,7 @@ public static class AdvancedQuery
         var result = new DataTable("Fiche");
         result.Columns.Add("Champ"); result.Columns.Add("Valeur"); result.Columns.Add("Colonne source");
         foreach (DataColumn c in row.Table.Columns)
-            result.Rows.Add(c.Caption, row[c] is DBNull ? "(NULL)" : ExplorerData.Display(row[c]), c.Ordinal + 1);
+            if (c.ColumnName != "__gm_hit") result.Rows.Add(c.Caption, row[c] is DBNull ? "(NULL)" : ExplorerData.Display(row[c]), c.Ordinal + 1);
         return result;
     }
 }

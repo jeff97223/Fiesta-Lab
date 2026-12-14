@@ -402,7 +402,8 @@ internal sealed class MainForm : Form
         await RunWork(() =>
         {
             var results = new DataTable("Recherche globale");
-            results.Columns.Add("Table"); results.Columns.Add("Colonne"); results.Columns.Add("Valeur"); results.Columns.Add("ID"); results.Columns.Add("InxName"); results.Columns.Add("Nom");
+            results.Columns.Add("Table"); results.Columns.Add("Colonne"); results.Columns.Add("Valeur"); results.Columns.Add("ID"); results.Columns.Add("InxName"); results.Columns.Add("Nom"); results.Columns.Add("__gm_hit", typeof(int));
+            var nav = new List<(TableRef Source, string Field, string Value)>();
             const int limit = 5000;
             foreach (var source in sources)
             {
@@ -421,14 +422,15 @@ internal sealed class MainForm : Form
                             var col = cols.FirstOrDefault(c => ExplorerData.OriginalName(c).Equals(field, StringComparison.OrdinalIgnoreCase));
                             return col is null ? "" : ExplorerData.Display(row[col]);
                         }
-                        results.Rows.Add(source.Label, match.Caption, ExplorerData.Display(row[match]), Get("ID"), Get("InxName"), Get("Name"));
-                        if (results.Rows.Count >= limit) return (results, true);
+                        results.Rows.Add(source.Label, match.Caption, ExplorerData.Display(row[match]), Get("ID"), Get("InxName"), Get("Name"), nav.Count);
+                        nav.Add((source, ExplorerData.OriginalName(match), ExplorerData.Display(row[match])));
+                        if (results.Rows.Count >= limit) return (results, true, nav);
                     }
                 }
-                catch (Exception ex) { results.Rows.Add(source.Label, "ERREUR", ex.Message, "", "", ""); }
+                catch (Exception ex) { results.Rows.Add(source.Label, "ERREUR", ex.Message, "", "", "", -1); }
             }
-            return (results, false);
-        }, result => { directFile = null; SetTable(result.Item1, result.Item2 ? "Recherche globale limitée à 5 000 résultats. Affiner la recherche." : "Recherche globale terminée."); });
+            return (results, false, nav);
+        }, result => { directFile = null; SetTable(result.Item1, result.Item2 ? "Recherche globale limitée à 5 000 résultats. Affiner la recherche." : "Recherche globale terminée."); navigation = result.Item3; });
     }
     private async void CompareSources()
     {
@@ -493,7 +495,14 @@ internal sealed class MainForm : Form
     {
         if (shown is null) return;
         using var dlg = new SaveFileDialog { Filter = "CSV UTF-8|*.csv", FileName = "export.csv", OverwritePrompt = false };
-        if (dlg.ShowDialog(this) == DialogResult.OK) ExplorerData.ExportCsv(shown, dlg.FileName);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            if (shown.Columns.Contains("__gm_hit"))
+            {
+                using var exported = shown.Copy(); exported.Columns.Remove("__gm_hit"); ExplorerData.ExportCsv(exported, dlg.FileName);
+            }
+            else ExplorerData.ExportCsv(shown, dlg.FileName);
+        }
     }
     private string Field(string name)
     {
