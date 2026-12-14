@@ -163,6 +163,32 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(0x1035, parameters);
     }
 
+    // Native Cluster::c_compare: emit only changed Total fields. A zero is
+    // a real replacement value when the last contribution is removed.
+    // The supported plain gear layer cannot modify natural primary stats,
+    // free point allocations, current HP/SP, or their maxima.
+    public static FiestaPacket? EncodeEquipmentParameterChange(
+        CharacterEquipmentParameters before,CharacterEquipmentParameters after)
+    {
+        int[] oldValues=[before.WcMin,before.WcMax,before.Ac,before.Aim,before.Evasion,
+            before.MaMin,before.MaMax,before.Mr,before.MagicAim,before.MagicEvasion];
+        int[] newValues=[after.WcMin,after.WcMax,after.Ac,after.Aim,after.Evasion,
+            after.MaMin,after.MaMax,after.Mr,after.MagicAim,after.MagicEvasion];
+        int count=Enumerable.Range(0,newValues.Length).Count(i=>oldValues[i]!=newValues[i]);
+        if(count==0)return null;
+        var body=new byte[1+5*count];
+        body[0]=(byte)count;
+        int offset=1;
+        for(int i=0;i<newValues.Length;i++)
+        {
+            if(oldValues[i]==newValues[i])continue;
+            body[offset]=(byte)(6+i);
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(offset+1,4),newValues[i]);
+            offset+=5;
+        }
+        return new FiestaPacket(0x1035,body);
+    }
+
     // Final parameter refresh after the client confirms its initial map load.
     public static IReadOnlyList<FiestaPacket> EncodeInitialRefresh(OwnedCharacter character,
         CombatCharacterState state)

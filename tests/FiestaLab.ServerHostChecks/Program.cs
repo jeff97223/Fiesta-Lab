@@ -611,9 +611,20 @@ try
         "offline fixture loads original ordinary armour at its actual required level");
     var bag=rt.Roster.CaptureOwnedInventory(800,1,ar)!.Cells.Single(c=>c.Box==9&&c.ItemId==armour.Id);
     var armourSettings=new ZoneInventorySettings(rt.Settings.Attributes,armourCatalog);
-    int acBefore=rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac;
+    var gearBefore=rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value;
+    int acBefore=gearBefore.Ac;
+    int Param(FiestaPacket packet,byte flag)
+    {
+        if(packet.Opcode!=0x1035||packet.Payload.Length!=1+5*packet.Payload.Span[0])
+            throw new InvalidDataException("Invalid equipment stat delta");
+        for(int i=0;i<packet.Payload.Span[0];i++)
+            if(packet.Payload.Span[1+5*i]==flag)
+                return BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.Span.Slice(2+5*i,4));
+        throw new InvalidDataException("Missing changed equipment stat");
+    }
     Check(armourSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{(byte)bag.Slot}),armourSettings,out var equipArmour)&&
-        equipArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x3002,0x1C03,0x3011})&&
+        equipArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x3002,0x1C03,0x1035,0x3011})&&
+        Param(equipArmour[3],8)==acBefore+armourAc&&
         equipArmour[1].Payload.Length==18&&equipArmour[1].Payload.Span[^1]==1&&
         equipArmour[2].Payload.Length==6&&equipArmour[2].Payload.Span[5]==armourSlot&&
         rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac==acBefore+armourAc,
@@ -630,7 +641,8 @@ try
         throw new InvalidOperationException("Worn armour blocked reconnect");
     Check(BinaryPrimitives.ReadInt32LittleEndian(reloadAck.Payload.Span.Slice(86,4))==acBefore+armourAc&&
         armourReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{armourSlot,(byte)bag.Slot}),armourSettings,out var removeArmour)&&
-        removeArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3002,0x3001,0x1C04,0x3013})&&
+        removeArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3002,0x3001,0x1C04,0x1035,0x3013})&&
+        Param(removeArmour[3],8)==acBefore&&
         removeArmour[1].Payload.Length==19&&
         rt.Roster.CaptureOwnedParameters(800,1,reload)!.Value.EquipmentParameters!.Value.Ac==acBefore&&
         armourReload.Close()==Outcome.Ok&&

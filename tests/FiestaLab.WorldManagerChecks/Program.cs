@@ -1099,6 +1099,13 @@ try
     var emptyAppearance=ZoneMapLoadCodec.EncodeInitialEquipment(owned,currentState,emptyWorn);
     Check(emptyAppearance.Count==29 && emptyAppearance.All(p=>p.Opcode==0x1C04),
           "unequipped weapon is not recreated in appearance");
+    var oldGear=new CharacterEquipmentParameters(11,19,23,29,31,37,41,43,47,53);
+    var newGear=oldGear with {WcMin=0,Ac=32,MagicEvasion=0};
+    var changedGear=ZoneMapLoadCodec.EncodeEquipmentParameterChange(oldGear,newGear);
+    Check(changedGear is not null && changedGear.Opcode==0x1035 &&
+        changedGear.Payload.Span.SequenceEqual(Convert.FromHexString("03060000000008200000000F00000000")) &&
+        ZoneMapLoadCodec.EncodeEquipmentParameterChange(oldGear,oldGear) is null,
+        "native gear delta contains changed absolute totals including zero, no primary or free stats");
     var alternateWorn=new CharacterInventory(new CharacterItemCell[]{new(8,12,251,1)});
     var alternateAppearance=ZoneMapLoadCodec.EncodeInitialEquipment(owned,currentState,alternateWorn);
     Check(alternateAppearance.Count==30 && alternateAppearance[^1].Opcode==0x1C05 &&
@@ -2421,6 +2428,7 @@ try
             var unequipClear=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var unequipBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var unequipAppearance=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var unequipStats=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var unequipAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(unequipClear.Opcode==0x3002 && unequipClear.Payload.Span.SequenceEqual(new byte[]{3,0x24,12,255,255}) &&
                 unequipBag.Opcode==0x3001 && unequipBag.Payload.Length==71 &&
@@ -2450,6 +2458,7 @@ try
             var equipBag=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var equipCell=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var equipAppearance=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
+            var equipStats=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             var equipAck=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             Check(equipBag.Opcode==0x3001 && equipBag.Payload.Span.SequenceEqual(new byte[]{12,0x20,3,0x24,255,255}) &&
                 equipCell.Opcode==0x3002 && equipCell.Payload.Length==70 &&
@@ -2457,6 +2466,15 @@ try
                 equipAppearance.Opcode==0x1C05 && equipAppearance.Payload.Span[5]==12 &&
                 equipAck.Opcode==0x3011 && equipAck.Payload.Span.SequenceEqual(new byte[]{0x81,2}),
                 "TCP equip restores original sword and uses the loaded class and level rules");
+            var swordGear=CharacterEquipmentParameters.FromInventory(
+                new CharacterInventory(new[]{new CharacterItemCell(8,12,250,1)}),itemCatalog);
+            var expectedClear=ZoneMapLoadCodec.EncodeEquipmentParameterChange(swordGear,default);
+            var expectedEquip=ZoneMapLoadCodec.EncodeEquipmentParameterChange(default,swordGear);
+            Check(expectedClear is not null && expectedEquip is not null &&
+                unequipStats.Opcode==0x1035 && equipStats.Opcode==0x1035 &&
+                unequipStats.Payload.Span.SequenceEqual(expectedClear.Payload.Span) &&
+                equipStats.Payload.Span.SequenceEqual(expectedEquip.Payload.Span),
+                "TCP original sword equipment changes immediately replace derived stats in both directions");
             await MoveBag(2,0);
             _=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
             _=await pipelineZonePeer.ReadPacketAsync(pipelineToken);
@@ -2540,7 +2558,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=372) throw new Exception("Unexpected check count");
+if(count!=374) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

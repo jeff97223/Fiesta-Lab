@@ -1122,6 +1122,19 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var first = ZoneInventoryCodec.Cell(to, from, displaced, settings.Attributes);
             var second = ZoneInventoryCodec.Cell(from, to, moved, settings.Attributes);
             if (first is null || second is null) return true;
+            // Preflight the same catalogue projection as initial map load.
+            // Both the inventory exchange and the stat delta must be valid
+            // before publishing the durable equipment transaction.
+            FiestaPacket? parameterChange=null;
+            if(packet.Opcode is 0x300F or 0x3012)
+            {
+                if(settings.Catalog is not { } equipmentCatalog)return true;
+                var proposed=new CharacterInventory(inventory.Cells.Select(c=>c==source?moved:
+                    c==destination?displaced!:c).ToArray());
+                var beforeGear=CharacterEquipmentParameters.FromInventory(inventory,equipmentCatalog);
+                var afterGear=CharacterEquipmentParameters.FromInventory(proposed,equipmentCatalog);
+                parameterChange=ZoneMapLoadCodec.EncodeEquipmentParameterChange(beforeGear,afterGear);
+            }
             Outcome outcome = packet.Opcode switch
             {
                 0x300B => owner.Roster.MoveOwnedBagStack(AccountId, WorldNumber, route, from.Slot, to.Slot),
@@ -1153,6 +1166,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     appearance[2] = (byte)slot;
                     packets.Add(new FiestaPacket(0x1C04, appearance));
                 }
+                if(parameterChange is not null)packets.Add(parameterChange);
             }
             packets.Add(ZoneInventoryCodec.Ack(ack, success));
             reply = packets.AsReadOnly();
