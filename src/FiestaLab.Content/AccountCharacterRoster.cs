@@ -352,6 +352,16 @@ public sealed class AccountCharacterRoster
         return world.PurchaseMerchantItem(route,item,lot,capacity,store.Save,out acquired);
     }
 
+    // Caller establishes the SoulStone merchant; the definition is resolved
+    // from the owned character's actual current class and level.
+    public ushort PurchaseOwnedSoulStones(long accountId,byte worldNumber,CombatRoute route,bool hp,ushort count)
+    {
+        var state=CaptureOwned(accountId,worldNumber,route);
+        var definition=hp?state?.ClassStats?.HpStone:state?.ClassStats?.SpStone;
+        return definition is null? (ushort)0x741 :
+            world.PurchaseSoulStones(route,hp,count,definition,store.Save);
+    }
+
     // Initial sale path for the plain stack families already projected by P1.
     // The calling merchant layer has validated the current NPC/menu.
     public Outcome SellOwnedMerchantLot(long accountId,byte worldNumber,CombatRoute route,

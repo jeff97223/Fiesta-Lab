@@ -178,6 +178,12 @@ try
         realStoneRow.SpStone==new SoulStoneDefinition(8,7,1) &&
         ZoneSoulStoneCodec.Menu(realStoneRow.HpStone!,realStoneRow.SpStone!).Payload.Length==24,
         "assembled host resolves original stone recovery, limits and prices independently from item inventory");
+    var nativeJulia=rt.Data.Npcs.Npcs.Single(n=>n.Map=="RouN"&&n.MobName=="RouSoulMctJulia");
+    Check(NpcMerchantCatalog.IsSoulStoneMerchant(nativeJulia) &&
+        !NpcMerchantCatalog.IsOrdinaryTradeMerchant(nativeJulia) &&
+        ZoneSoulStoneCodec.PurchaseSuccess(true,15).Opcode==0x5003 &&
+        ZoneSoulStoneCodec.PurchaseSuccess(false,7).Payload.Span.SequenceEqual(new byte[]{7,0}),
+        "assembled host distinguishes soulstone merchant and native total-count acknowledgements");
     var nativePotionTiming=rt.Roster.PotionUseTiming;
     Check(nativePotionTiming is not null && rt.Roster.ScrollUseTiming is { } nativeScrollTiming &&
         nativePotionTiming.Id!=nativeScrollTiming.Id && nativePotionTiming.CastTimeMs>=0 &&
@@ -685,7 +691,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 180) throw new InvalidOperationException("Unexpected check count");
+    if (count != 181) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

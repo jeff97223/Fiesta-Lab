@@ -229,6 +229,26 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Native 5005 refusal codes; the trusted session verifies the current NPC.
+    internal ushort PurchaseSoulStones(CombatRoute route,bool hp,ushort count,
+        SoulStoneDefinition definition,Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route) || !soulStones.TryGetValue(route.CharacterId,out var stock) ||
+            !money.TryGetValue(route.CharacterId,out long balance) ||
+            !definition.IsValid || !Capture(route).State.Eligible || Capture(route).State.Hp==0)
+            return 0x741;
+        int current=hp?stock.Hp:stock.Sp;
+        if(count==0 || current+count>definition.Capacity) return 0x742;
+        long cost=(long)definition.UnitPrice*count;
+        if(cost>balance) return 0x743;
+        var next=hp?stock with {Hp=current+count}:stock with {Sp=current+count};
+        save(CaptureSnapshot(route) with {SoulStones=next,Money=balance-cost});
+        soulStones[route.CharacterId]=next;
+        money[route.CharacterId]=balance-cost;
+        return 0;
+    }
+
     // Trusted laboratory grant: durable inventory snapshot before publish.
     internal Outcome GrantLaboratoryItem(CombatRoute route, ushort itemId, int count, int capacity,
         Action<CombatCharacterSnapshot> save)

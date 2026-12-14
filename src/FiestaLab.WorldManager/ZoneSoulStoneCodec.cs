@@ -24,6 +24,13 @@ public static class ZoneSoulStoneCodec
         return new FiestaPacket(0x3C05,body);
     }
 
+    // Native lock completion writes absolute total (Zone.c 243067–243084).
+    public static FiestaPacket PurchaseSuccess(bool hp,ushort total) =>
+        ZoneInventoryCodec.Ack(hp?(ushort)0x5003:(ushort)0x5004,total);
+
+    public static FiestaPacket PurchaseFailure(ushort error) =>
+        ZoneInventoryCodec.Ack(0x5005,error);
+
     public static bool TryReadPurchase(FiestaPacket packet,out bool hp,out ushort count)
     {
         hp=packet.Opcode==0x5001;count=0;

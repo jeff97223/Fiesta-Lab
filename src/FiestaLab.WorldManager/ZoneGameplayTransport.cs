@@ -156,6 +156,10 @@ public static class ZoneGameplayTransport
                             if (accepted)
                                 packetDiagnostic?.Invoke("ZoneGameplay: event=RewardInventoryPageSent; count=0");
                             break;
+                        case 0x5001:
+                        case 0x5002:
+                            accepted=session.TryHandleSoulStonePurchase(packet,out reply);
+                            break;
                         case 0x3003:
                             if(portalSettings is null || inventorySettings is null)
                                 return new(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);

@@ -1573,11 +1573,12 @@ try
         "#Table LinkTable","#ColumnName argument MapServer MapClient Coord-X Coord-Y Direct Party",
         "#recordin ShineNPC RouSkillRubi RouN 10 0 0 1 Merchant Skill",
         "#recordin ShineNPC RouSmithJames RouN 20 0 0 1 Merchant Weapon",
-        "#recordin ShineNPC RouItemMctPey RouN 30 0 0 1 Merchant Item","#End"}));
+        "#recordin ShineNPC RouItemMctPey RouN 30 0 0 1 Merchant Item",
+        "#recordin ShineNPC RouSoulMctJulia RouN 40 0 0 1 Merchant SoulStone","#End"}));
     var shopNpcs=NpcPortalCatalog.FromTables(npcMapTable,Fiesta.Emu.Zone.Data.ShineTable.ParseFile(shopFixture));
     var shopMobs=MobCatalog.FromTables(
-        Make("MobInfo",ic,Info(100,"RouSkillRubi",100,1),Info(101,"RouSmithJames",100,1),Info(102,"RouItemMctPey",100,1)),
-        Make("MobInfoServer",sc,Server(100,"RouSkillRubi",0,0),Server(101,"RouSmithJames",0,0),Server(102,"RouItemMctPey",0,0)));
+        Make("MobInfo",ic,Info(100,"RouSkillRubi",100,1),Info(101,"RouSmithJames",100,1),Info(102,"RouItemMctPey",100,1),Info(103,"RouSoulMctJulia",100,1)),
+        Make("MobInfoServer",sc,Server(100,"RouSkillRubi",0,0),Server(101,"RouSmithJames",0,0),Server(102,"RouItemMctPey",0,0),Server(103,"RouSoulMctJulia",0,0)));
     var shopWorld=SpellWorld();
     var shopRoot=Path.Combine(root,"wire-merchant");
     var shopStore=new JsonCombatCharacterStore(shopRoot);
@@ -1736,6 +1737,57 @@ try
         shopRoster.Disconnect(939,1,ordinaryCurrent)==Outcome.Ok,
         "ordinary merchant purchases and sales survive reconnect");
     Console.WriteLine($"Original item vendor stack {stackDef.IndexName}: id={stackDef.Id}, price={stackDef.BuyPrice}, maxlot={stackDef.MaxLot}");
+    // Isolated fighter with explicit fixture funds and depleted stone counters.
+    if(shopRoster.Create(942,1,0,114,"StoneFighter",1,new(10,0),52,basicAppearance,stoneStarter)!=Outcome.Ok)
+        throw new Exception("Missing stone fighter");
+    var stonePurchaseBefore=shopStore.Load(114)!;
+    shopStore.Save(stonePurchaseBefore with {Money=12,SoulStones=new CharacterSoulStones(0,0)});
+    var stoneBuyer=shopManager.Open(transfers.Issue(new WorldTransferIdentity(942,"stonefighter",1)),"stonefighter")
+        ?? throw new Exception("Missing stone buyer");
+    var stoneBuyReservation=stoneBuyer.PrepareZoneEntry(0) ?? throw new Exception("Missing stone reservation");
+    if(stoneBuyer.RedeemZoneEntry(stoneBuyReservation,1,out var stoneBuyRoute)!=Outcome.Ok || stoneBuyRoute is null)
+        throw new Exception("Missing stone buyer route");
+    _=stoneBuyer.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    if(!stoneBuyer.MarkZoneLoadSent(stoneBuyRoute.Value) || !stoneBuyer.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing stone buyer load");
+    _=stoneBuyer.BuildInitialSight(10000,_=>"RouN",shopNpcs,shopMobs);
+    var clickJulia=new FiestaLibReloaded.Networking.FiestaPacket(0x200A,new byte[]{0xBF,0x42});
+    var buyHpThree=new FiestaLibReloaded.Networking.FiestaPacket(0x5001,new byte[]{3,0});
+    var buySpTwo=new FiestaLibReloaded.Networking.FiestaPacket(0x5002,new byte[]{2,0});
+    Check(stoneBuyer.TryOpenMerchant(clickSmith,merchantSettings,out _) &&
+        stoneBuyer.TryHandleSoulStonePurchase(buyHpThree,out var wrongStoneShop) &&
+        wrongStoneShop.Single().Opcode==0x5005 && wrongStoneShop.Single().Payload.Span.SequenceEqual(new byte[]{0x41,7}) &&
+        shopStore.Load(114)!.Money==12,
+        "stone purchase at a non-stone merchant is rejected");
+    Check(stoneBuyer.TryOpenMerchant(clickJulia,merchantSettings,out var stoneShopMenu) &&
+        stoneShopMenu.Single().Opcode==0x3C05 &&
+        stoneShopMenu.Single().Payload.Span.SequenceEqual(nativeStoneMenu.Payload.Span),
+        "NPC click opens original class-specific soulstone menu");
+    Check(stoneBuyer.TryHandleSoulStonePurchase(buyHpThree,out var hpStoneReply) &&
+        hpStoneReply.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1033,0x5003,0x3004}) &&
+        hpStoneReply[1].Payload.Span.SequenceEqual(new byte[]{3,0}) &&
+        shopStore.Load(114) is {Money:3,SoulStones:{Hp:3,Sp:0}},
+        "buy three HP stones at native price, absolute count and durable wallet");
+    Check(stoneBuyer.TryHandleSoulStonePurchase(buySpTwo,out var spStoneReply) &&
+        spStoneReply.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x1033,0x5004,0x3004}) &&
+        spStoneReply[1].Payload.Span.SequenceEqual(new byte[]{2,0}) &&
+        shopStore.Load(114) is {Money:1,SoulStones:{Hp:3,Sp:2}} &&
+        shopStore.Load(114)!.Inventory!.Cells.SequenceEqual(stonePurchaseBefore.Inventory!.Cells),
+        "buy SP stones independently without adding bag cells");
+    Check(stoneBuyer.TryHandleSoulStonePurchase(new FiestaLibReloaded.Networking.FiestaPacket(0x5001,new byte[]{13,0}),out var overStoneCap) &&
+        overStoneCap.Single().Payload.Span.SequenceEqual(new byte[]{0x42,7}) &&
+        stoneBuyer.TryHandleSoulStonePurchase(buyHpThree,out var insufficientStoneFunds) &&
+        insufficientStoneFunds.Single().Payload.Span.SequenceEqual(new byte[]{0x43,7}) &&
+        shopStore.Load(114) is {Money:1,SoulStones:{Hp:3,Sp:2}},
+        "capacity and insufficient funds use distinct native refusals without mutation");
+    stoneBuyer.CloseMerchant();
+    Check(stoneBuyer.TryHandleSoulStonePurchase(buySpTwo,out var closedStoneShop) &&
+        closedStoneShop.Single().Payload.Span.SequenceEqual(new byte[]{0x41,7}) &&
+        stoneBuyer.Close()==Outcome.Ok &&
+        shopRoster.Connect(942,1,0,126,out var resumedStoneBuyer)==Outcome.Ok && resumedStoneBuyer is { } resumedStoneRoute &&
+        shopRoster.CaptureOwned(942,1,resumedStoneRoute) is {Money:1,SoulStones:{Hp:3,Sp:2}} &&
+        shopRoster.Disconnect(942,1,resumedStoneRoute)==Outcome.Ok,
+        "closed soulstone shop cannot buy; stock and wallet survive reconnect");
     // One connected session earns its scroll funding through combat and actual ground pickup.
     // The monster HP, eight-potion reward and nearby NPC placement are controlled fixtures;
     // item IDs, sale/buy prices, class stats and skill data remain original NA2016.
@@ -2825,7 +2877,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=407) throw new Exception("Unexpected check count");
+if(count!=413) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

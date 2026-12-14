@@ -33,6 +33,10 @@ public sealed class NpcMerchantCatalog
         };
     }
 
+    public static bool IsSoulStoneMerchant(NpcPlacement npc) =>
+        npc.Role.Equals("Merchant",StringComparison.OrdinalIgnoreCase) &&
+        npc.Argument.Equals("SoulStone",StringComparison.OrdinalIgnoreCase);
+
     public static bool IsOrdinaryTradeMerchant(NpcPlacement npc) =>
         TableMenuOpcode(npc) is 0x3C09 or 0x3C0A ||
         npc.Role.Equals("Merchant",StringComparison.OrdinalIgnoreCase) &&

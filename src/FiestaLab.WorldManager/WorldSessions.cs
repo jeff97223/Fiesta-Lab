@@ -702,14 +702,53 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             string? map=settings.ResolveMapName(route.MapId);
             var npc=settings.Catalog.Npcs.SingleOrDefault(n=>n.RowId==row &&
                 string.Equals(n.Map,map,StringComparison.OrdinalIgnoreCase));
-            if(npc is null || NpcMerchantCatalog.TableMenuOpcode(npc) is not ushort opcode) return false;
+            if(npc is null) return false;
+            bool stones=NpcMerchantCatalog.IsSoulStoneMerchant(npc);
+            var opcode=NpcMerchantCatalog.TableMenuOpcode(npc);
+            if(!stones && opcode is null) return false;
             var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
-            var offers=settings.Merchants?.Find(npc.MobName);
             if(state is null || state.Value.State.Hp==0 || !state.Value.State.Eligible ||
-                offers is null || !WithinMerchantRange(state.Value.Position,npc.Position)) return true;
-            var menu=ZoneMerchantCodec.TableShop(opcode,handle,offers);
+                !WithinMerchantRange(state.Value.Position,npc.Position)) return true;
+            FiestaPacket menu;
+            if(stones)
+            {
+                if(state.Value.SoulStones is null || state.Value.ClassStats is not
+                    {HpStone:{ } hp,SpStone:{ } sp}) return true;
+                menu=ZoneSoulStoneCodec.Menu(hp,sp);
+            }
+            else
+            {
+                var offers=settings.Merchants?.Find(npc.MobName);
+                if(offers is null || opcode is null) return true;
+                menu=ZoneMerchantCodec.TableShop(opcode.Value,handle,offers);
+            }
             openMerchant=new(route,npc,state.Value.Position);
             reply=new[]{menu};
+            return true;
+        }
+
+        // Native soulstone purchase is independent of bag space and item tables.
+        public bool TryHandleSoulStonePurchase(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                !ZoneSoulStoneCodec.TryReadPurchase(packet,out bool hp,out ushort count)) return false;
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            if(openMerchant is not { } menu || menu.Route!=route ||
+                !NpcMerchantCatalog.IsSoulStoneMerchant(menu.Npc) || state is null ||
+                state.Value.State.Hp==0 || !state.Value.State.Eligible ||
+                !WithinMerchantRange(state.Value.Position,menu.Origin))
+            {
+                CloseMerchant();
+                reply=new[]{ZoneSoulStoneCodec.PurchaseFailure(0x741)};return true;
+            }
+            ushort result=owner.Roster.PurchaseOwnedSoulStones(AccountId,WorldNumber,route,hp,count);
+            if(result!=0){reply=new[]{ZoneSoulStoneCodec.PurchaseFailure(result)};return true;}
+            var after=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            if(after is not {SoulStones:{ } stock,Money:long money})
+                throw new InvalidOperationException("Soulstone purchase invariant broken");
+            reply=new[]{ZoneMerchantCodec.Balance(money),ZoneSoulStoneCodec.PurchaseSuccess(hp,(ushort)(hp?stock.Hp:stock.Sp)),
+                ZoneInventoryCodec.Ack(0x3004,0x201)};
             return true;
         }
 
