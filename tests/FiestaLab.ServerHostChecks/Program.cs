@@ -327,6 +327,67 @@ try
     try{_ = FlatTbCurseState.Restore(new SavedTbCurse(int.MaxValue,1,0,10),0,states,savePolicies,AbnormalStateSaveReason.Logoff);}
     catch(InvalidDataException){unknownSavedCurse=true;}
     Check(invalidSavedCurse && unknownSavedCurse,"invalid and unknown persisted curse records are rejected");
+    CatalogCombatMap CurseTestMap(int mapId)
+    {
+        var map=new CatalogCombatMap(mapId,64,rt.Data.Mobs,rt.Data.Weapons,
+            new MagicCheckNavigation(),(_,_,_)=>true,
+            _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(60,3000,4000,4000),
+            _=>throw new Exception("Unexpected physical impact"),
+            (mob,weapon)=>new MobRuntimeRules(mob.Strength??0,weapon.Range,new(3,10,5),new(2,5),1),
+            0,useDataAttackTiming:true,magicRoll:()=>0,
+            playerMagicDefense:_=>new MagicalDefenseProfile(nativeBigFly.Level,1,0));
+        if(mapId==903) map.Spawn(1,nativeBigFly.Name,new(0,0));
+        return map;
+    }
+    CatalogCombatWorld CurseTestWorld()
+    {
+        var world=new CatalogCombatWorld(CurseTestMap);
+        world.ConfigureTbCurses(states,savePolicies);
+        world.Register(901);world.Register(902);world.Register(903);
+        return world;
+    }
+    var curseWorld=CurseTestWorld();
+    var curseStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"curse-save"));
+    var curseSessions=new CombatCharacterSessions(curseWorld,curseStore);
+    Check(curseSessions.Create(1,901,new(5,0),10000)==Outcome.Ok &&
+        curseStore.Load(1)?.TbCurse is null && curseSessions.Connect(1,1)==Outcome.Ok &&
+        curseWorld.Capture(curseWorld.RouteOf(1)!.Value).TbCurse is null,
+        "legacy combat-v2 save without curse still connects");
+    var curseRoute=curseWorld.RouteOf(1)!.Value;
+    curseWorld.Tick(0);
+    Check(curseWorld.TryApplyTbCurse(curseRoute,tbCurse,0)?.Kind==TbCurseApplyKind.Applied &&
+        curseWorld.Capture(curseRoute).TbCurse is {TbDelta:-33,ExpiresAt:3010},
+        "world owns authoritative timed curse by current character route");
+    curseWorld.Tick(10);
+    Check(curseWorld.Transfer(curseRoute,902,1,new(5,0))==Outcome.Ok &&
+        curseWorld.TryApplyTbCurse(curseRoute,tbCurse,0) is null &&
+        curseWorld.Capture(curseWorld.RouteOf(1)!.Value).TbCurse is {TbDelta:-33,ExpiresAt:3010},
+        "native link policy retains curse without accepting stale generation");
+    var linkedCurseRoute=curseWorld.RouteOf(1)!.Value;
+    Check(curseSessions.Disconnect(linkedCurseRoute)==Outcome.Ok &&
+        curseStore.Load(1)?.TbCurse==new SavedTbCurse(3507,1,10,3000) && curseWorld.PlayerCount==0,
+        "actual combat-v2 filesystem checkpoint preserves relative curse time");
+    var restartedCurseWorld=CurseTestWorld();
+    var restartedCurseSessions=new CombatCharacterSessions(restartedCurseWorld,curseStore);
+    Check(restartedCurseSessions.Connect(1,2)==Outcome.Ok &&
+        restartedCurseWorld.Capture(restartedCurseWorld.RouteOf(1)!.Value).TbCurse is
+            {StartedAt:-10,ExpiresAt:3000,TbDelta:-33},
+        "new world and session restore saved curse from original tables");
+    restartedCurseWorld.Tick(3000);
+    Check(restartedCurseWorld.Capture(restartedCurseWorld.RouteOf(1)!.Value).TbCurse is null &&
+        restartedCurseSessions.Disconnect(restartedCurseWorld.RouteOf(1)!.Value)==Outcome.Ok &&
+        curseStore.Load(1)?.TbCurse is null,
+        "world expiry removes curse and next filesystem checkpoint is clean");
+    var curseDeathWorld=CurseTestWorld();
+    Check(curseDeathWorld.Join(2,903,3,new(5,0),1)==Outcome.Ok,
+        "isolated death fixture joins original magical mob map");
+    var curseDeathRoute=curseDeathWorld.RouteOf(2)!.Value;
+    _=curseDeathWorld.TryApplyTbCurse(curseDeathRoute,tbCurse,0);
+    curseDeathWorld.Tick(0);
+    curseDeathWorld.Tick(6);
+    Check(curseDeathWorld.Capture(curseDeathRoute).State.Hp==0 &&
+        curseDeathWorld.Capture(curseDeathRoute).TbCurse is null,
+        "death during authoritative mob impact clears type-one curse");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -956,7 +1017,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 225) throw new InvalidOperationException("Unexpected check count");
+    if (count != 233) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

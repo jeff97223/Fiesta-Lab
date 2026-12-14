@@ -304,3 +304,5 @@ Chantier-13c2a | full | 2026-12-14 | native flat TB curse profile and neutral du
 Chantier-13c2b | full | 2026-12-14 | isolated flat TB curse lifetime and refresh
 
 Chantier-13c2c1 | full | 2026-12-14 | native abnormal state save policies and relative curse capture restore
+
+Chantier-13c2c2 | full | 2026-12-14 | combat character curse ownership save and lifecycle

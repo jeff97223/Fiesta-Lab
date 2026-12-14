@@ -32,6 +32,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public CharacterEquipmentParameters? EquipmentParameters { get; init; }
     public CharacterFreeStats FreeStats { get; init; }
     public FreeStatEffects FreeEffects { get; init; }
+    public ActiveTbCurse? TbCurse { get; init; }
     public byte? FreeRemaining { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
@@ -53,6 +54,9 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int,SoulStoneCooldowns> stoneDeadlines=new();
     private readonly Dictionary<int, byte> levels = new();
     private readonly Dictionary<int,CharacterFreeStats> freeStats = new();
+    private readonly Dictionary<int,FlatTbCurseState> tbCurses=new();
+    private AbnormalStateCatalog? curseCatalog;
+    private AbnormalStateSavePolicies? cursePolicies;
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly Dictionary<int, int> lastMove = new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
@@ -66,6 +70,61 @@ public sealed class CatalogCombatWorld
     private bool ticking;
     public CatalogCombatWorld(Func<int, CatalogCombatMap> factory) =>
         this.factory = factory ?? throw new ArgumentNullException(nameof(factory));
+
+    // Composition-only; old isolated worlds can still operate without these tables.
+    public void ConfigureTbCurses(AbnormalStateCatalog catalog,AbnormalStateSavePolicies policies)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(policies);
+        if(curseCatalog is not null || routes.Count!=0 || loaded.Count!=0)
+            throw new InvalidOperationException("Curse rules must be configured before world use");
+        curseCatalog=catalog;
+        cursePolicies=policies;
+    }
+
+    private AbnormalStateSavePolicies RequireCursePolicies()=>cursePolicies ??
+        throw new InvalidDataException("Missing original abnormal state save policies");
+
+    private ActiveTbCurse? CurrentTbCurse(int id)
+        =>tbCurses.TryGetValue(id,out var slot) && slot.Active is {} active && active.ExpiresAt>NowTenths
+            ? active : null;
+
+    // Trusted domain entry point only; not a network request. The impact
+    // scheduler will own the call and its roll in a separate integration.
+    public TbCurseTransition? TryApplyTbCurse(CombatRoute route,FlatTbCurseProfile profile,int roll)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(profile);
+        if(!Current(route) || loaded[route.MapId].Roster.Hp(route.Identity)<=0) return null;
+        if(curseCatalog is null || RequireCursePolicies().Find(profile.SaveType) is null)
+            throw new InvalidDataException("Missing original curse rules");
+        var expected=FlatTbCurseProfile.ResolveSaved(curseCatalog,profile.StateId,profile.Strength);
+        if(expected is null || expected.StateIndex!=profile.StateIndex ||
+            expected.SaveType!=profile.SaveType || expected.TbDelta!=profile.TbDelta ||
+            expected.NeutralDurationTicks!=profile.NeutralDurationTicks)
+            throw new InvalidDataException("Curse profile does not match world catalogue");
+        if(!tbCurses.TryGetValue(route.CharacterId,out var slot))
+            slot=new FlatTbCurseState();
+        var result=slot.TryApply(profile,roll,NowTenths);
+        if(slot.Active is null) tbCurses.Remove(route.CharacterId);
+        else tbCurses[route.CharacterId]=slot;
+        return result;
+    }
+
+    private SavedTbCurse? CaptureTbCurse(int id,bool alive)
+    {
+        if(!tbCurses.TryGetValue(id,out var slot)) return null;
+        var policies=RequireCursePolicies();
+        if(!alive && slot.Capture(NowTenths,policies,AbnormalStateSaveReason.Death) is null) return null;
+        return slot.Capture(NowTenths,policies,AbnormalStateSaveReason.Logoff);
+    }
+
+    private void RetainTbCurse(int id,AbnormalStateSaveReason reason)
+    {
+        if(tbCurses.TryGetValue(id,out var slot) &&
+            slot.Capture(NowTenths,RequireCursePolicies(),reason) is null) tbCurses.Remove(id);
+    }
 
     public int RegisteredCount => registered.Count;
     public int LoadedCount => loaded.Count;
@@ -129,6 +188,7 @@ public sealed class CatalogCombatWorld
             SoulStones = soulStones.TryGetValue(route.CharacterId,out var stones)?stones:null,
             Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null,
             FreeStats = freeStats.GetValueOrDefault(route.CharacterId),
+            TbCurse = CurrentTbCurse(route.CharacterId),
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
             Money=money.TryGetValue(route.CharacterId,out long balance)?balance:null
         };
@@ -463,6 +523,7 @@ public sealed class CatalogCombatWorld
             StoneCooldowns=stoneDeadlines.GetValueOrDefault(route.CharacterId).RelativeTo(NowTenths),
             Level = p.Level,
             FreeStats = p.FreeStats,
+            TbCurse=CaptureTbCurse(route.CharacterId,p.State.Hp>0),
             SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
             Eligible = p.State.Eligible,
             RemainingCooldown = Math.Max(0, p.State.NextAttack - NowTenths)
@@ -475,6 +536,15 @@ public sealed class CatalogCombatWorld
         snapshot.Validate();
         if (handle == 0 || !registered.Contains(snapshot.MapId) ||
             routes.ContainsKey(snapshot.CharacterId)) return Outcome.Invalid;
+        FlatTbCurseState? restoredCurse=null;
+        if(snapshot.TbCurse is {} saved)
+        {
+            var catalog=curseCatalog ?? throw new InvalidDataException("Missing original abnormal state catalogue");
+            var policies=RequireCursePolicies();
+            restoredCurse=FlatTbCurseState.Restore(saved,NowTenths,catalog,policies,AbnormalStateSaveReason.Logoff);
+            if(snapshot.Hp==0 && restoredCurse.Capture(NowTenths,policies,AbnormalStateSaveReason.Death) is null)
+                restoredCurse=null;
+        }
         var identity = new TargetIdentity(handle, checked(generation + 1));
         var map = Prepare(snapshot.MapId, out bool exists);
         var state = new MapPlayerState(snapshot.Hp, snapshot.MaxHp,
@@ -493,6 +563,7 @@ public sealed class CatalogCombatWorld
             stoneDeadlines.Add(snapshot.CharacterId,new(snapshot.StoneCooldowns.Hp+NowTenths,snapshot.StoneCooldowns.Sp+NowTenths));
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
         freeStats.Add(snapshot.CharacterId,snapshot.FreeStats);
+        if(restoredCurse is {Active:not null}) tbCurses.Add(snapshot.CharacterId,restoredCurse);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
             skillCooldowns.Add(snapshot.CharacterId,delays.ToDictionary(k=>k.Key,k=>checked(k.Value+NowTenths)));
         generation = identity.Session;
@@ -519,6 +590,7 @@ public sealed class CatalogCombatWorld
         if (!exists) loaded.Add(destinationId, destination);
         pendingMagic.Remove(route.CharacterId);
         routes[route.CharacterId] = new(route.CharacterId, destinationId, identity);
+        RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Link);
         prompts.Remove(route.CharacterId);
         generation = identity.Session;
         return Outcome.Ok;
@@ -552,6 +624,8 @@ public sealed class CatalogCombatWorld
         if(result!=Outcome.Ok) return result;
         pendingMagic.Remove(route.CharacterId);
         routes[route.CharacterId]=new(route.CharacterId,destinationId,next);
+        RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Death);
+        if(destinationId!=route.MapId) RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Link);
         prompts.Remove(route.CharacterId);
         generation=next.Session;
         return Outcome.Ok;
@@ -572,6 +646,7 @@ public sealed class CatalogCombatWorld
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
         freeStats.Remove(route.CharacterId);
+        tbCurses.Remove(route.CharacterId);
         skillCooldowns.Remove(route.CharacterId);
         pendingMagic.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);
@@ -795,7 +870,15 @@ public sealed class CatalogCombatWorld
         try
         {
             var results = new List<MapCombatTick>(loaded.Count);
+            foreach(var pair in tbCurses.ToArray())
+                if(pair.Value.Advance(nowTenths) is not null) tbCurses.Remove(pair.Key);
             foreach (var map in loaded.Values) results.Add(map.Tick(nowTenths));
+            foreach(int id in tbCurses.Keys.ToArray())
+            {
+                var route=routes[id];
+                if(loaded[route.MapId].Roster.Hp(route.Identity)==0)
+                    RetainTbCurse(id,AbnormalStateSaveReason.Death);
+            }
             return results.AsReadOnly();
         }
         finally { ticking = false; }

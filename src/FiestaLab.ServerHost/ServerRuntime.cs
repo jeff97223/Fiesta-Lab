@@ -53,6 +53,8 @@ public sealed class ServerRuntime
         if (worldPort == 0 || sightRadius <= 0) throw new ArgumentOutOfRangeException(nameof(worldPort));
 
         if (autosaveIntervalTenths <= 0) throw new ArgumentOutOfRangeException(nameof(autosaveIntervalTenths));
+        if(data.AbnormalStates is {} states && data.AbnormalStatePolicies is {} policies)
+            world.ConfigureTbCurses(states,policies);
         var store = new JsonCombatCharacterStore(persistenceDirectory);
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
             store, data.Experience, classStats: data.ClassStats, combatSkills: data.CombatSkills,
