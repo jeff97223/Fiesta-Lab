@@ -271,6 +271,29 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Persist the consumed lot and resulting resources in one snapshot before
+    // publishing to the serial map. Never revive or exceed authoritative maxima.
+    internal Outcome ConsumeDirectRecovery(CombatRoute route,ushort slot,ushort itemId,
+        ItemDirectRecovery recovery,Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
+            !spirits.TryGetValue(route.CharacterId,out var spirit)) return Outcome.Missing;
+        var state=Capture(route).State;
+        if(!state.Eligible || state.Hp<=0 || recovery.Hp<0 || recovery.Sp<0) return Outcome.Invalid;
+        int hp=(int)Math.Min(state.MaxHp,(long)state.Hp+recovery.Hp);
+        int sp=(int)Math.Min(spirit.Maximum,(long)spirit.Current+recovery.Sp);
+        if(hp==state.Hp && sp==spirit.Current) return Outcome.Invalid;
+        var next=inventory.ConsumeBagItem(slot,itemId);
+        if(next is null) return Outcome.Invalid;
+        var nextSpirit=spirit with {Current=sp};
+        save(CaptureSnapshot(route) with {Inventory=next,Hp=hp,Spirit=nextSpirit});
+        loaded[route.MapId].Roster.RestoreLivingHealth(route.Identity,hp);
+        spirits[route.CharacterId]=nextSpirit;
+        inventories[route.CharacterId]=next;
+        return Outcome.Ok;
+    }
+
     // Trusted gameplay owner only; skill validation must precede committing a cost.
     internal Outcome SpendSpirit(CombatRoute route, int cost)
     {

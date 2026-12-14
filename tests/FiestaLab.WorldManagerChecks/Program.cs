@@ -1151,6 +1151,57 @@ try
     Check(Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(9,10,6200,1))
         is {Length:1} scrollAttr && scrollAttr[0]==0,
         "native skill-scroll has one padding byte, not a weapon or quantity layout");
+    var potionTiming=combatSkillCatalog.PotionUseTiming ?? throw new Exception("Missing original UsePotion row");
+    Console.WriteLine($"UsePotion {potionTiming.Id}: cast={potionTiming.CastTimeMs}ms cooldown={potionTiming.CooldownMs}ms moving={potionTiming.IsMovingSkill}");
+    Check(potionTiming.Id!=scrollTiming.Id && potionTiming.CastTimeMs>=0 && potionTiming.CooldownMs>=0,
+        "native potion timing is resolved independently from UseSkill");
+    var hpDef=itemCatalog.FindByIndex("BestLowHpPotion") ?? throw new Exception("Missing HP potion");
+    var spDef=itemCatalog.FindByIndex("BestLowSpPotion") ?? throw new Exception("Missing SP potion");
+    byte potionLevel=Enumerable.Range(1,120).Select(n=>(byte)n).First(n=>
+        itemCatalog.CanUse(hpDef.Id,1,n) && itemCatalog.CanUse(spDef.Id,1,n) &&
+        classCatalog.Find(1,n) is {MaxHp:>1,MaxSp:>0});
+    var potionStats=classCatalog.Find(1,potionLevel)!;
+    var potionRoot=Path.Combine(root,"direct-potion");
+    var potionStore=new JsonCombatCharacterStore(potionRoot);
+    var potionRoster=new AccountCharacterRoster(potionRoot,SpellWorld(),potionStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    if(potionRoster.Create(941,1,0,110,"PotionFighter",1,new(10,0),potionStats.MaxHp,basicAppearance,fighterKit)!=Outcome.Ok)
+        throw new Exception("Missing potion character");
+    var potionSaved=potionStore.Load(110)!;
+    potionStore.Save(potionSaved with {Level=potionLevel,Experience=xpBands.At(potionLevel).PreviousExperience,
+        Hp=potionStats.MaxHp-1,MaxHp=potionStats.MaxHp,Spirit=new CharacterSpirit(potionStats.MaxSp-1,potionStats.MaxSp),
+        Inventory=new CharacterInventory(potionSaved.Inventory!.Cells.Concat(new[]{
+            new CharacterItemCell(9,20,hpDef.Id,2),new CharacterItemCell(9,21,spDef.Id,1)}).ToArray())});
+    if(potionRoster.Connect(941,1,0,121,out var potionRouteValue)!=Outcome.Ok || potionRouteValue is null)
+        throw new Exception("Missing potion route");
+    var potionRoute=potionRouteValue.Value;
+    Check(potionRoster.CheckOwnedPotion(941,1,potionRoute,20,itemCatalog,out var checkedHp)==0x700 &&
+        checkedHp==hpDef.Id &&
+        potionRoster.ConsumeOwnedPotion(942,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Missing &&
+        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,spDef.Id,itemCatalog)==Outcome.Invalid &&
+        potionStore.Load(110)!.Inventory!.Cells.Any(c=>c.Slot==20 && c.Box==9 && c.Lot==2),
+        "potion precheck rejects wrong ownership and item identity without consumption");
+    Check(potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Ok &&
+        potionRoster.CaptureOwned(941,1,potionRoute)!.Value.State.Hp==potionStats.MaxHp &&
+        potionStore.Load(110) is { } healed && healed.Hp==potionStats.MaxHp &&
+        healed.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==20 && c.Lot==1),
+        "HP recovery caps at max and persists the new lot atomically");
+    Check(potionRoster.CheckOwnedPotion(941,1,potionRoute,20,itemCatalog,out _)==0x713 &&
+        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Invalid &&
+        potionStore.Load(110)!.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==20 && c.Lot==1),
+        "full HP refuses item use with native result and preserves the remaining potion");
+    Check(potionRoster.ConsumeOwnedPotion(941,1,potionRoute,21,spDef.Id,itemCatalog)==Outcome.Ok &&
+        potionRoster.CaptureOwned(941,1,potionRoute)!.Value.Spirit?.Current==potionStats.MaxSp &&
+        potionStore.Load(110) is { } restored && restored.Spirit?.Current==potionStats.MaxSp &&
+        !restored.Inventory!.Cells.Any(c=>c.Box==9 && c.Slot==21),
+        "SP recovery and final cell removal persist together");
+    Check(potionRoster.Disconnect(941,1,potionRoute)==Outcome.Ok &&
+        potionRoster.Connect(941,1,0,122,out var potionAgain)==Outcome.Ok && potionAgain is { } again &&
+        potionRoster.CaptureOwned(941,1,again) is { } recovered &&
+        recovered.State.Hp==potionStats.MaxHp && recovered.Spirit?.Current==potionStats.MaxSp &&
+        potionRoster.ConsumeOwnedPotion(941,1,potionRoute,20,hpDef.Id,itemCatalog)==Outcome.Missing &&
+        potionRoster.Disconnect(941,1,again)==Outcome.Ok,
+        "reconnect retains recovery and stale identity cannot consume");
     var scrollRoot=Path.Combine(root,"archer-wire-scroll");
     var scrollWorld=SpellWorld(targetHp:500,movementEnabled:true);
     var scrollStore=new JsonCombatCharacterStore(scrollRoot);
@@ -2572,7 +2623,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=377) throw new Exception("Unexpected check count");
+if(count!=383) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

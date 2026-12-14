@@ -40,6 +40,7 @@ public sealed class CombatSkillCatalog
     }
 
     public SkillScrollUseTiming? ScrollUseTiming { get; private init; }
+    public SkillScrollUseTiming? PotionUseTiming { get; private init; }
     public InstantMagicSkill? Find(ushort id) => skills.GetValueOrDefault(id);
     public InstantMagicSkill? FindByIndex(string name)
     {
@@ -143,15 +144,19 @@ public sealed class CombatSkillCatalog
             min=N(row,"MinWC");max=N(row,"MaxWC");
             if(min>=0 && max>=min) physicalPowers.Add((ushort)id,new(min,max));
         }
-        var useRows=activeRows.Where(pair=>S(pair.Value,"InxName")=="UseSkill").ToArray();
-        SkillScrollUseTiming? useTiming=null;
-        if(useRows.Length==1 && useRows[0].Key is >=0 and <ushort.MaxValue)
+        SkillScrollUseTiming? ReadUseTiming(string name)
         {
+            var useRows=activeRows.Where(pair=>S(pair.Value,"InxName")==name).ToArray();
+            if(useRows.Length!=1 || useRows[0].Key is <0 or >=ushort.MaxValue) return null;
             var row=useRows[0].Value;
             int cast=N(row,"CastTime"), delay=N(row,"DlyTime");
-            if(cast>=0 && delay>=0)
-                useTiming=new((ushort)useRows[0].Key,cast,delay,N(row,"IsMovingSkill")!=0);
+            return cast>=0 && delay>=0
+                ? new((ushort)useRows[0].Key,cast,delay,N(row,"IsMovingSkill")!=0) : null;
         }
-        return new(definitions,allows,powers,physicalPowers) {ScrollUseTiming=useTiming};
+        return new(definitions,allows,powers,physicalPowers)
+        {
+            ScrollUseTiming=ReadUseTiming("UseSkill"),
+            PotionUseTiming=ReadUseTiming("UsePotion")
+        };
     }
 }

@@ -173,6 +173,10 @@ try
         rt.Data.InventoryItems?.FindByIndex("BestLowHpPotion")?.ItemUseSkill=="UsePotion" &&
         rt.Data.InventoryItems?.FindByIndex("BestLowSpPotion")?.ItemUseSkill=="UsePotion",
         "assembled host loads original consumable effects and potion timing references");
+    var nativePotionTiming=rt.Roster.PotionUseTiming;
+    Check(nativePotionTiming is not null && rt.Roster.ScrollUseTiming is { } nativeScrollTiming &&
+        nativePotionTiming.Id!=nativeScrollTiming.Id && nativePotionTiming.CastTimeMs>=0 &&
+        nativePotionTiming.CooldownMs>=0,"assembled host resolves original potion timing independently");
     var skillMerchants = rt.Data.Npcs.Npcs.Where(NpcMerchantCatalog.IsSkillMerchant)
         .Select(n => n.MobName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     Check(skillMerchants.Length==14 && two.Portals?.Merchants is { } allMerchants &&
@@ -665,7 +669,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 175) throw new InvalidOperationException("Unexpected check count");
+    if (count != 176) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

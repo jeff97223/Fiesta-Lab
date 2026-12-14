@@ -100,6 +100,14 @@ public sealed class MapCombatRoster
         int hp = Math.Min(p.Hp, maximum);
         players[id] = p with { MaxHp = maximum, Hp = hp, Candidate = p.Candidate with { Alive = hp > 0 } };
     }
+    // Trusted serial recovery only: never revive or change eligibility/admission.
+    public void RestoreLivingHealth(TargetIdentity id,int hp)
+    {
+        var p=players[id];
+        if(!p.Candidate.Alive || !p.Candidate.Eligible || hp<p.Hp || hp>p.MaxHp)
+            throw new InvalidOperationException("Invalid living recovery");
+        players[id]=p with {Hp=hp};
+    }
     public int Hp(TargetIdentity id) => players[id].Hp;
     public MapPlayerProgress Progress(TargetIdentity id) => players[id].Progress;
     internal long NextAttack(TargetIdentity id) => players[id].NextAttack;

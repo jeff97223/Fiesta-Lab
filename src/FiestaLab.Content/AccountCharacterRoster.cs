@@ -365,6 +365,45 @@ public sealed class AccountCharacterRoster
     // mapping, class/level and previous skill checks. This initial executable
     // slice covers only supported active combat skills, not passive/recipes.
     public SkillScrollUseTiming? ScrollUseTiming => combatSkills?.ScrollUseTiming;
+    public SkillScrollUseTiming? PotionUseTiming => combatSkills?.PotionUseTiming;
+
+    // First executable recovery family: native byte-lot UsePotion items with
+    // pure HP/SP table effects. No partial execution of mixed status effects.
+    public ushort CheckOwnedPotion(long accountId,byte worldNumber,CombatRoute route,
+        ushort slot,InventoryItemCatalog catalog,out ushort itemId)
+    {
+        itemId=ushort.MaxValue;
+        var state=CaptureOwned(accountId,worldNumber,route);
+        if(state is not { } current || !current.State.Eligible || current.State.Hp<=0) return 0x701;
+        var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
+        if(cell is null) return 0x703;
+        itemId=cell.ItemId;
+        if(catalog.Find(itemId) is not { } item) return 0x703;
+        if(item.ItemType!=1) return 0x704;
+        if(item.ItemClass!=0 || item.ItemUseSkill!="UsePotion" || PotionUseTiming is null ||
+            catalog.UseEffects?.Find(item.IndexName)?.DirectRecovery is not { } recovery) return 0x70D;
+        if(item.MaxLot is not >0 || cell.Lot<=0 || cell.Lot>item.MaxLot.Value || cell.Lot>byte.MaxValue)
+            return 0x702;
+        var character=entries.Single(c=>c.CharacterId==route.CharacterId);
+        if(current.ClassStats is not { } stats || character.Appearance is not { } appearance ||
+            current.Spirit is not { } spirit) return 0x702;
+        if(stats.Level<item.RequiredLevel) return 0x708;
+        if(!catalog.CanUse(item.Id,appearance.Class,stats.Level)) return 0x709;
+        if((recovery.Hp==0 || current.State.Hp>=current.State.MaxHp) &&
+            (recovery.Sp==0 || spirit.Current>=spirit.Maximum)) return 0x713;
+        return 0x700;
+    }
+
+    public Outcome ConsumeOwnedPotion(long accountId,byte worldNumber,CombatRoute route,
+        ushort slot,ushort expectedItemId,InventoryItemCatalog catalog)
+    {
+        if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
+        if(CheckOwnedPotion(accountId,worldNumber,route,slot,catalog,out var itemId)!=0x700 ||
+            itemId!=expectedItemId || catalog.Find(itemId) is not { } item ||
+            catalog.UseEffects?.Find(item.IndexName)?.DirectRecovery is not { } recovery)
+            return Outcome.Invalid;
+        return world.ConsumeDirectRecovery(route,slot,itemId,recovery,store.Save);
+    }
 
     // Original NC_ITEM_USE_ACK codes, with a generic unsupported-data refusal
     // for the active/passive/effect families not yet modelled in P1.
