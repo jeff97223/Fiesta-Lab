@@ -29,6 +29,12 @@ internal static class ZoneSecondaryRequests
     internal static bool IsIgnorable(FiestaPacket packet) => packet.Opcode switch
     {
         0x201C => packet.Payload.Length == 2, // NC_ACT_NPCMENUOPEN_REQ: mobid
+        // Recognized but not yet implemented inventory operations. Consume
+        // only the native request shape, without acknowledgement or mutation.
+        0x300D => packet.Payload.Length == 8, // NC_ITEM_SPLIT_REQ: two ITEM_INVEN + u32 lot
+        0x3010 => packet.Payload.Length == 2, // NC_ITEM_RINGEQUIP_REQ: slot, equip
+        0x301C => packet.Payload.Length == 8, // NC_ITEM_DEPOSIT_REQ: cen
+        0x301E => packet.Payload.Length == 8, // NC_ITEM_WITHDRAW_REQ: cen
         0x3020 => packet.Payload.Length == 2, // NC_ITEM_CHARGEDINVENOPEN_REQ: page
         0x3028 => packet.Payload.Length == 1, // NC_ITEM_OPENSTORAGEPAGE_REQ: page
         0x4416 => packet.Payload.Length == 2, // NC_QUEST_READ_REQ: nQuestID

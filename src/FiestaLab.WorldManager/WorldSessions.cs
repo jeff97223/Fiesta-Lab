@@ -77,6 +77,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
         private readonly Dictionary<ushort, (long Id, bool CanLoot)> advertisedDrops = new();
+        private sealed record PendingItemDrop(CombatRoute Route,CharacterItemCell Cell,int Quantity);
+        private PendingItemDrop? pendingItemDrop;
+        internal bool HasPendingItemDrop=>pendingItemDrop is not null;
+        internal void CancelItemDrop()=>pendingItemDrop=null;
         private readonly Dictionary<int, VisibleMob> advertisedMobs = new();
         private readonly HashSet<int> movingMobs = new();
         private readonly Dictionary<int, byte> mobSwingIndices = new();
@@ -1132,8 +1136,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var additions = new List<byte[]>();
             foreach (var drop in drops)
             {
+                ushort? sourceHandle=drop.MobId==0?drop.Owner.Handle:handles.Mob(drop.MobId);
                 if (drop.Position.X < 0 || drop.Position.Y < 0 ||
-                    handles.Drop(drop.Id) is not ushort handle || handles.Mob(drop.MobId) is not ushort mobHandle)
+                    handles.Drop(drop.Id) is not ushort handle || sourceHandle is not ushort mobHandle)
                     continue;
                 var state = (drop.Id, drop.CanLoot(route.Identity));
                 current.Add(handle, state);
@@ -1147,6 +1152,95 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             advertisedDrops.Clear();
             foreach (var pair in current) advertisedDrops.Add(pair.Key, pair.Value);
             return replies.AsReadOnly();
+        }
+
+        // Native item-drop request opens a server-owned confirmation, then the
+        // exact same loaded scene and owned cell are rechecked on menu answer.
+        public bool TryBeginItemDrop(FiestaPacket packet,ZoneInventorySettings settings,
+            ZonePortalSettings? portals,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded||selected is not CombatRoute route||
+                !ZoneLootCodec.TryReadDrop(packet,out var address,out uint lot,out _,out _))return false;
+            IReadOnlyList<FiestaPacket> Refuse(ushort code)=>new[]{ZoneLootCodec.DropAck(code)};
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            if(state is not {} current||current.State.Hp<=0||!current.State.Eligible||pendingScroll is not null||
+                HasPendingItemDrop)
+            {reply=Refuse(0x302);return true;}
+            if(portals?.CanDropItems?.Invoke(route.MapId)==false)
+            {reply=Refuse(0x30E);return true;}
+            if(address.Box==9?address.Slot>=settings.BagCapacity:
+                address.Box!=8||!PlainEquipmentLayout.IsSlot(address.Slot))
+            {reply=Refuse(0x303);return true;}
+            var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells.SingleOrDefault(
+                c=>c.Box==address.Box&&c.Slot==address.Slot);
+            if(cell is null||lot==0||lot>(uint)cell.Lot||settings.Catalog is not {} catalog||
+                catalog.Find(cell.ItemId) is not {MaxLot:>0} def||lot>(uint)def.MaxLot.Value)
+            {reply=Refuse(0x303);return true;}
+            if(!catalog.CanDrop(cell.ItemId))
+            {reply=Refuse(0x30D);return true;}
+            // Preflight projection in a bag as well as removal of a whole cell;
+            // this prevents creating an item that our current pickup model cannot encode.
+            if(settings.Attributes(new InitialItemCell(9,0,cell.ItemId,(int)lot)) is null)
+            {reply=Refuse(0x30D);return true;}
+            pendingItemDrop=new(route,cell,(int)lot);
+            CloseMerchant();
+            reply=new[]{ZoneLootCodec.DropMenu(current.Position),ZoneLootCodec.DropAck(0x301)};
+            return true;
+        }
+
+        public bool TryConfirmItemDrop(FiestaPacket packet,ZoneInventorySettings settings,
+            ZonePortalSettings? portals,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(packet.Opcode!=0x3C02||packet.Payload.Length!=1)return false;
+            var pending=pendingItemDrop;
+            pendingItemDrop=null;
+            if(pending is null)return true;
+            if(packet.Payload.Span[0]!=0)
+            {
+                reply=new[]{ZoneInventoryCodec.Ack(0x3025,0x1829)};
+                return true;
+            }
+            reply=new[]{ZoneLootCodec.DropAck(0x30D)};
+            if(!IsZoneLoaded||selected!=pending.Route||settings.Catalog is not {} catalog||
+                portals?.CanDropItems?.Invoke(pending.Route.MapId)==false)return true;
+            var route=pending.Route;
+            var inventory=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route);
+            var cell=pending.Cell;
+            if(inventory is null||!inventory.Cells.Contains(cell))return true;
+            var address=new ZoneItemAddress(cell.Box,cell.Slot);
+            var remaining=pending.Quantity==cell.Lot?null:cell with {Lot=cell.Lot-pending.Quantity};
+            var delta=ZoneInventoryCodec.Cell(address,address,remaining,settings.Attributes);
+            if(delta is null)return true;
+            FiestaPacket? parameterChange=null;
+            if(cell.Box==8)
+            {
+                var proposed=new CharacterInventory(inventory.Cells.Where(c=>c!=cell).ToArray());
+                parameterChange=ZoneMapLoadCodec.EncodeEquipmentParameterChange(
+                    CharacterEquipmentParameters.FromInventory(inventory,catalog),
+                    CharacterEquipmentParameters.FromInventory(proposed,catalog),
+                    owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route));
+            }
+            var result=owner.Roster.DropOwnedItem(AccountId,WorldNumber,route,cell,pending.Quantity,catalog);
+            if(result!=Outcome.Ok)
+            {
+                reply=new[]{ZoneLootCodec.DropAck(result==Outcome.Full?(ushort)0x304:
+                    result==Outcome.Blocked?(ushort)0x305:(ushort)0x30D)};
+                return true;
+            }
+            var packets=new List<FiestaPacket>{delta};
+            if(cell.Box==8)
+            {
+                if(normalAttackActive){normalAttackActive=false;packets.Add(ZoneNormalAttackCodec.EncodeStop(Handle));}
+                var appearance=new byte[3];
+                BinaryPrimitives.WriteUInt16LittleEndian(appearance,Handle);
+                appearance[2]=(byte)cell.Slot;
+                packets.Add(new FiestaPacket(0x1C04,appearance));
+                if(parameterChange is not null)packets.Add(parameterChange);
+            }
+            reply=packets.AsReadOnly();
+            return true;
         }
 
         public bool TryHandlePickupCommand(FiestaPacket packet, ZoneInventorySettings settings,
@@ -1595,6 +1689,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         private void ResetZoneLoad()
         {
+            CancelItemDrop();
             CloseMerchant();
             reservedHpStone=reservedSpStone=null;
             pendingScroll=null;

@@ -38,6 +38,7 @@ public sealed class InventoryItemCatalog
     private readonly HashSet<ushort> ambiguous;
     private readonly Dictionary<string, InventoryItemDefinition> byIndex;
     private IReadOnlyDictionary<int,bool>? npcSalePermissions;
+    private IReadOnlyDictionary<int,bool>? dropPermissions;
     public ItemUseEffectCatalog? UseEffects { get; private set; }
     public int Count => items.Count;
     public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
@@ -61,6 +62,26 @@ public sealed class InventoryItemCatalog
     public bool CanNpcSell(ushort id) =>
         Find(id) is {BelongType:int bt,SellPrice:>0} &&
         npcSalePermissions?.GetValueOrDefault(bt)==true;
+
+    // Zone.c IA_CanDrop reads the native NoDrop flag (not NoSell).
+    // The current plain item model has no individual put-on binding flag;
+    // do not manufacture a permissive per-item override.
+    public bool CanDrop(ushort id)=>Find(id) is {BelongType:int bt}&&dropPermissions?.GetValueOrDefault(bt)==true;
+
+    private static IReadOnlyDictionary<int,bool> ReadDropPermissions(TableEntry table)
+    {
+        if(table.Schema.TableName!="BelongTypeInfo"||table.Schema.SourceFormat!="shn")
+            throw new InvalidDataException("Unexpected item authority table");
+        var rules=new Dictionary<int,bool>();
+        foreach(var row in table.Rows)
+        {
+            int id=MobCatalog.Number(row,"BT_Inx"),noDrop=MobCatalog.Number(row,"NoDrop");
+            if(id<0||noDrop is not (0 or 1)||!rules.TryAdd(id,noDrop==0))
+                throw new InvalidDataException("Invalid item drop authority");
+        }
+        if(rules.Count==0)throw new InvalidDataException("Missing item drop authority");
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<int,bool>(rules);
+    }
 
     public static IReadOnlyDictionary<int,bool> ReadNpcSalePermissions(TableEntry table)
     {
@@ -110,7 +131,11 @@ public sealed class InventoryItemCatalog
         }
         var catalog=FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"));
         if(File.Exists(Path.Combine(directory,"BelongTypeInfo.shn")))
-            catalog.npcSalePermissions=ReadNpcSalePermissions(await Read("BelongTypeInfo"));
+        {
+            var authority=await Read("BelongTypeInfo");
+            catalog.npcSalePermissions=ReadNpcSalePermissions(authority);
+            catalog.dropPermissions=ReadDropPermissions(authority);
+        }
         if(File.Exists(Path.Combine(directory,"ItemUseEffect.shn")))
             catalog.UseEffects=ItemUseEffectCatalog.FromTable(await Read("ItemUseEffect"));
         return catalog;

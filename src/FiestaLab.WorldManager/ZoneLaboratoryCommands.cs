@@ -42,10 +42,17 @@ internal static class ZoneLaboratoryCommands
         {
             int count = 1;
             if (words.Length is < 2 or > 3 ||
-                !ushort.TryParse(words[1], NumberStyles.None, CultureInfo.InvariantCulture, out ushort itemId) ||
                 (words.Length == 3 && !int.TryParse(words[2], NumberStyles.None, CultureInfo.InvariantCulture, out count)))
                 return "LaboratoryCommandRejected; reason=InvalidSyntax";
             if (inventory is null) return "LaboratoryCommandRejected; reason=InventoryUnavailable";
+            if(!ushort.TryParse(words[1],NumberStyles.None,CultureInfo.InvariantCulture,out ushort itemId))
+            {
+                // InxName is the native ItemInfo key; the catalogue already
+                // resolves case-insensitively and rejects ambiguous names.
+                if(inventory.Catalog is not {} catalog)return "LaboratoryCommandRejected; reason=ItemCatalogUnavailable";
+                if(catalog.FindByIndex(words[1]) is not {} item)return "LaboratoryCommandRejected; reason=ItemNotFound";
+                itemId=item.Id;
+            }
             string? rejection = session.LaboratoryItemRejection(itemId, count, inventory, out reply);
             return rejection is null ? "LaboratoryItemGranted" : "LaboratoryCommandRejected; reason=" + rejection;
         }

@@ -16,7 +16,8 @@ public sealed record ZonePortalSettings(
     CrossZoneSettings? CrossZone = null,
     Func<int,(int MapId,PursuitPoint Position)?>? RevivePoint = null,
     NpcMerchantCatalog? Merchants = null,
-    Func<int,bool>? CanUseSoulStones = null);
+    Func<int,bool>? CanUseSoulStones = null,
+    Func<int,bool>? CanDropItems = null);
 
 // The provider must independently authenticate and authorize the replacement peer for
 // the exact account/session and destination route. No address-only or checksum-only fallback.
@@ -118,7 +119,7 @@ internal sealed class ZonePortalTransport(WorldSessions.Session session, ZonePor
             ? endpoint : null;
     }
 
-    private void Cancel()
+    internal void Cancel()
     {
         if (pending is not Pending open) return;
         pending = null;

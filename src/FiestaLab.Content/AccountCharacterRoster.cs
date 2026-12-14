@@ -310,7 +310,15 @@ public sealed class AccountCharacterRoster
     {
         ArgumentNullException.ThrowIfNull(catalog);
         if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
-        return world.LootItem(route, dropId, range, catalog, bagCapacity);
+        return world.LootItem(route, dropId, range, catalog, bagCapacity,store.Save);
+    }
+
+    public Outcome DropOwnedItem(long accountId,byte worldNumber,CombatRoute route,CharacterItemCell expected,
+        int quantity,InventoryItemCatalog catalog)
+    {
+        if(CaptureOwned(accountId,worldNumber,route) is not {} state||!state.State.Eligible||state.State.Hp<=0)
+            return Outcome.Invalid;
+        return world.DropOwnedCell(route,expected,quantity,catalog,store.Save);
     }
 
     public IReadOnlyList<MapLootDrop>? CaptureOwnedVisibleItemDrops(long accountId, byte worldNumber,

@@ -340,3 +340,5 @@ Owner-map-actors-1 | full | 2026-12-14 | permanent listeners, native magic profi
 Map actor migration | full | 2026-12-14 | complete two-player TCP and independent metronomes
 
 Owner-map-actors-final | full | 2026-12-14 | complete per-map ticking, independently routed TCP sessions and two-client integration
+
+P1-live-drop-inxname | full | 2026-12-14 | native drop confirmation, ground transfer, item index names and actor TCP regression

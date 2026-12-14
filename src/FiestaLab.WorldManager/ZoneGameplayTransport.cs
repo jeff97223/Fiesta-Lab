@@ -29,6 +29,12 @@ public static partial class ZoneGameplayTransport
         IReadOnlyList<FiestaPacket> reply;
         bool accepted;
         ZonePortalTransition? transition = null;
+        // A server menu is single-use. Any competing inventory mutation or
+        // new NPC/transfer command invalidates the pending cell confirmation.
+        if(packet.Opcode is 0x3003 or 0x3006 or 0x3009 or 0x300B or 0x300F or 0x3012 or 0x3015 or
+            0x105C or 0x1062 or 0x104E or 0x200A ||
+            (packet.Opcode==0x2001&&packet.Payload.Length>=3&&packet.Payload.Span[2]==(byte)'&'))
+            session.CancelItemDrop();
         switch (packet.Opcode)
         {
             case 0x0804:
@@ -78,6 +84,10 @@ public static partial class ZoneGameplayTransport
             case 0x2019:
                 accepted = movement.TryHandle(packet, out reply);
                 break;
+            case 0x3C02 when session.HasPendingItemDrop:
+                if(inventorySettings is null)return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
+                accepted=session.TryConfirmItemDrop(packet,inventorySettings,portalSettings,out reply);
+                break;
             case 0x200A:
             case 0x3C02:
                 if (portals is null) return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
@@ -123,6 +133,11 @@ public static partial class ZoneGameplayTransport
                     return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                 accepted = session.TryHandleRevive(packet, portalSettings, out transition);
                 reply = Array.Empty<FiestaPacket>();
+                break;
+            case 0x3007:
+                if(inventorySettings is null)return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
+                portals?.Cancel();
+                accepted=session.TryBeginItemDrop(packet,inventorySettings,portalSettings,out reply);
                 break;
             case 0x3009:
                 if (inventorySettings is null) return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);

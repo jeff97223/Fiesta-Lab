@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using FiestaLab.Core;
 using FiestaLab.Login;
 using FiestaLab.WorldManager;
@@ -2284,6 +2285,22 @@ try
           "kill projects physical ground item with distinct handle, actual item ID, position, source and owner bit");
     Check(lethalMageSession.SyncItemSight(1000).Count==0,
           "unchanged drop sight never duplicates the appearance packet");
+    var nativeDropBody=Convert.FromHexString("05240200000078563412EFCDAB90");
+    Check(ZoneLootCodec.TryReadDrop(new FiestaLibReloaded.Networking.FiestaPacket(0x3007,nativeDropBody),
+          out var dropAddress,out uint dropLot,out uint dropX,out uint dropY)&&
+          dropAddress==new ZoneItemAddress(9,5)&&dropLot==2&&dropX==0x12345678&&dropY==0x90ABCDEF&&
+          !ZoneLootCodec.TryReadDrop(new FiestaLibReloaded.Networking.FiestaPacket(0x3007,nativeDropBody[..13]),
+              out _,out _,out _,out _),
+          "native 3007 is packed slot u16, lot u32, X/Y u32 and rejects truncated requests");
+    var nativeDropAck=ZoneLootCodec.DropAck(0x301);
+    var nativeDropMenu=ZoneLootCodec.DropMenu(new PursuitPoint(123,456));
+    Check(nativeDropAck.Opcode==0x3008&&nativeDropAck.Payload.Span.SequenceEqual(new byte[]{1,3})&&
+          nativeDropMenu.Opcode==0x3C01&&nativeDropMenu.Payload.Length==208&&
+          nativeDropMenu.Payload.Span.Slice(128,3).SequenceEqual(new byte[]{0,255,255})&&
+          BinaryPrimitives.ReadUInt32LittleEndian(nativeDropMenu.Payload.Span[131..])==123&&
+          BinaryPrimitives.ReadUInt32LittleEndian(nativeDropMenu.Payload.Span[135..])==456&&
+          nativeDropMenu.Payload.Span[141]==2&&nativeDropMenu.Payload.Span[142]==0&&nativeDropMenu.Payload.Span[175]==1,
+          "native two-byte drop ACK and two-choice server menu have exact wire layout");
     var pickRequest=new FiestaLibReloaded.Networking.FiestaPacket(0x3009,new byte[]{4,0x29});
     Check(lethalMageSession.TryHandlePickupCommand(pickRequest,lootSettings with {PickupRange=1},1000,out var farPick) &&
           farPick.Count==1 && farPick[0].Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004403FFFF")) &&
@@ -3063,7 +3080,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=439) throw new Exception("Unexpected check count");
+if(count!=441) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

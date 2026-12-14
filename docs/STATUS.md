@@ -13,11 +13,12 @@
 ## Dernières preuves disponibles
 - Migration : [Controlled CI 49289304691](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49289304691) réussie, 439 World ; [Windows 49289943999](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49289943999) réussie sur 796d7a49553436c2c7a180fcbbd075eb48eedc21, 261 Host, publication et diagnostics.
 - Scénario TCP maîtrisé : deux identités distinctes, connexions World/Zone inversées, apparition mutuelle, mouvement, impact public 2452, dépense SP unique, disparition, sauvegardes distinctes ; progression d'une carte malgré une commande bloquée sur l'autre.
-- Validation rapportée sur branche technique avant consolidation. CI/build sur la révision consolidée de main non vérifiés ici. Aucun vrai client NA2016 ni plugin opérateur multi-session essayé pour cette migration.
+- Sur main 433d4b3c : [Controlled CI 49290637108](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49290637108) et [Windows 49290637307](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49290637307) réussis (261 Host, 439 World). Test réel du propriétaire sur RouN/RouCos01 : mouvement, stats, &linkto, mort/résurrection 104E, combat et ramassage 3009 fonctionnels ; jet 3007 non traité et &makeitem InxName refusé. Pas encore d'essai réel à deux clients ni de plugin opérateur multi-session validé.
+- Correctifs demandés après cet essai : 3007/3008, confirmation et transaction de jet, &makeitem par InxName/ID, consommation explicite de requêtes secondaires d'inventaire. CI/build de la révision corrective à confirmer ; nouveau test client réel nécessaire.
 - Historique intégral des correctifs, CI, artefacts et limites : [STATUS avant consolidation](https://github.com/jeff97223/Fiesta-Lab/blob/7f6785cfcf6c0888db28e0036a0c51f2984e8958/docs/STATUS.md), [M026](M026-P1-client-transport.md), [FID](M022-fidelity-register.md).
 
 ## Priorités
-1. Vérifier la révision moteur de main et ses CI/builds après migration.
+1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.
 2. Valider le routage/admission avec les fournisseurs autorisés et deux vrais clients ; traiter les divergences observées.
 3. Poursuivre les lacunes P1 selon ROADMAP/ADR ; aucun passage P2 décidé. PDB/Ghidra : standby selon ROADMAP.
 4. Chantier indépendant [GM Studio](GM-STUDIO-001.md) : périmètre approuvé (SQLite et lecture directe SHN client/serveur). Audit natif/Collab/SHN Editor/Python à terminer avant choix de bibliothèque ; aucun exécutable validé.

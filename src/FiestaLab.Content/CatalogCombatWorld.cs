@@ -455,6 +455,26 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Native confirmed drop, using only the currently owned cell and quantity.
+    internal Outcome DropOwnedCell(CombatRoute route,CharacterItemCell expected,int quantity,
+        InventoryItemCatalog catalog,Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inventory))return Outcome.Missing;
+        var cell=inventory.Cells.SingleOrDefault(c=>c.Box==expected.Box&&c.Slot==expected.Slot);
+        if(cell!=expected||quantity<=0||quantity>expected.Lot||!catalog.CanDrop(expected.ItemId))
+            return Outcome.Invalid;
+        if(expected.Box==8&&(!PlainEquipmentLayout.IsSlot(expected.Slot)||quantity!=1))return Outcome.Invalid;
+        var next=new CharacterInventory(quantity==expected.Lot?inventory.Cells.Where(c=>c!=expected).ToArray():
+            inventory.Cells.Select(c=>c==expected?c with {Lot=c.Lot-quantity}:c).ToArray()).Copy();
+        return loaded[route.MapId].TryDropPlayerItem(route.Identity,new(expected.ItemId,quantity),NowTenths,()=>
+        {
+            save(CaptureSnapshot(route) with {Inventory=next});
+            inventories[route.CharacterId]=next;
+            return Outcome.Ok;
+        });
+    }
+
     // Trusted laboratory grant: durable inventory snapshot before publish.
     internal Outcome GrantLaboratoryItem(CombatRoute route, ushort itemId, int count, int capacity,
         Action<CombatCharacterSnapshot> save)
@@ -934,7 +954,8 @@ public sealed class CatalogCombatWorld
     }
     // The host supplies the catalogue, pickup range and currently available bag capacity.
     // No item identifier or lot is accepted from a pickup command.
-    internal Outcome LootItem(CombatRoute route, long dropId, int range, InventoryItemCatalog catalog, int bagCapacity)
+    internal Outcome LootItem(CombatRoute route, long dropId, int range, InventoryItemCatalog catalog, int bagCapacity,
+        Action<CombatCharacterSnapshot>? save=null)
     {
         OutsideTick();
         if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
@@ -945,6 +966,7 @@ public sealed class CatalogCombatWorld
             if (catalog.Find(item.ItemId) is null || !item.IsValid) return Outcome.Invalid;
             var next = inventory.AddDrop(item, bagCapacity);
             if (next is null) return Outcome.Full;
+            save?.Invoke(CaptureSnapshot(route) with {Inventory=next});
             inventories[route.CharacterId] = next;
             return Outcome.Ok;
         });

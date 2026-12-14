@@ -368,6 +368,8 @@ public sealed class CatalogCombatMap
     internal IReadOnlyList<MapLootDrop> CaptureVisibleItemDrops(TargetIdentity viewer, int radius)
         => map.CaptureVisibleItemDrops(viewer, radius);
     public MapLootDrop? FindDrop(long id) => map.FindDrop(id);
+    internal Outcome TryDropPlayerItem(TargetIdentity source,MapItemReward item,int now,Func<Outcome> commit)
+        =>map.TryDropPlayerItem(source,item,now,commit);
     public Outcome TryLoot(long id, TargetIdentity collector, int range) => map.TryLoot(id, collector, range);
     internal Outcome TryLootItem(long id, TargetIdentity collector, int range, Func<MapItemReward, Outcome> accept)
         => map.TryLootItem(id, collector, range, accept);

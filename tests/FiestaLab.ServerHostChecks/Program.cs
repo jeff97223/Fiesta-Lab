@@ -1164,7 +1164,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 261) throw new InvalidOperationException("Unexpected check count");
+    if (count != 273) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1199,6 +1199,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         [(IPEndPoint)zoneA.Client.LocalEndPoint!]=new(ownerA,1,idA,map),
         [(IPEndPoint)zoneB.Client.LocalEndPoint!]=new(ownerB,1,idB,map)};
     var failures=new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+    var actorDiagnostics=new System.Collections.Concurrent.ConcurrentQueue<string>();
     await using var actors=new MapActorRuntime(runtime.World);
     int idleMap=preparation.MapId;
     var occupied=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1225,7 +1226,8 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         async(w,z,session,route,token)=>
         {
             _=await ZoneGameplayTransport.RunActorAsync(w,z,session,actors,10000,500,token,
-                preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems));
+                preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems),
+                laboratoryAccountId:ownerA,packetDiagnostic:actorDiagnostics.Enqueue);
         },actors,ct,failure:failures.Enqueue);
     async Task Send(FiestaConnection peer,ushort opcode,byte[] body)=>
         await peer.WritePacketAsync(new FiestaPacket(opcode,body),ct);
@@ -1369,6 +1371,126 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         Check(impacts[0].Payload.Span.SequenceEqual(impacts[1].Payload.Span)&&
             await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current==beforeSp-skill.Sp,ct),
             "real skill impact and SP mutation occur once; the other TCP client observes the same public combat packet");
+        // Real actor TCP regression: grant by native InxName, drop a partial
+        // lot, pick it back up, drop the newly picked cell, then keep playing.
+        var catalog=runtime.Data.InventoryItems??throw new InvalidDataException("Missing original item catalog");
+        var potion=new[]{catalog.FindByIndex("BestLowSpPotion"),catalog.FindByIndex("BestLowHpPotion"),catalog.Find(3500)}
+            .FirstOrDefault(d=>d is {MaxLot:>=2}&&catalog.CanDrop(d.Id)&&
+                runtime.Settings.Attributes(new InitialItemCell(9,0,d.Id,2)) is not null)
+            ??throw new InvalidDataException("No droppable native potion fixture");
+        byte[] CommandBody(string command)
+        {
+            byte[] content=Encoding.ASCII.GetBytes(command);
+            var body=new byte[content.Length+2];body[1]=(byte)content.Length;content.CopyTo(body,2);return body;
+        }
+        bool IsItemCell(FiestaPacket p)=>p.Opcode==0x3001&&p.Payload.Length>=6&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..])==potion.Id;
+        async Task<CharacterInventory> Bag(long account,int id)=>await actors.InvokeAsync(map,
+            ()=>runtime.Roster.CaptureOwnedInventory(account,1,runtime.World.RouteOf(id)!.Value)!,ct);
+        int PotionLot(CharacterInventory bag)=>bag.Cells.Where(c=>c.ItemId==potion.Id).Sum(c=>c.Lot);
+        int initialLot=PotionLot(await Bag(ownerA,idA)),otherInitial=PotionLot(await Bag(ownerB,idB));
+        await Send(zb,0x2001,CommandBody("&makeitem "+potion.IndexName+" 2"));
+        await Send(zb,0x0804,Array.Empty<byte>());await Until(zb,p=>p.Opcode==0x0805);
+        Check(PotionLot(await Bag(ownerB,idB))==otherInitial&&actorDiagnostics.Any(d=>d.Contains("LaboratoryCommandDenied; reason=NotAuthorized")),
+            "native InxName grant retains laboratory account authorization");
+        await Send(za,0x2001,CommandBody("&makeitem "+potion.IndexName.ToUpperInvariant()+" 2"));
+        var grant=await Until(za,IsItemCell);
+        ushort originalAddress=BinaryPrimitives.ReadUInt16LittleEndian(grant.Payload.Span[2..]);
+        Check(ZoneItemAddress.Decode(originalAddress).Box==9&&PotionLot(await Bag(ownerA,idA))==initialLot+2,
+            "actor TCP makeitem resolves a real case-insensitive ItemInfo InxName and count");
+        await Send(za,0x2001,CommandBody("&makeitem "+potion.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        _=await Until(za,IsItemCell);
+        Check(PotionLot(await Bag(ownerA,idA))==initialLot+3,
+            "actor TCP makeitem retains numeric ID and default count");
+        await Send(za,0x2001,CommandBody("&makeitem InvalidFixtureNameThatDoesNotExist 2"));
+        await Send(za,0x0804,Array.Empty<byte>());await Until(za,p=>p.Opcode==0x0805);
+        Check(PotionLot(await Bag(ownerA,idA))==initialLot+3&&actorDiagnostics.Any(d=>d.Contains("LaboratoryCommandRejected; reason=ItemNotFound")),
+            "unknown InxName refuses without granting or disconnecting");
+        byte[] DropBody(ushort address,uint lot)
+        {
+            var body=new byte[14];BinaryPrimitives.WriteUInt16LittleEndian(body,address);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),lot);
+            // Deliberately bogus client XY; native placement is the dropper's position.
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(6),uint.MaxValue);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(10),uint.MaxValue);
+            return body;
+        }
+        async Task<ushort> DropAck()
+        {
+            var ack=await Until(za,p=>p.Opcode==0x3008);
+            if(ack.Payload.Length!=2)throw new InvalidDataException("Invalid 3008 length");
+            return BinaryPrimitives.ReadUInt16LittleEndian(ack.Payload.Span);
+        }
+        await Send(za,0x3007,DropBody(originalAddress,3));
+        Check(await DropAck()==0x303&&PotionLot(await Bag(ownerA,idA))==initialLot+3,
+            "excessive drop lot returns native refusal and keeps inventory/session intact");
+        await Send(za,0x3007,DropBody(originalAddress,1));
+        var dropMenu=await Until(za,p=>p.Opcode==0x3C01);
+        Check(dropMenu.Payload.Length==208&&await DropAck()==0x301&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+3,
+            "3007 opens native confirmation and does not mutate before answer");
+        await Send(za,0x3C02,new byte[]{0});
+        var partial=await Until(za,p=>IsItemCell(p)&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..])==originalAddress);
+        ushort GroundHandle(FiestaPacket packet)
+        {
+            if(packet.Opcode!=0x1C0B||packet.Payload.IsEmpty)return 0;
+            for(int i=0;i<packet.Payload.Span[0];i++)
+            {
+                var record=packet.Payload.Span.Slice(1+i*ZoneLootCodec.ElementSize,ZoneLootCodec.ElementSize);
+                if(BinaryPrimitives.ReadUInt16LittleEndian(record[2..])==potion.Id&&
+                   BinaryPrimitives.ReadUInt16LittleEndian(record[12..])==handleA&&
+                   BinaryPrimitives.ReadUInt32LittleEndian(record[4..])==(uint)goal.X&&
+                   BinaryPrimitives.ReadUInt32LittleEndian(record[8..])==(uint)goal.Y)
+                    return BinaryPrimitives.ReadUInt16LittleEndian(record);
+            }
+            return 0;
+        }
+        var groundPackets=await Task.WhenAll(Until(za,p=>GroundHandle(p)!=0),Until(zb,p=>GroundHandle(p)!=0));
+        ushort droppedHandle=GroundHandle(groundPackets[0]);
+        var durableStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"multi-map"));
+        Check(partial.Payload.Length>6&&droppedHandle==GroundHandle(groundPackets[1])&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+2&&
+            durableStore.Load(idA)?.Inventory is {} durableAfterDrop&&PotionLot(durableAfterDrop)==initialLot+2,
+            "partial lot is saved once and both TCP peers see the player-origin drop at authoritative XY");
+        byte[] handleBytes=new byte[2];BinaryPrimitives.WriteUInt16LittleEndian(handleBytes,droppedHandle);
+        await Send(za,0x3009,handleBytes);
+        var pickedDelta=await Until(za,IsItemCell);
+        ushort pickedAddress=BinaryPrimitives.ReadUInt16LittleEndian(pickedDelta.Payload.Span[2..]);
+        var picked=await Until(za,p=>p.Opcode==0x300A);
+        Check(BinaryPrimitives.ReadUInt16LittleEndian(picked.Payload.Span[6..])==0x341&&
+            BinaryPrimitives.ReadUInt32LittleEndian(picked.Payload.Span[2..])==1&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+3,
+            "player-origin item can be picked up exactly once with the native lot");
+        await Send(za,0x3009,handleBytes);
+        var duplicate=await Until(za,p=>p.Opcode==0x300A);
+        Check(BinaryPrimitives.ReadUInt16LittleEndian(duplicate.Payload.Span[6..])==0x34B&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+3,
+            "stale player-drop handle cannot duplicate the item");
+        // Exact reported sequence: 3009 then 3007 on the newly picked slot.
+        await Send(za,0x3007,DropBody(pickedAddress,1));
+        await Until(za,p=>p.Opcode==0x3C01);
+        if(await DropAck()!=0x301)throw new InvalidDataException("Full drop request refused");
+        await Send(za,0x3C02,new byte[]{1});
+        var cancelledDrop=await Until(za,p=>p.Opcode==0x3025);
+        Check(cancelledDrop.Payload.Span.SequenceEqual(new byte[]{0x29,0x18})&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+3,
+            "3007 after pickup is handled and native cancellation keeps the full cell");
+        await Send(za,0x3007,DropBody(pickedAddress,1));
+        await Until(za,p=>p.Opcode==0x3C01);
+        if(await DropAck()!=0x301)throw new InvalidDataException("Repeated full drop request refused");
+        await Send(za,0x3C02,new byte[]{0});
+        var cleared=await Until(za,p=>p.Opcode==0x3001&&p.Payload.Length==6&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..])==pickedAddress&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..])==ushort.MaxValue);
+        Check(cleared.Payload.Length==6&&PotionLot(await Bag(ownerA,idA))==initialLot+2,
+            "confirmed whole-cell drop clears the exact picked inventory slot");
+        await Send(za,0x300D,new byte[8]);await Send(za,0x3010,new byte[2]);await Send(za,0x3020,new byte[2]);
+        await Send(za,0x0804,Array.Empty<byte>());await Until(za,p=>p.Opcode==0x0805);
+        Check(actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x300D; length=8")&&
+            actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3010; length=2")&&
+            actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3020; length=2")&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+2&&failures.IsEmpty,
+            "recognized secondary inventory/UI requests do not mutate inventory or terminate actor gameplay");
         await Send(wa,0x0C18,new byte[]{1});await Send(wa,0x0C1F,new byte[]{0});
         await Expect(wa,0x0C14);await Send(wa,0x0C18,new byte[]{0});
         await Until(zb,p=>p.Opcode==0x1C0E&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA);

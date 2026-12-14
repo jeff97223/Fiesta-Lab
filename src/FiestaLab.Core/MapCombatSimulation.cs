@@ -26,6 +26,7 @@ public readonly record struct MapDropLifetime(uint LootingMs, uint VanishMs)
 public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Owner, PursuitPoint Position)
 {
     public MapItemReward? Item { get; init; }
+    // MobId == 0 denotes a player-originated drop; its source handle is Owner.Handle.
     public long? ReleaseAt { get; init; }
     public long? EraseAfter { get; init; }
     public bool IsPublic { get; init; }
@@ -316,6 +317,38 @@ public sealed class MapCombatSimulation
     }
 
     public MapLootDrop? FindDrop(long id) => drops.TryGetValue(id, out var d) ? d : null;
+
+    // Zone.c so_ItemDrop uses the dropper's authoritative location, not the
+    // requested XY. Prepare all fallible data before the inventory commit.
+    public Outcome TryDropPlayerItem(TargetIdentity source,MapItemReward item,int nowTenths,Func<Outcome> commit)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(commit);
+        if(!item.IsValid||nowTenths<0||nowTenths<lastTick||nowTenths<lastEvent)return Outcome.Invalid;
+        if(Roster.Find(source) is not TargetCandidate player||!player.Alive||!player.Eligible)return Outcome.Missing;
+        // The native ground-item handle pool has 3000 entries.
+        if(drops.Count>=3000)return Outcome.Full;
+        var pos=new PursuitPoint(player.X,player.Y);
+        if(!navigation.CanTraverse(MapId,pos,pos))return Outcome.Blocked;
+        MapDropLifetime? lifetime;
+        try{lifetime=itemLifetime?.Invoke(item.ItemId);}
+        catch(InvalidDataException){return Outcome.Invalid;}
+        long id=checked(lastDropId+1);
+        var drop=new MapLootDrop(id,0,source,pos){Item=item};
+        if(lifetime is {} timing)
+            drop=drop with {ReleaseAt=(long)nowTenths+timing.ReleaseTenths,
+                EraseAfter=(long)nowTenths+timing.VanishTenths};
+        // Single map owner: no observer can pick up an item before the
+        // removal from the source inventory has been saved successfully.
+        var result=commit();
+        if(result!=Outcome.Ok)return result;
+        lastDropId=id;
+        drops.Add(id,drop);
+        if(drop.ReleaseAt is long release)dropEvents.Add((release,id,false));
+        if(drop.EraseAfter is long erase)dropEvents.Add((erase+1,id,true));
+        lastEvent=nowTenths;
+        return Outcome.Ok;
+    }
 
     // Range is supplied by the trusted host; there is no client-facing endpoint yet.
     public Outcome TryLoot(long dropId, TargetIdentity collector, int range) =>
