@@ -165,6 +165,14 @@ try
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
         9110,9011,includeForest:true,combatSeed:1,dropSeed:62);
     var rt = two.Runtime;
+    var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
+        throw new InvalidOperationException("Missing native item use effects in assembled host");
+    Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
+        nativeEffects.Find("BestLowHpPotion")?.DirectRecovery==new ItemDirectRecovery(250,0) &&
+        nativeEffects.Find("BestLowSpPotion")?.DirectRecovery==new ItemDirectRecovery(0,230) &&
+        rt.Data.InventoryItems?.FindByIndex("BestLowHpPotion")?.ItemUseSkill=="UsePotion" &&
+        rt.Data.InventoryItems?.FindByIndex("BestLowSpPotion")?.ItemUseSkill=="UsePotion",
+        "assembled host loads original consumable effects and potion timing references");
     var skillMerchants = rt.Data.Npcs.Npcs.Where(NpcMerchantCatalog.IsSkillMerchant)
         .Select(n => n.MobName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     Check(skillMerchants.Length==14 && two.Portals?.Merchants is { } allMerchants &&
@@ -657,7 +665,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 174) throw new InvalidOperationException("Unexpected check count");
+    if (count != 175) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
