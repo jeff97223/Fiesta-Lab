@@ -17,6 +17,7 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public bool IsPhysical { get; init; }
     public string PrerequisiteName { get; init; } = "-";
     public MobSlowSkillEffect? Slow { get; init; }
+    public MobBleedSkillEffect? Bleed { get; init; }
 }
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
@@ -116,16 +117,21 @@ public sealed class CombatSkillCatalog
             if(!physical && !magical) continue;
             var stateSlots=new[]{"A","B","C","D"}.Where(k=>S(a,"StaName"+k)!="-"&&S(a,"StaName"+k)!="").ToArray();
             MobSlowSkillEffect? slow=null;
+            MobBleedSkillEffect? bleed=null;
+            bool boneArrow=id==4120&&name=="BoneArrow01";
             if(stateSlots.Length!=0)
             {
-                if(!iceBolt||!magical||stateSlots.Length!=1||abnormalStates is null)continue;
+                if(stateSlots.Length!=1||abnormalStates is null)continue;
                 string slot=stateSlots[0];
                 int strength=N(a,"StaStrength"+slot);
                 if(strength<1)continue;
-                slow=MobSlowSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
-                if(slow is null)continue;
+                if(iceBolt&&magical)
+                    slow=MobSlowSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
+                else if(boneArrow&&physical&&strength==1)
+                    bleed=MobBleedSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
+                if(slow is null&&bleed is null)continue;
             }
-            else if(iceBolt)continue; // do not turn a malformed IceBolt into damage-only
+            else if(iceBolt||boneArrow)continue; // no damage-only fallback for reviewed stateful skills
             // Do not turn heals, buffs, item skills or field/area casts into a single-target strike.
             if (N(a,"First") != 0 || N(a,"Last") != 0 ||
                 N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
@@ -145,7 +151,7 @@ public sealed class CombatSkillCatalog
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
-                    PrerequisiteName=S(a,"DemandSk"),Slow=slow };
+                    PrerequisiteName=S(a,"DemandSk"),Slow=slow,Bleed=bleed };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
                 skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)

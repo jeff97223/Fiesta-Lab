@@ -101,6 +101,7 @@ public static class ZoneSightCodec
         // A newly visible mob's active state follows its brief object record.
         // The first entries correspond to mobs in their original input order.
         for(int i=0;i<mobs.Count;i++)
+        {
             if(mobs[i].Slow is {} slow)
             {
                 ushort handle=entries[i].Handle;
@@ -108,6 +109,14 @@ public static class ZoneSightCodec
                 packets.Add(ZoneAbnormalStateCodec.Brief(handle,slow.StateIndex,
                     ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].SlowRemainingTicks),slow.Strength));
             }
+            if(mobs[i].Bleed is {} bleed)
+            {
+                ushort handle=entries[i].Handle;
+                packets.Add(ZoneAbnormalStateCodec.Set(handle,bleed.StateIndex));
+                packets.Add(ZoneAbnormalStateCodec.Brief(handle,bleed.StateIndex,
+                    ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].BleedRemainingTicks),bleed.Strength));
+            }
+        }
         return packets.AsReadOnly();
     }
 }

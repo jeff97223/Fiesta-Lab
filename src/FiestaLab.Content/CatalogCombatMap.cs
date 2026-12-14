@@ -18,6 +18,8 @@ public readonly record struct VisibleMob(int RuntimeId, int DefinitionId, Pursui
     public MapMobHealth Health { get; init; }
     public ActiveMobSlow? Slow {get;init;}
     public long SlowRemainingTicks {get;init;}
+    public ActiveMobBleed? Bleed {get;init;}
+    public long BleedRemainingTicks {get;init;}
 }
 public sealed record MobSpawnFailure(int Id,string GroupIndex,string MobName,int Attempts);
 public sealed record NavigablePopulationResult(int Spawned,IReadOnlyList<MobSpawnFailure> Failures);
@@ -47,6 +49,8 @@ public sealed class CatalogCombatMap
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
     private readonly Dictionary<int, Slot> instances = new();
+    // Sparse active states: empty maps do not scan all actors for DOT.
+    private readonly Dictionary<int,MobBleedState> bleeds=new();
     private readonly SortedSet<(long Due, int Id)> respawns = new();
     private readonly Dictionary<int, long> dueById = new();
     public int PendingRespawns => dueById.Count;
@@ -279,9 +283,11 @@ public sealed class CatalogCombatMap
             long dx = (long)position.X - p.X, dy = (long)position.Y - p.Y;
             if (Math.Abs(dx) >= radius || Math.Abs(dy) >= radius || dx * dx + dy * dy >= limit) continue;
             var slow=slot.Actor.SlowAt(nowTenths);
+            var bleed=bleeds.GetValueOrDefault(id)?.At(nowTenths);
             result.Add(new VisibleMob(id, slot.Definition.Id, position)
                 { Level = slot.Definition.Level, Health = health, Slow=slow,
-                  SlowRemainingTicks=slow is {} state ? state.ExpiresAt-nowTenths : 0 });
+                  SlowRemainingTicks=slow is {} state ? state.ExpiresAt-nowTenths : 0,
+                  Bleed=bleed,BleedRemainingTicks=bleed is {} dot ? dot.ExpiresAt-nowTenths : 0 });
         }
         return result.AsReadOnly();
     }
@@ -291,6 +297,18 @@ public sealed class CatalogCombatMap
     public MapCombatTick Tick(int nowTenths)
     {
         var result = map.Tick(nowTenths);
+        // Execute after the validated map clock advances, including sleeping
+        // maps. Only active effects are enumerated, one pulse per frame.
+        List<MobPeriodicHit>? pulses=null;
+        foreach(var (id,bleed) in bleeds.OrderBy(p=>p.Key).ToArray())
+        {
+            if(!map.Health(id).Alive){bleeds.Remove(id);continue;}
+            int damage=bleed.Advance(nowTenths);
+            if(bleed.Active is not {} active){bleeds.Remove(id);continue;}
+            if(damage>0&&map.ApplyNonlethalPeriodicDamage(id,bleed.Caster,active.StateIndex,damage,nowTenths) is {} hit)
+                (pulses??=new()).Add(hit);
+        }
+        if(pulses is not null)result=result with {PeriodicHits=pulses.AsReadOnly()};
         if (navigation is IMobBudgetNavigation && result.IndexBuilds != 0)
             result = result with { PathFrame = map.LastPathFrame };
         if (respawns.Count == 0 || respawns.Min.Due > nowTenths) return result;
@@ -331,7 +349,7 @@ public sealed class CatalogCombatMap
 
     internal Outcome CheckMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill)
     {
-        if(skill.Slow is not null && instances.TryGetValue(id,out var slot) &&
+        if((skill.Slow is not null||skill.Bleed is not null) && instances.TryGetValue(id,out var slot) &&
             (slot.Definition.Resistance is null||mobSkillStatusRoll is null)) return Outcome.Invalid;
         return map.CheckPlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
             (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100),skill.AggroRate));
@@ -363,7 +381,7 @@ public sealed class CatalogCombatMap
                 stats.Dexterity,profile.Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0,
                 freeMagicDamage:profile.FreeMagicDamage,freeAim:profile.FreeAim,aimRateDelta:profile.AimRateDelta);
         }
-        if(skill.Slow is not null &&
+        if((skill.Slow is not null||skill.Bleed is not null) &&
             (!instances.TryGetValue(id,out var slowTarget)||slowTarget.Definition.Resistance is null||mobSkillStatusRoll is null))
             return new(Outcome.Invalid,null);
         var result=RegisterKill(id,nowTenths,map.ResolvePlayerSkillImpact(attacker,id,nowTenths,skill.AggroRate,Resolve));
@@ -379,11 +397,24 @@ public sealed class CatalogCombatMap
                     ? SkillStatusOutcome.Applied : SkillStatusOutcome.None;
             result=result with {Hit=hit with {SkillStatus=outcome}};
         }
+        if(skill.Bleed is {} dot&&result.Hit is {Killed:false} dotHit&&
+            mobSkillStatusRoll is {} dotDraw&&dot.ShouldProc(dotDraw()))
+        {
+            int resist=instances[id].Definition.Resistance!.Value.ForSubDispelIndex(dot.SubDispelIndex);
+            var outcome=SkillStatusOutcome.Resisted;
+            if(!NativeAbnormalResistance.Resists(resist,dotDraw()))
+            {
+                if(!bleeds.TryGetValue(id,out var state))bleeds.Add(id,state=new MobBleedState());
+                outcome=state.TryApply(dot,attacker,nowTenths)?SkillStatusOutcome.Applied:SkillStatusOutcome.None;
+            }
+            result=result with {Hit=dotHit with {SkillStatus=outcome}};
+        }
         return result;
     }
 
     private PlayerAttackAttempt RegisterKill(int id,int nowTenths,PlayerAttackAttempt result)
     {
+        if(result.Hit?.Killed==true)bleeds.Remove(id);
         if (result.Hit?.Killed == true && instances[id].Rules.RespawnDelayTenths > 0)
         {
             long due = (long)nowTenths + instances[id].Rules.RespawnDelayTenths;
@@ -405,6 +436,7 @@ public sealed class CatalogCombatMap
     {
         if (!map.RemoveMob(id)) return false;
         if (!instances.Remove(id)) throw new InvalidOperationException("Catalogue map invariant broken");
+        bleeds.Remove(id);
         if (dueById.Remove(id, out long due)) respawns.Remove((due, id));
         return true;
     }

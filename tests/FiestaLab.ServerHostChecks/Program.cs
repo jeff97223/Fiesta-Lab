@@ -161,6 +161,9 @@ try
     Check(rt.Data.CombatSkills?.Find(6020)?.Slow is {StateIndex:78,ReductionPermille:150,DurationTenths:100}&&
         rt.Data.CombatSkills.Find(6027)?.Slow?.ReductionPermille==360,
         "assembled host loads original IceBolt effect ranks alongside mob resistance catalogue");
+    Check(rt.Data.CombatSkills?.Find(4120)?.Bleed is {StateIndex:55,DamagePerTick:11,IntervalTenths:10,DurationTenths:250}&&
+        rt.Data.CombatSkills.Find(4121) is null,
+        "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var nativeFly=rt.Data.Mobs.Get("Ec_PhinoFlie");
     var nativeBigFly=rt.Data.Mobs.Get("BigPhinoFlie");
     var nativeBook=rt.Data.Mobs.Get("Ec_ArchMageBook");
@@ -1387,7 +1390,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 302) throw new InvalidOperationException("Unexpected check count");
+    if (count != 303) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

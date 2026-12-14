@@ -41,6 +41,7 @@ public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth He
     public SkillStatusOutcome SkillStatus { get; init; }
 }
 public readonly record struct MapMobTick(int MobId, MobStrikeTick Result);
+public readonly record struct MobPeriodicHit(int MobId,int StateIndex,int AppliedDamage,MapMobHealth Health);
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
     IReadOnlyList<MapMobTick> Mobs)
 {
@@ -48,6 +49,7 @@ public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, i
     // Null when no bounded navigation frame was executed (including sleeping maps).
     public MobPathFrameStats? PathFrame { get; init; }
     public IReadOnlyList<int> RespawnedMobIds { get; init; } = Array.Empty<int>();
+    public IReadOnlyList<MobPeriodicHit> PeriodicHits { get; init; } = Array.Empty<MobPeriodicHit>();
 }
 
 // Single-owner simulation for one map. Callers own the clock and input ordering.
@@ -250,6 +252,29 @@ public sealed class MapCombatSimulation
             ApplyPlayerHit(mobId,attacker,damage,threatRate,nowTenths);
         lastEvent=nowTenths;
         return new(Outcome.Ok,hit);
+    }
+
+    // The reviewed action-27 baseline cannot kill. It can outlive its
+    // caster, but only a still-present, generation-qualified caster adds hate.
+    // No XP, loot, swing reservation or SP mutation occurs here.
+    public MobPeriodicHit? ApplyNonlethalPeriodicDamage(int mobId,TargetIdentity caster,int stateIndex,int damage,int nowTenths)
+    {
+        OutsideTick();
+        if(nowTenths<0||nowTenths<lastTick||nowTenths<lastEvent||
+            stateIndex is <0 or >=0x318||damage is <1 or >ushort.MaxValue)
+            throw new ArgumentException("Invalid periodic damage");
+        if(!mobs.TryGetValue(mobId,out var entry)||!entry.Health.Alive)return null;
+        int applied=Math.Min(damage,entry.Health.Hp-1);
+        if(applied==0)return null;
+        var hp=entry.Health with {Hp=entry.Health.Hp-applied};
+        if(Roster.Find(caster) is {Alive:true,Eligible:true})
+        {
+            entry.Actor.ObserveDamage(caster,applied,1000,nowTenths);
+            settledEmpty=false;
+        }
+        mobs[mobId]=(entry.Actor,entry.Strike,entry.Facing,hp,entry.Reward);
+        lastEvent=nowTenths;
+        return new(mobId,stateIndex,applied,hp);
     }
 
     // Trusted resolver only: the hit has already been validated and calculated.

@@ -37,6 +37,22 @@ public static class ZoneAbnormalStateCodec
         return new(effect?(ushort)0x2429:(ushort)0x242A,body);
     }
 
+    // Zone.c 10129–10143 / Zone.h 1529028: packed native 13-byte
+    // PROTO_NC_BAT_DOTDAMAGE_CMD body. State is an enum index, not public ID.
+    public static FiestaPacket PeriodicDamage(ushort handle,int stateIndex,int damage,int remainingHp,ushort hpOrder)
+    {
+        ValidateIndex(stateIndex);
+        if(handle==0||damage is <1 or >ushort.MaxValue||remainingHp<=0||hpOrder==0)
+            throw new ArgumentException("Invalid nonlethal periodic damage");
+        var body=new byte[13];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),(uint)remainingHp);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(6),(ushort)damage);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(8),(ushort)stateIndex);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(10),hpOrder);
+        return new(0x243C,body);
+    }
+
     // Zone.c 6717–6722; ABSTATE_INFORMATION is three dwords.
     public static FiestaPacket Brief(ushort handle,int index,uint milliseconds,uint strength)
     {

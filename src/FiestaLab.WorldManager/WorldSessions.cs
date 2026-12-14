@@ -596,6 +596,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                             ZoneAbnormalStateCodec.RemainingMilliseconds(mob.SlowRemainingTicks),slow.Strength));
                     }
                 }
+                if(old.Bleed!=mob.Bleed)
+                {
+                    if(old.Bleed is {} oldDot&&(mob.Bleed is null||mob.Bleed.Value.StateIndex!=oldDot.StateIndex))
+                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,oldDot.StateIndex));
+                    if(mob.Bleed is {} dot)
+                    {
+                        packets.Add(ZoneAbnormalStateCodec.Set(handle,dot.StateIndex));
+                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,dot.StateIndex,
+                            ZoneAbnormalStateCodec.RemainingMilliseconds(mob.BleedRemainingTicks),dot.Strength));
+                    }
+                }
                 if (old.Position != mob.Position)
                 {
                     bool running = motion is not null && motion.TryGetValue(mob.RuntimeId,out var entry) &&
@@ -609,6 +620,16 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (frame is not null)
             {
                 lastMobFrame=frame.TimeTenths;
+                // Each viewer projects the same resolved map pulse. Do not
+                // broadcast again via the caster or replay old frames.
+                foreach(var dot in frame.PeriodicHits)
+                    if(advertisedMobs.ContainsKey(dot.MobId)&&next.ContainsKey(dot.MobId)&&
+                        !respawned.Contains(dot.MobId)&&handles.Mob(dot.MobId) is ushort dotHandle)
+                    {
+                        targetHpOrder=targetHpOrder==ushort.MaxValue?(ushort)1:(ushort)(targetHpOrder+1);
+                        packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(dotHandle,dot.StateIndex,
+                            dot.AppliedDamage,dot.Health.Hp,targetHpOrder));
+                    }
                 // Reconstruct per-impact HP from final authoritative HP plus the remaining
                 // applied damage in this ordered frame. Never apply damage a second time.
                 var events = new List<(int MobId,MobStrikeOutcome Hit)>();

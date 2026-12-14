@@ -1471,12 +1471,91 @@ try
     Check(aiming is {IndexName:"AimingShot01",IsPhysical:true,DemandLevel:3,CastTimeMs:100,IsMovingSkill:false,
         Sp:5,Range:450,CooldownMs:7000,Minimum:126,Maximum:144,HitRate:905,SwingTimeMs:533,HitTimeMs:233} &&
         powerShot is {IndexName:"PowerShot01",IsPhysical:true,DemandLevel:5,CastTimeMs:100,Minimum:207,Maximum:237} &&
-        combatSkillCatalog.Find(4060)==null && combatSkillCatalog.Find(4120)==null,
+        combatSkillCatalog.Find(4060)==null && combatSkillCatalog.Find(4120)?.Bleed is not null,
         "original archer direct-strike rows retained; stateful shots are not converted to plain damage");
     Check(archerKit.WeaponId==1250 && !archerKit.SkillIds.Contains((ushort)4000) &&
         combatSkillCatalog.CanUse(aiming!,11,3) && !combatSkillCatalog.CanUse(aiming!,11,2) &&
         !combatSkillCatalog.CanUse(aiming!,16,3) && combatSkillCatalog.PhysicalWeapon(1250) is {Maximum:>0},
         "real archer bow and class/level gates; new characters are not granted learned skills");
+    var bone=combatSkillCatalog.Find(4120);
+    var topBleed=MobBleedSkillEffect.Resolve(iceStates,"StaBoneArrow",17,1000);
+    Check(bone is {IndexName:"BoneArrow01",DemandLevel:15,IsPhysical:true,IsMovingSkill:true,Sp:24,
+        Range:450,CooldownMs:15000,Bleed:{StateId:205,StateIndex:55,SubDispelIndex:4,DamagePerTick:11,
+        IntervalTenths:10,DurationTenths:250,TriggerPermille:1000}}&&
+        topBleed is {DamagePerTick:802,DurationTenths:300}&&combatSkillCatalog.Find(4121) is null&&
+        !combatSkillCatalog.CanUse(bone,11,14)&&combatSkillCatalog.CanUse(bone,11,15)&&
+        !archerKit.SkillIds.Contains((ushort)4120),
+        "original BoneArrow base class rank and later state data, with level/ownership gates preserved");
+    var bleedProfile=bone!.Bleed!;
+    var dotState=new MobBleedState();
+    var dotCaster=new TargetIdentity(771,1);
+    var dotTicks=new List<int>();
+    dotState.TryApply(bleedProfile,dotCaster,0);
+    for(int tick=0;tick<=250;tick++)if(dotState.Advance(tick)>0)dotTicks.Add(tick);
+    Check(dotTicks.SequenceEqual(Enumerable.Range(0,25).Select(n=>1+n*10))&&dotState.Active is null,
+        "native strict periodic deadline produces 25 pulses and expires before another");
+    dotState.TryApply(topBleed!,dotCaster,250);
+    Check(dotState.Advance(300)==802&&dotState.Advance(300)==0&&
+        !dotState.TryApply(bleedProfile,dotCaster,300)&&dotState.Advance(301)==802&&
+        dotState.Advance(550)==0&&dotState.Active is null,
+        "clock gap executes at most one pulse per frame, weaker refresh rejected and expiry wins");
+    var bleedDraws=new Queue<int>(new[]{0,1,0,0});
+    CatalogCombatMap? bleedMap=null;
+    var bleedWorld=new CatalogCombatWorld(id=>{
+        var map=new CatalogCombatMap(id,64,iceMobs,iceWeapons,new ToggleNavigation(),(_,_,_)=>true,
+            _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
+            (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),500,
+            physicalRoll:()=>0,mobSkillStatusRoll:()=>bleedDraws.Dequeue());
+        map.Spawn(1,"SpellFixture",new(0,0));bleedMap=map;return map;
+    });
+    bleedWorld.Register(1);
+    var bleedRoot=Path.Combine(root,"bone-arrow");
+    var bleedStore=new JsonCombatCharacterStore(bleedRoot);
+    var bleedRoster=new AccountCharacterRoster(bleedRoot,bleedWorld,bleedStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var bleedStats=classCatalog.Find(11,15)??throw new InvalidDataException("Missing level 15 archer");
+    if(bleedRoster.Create(981,1,0,301,"BoneArcher",1,new(400,0),bleedStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
+        throw new InvalidDataException("Missing BoneArrow character");
+    var bleedSaved=bleedStore.Load(301)!;
+    bleedStore.Save(bleedSaved with {Level=15,Experience=xpBands.At(15).PreviousExperience,
+        Hp=bleedStats.MaxHp,MaxHp=bleedStats.MaxHp,Spirit=new CharacterSpirit(bleedStats.MaxSp,bleedStats.MaxSp),
+        LearnedSkills=archerKit.SkillIds.Append((ushort)4120).Distinct().Order().ToArray()});
+    if(bleedRoster.Connect(981,1,0,301,out var bleedEntry)!=Outcome.Ok||bleedEntry is null)
+        throw new InvalidDataException("Missing BoneArrow route");
+    var bleedRoute=bleedEntry.Value;
+    int bleedSp=bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current;
+    var boneHit=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,0);
+    var boneVisible=bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single();
+    Check(boneHit is {Outcome:Outcome.Ok,SkillLaunched:true,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Applied}}&&
+        boneVisible.Bleed is {StateIndex:55,StartedAt:0,ExpiresAt:250}&&bleedDraws.Count==2&&
+        bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current==bleedSp-24,
+        "BoneArrow authoritative direct impact applies state after distinct proc/resistance draws and one SP payment");
+    var boneFrame=bleedWorld.Tick(1).Single();
+    var bonePulse=boneFrame.PeriodicHits.Single();
+    Check(bonePulse is {StateIndex:55,AppliedDamage:11}&&bonePulse.Health.Hp==boneVisible.Health.Hp-11&&
+        bleedWorld.Tick(2).Single().PeriodicHits.Count==0&&bleedDraws.Count==2&&
+        bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current==bleedSp-24,
+        "periodic damage changes authoritative HP once without another SP or resistance draw");
+    var dotPacket=ZoneAbnormalStateCodec.PeriodicDamage(812,55,bonePulse.AppliedDamage,bonePulse.Health.Hp,9);
+    var dotSight=ZoneSightCodec.EncodeMobs(new[]{boneVisible},bleedRoute.Identity.Handle,_=>(ushort)812);
+    Check(dotPacket.Opcode==0x243C&&dotPacket.Payload.Length==13&&
+        BinaryPrimitives.ReadUInt16LittleEndian(dotPacket.Payload.Span)==812&&
+        BinaryPrimitives.ReadUInt32LittleEndian(dotPacket.Payload.Span[2..])==(uint)bonePulse.Health.Hp&&
+        BinaryPrimitives.ReadUInt16LittleEndian(dotPacket.Payload.Span[6..])==11&&
+        BinaryPrimitives.ReadUInt16LittleEndian(dotPacket.Payload.Span[8..])==55&&
+        BinaryPrimitives.ReadUInt16LittleEndian(dotPacket.Payload.Span[10..])==9&&dotPacket.Payload.Span[12]==0&&
+        dotSight.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C09,0x2427,0x1C18}),
+        "original DOT damage packet and state sight encode native field widths");
+    var secondBone=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,150);
+    Check(secondBone is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Resisted}}&&
+        bleedDraws.Count==0&&bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is {ExpiresAt:250},
+        "resisted repeat deals direct damage without refreshing the active bleed");
+    // Run enough native pulses to reach the nonlethal floor, without a
+    // synthetic damage multiplier. Use the high-rank profile for the
+    // independent state test above; the production skill remains rank one.
+    Check(bleedWorld.Tick(250).Single().PeriodicHits.Count==0&&
+        bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is null&&
+        bleedMap!.Health(1).Alive,"expiry suppresses overdue pulses even after a clock gap");
     var archerRoot=Path.Combine(root,"archer-aiming");
     var archerWorld=SpellWorld(targetHp:500,movementEnabled:true);
     var archerStore=new JsonCombatCharacterStore(archerRoot);
@@ -3595,7 +3674,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=500) throw new Exception("Unexpected check count");
+if(count!=508) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
