@@ -312,3 +312,5 @@ Chantier-13c2d | full | 2026-12-14 | native abnormal TB layer for ordinary comba
 Chantier-13c2e1 | full | 2026-12-14 | native abnormal state packets and owner projection
 
 Chantier-13c2e2 | full | 2026-12-14 | native displayed TB and curse stat refresh
+
+Chantier-13c2e2-fix | full | 2026-12-14 | update legacy world TB projection assertion

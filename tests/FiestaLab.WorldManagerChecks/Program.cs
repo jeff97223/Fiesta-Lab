@@ -695,7 +695,7 @@ try
     Check(delta.Count==28 && !delta.ContainsKey(4) &&
         new byte[]{0,1,2,3,5,6,7,8,9,10,11,12,13,14,15}.All(flag=>
             delta[flag]==System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelWithGear.Payload.Span.Slice(23+8*flag,4))) &&
-        delta[6]==11 && delta[7]==19 && delta[8]==23 && delta[9]==29 && delta[10]==31 &&
+        delta[6]==11 && delta[7]==19 && delta[8]==23 && delta[9]==29 && delta[10]==(uint)(Math.Max(1,parameterFixture.ClassStats!.Dexterity+31)+parameterFixture.FreeEffects.Evasion) &&
         delta[11]==37 && delta[12]==41 && delta[13]==43 && delta[14]==47 && delta[15]==53 &&
         delta[0x10]==74 && delta[0x11]==20 &&
         System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(fullRefresh[1].Payload.Span)==52 &&
