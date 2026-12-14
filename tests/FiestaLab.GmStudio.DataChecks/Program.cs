@@ -6,6 +6,55 @@ using FiestaLab.GmStudio.Shn;
 using Microsoft.Data.Sqlite;
 
 
+
+if (args.Length == 2 && args[0] == "bench")
+{
+    string db = args[1];
+    string before = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(db)));
+    var sources = ExplorerData.Tables(db);
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    var index = IdentityIndex.Build(sources);
+    double buildMs = sw.Elapsed.TotalMilliseconds;
+    foreach (var error in index.Errors) Console.WriteLine("INDEX ERROR " + error);
+    if (index.Errors.Count != 0) throw new Exception("Incomplete identity index");
+    var item = sources.Single(x => x.Name == "ItemInfo");
+    var data = ExplorerData.Load(item);
+    var old = ExplorerData.Filter(data, "ShortBow", "InxName", true);
+    var exactHits = index.Search("ShortBow", true).Hits;
+    if (old.Rows.Count != 1 || !exactHits.Any(x => x.Source == item && x.Field == "InxName" && x.Id == "1250"))
+        throw new Exception("ShortBow identity mismatch");
+    var expected = data.Rows.Cast<System.Data.DataRow>().Count(r =>
+        ExplorerData.Display(r["InxName"]).Contains("bow", StringComparison.OrdinalIgnoreCase));
+    var indexed = index.Search("bow", false, int.MaxValue - 1).Hits.Count(x => x.Source == item && x.Field == "InxName");
+    if (expected != indexed) throw new Exception("Substring mismatch");
+    var filter = AdvancedQuery.Filter(data, "bow", "Name", false, [new("DemandLv", FilterOperator.LessOrEqual, "20"), new("MinWC", FilterOperator.GreaterOrEqual, "1")]);
+    int manual = data.Rows.Cast<System.Data.DataRow>().Count(r => ExplorerData.Display(r["Name"]).Contains("bow", StringComparison.OrdinalIgnoreCase)
+        && Convert.ToDouble(r["DemandLv"]) <= 20 && Convert.ToDouble(r["MinWC"]) >= 1);
+    if (manual != filter.Rows.Count || filter.Rows.Count == 0) throw new Exception("Combined real filter mismatch");
+    var detail = AdvancedQuery.Details(old.Rows[0]);
+    if (detail.Rows.Count != data.Columns.Count) throw new Exception("Detail missing fields");
+    double Median(Action action, int n)
+    {
+        for (int i = 0; i < 10; i++) action();
+        var times = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            action();
+            times[i] = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        Array.Sort(times);
+        return times[n / 2];
+    }
+    double exactMs = Median(() => index.Search("ShortBow", true), 101);
+    double partialMs = Median(() => index.Search("bow", false), 101);
+    double filterMs = Median(() => AdvancedQuery.Filter(data, "bow", "Name", false,
+        [new("DemandLv", FilterOperator.LessOrEqual, "20"), new("MinWC", FilterOperator.GreaterOrEqual, "1")]), 31);
+    if (before != Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(db)))) throw new Exception("Original changed");
+    Console.WriteLine(FormattableString.Invariant($"PASS real catalogue: {sources.Count} sources, {index.IndexedTables} indexed tables/views, {index.IndexedValues} indexed values; build {buildMs:F2} ms, median exact {exactMs:F4} ms, partial {partialMs:F4} ms, combined filter {filterMs:F4} ms; {filter.Rows.Count} filtered rows, {detail.Rows.Count} detail fields, {indexed} partial ItemInfo matches; original unchanged"));
+    return;
+}
+
 if (args.Length != 0)
 {
     if (args.Length != 3 || args[0] != "real")
