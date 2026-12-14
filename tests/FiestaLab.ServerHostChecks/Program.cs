@@ -163,7 +163,7 @@ try
     // admission or artificial combat statistics. Start at the original gate
     // to isolate portal/population composition from walking across RouN.
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
-        9110,9011,includeForest:true,combatSeed:1,dropSeed:62);
+        9110,9011,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var rt = two.Runtime;
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
@@ -216,9 +216,15 @@ try
         hednisTab.All(o=>o.IndexName!="Mining"),
         "original HednisSkillGrunt Tab08 selects Joker skills, not shadowed alchemy block");
     int forest = two.ForestMapId ?? throw new Exception("Missing forest");
-    Check(rt.World.RegisteredCount==2 && rt.World.LoadedCount==0 && two.Portals is not null &&
+    Check(rt.World.RegisteredCount==4 && rt.World.LoadedCount==0 && two.Portals is not null &&
           rt.Settings.ResolveMapId("RouCos01")==forest && rt.Settings.ResolveZonePort(forest)==9011,
           "executable preparation registers real forest lazily on the same Zone");
+    var adjacentNames=new[]{"RouCos02","EchoCave"};
+    Check(two.PreparedMaps.ToHashSet().SetEquals(new[]{"RouN","RouCos01","RouCos02","EchoCave"}) &&
+        adjacentNames.All(n=>rt.Settings.ResolveMapId(n) is int mid && rt.Settings.ResolveZonePort(mid)==9011 &&
+            !rt.World.IsLoaded(mid)) &&
+        rt.Settings.ResolveMapId("RouCos03") is null,
+        "reviewed adjacent maps registered but not loaded; other maps remain unavailable");
     Check(two.Portals?.RevivePoint?.Invoke(two.MapId)==(two.MapId,new PursuitPoint(4700,5748)) &&
           two.Portals?.RevivePoint?.Invoke(forest)==(forest,new PursuitPoint(8839,13139)),
           "original FieldList regeneration points are used by both registered maps");
@@ -259,6 +265,33 @@ try
           reentered!.Value.MapId==forest && rt.Roster.CombatLoadout(reentered.Value.Identity) is {FreeEffects:{Wc:1}} &&
           rt.Roster.Disconnect(800,1,reentered.Value)==Outcome.Ok,
           "reconnection can restore a character in the populated map");
+    // Each extra field uses the real directed link and exact server arrival.
+    // Test-owned starting positions at original gates isolate loading from walking.
+    foreach(var adjacentName in adjacentNames)
+    {
+        int adjacentId=rt.Settings.ResolveMapId(adjacentName) ?? throw new Exception("Missing adjacent map");
+        var outbound=rt.Data.Npcs.Gates.Single(g=>g.Npc.Map=="RouCos01"&&g.Link.ServerMap==adjacentName);
+        long ownerId=adjacentName=="RouCos02"?880:881;
+        int adjacentCharacter=rt.Roster.AllocateCharacterId();
+        if(rt.Roster.Create(ownerId,1,0,adjacentCharacter,"GateHero"+ownerId,forest,outbound.Npc.Position,start.Hp,look,kit,0)!=Outcome.Ok ||
+            rt.Roster.Connect(ownerId,1,0,83,out var departure)!=Outcome.Ok || departure is null)
+            throw new InvalidOperationException("Could not enter original departure gate: "+adjacentName);
+        var adjacentPrompt=rt.Roster.BeginOwnedPortal(ownerId,1,departure.Value,outbound.Npc.RowId,two.Portals!.Access);
+        Check(adjacentPrompt.Outcome==Outcome.Ok && adjacentPrompt.Prompt is { } ticket &&
+            rt.Roster.ConfirmOwnedPortal(ownerId,1,departure.Value,ticket.Id,true,two.Portals.Access,out _)==Outcome.Ok &&
+            rt.World.RouteOf(adjacentCharacter) is { } dest && dest.MapId==adjacentId &&
+            rt.World.Capture(dest).Position==outbound.Link.Arrival &&
+            two.PlacementReports.TryGetValue(adjacentId,out var placements) && placements.Spawned>0,
+            "original gate loads and populates "+adjacentName+" at exact arrival");
+        var entered=rt.World.RouteOf(adjacentCharacter)!.Value;
+        Check(rt.Roster.Disconnect(ownerId,1,entered)==Outcome.Ok &&
+            rt.Roster.SavedCharacter(ownerId,1,0)?.MapId==adjacentId &&
+            rt.Roster.Connect(ownerId,1,0,84,out var restored)==Outcome.Ok &&
+            restored is { } loadedAdjacent && loadedAdjacent.MapId==adjacentId &&
+            rt.World.Capture(loadedAdjacent).Position==outbound.Link.Arrival &&
+            rt.Roster.Disconnect(ownerId,1,loadedAdjacent)==Outcome.Ok,
+            "adjacent field arrival persists and restores: "+adjacentName);
+    }
     // Same production composition, real spawn/catalogue data and ordinary starter
     // stats. A test-owned session starts at a navigable spell-range position
     // near an existing low-level mob, isolating combat from the town journey.
@@ -696,7 +729,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 182) throw new InvalidOperationException("Unexpected check count");
+    if (count != 187) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

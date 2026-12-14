@@ -6,19 +6,20 @@ using FiestaLab.WorldManager;
 
 namespace FiestaLab.ServerHost;
 
-/// <summary>Original starter data and optional adjacent populated field.
-/// The two-map scenario uses the existing lazy map/portal assembly. No admission changes.</summary>
+/// <summary>Original starter data and optional adjacent populated fields.
+/// The scenario uses the existing lazy map/portal assembly. No admission changes.</summary>
 public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
     EmuZoneBlockNavigation Navigation, MobRegenPlan Population)
 {
     public int? ForestMapId { get; init; }
+    public IReadOnlyList<string> PreparedMaps { get; init; } = new[]{"RouN"};
     public ZonePortalSettings? Portals { get; init; }
     public IReadOnlyDictionary<int, NavigablePopulationResult> PlacementReports { get; init; }
         = new Dictionary<int, NavigablePopulationResult>();
 
     public static async Task<RouNPreparation> LoadAsync(string directory,
         string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null, int? dropSeed = null,
-        int autosaveIntervalTenths = 300)
+        int autosaveIntervalTenths = 300, bool includeAdjacent = false)
     {
         if (worldPort == 0 || zonePort == 0 || worldPort == zonePort)
             throw new ArgumentException("Distinct nonzero service ports required");
@@ -71,6 +72,26 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             [forest] = EmuZoneBlockNavigation.Load(forest, Path.Combine(root, "BlockInfo", "RouCos01.shbd"))
         };
         var portalPlan = data.Fields.PlanPortals(data.Npcs, 100, 30);
+        var selected=new HashSet<int>{town,forest};
+        if(includeAdjacent)
+        {
+            // Explicit P1 extension only, derived from real directed links.
+            // A partial local dataset must retain the working two-map profile.
+            foreach(string name in new[]{"RouCos02","EchoCave"})
+            {
+                if(data.Fields.ResolveOrdinary(name) is not int id ||
+                    !source.Bindings.Any(b=>b.Field.RuntimeId==id && b.Filename is not null) ||
+                    !File.Exists(Path.Combine(root,"BlockInfo",name+".shbd")) ||
+                    !portalPlan.Portals.Any(p=>p.SourceMapId==forest && p.DestinationMapId==id))
+                {
+                    Console.WriteLine($"{name}: not registered (missing original field, link or map files)");
+                    continue;
+                }
+                selected.Add(id);
+            }
+        }
+        var preparedNames=Array.AsReadOnly(data.Fields.Ordinary.Where(f=>selected.Contains(f.RuntimeId))
+            .OrderBy(f=>f.RuntimeId).Select(f=>f.ClientMap).ToArray());
         var reports = new Dictionary<int, NavigablePopulationResult>();
         var reportedDropLimitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lootRandom=dropSeed is int lootSeed ? new Random(lootSeed) : Random.Shared;
@@ -124,7 +145,12 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         }
         var assembly = source.CreateNavigableWorld(field =>
         {
-            var grid = grids[field.RuntimeId];
+            if(!grids.TryGetValue(field.RuntimeId,out var grid))
+            {
+                // Additional grids and their population are allocated only on first map entry.
+                grid=EmuZoneBlockNavigation.Load(field.RuntimeId,Path.Combine(root,"BlockInfo",field.ClientMap+".shbd"));
+                grids.Add(field.RuntimeId,grid);
+            }
             // Reuse the existing bounded A* and fair per-map scheduler (M019-M021).
             // Each map owns its planner; preserve the original collision/visibility delegate.
             var navigation = new EmuZonePathNavigation(grid);
@@ -135,7 +161,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000),
                 rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??
                     throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id));
-        },portalPlan,[town,forest],(field,plan,result)=>
+        },portalPlan,selected,(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)
                 throw new InvalidDataException("Incomplete population accounting");
@@ -146,7 +172,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 StringComparison.OrdinalIgnoreCase)).ToArray();
             int gateCount = data.Npcs.Gates.Count(g => npcs.Any(n => n.RowId == g.Npc.RowId));
             int routable = portalPlan.Portals.Count(p => p.SourceMapId == field.RuntimeId &&
-                (p.DestinationMapId == town || p.DestinationMapId == forest));
+                selected.Contains(p.DestinationMapId));
             int projected = npcs.Count(n => !n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase)) + gateCount;
             Console.WriteLine($"{field.ClientMap}: NPC projection {projected}/{npcs.Length}; " +
                 $"ordinary gates {gateCount}; routable gates {routable} (prepared maps only)");
@@ -164,6 +190,6 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             RevivePoint: id=>data.Fields.OrdinaryRevivePoint(id) is { } p && world.IsRegistered(p.MapId) ? p : null,
             Merchants: NpcMerchantCatalog.Load(Path.Combine(root,"NPCItemList"),data.Npcs.Npcs,itemsCatalog),
             CanUseSoulStones:id=>data.Fields.Ordinary.Any(f=>f.RuntimeId==id && f.AllowsSoulStone));
-        return new(runtime,town,nav,population) { ForestMapId=forest,Portals=portals,PlacementReports=reports };
+        return new(runtime,town,nav,population) { ForestMapId=forest,PreparedMaps=preparedNames,Portals=portals,PlacementReports=reports };
     }
 }

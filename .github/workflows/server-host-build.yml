@@ -68,6 +68,10 @@ jobs:
               "ae2c57d7a6cc2dc4f58ce42c470a7503ce5fbfbc 524296 BlockInfo/RouN.shbd",
               "767a78d8b0643b07823533542ba9984056916448 2097160 BlockInfo/RouCos01.shbd",
               "88f22adc7428f11a624c7859e2854084dfedf23f 32142 MobRegen/RouCos01.txt",
+              "2cddb719a7d776ec9b252040f87a3710ae8e633b 2097160 BlockInfo/RouCos02.shbd",
+              "48feeff945f69fd9e91d59a5e6df2989b025c582 28271 MobRegen/RouCos02.txt",
+              "ad4fba61f82d6d848fa1a8e702102f2ca841edf1 2097160 BlockInfo/EchoCave.shbd",
+              "068d9f12010aba1e4d9ce5fc9fcb4eedf7405630 19109 MobRegen/EchoCave.txt",
               "9e2a598da3484545b5681eb154ca824b136b8d7b 3360780 ItemInfoServer.shn",
               "a8bdfb364664b80b74300f4983a78e94d41b2a2f 81513 World/ItemDropGroup.txt",
               "462403f5361bc449d15ebe2eb7390ed99e3b52d9 1372458 World/ItemDropTable.txt",
@@ -77,7 +81,7 @@ jobs:
               "4eb8b7d5b9f9c0125566dbf1c5abdfef8fdb4caa 22230 World/ParamMageServer.txt",
               "1ffb30e12bbc1803e8cdeb67ce349246617dd90c 22487 World/ParamJokerServer.txt",
           ]
-          assert len(rows) == 27
+          assert len(rows) == 31
           for row in rows:
               digest, length, name = row.split()
               size = int(length)

@@ -145,7 +145,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     string saveDir = Path.Combine(AppContext.BaseDirectory, "save");
     Directory.CreateDirectory(saveDir);
 
-    Console.WriteLine("Chargement des donnees RouN et RouCos01...");
+    Console.WriteLine("Chargement des donnees de Roumen et des cartes voisines...");
     int autosaveInterval;
     try
     {
@@ -158,7 +158,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
         return 2;
     }
     var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011,
-        includeForest: true, autosaveIntervalTenths: autosaveInterval);
+        includeForest: true, autosaveIntervalTenths: autosaveInterval, includeAdjacent: true);
     var runtime = preparation.Runtime;
 
     // Local laboratory fixture only: the 32 ASCII characters are the test secret.
@@ -181,7 +181,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     Console.WriteLine("Demarrage Fiesta Lab ServerHost en local (127.0.0.1) :");
     Console.WriteLine("  - Login        : port 9010 (compte de laboratoire: test)");
     Console.WriteLine("  - WorldManager : port 9110");
-    Console.WriteLine("  - Zone (RouN / RouCos01) : port 9011");
+    Console.WriteLine($"  - Zone ({string.Join(" / ",preparation.PreparedMaps)}) : port 9011");
     Console.WriteLine($"  - Autosave     : {autosaveInterval / 10} s de gameplay actif");
     Console.WriteLine("Appuyez sur Ctrl+C pour arreter le serveur.");
 
