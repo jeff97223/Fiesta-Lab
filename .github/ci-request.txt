@@ -384,3 +384,5 @@ P1-21a | full | 2026-12-14 | native BoneArrow base archer bleed and periodic HP/
 P1-21b | full | 2026-12-14 | shared native monster HP order for target/strike/skill/DOT
 
 P1-21c | full | 2026-12-14 | native PuryImpact poison and independent coexistence with BoneArrow
+
+P1-21c | world | 2026-12-14 | repair isolated target fixture and exercise real DOT scroll learning

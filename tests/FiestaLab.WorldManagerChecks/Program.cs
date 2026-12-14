@@ -1508,10 +1508,16 @@ try
         !dotState.TryApply(bleedProfile,dotCaster,300)&&dotState.Advance(301)==802&&
         dotState.Advance(550)==0&&dotState.Active is null,
         "clock gap executes at most one pulse per frame, weaker refresh rejected and expiry wins");
+    // This scenario now includes four direct strikes. Keep its target alive
+    // for the coexistence assertions, independently of the IceBolt fixture.
+    var bleedInfo=Info(0,"SpellFixture",100000);bleedInfo["Level"]=1u;
+    var bleedMobs=MobCatalog.FromTables(Make("MobInfo",ic,bleedInfo),
+        Table("MobInfoServer",[Text(),..sc.Select(Num),Num("Men"),Num("MR"),Col("ResIndex",9,32)],iceServer),resistanceProfiles);
+    var bleedWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),bleedMobs);
     var bleedDraws=new Queue<int>(new[]{0,1,0,0});
     CatalogCombatMap? bleedMap=null;
     var bleedWorld=new CatalogCombatWorld(id=>{
-        var map=new CatalogCombatMap(id,64,iceMobs,iceWeapons,new ToggleNavigation(),(_,_,_)=>true,
+        var map=new CatalogCombatMap(id,64,bleedMobs,bleedWeapons,new ToggleNavigation(),(_,_,_)=>true,
             _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
             (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),500,
             physicalRoll:()=>0,mobSkillStatusRoll:()=>bleedDraws.Dequeue());
@@ -1526,12 +1532,34 @@ try
     if(bleedRoster.Create(981,1,0,301,"BoneArcher",1,new(400,0),bleedStats.MaxHp,basicAppearance with {Class=11},archerKit)!=Outcome.Ok)
         throw new InvalidDataException("Missing BoneArrow character");
     var bleedSaved=bleedStore.Load(301)!;
+    var poisonScroll=itemCatalog.FindByIndex("PuryImpact01")??throw new InvalidDataException("Missing original poison scroll");
+    var boneScroll=itemCatalog.FindByIndex("BoneArrow01")??throw new InvalidDataException("Missing original BoneArrow scroll");
+    Check(poisonScroll is {ItemClass:11,ItemType:1,RequiredLevel:11,MaxLot:1}&&
+        boneScroll is {ItemClass:11,ItemType:1,RequiredLevel:15,MaxLot:1},
+        "original poison and BoneArrow item scrolls retain independent level requirements");
     bleedStore.Save(bleedSaved with {Level=15,Experience=xpBands.At(15).PreviousExperience,
         Hp=bleedStats.MaxHp,MaxHp=bleedStats.MaxHp,Spirit=new CharacterSpirit(bleedStats.MaxSp,bleedStats.MaxSp),
-        LearnedSkills=archerKit.SkillIds.Concat(new ushort[]{4060,4120}).Distinct().Order().ToArray()});
+        Inventory=new CharacterInventory(bleedSaved.Inventory!.Cells.Concat(new[]{
+            new CharacterItemCell(9,20,poisonScroll.Id,1),new CharacterItemCell(9,21,boneScroll.Id,1)}).ToArray())});
     if(bleedRoster.Connect(981,1,0,301,out var bleedEntry)!=Outcome.Ok||bleedEntry is null)
         throw new InvalidDataException("Missing BoneArrow route");
     var bleedRoute=bleedEntry.Value;
+    Check(bleedRoster.CastOwnedSkill(981,1,bleedRoute,4060,1,0).Outcome==Outcome.Invalid&&
+        bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,0).Outcome==Outcome.Invalid&&bleedDraws.Count==4,
+        "owning the actual DOT scrolls does not grant their skills before learning");
+    Check(bleedRoster.LearnOwnedSkillScroll(981,1,bleedRoute,20,itemCatalog,out var learnedPoison)==Outcome.Ok&&learnedPoison==4060&&
+        bleedRoster.LearnOwnedSkillScroll(981,1,bleedRoute,21,itemCatalog,out var learnedBone)==Outcome.Ok&&learnedBone==4120&&
+        bleedStore.Load(301)!.LearnedSkills!.Contains((ushort)4060)&&bleedStore.Load(301)!.LearnedSkills!.Contains((ushort)4120)&&
+        !bleedStore.Load(301)!.Inventory!.Cells.Any(c=>c.Box==9&&c.Slot is 20 or 21),
+        "learning both native DOT scrolls commits the skills and consumed cells together");
+    if(bleedRoster.Disconnect(981,1,bleedRoute)!=Outcome.Ok||
+        bleedRoster.Connect(981,1,0,301,out var restoredBleedRoute)!=Outcome.Ok||restoredBleedRoute is null)
+        throw new InvalidDataException("Missing reconnected DOT archer");
+    bleedRoute=restoredBleedRoute.Value;
+    Check(bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.LearnedSkills!.Count(id=>id==4060)==1&&
+        bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.LearnedSkills!.Count(id=>id==4120)==1&&
+        !bleedRoster.CaptureOwnedInventory(981,1,bleedRoute)!.Cells.Any(c=>c.Box==9&&c.Slot is 20 or 21),
+        "both learned DOT skills survive reconnect without restoring consumed scrolls");
     var bleedObserverTransfers=new WorldTransferStore();
     var bleedObserverManager=new WorldSessions(bleedObserverTransfers,bleedRoster,1);
     WorldSessions.Session OpenBleedObserver(long account,int character,string name)
@@ -1613,7 +1641,8 @@ try
     foreach(int draw in new[]{0,1,0,1})bleedDraws.Enqueue(draw);
     var renewedBone=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,300);
     var puryHit=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4060,1,309);
-    var bothDots=bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single();
+    var bothDots=bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.SingleOrDefault();
+    if(bothDots.RuntimeId==0)throw new InvalidDataException($"DOT fixture target missing: bone={renewedBone.Outcome}/{renewedBone.Hit}, poison={puryHit.Outcome}/{puryHit.Hit}, hp={bleedMap!.Health(1).Hp}");
     Check(renewedBone is {Outcome:Outcome.Ok,Hit:{SkillStatus:SkillStatusOutcome.Applied}}&&
         puryHit is {Outcome:Outcome.Ok,Hit:{SkillStatus:SkillStatusOutcome.Applied}}&&
         bothDots.Bleed is {StateIndex:55,ExpiresAt:550}&&bothDots.Poison is {StateIndex:51,ExpiresAt:509}&&
@@ -3765,7 +3794,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=518) throw new Exception("Unexpected check count");
+if(count!=522) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
