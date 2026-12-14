@@ -590,6 +590,45 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(evolvedMap.AsSpan(150))==10 &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(evolvedRefresh.Single(p=>p.Opcode==0x240F).Payload.Span)==3,
           "map bounds and maximum/current SP are distinct");
+    var plainSightInventory=new CharacterInventory(new[]{new CharacterItemCell(8,12,250,1),
+        new CharacterItemCell(8,7,251,1)});
+    var sightRecord=ZonePlayerSightCodec.EncodeRecord(evolved,evolvedState,plainSightInventory,1,17);
+    var sightArrival=ZonePlayerSightCodec.EncodeArrival(sightRecord);
+    Check(sightArrival.Opcode==0x1C06 && sightArrival.Payload.Length==235 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sightRecord)==evolvedState.Route.Identity.Handle &&
+        sightRecord.AsSpan(2,10).SequenceEqual("Progressed"u8) &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(sightRecord.AsSpan(22))==10 &&
+        sightRecord[30]==17 && sightRecord[31]==1 && sightRecord[32]==evolved.Appearance!.Class &&
+        sightRecord[33]==(byte)((evolved.Appearance.Gender<<7)|(evolved.Appearance.Class<<2)|evolved.Appearance.Race) &&
+        sightRecord[194]==2 && sightRecord[197]==2,
+        "native character brief packs handle name coordinate shape and level in 235 bytes");
+    Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sightRecord.AsSpan(37))==ushort.MaxValue &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sightRecord.AsSpan(41))==250 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sightRecord.AsSpan(43))==251 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sightRecord.AsSpan(82))==ushort.MaxValue &&
+        sightRecord[84]==255 && sightRecord.AsSpan(91,99).ToArray().All(b=>b==0),
+        "native plain equipment sentinel and neutral abnormal-state bitfield");
+    var cursedSightState=evolvedState with {TbCurse=new ActiveTbCurse(3507,125,1,-33,0,3010,1),TbCurseRemainingTicks=3010};
+    var cursedSight=ZonePlayerSightCodec.EncodeRecord(evolved,cursedSightState,plainSightInventory,1,17);
+    Check(cursedSight[106]==32 && cursedSight.AsSpan(91,99).ToArray().Sum(b=>(int)b)==32 &&
+        sightRecord.Where((v,i)=>v!=cursedSight[i]).Count()==1,
+        "state index 125 maps to native byte 15 bit 5, not public state ID");
+    var sightRecords=Enumerable.Range(1,17).Select(i=>{
+        var copy=sightRecord.ToArray();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(copy,(ushort)i);
+        return copy;
+    }).ToArray();
+    var sightBatches=ZonePlayerSightCodec.EncodeBatch(sightRecords);
+    Check(sightBatches.Count==2 && sightBatches.All(p=>p.Opcode==0x1C07) &&
+        sightBatches[0].Payload.Length==1+16*235 && sightBatches[0].Payload.Span[0]==16 &&
+        sightBatches[1].Payload.Length==236 && sightBatches[1].Payload.Span[0]==1 &&
+        sightBatches[1].Payload.Span[1..].SequenceEqual(sightRecords[16]),
+        "native counted player sight records batch without truncating the tail");
+    bool duplicateSightRejected=false;
+    try{_ = ZonePlayerSightCodec.EncodeBatch(new[]{sightRecord,sightRecord});}
+    catch(InvalidDataException){duplicateSightRejected=true;}
+    Check(duplicateSightRejected && ZonePlayerSightCodec.EncodeBatch(Array.Empty<byte[]>()).Count==0,
+        "player sight rejects duplicate handles and emits no empty batch");
     Check(progressedRoster.Disconnect(909,1,progressedRoute!.Value)==Outcome.Ok,
           "progressed projection fixture saves without modifying XP");
 
@@ -2930,7 +2969,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=420) throw new Exception("Unexpected check count");
+if(count!=425) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

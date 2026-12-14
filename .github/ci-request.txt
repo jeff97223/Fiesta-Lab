@@ -320,3 +320,5 @@ Chantier-13c2f1-reprise | full | 2026-12-14 | preserve World TB fix and isolated
 Chantier-13c2f1-fix | full | 2026-12-14 | deterministic original book aggro and impact diagnostics
 
 Chantier-13c2f2-reprise | full | 2026-12-14 | preserve corrected book impact test
+
+Chantier-13c3a | full | 2026-12-14 | native player sight record and abnormal-state bitset
