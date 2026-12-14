@@ -629,6 +629,35 @@ try
     catch(InvalidDataException){duplicateSightRejected=true;}
     Check(duplicateSightRejected && ZonePlayerSightCodec.EncodeBatch(Array.Empty<byte[]>()).Count==0,
         "player sight rejects duplicate handles and emits no empty batch");
+    var playerView=new ZonePlayerSightProjection();
+    var sightPeer=evolvedState.Route;
+    var sightViewer=new CombatRoute(1001,sightPeer.MapId,new TargetIdentity(8001,900));
+    var sightCandidate=new PlayerSightCandidate(sightPeer,sightRecord,null,0);
+    var cursedCandidate=new PlayerSightCandidate(sightPeer,cursedSight,cursedSightState.TbCurse,3010);
+    Check(playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x1C07 &&
+        playerView.Sync(sightViewer,new[]{sightCandidate}).Count==0,
+        "visible peer is advertised once, with no duplicate unchanged sight");
+    Check(playerView.Sync(sightViewer,new[]{cursedCandidate}).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x2427,0x1C18}) &&
+        playerView.Sync(sightViewer,new[]{cursedCandidate with {RemainingTicks=3009}}).Count==0 &&
+        playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x2428,
+        "visible peer curse set and reset use native observer notifications without per-tick spam");
+    var sightDelete=playerView.Sync(sightViewer,Array.Empty<PlayerSightCandidate>()).Single();
+    Check(sightDelete.Opcode==0x1C0E && sightDelete.Payload.Length==2 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sightDelete.Payload.Span)==sightPeer.Identity.Handle &&
+        playerView.Sync(sightViewer,Array.Empty<PlayerSightCandidate>()).Count==0,
+        "leaving sight uses native brief deletion exactly once");
+    Check(playerView.Sync(sightViewer,new[]{cursedCandidate}).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C07,0x1C18}),
+        "re-entry with active curse announces player before remaining duration");
+    var reincarnated=cursedCandidate with {Route=sightPeer with {Identity=sightPeer.Identity with {Session=sightPeer.Identity.Session+1}}};
+    Check(playerView.Sync(sightViewer,new[]{reincarnated}).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C0E,0x1C07,0x1C18}),
+        "handle reuse deletes the stale generation before announcing a fresh incarnation");
+    var otherViewer=sightViewer with {MapId=sightViewer.MapId+1};
+    Check(playerView.Sync(otherViewer,Array.Empty<PlayerSightCandidate>()).Count==0,
+        "new viewer map resets old scene without sending stale deletes");
+    bool wrongMapSightRejected=false;
+    try{_ = playerView.Sync(otherViewer,new[]{sightCandidate});}
+    catch(InvalidDataException){wrongMapSightRejected=true;}
+    Check(wrongMapSightRejected,"player sight refuses a cross-map candidate");
     Check(progressedRoster.Disconnect(909,1,progressedRoute!.Value)==Outcome.Ok,
           "progressed projection fixture saves without modifying XP");
 
@@ -2969,7 +2998,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=425) throw new Exception("Unexpected check count");
+if(count!=432) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

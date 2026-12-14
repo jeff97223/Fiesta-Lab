@@ -424,6 +424,35 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ZoneMapLoadCodec.ProjectEvasion(parameters,gear))).ToArray();
         }
 
+        // Serial owner only. Only completed, same-world/map sessions within the
+        // existing sight radius are candidates; never expose lobby or pending routes.
+        internal IReadOnlyList<PlayerSightCandidate> CapturePlayerSight(int radius)
+        {
+            if(radius is <1 or >1_000_000) throw new ArgumentOutOfRangeException(nameof(radius));
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                owner.Roster.CaptureOwned(AccountId,WorldNumber,route) is not {} viewer)
+                return Array.Empty<PlayerSightCandidate>();
+            var result=new List<PlayerSightCandidate>();
+            long radiusSquared=(long)radius*radius;
+            foreach(var peer in owner.active.Values)
+            {
+                if(ReferenceEquals(peer,this) || peer.WorldNumber!=WorldNumber ||
+                    peer.selected is not CombatRoute other || other.MapId!=route.MapId || !peer.IsZoneLoaded ||
+                    owner.Roster.CaptureOwned(peer.AccountId,peer.WorldNumber,other) is not {} state ||
+                    state.State.Hp<=0 || peer.SelectedCharacter() is not {} character ||
+                    character.Appearance is null) continue;
+                long dx=(long)viewer.Position.X-state.Position.X,dy=(long)viewer.Position.Y-state.Position.Y;
+                if(dx*dx+dy*dy>radiusSquared) continue;
+                if(owner.Roster.CaptureOwnedInventory(peer.AccountId,peer.WorldNumber,other) is not {} inventory)
+                    continue;
+                // Plain P1 standing projection: facing is not yet persisted by
+                // the existing movement owner; do not infer a client direction.
+                result.Add(new(other,ZonePlayerSightCodec.EncodeRecord(character,state,inventory,peer.stance,0),
+                    state.TbCurse,state.TbCurseRemainingTicks));
+            }
+            return result.AsReadOnly();
+        }
+
         // Trusted Zone host only: initial sight exchange after accepted client completion.
         // Host owns radius and stable handle allocation, not the incoming packet.
         public IReadOnlyList<FiestaPacket> BuildInitialMobSight(int radius, Func<int, ushort?> resolveHandle)
