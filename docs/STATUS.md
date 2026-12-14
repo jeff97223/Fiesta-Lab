@@ -21,7 +21,7 @@
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.
 2. Valider le routage/admission avec les fournisseurs autorisés et deux vrais clients ; traiter les divergences observées.
 3. Poursuivre les lacunes P1 selon ROADMAP/ADR ; aucun passage P2 décidé. PDB/Ghidra : standby selon ROADMAP.
-4. Chantier indépendant [GM Studio](GM-STUDIO-001.md) : périmètre approuvé (SQLite et lecture directe SHN client/serveur). Audit natif/Collab/SHN Editor/Python à terminer avant choix de bibliothèque ; aucun exécutable validé.
+4. Chantier indépendant [GM Studio](GM-STUDIO-001.md) : usage privé, SQLite et lecture SHN client/serveur. Audit comparatif terminé sur le corpus V13.3 ; noyau C# lecture seule intégré (e55a52b), compilation et 25 contrôles synthétiques réussis ([CI 49354507222](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49354507222)). Reste la comparaison C# sur les SHN originaux, puis import/index et interface Windows ; aucun exécutable applicatif validé.
 
 ## Maintenance
 État courant uniquement : remplacer les constats dépassés, consigner chronologie et preuves dans les rapports existants. Historique Git intact. Évaluer les reprises sur trois missions ordinaires : références nécessaires, répétitions, preuves et durée si mesurable. Gain de temps et résolution des erreurs ChatGPT non démontrés.
