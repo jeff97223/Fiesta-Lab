@@ -252,7 +252,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                         using (scheduler.EnterGameplay())
                         {
                             var gameplay = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                                () => scheduler.NowTenths, now => { _ = scheduler.TryAdvance(now); }, token,
+                                () => scheduler.NowTenths, now => { scheduler.TryAdvance(now); }, token,
                                 portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
                                 combatFrames: () => scheduler.Frames, previousWorldTick: scheduler.LastTick,
                                 afterWorldTick: () =>

@@ -256,3 +256,6 @@ Base 869534f3 ; Controlled CI 49276115443 en cours lors de la préparation. Prog
 
 ### Chantier 13c3c2 — raccordement de l'ordonnanceur au host mono-session
 Base a60f750f : Controlled CI 49276521029 et Windows 49276520982 à confirmer lors de la préparation. Program.cs : un SharedSimulationScheduler pour la durée du serveur, bail gameplay disposé en sortie, frames et dernier tick partagés. TryAdvance(int now) consomme exactement le temps échantillonné par le dispatcher, refuse futur et ne rejoue pas le même tick ; évite décalage entre frame, actions, horloge. Autosave reste après les actions comme avant, pas de changement de cadence ni de règle de jeu. Deux tests Host supplémentaires (268 attendus). Admission et listeners restent mono-session ; aucune concurrence de mutation autorisée, aucune modification de sécurité. CI avant intégration sur main, client réel non essayé.
+
+### Correctif de compilation 13c3c2
+Controlled CI 49277029095 success ; Windows 49277029089 failure CS0029 Program.cs(255,73) : le paramètre de lambda externe `_` est un CombatRoute nommé et non un discard. L'appel TryAdvance(now) devient une instruction sans affectation ; aucun changement de logique. CI de correction à confirmer, chantier 13c3d1 a6075052 maintenu sur branche séparée jusqu'à validation.
