@@ -1,0 +1,20 @@
+name: GM Studio SHN checks
+on:
+  push:
+    paths:
+      - 'src/FiestaLab.GmStudio.Shn/**'
+      - 'tools/FiestaLab.GmStudio.Checks/**'
+      - 'tools/verify_gm_studio_shn.py'
+      - '.github/workflows/gm-studio-shn.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project tools/FiestaLab.GmStudio.Checks --configuration Release -- self-test
