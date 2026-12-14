@@ -80,10 +80,48 @@ Check(s3.Tick(r3, shared, selector, nav, Visible, 0, 0).AppliedDamage == 10, "in
 Check(s4.Tick(r3, shared, selector, nav, Visible, 0, 0).Event == MobStrikeEvent.None && r3.Hp(a) == 0, "shared stale index cannot strike dead player");
 Check(Reject<ArgumentException>(() => s4.Tick(new MapCombatRoster(2), shared, selector, nav, Visible, 0, 1)), "cross-map roster rejected");
 Check(Reject<ArgumentException>(() => new MobStrikeActor(Actor(), new(5, 5), calc)), "invalid timing rejected");
+// Native timing rates affect new swings, not previously reserved hits.
+var dynamicRoster=new MapCombatRoster(1);dynamicRoster.Add(a,10,0,10000);
+var dynamicActor=Actor();dynamicActor.ObserveDamage(a,1,1000,0);
+var dynamicStrike=new MobStrikeActor(dynamicActor,new(2,5),calc,MobImpactPolicy.Committed);
+MobStrikeTick Dynamic(int tick)=>dynamicStrike.Tick(dynamicRoster,dynamicRoster.BuildIndex(64),selector,nav,Visible,0,tick);
+Check(Dynamic(0).Event==MobStrikeEvent.Started,"dynamic timing fixture launches normally");
+dynamicStrike.SetTiming(new(3,8));
+Check(Dynamic(1).Event==MobStrikeEvent.None&&Dynamic(2).Event==MobStrikeEvent.Impact&&
+    Dynamic(4).Event==MobStrikeEvent.None&&Dynamic(5).Event==MobStrikeEvent.Started,
+    "applying slower timing preserves already committed impact and next launch");
+dynamicStrike.SetTiming(new(2,5));
+Check(Dynamic(7).Event==MobStrikeEvent.None&&Dynamic(8).Event==MobStrikeEvent.Impact&&
+    Dynamic(12).Event==MobStrikeEvent.None&&Dynamic(13).Event==MobStrikeEvent.Started&&
+    Dynamic(15).Event==MobStrikeEvent.Impact,
+    "expiry preserves the slowed swing deadline and restores following launches");
+Check(Reject<ArgumentException>(()=>dynamicStrike.SetTiming(new(5,5)))&&
+    Dynamic(18).Event==MobStrikeEvent.Started&&Dynamic(20).Event==MobStrikeEvent.Impact,
+    "invalid timing change leaves prior valid schedule intact");
+var overlapRoster=new MapCombatRoster(1);overlapRoster.Add(a,10,0,10000);
+var overlapActor=Actor();overlapActor.ObserveDamage(a,1,1000,0);
+var overlap=new MobStrikeActor(overlapActor,new(8,2),new SequenceDamage(),MobImpactPolicy.QueuedCommitted);
+MobStrikeTick Overlap(int tick)=>overlap.Tick(overlapRoster,overlapRoster.BuildIndex(64),selector,nav,Visible,0,tick);
+Check(Overlap(0).Events.Single().Event==MobStrikeEvent.Started,"long committed swing queued");
+overlap.SetTiming(new(2,2));
+Check(Overlap(2).Events.Single().Event==MobStrikeEvent.Started&&
+    Overlap(4).Events.Select(e=>e.Event).SequenceEqual(new[]{MobStrikeEvent.Impact,MobStrikeEvent.Started})&&
+    Overlap(6).Events.First().AppliedDamage==3,
+    "shorter subsequent windup can land before earlier long committed hit");
+var equalDue=Overlap(8);
+Check(equalDue.Events.Where(e=>e.Event==MobStrikeEvent.Impact).Select(e=>e.AppliedDamage).SequenceEqual(new[]{1,4})&&
+    equalDue.Events.Last().Event==MobStrikeEvent.Started,
+    "equal deadlines retain original launch order and resolve before new launch");
 Console.WriteLine($"{count} mob strike checks passed");
-if (count != 31) throw new Exception("Unexpected check count");
+if (count != 38) throw new Exception("Unexpected check count");
 
 sealed class OpenNavigation : IMobNavigation
 {
     public bool CanTraverse(int mapId, PursuitPoint from, PursuitPoint to) => true;
+}
+
+sealed class SequenceDamage:IMobStrikeDamage
+{
+    private int count;
+    public int Calculate(TargetIdentity victim)=>++count;
 }

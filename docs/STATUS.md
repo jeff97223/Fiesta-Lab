@@ -41,7 +41,9 @@
 
 - P1-22b : résolution native de la portée des compétences mono-cible sur monstres, via MobInfo.AbsoluteSize, marge minimale 50 ou 10 % et tolérance 25 % plafonnée à 60. Portée SHN conservée brute ; données historiques sans taille : ancien comportement positif, refus pour zéro. Contrôle au début et à la réservation du lancement, pas de nouveau contrôle à l'impact. 534 World attendus ; [CI 49411064021](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49411064021) success. Débuffs guerrier pas encore activés à ce lot.
 
-- P1-22c : Fatal Slash RedSlash01/02 (40/41), premiers rangs guerrier 7/17, action native 73 réduction AC de 8/17, durée non renforcée 20 s, état 1, résistance SubDispelIndex4. Etat partagé, projection dégâts physiques normaux/compétences, visibilité et retrait; garde DemandType/TwoHand pour cette famille seulement. 540 World attendus, CI-full demandée. Bone Slicer et empowerment non raccordés; client réel non validé.
+- P1-22c : Fatal Slash RedSlash01/02 (40/41), premiers rangs guerrier 7/17, action native 73 réduction AC de 8/17, durée non renforcée 20 s, état 1, résistance SubDispelIndex4. Etat partagé, projection dégâts physiques normaux/compétences, visibilité et retrait; garde DemandType/TwoHand pour cette famille seulement. 540 World attendus, [CI 49419536445](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49419536445) success. Bone Slicer et empowerment non raccordés; client réel non validé.
+
+- P1-22d : préparation Bone Slicer, ordonnanceur à cadence modifiable pour les nouveaux swings, impacts engagés et échéance de lancement conservés. File ordonnée par échéance puis ordre de lancement, borne 64 avec report du lancement au lieu de dépasser la capacité. Taux natif SeverBone +300/+350 sur 1000. API map hors tick, aucun producteur actif ni changement de cadence en jeu à ce lot. 38 MobStrike / 20 MobTiming attendus ; CI-full demandée. Raccordement état, skill et animation à poursuivre.
 
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.

@@ -134,6 +134,15 @@ public sealed class MapCombatSimulation
         owned.Add(actor);
         settledEmpty = false;
     }
+    // Trusted map owner, outside a simulation tick. The next launch uses
+    // this timing; existing hits and their deadlines remain committed.
+    public bool SetMobStrikeTiming(int id,MobStrikeTiming timing)
+    {
+        OutsideTick();
+        if(!mobs.TryGetValue(id,out var entry)||!entry.Health.Alive)return false;
+        entry.Strike.SetTiming(timing);
+        return true;
+    }
     // Removal cancels future processing. A respawn must supply a fresh actor.
     public bool RemoveMob(int id)
     {

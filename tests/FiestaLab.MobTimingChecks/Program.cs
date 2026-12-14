@@ -74,8 +74,13 @@ Check(Tick(map,3)==MobStrikeEvent.Impact,"impact at three tenths");
 Check(Tick(map,17)==MobStrikeEvent.None && Tick(map,18)==MobStrikeEvent.Started && Tick(map,21)==MobStrikeEvent.Impact,"next swing at eighteen tenths");
 var old=Map(false);old.Roster.Add(p,5,0,10000);old.Spawn(1,"Fixture",new(0,0));
 Check(Tick(old,0)==MobStrikeEvent.Started && Tick(old,1)==MobStrikeEvent.Impact && Tick(old,5)==MobStrikeEvent.Started,"legacy host timing unchanged");
+// Bone Slicer action 21 adds to the native neutral rate of 1000.
+var boneRate=MobTimingProfiles.ComputeNormalPhysical(w,1300);
+Check(boneRate.SwingTenths==13&&boneRate.HitTenths==3&&boneRate.DelayTenths==10&&boneRate.IntervalTenths==23&&
+    MobTimingProfiles.Create(w,1350)==new MobStrikeTiming(4,23),
+    "original timing calculator uses additive SeverBone rates with integer truncation");
 Console.WriteLine($"{count} mob timing checks passed");
-if(count!=19) throw new Exception("Unexpected check count");
+if(count!=20) throw new Exception("Unexpected check count");
 sealed class OpenNavigation:IMobNavigation
 {
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;

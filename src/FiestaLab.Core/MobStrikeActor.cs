@@ -181,14 +181,15 @@ public readonly record struct MobStrikeTick(MobActorTick Motion, MobStrikeEvent 
 public sealed class MobStrikeActor
 {
     private readonly MobActor actor;
-    private readonly MobStrikeTiming timing;
+    private MobStrikeTiming timing;
     private readonly IMobStrikeDamage damage;
     private TargetIdentity? pending;
     private long due, nextStart, pendingAdmission;
     private MobStrikeResolution pendingDamage;
     private readonly MobImpactPolicy impactPolicy;
     private readonly record struct QueuedHit(TargetIdentity Victim, long Admission, long Due, MobStrikeResolution Resolution);
-    private Queue<QueuedHit>? queued;
+    private PriorityQueue<QueuedHit,(long Due,long LaunchOrder)>? queued;
+    private long launchOrder;
     public int PendingCount => impactPolicy == MobImpactPolicy.QueuedCommitted ? queued?.Count ?? 0 : pending is null ? 0 : 1;
     internal bool IsQuiescent => PendingCount == 0 && actor.IsQuiescent;
     public MobStrikeActor(MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
@@ -196,12 +197,19 @@ public sealed class MobStrikeActor
         this.actor = actor ?? throw new ArgumentNullException(nameof(actor));
         this.damage = damage ?? throw new ArgumentNullException(nameof(damage));
         if (!Enum.IsDefined(impactPolicy)) throw new ArgumentOutOfRangeException(nameof(impactPolicy));
-        if (impactPolicy == MobImpactPolicy.QueuedCommitted
-            ? !timing.SupportsQueuedImpacts
-            : timing.WindupTenths < 0 || timing.PeriodTenths <= timing.WindupTenths)
-            throw new ArgumentException("Invalid strike timing");
-        this.timing = timing;
         this.impactPolicy = impactPolicy;
+        SetTiming(timing);
+    }
+
+    // Only future launches read this timing. Do not recalculate already
+    // committed due times or the attack deadline reserved at their launch.
+    public void SetTiming(MobStrikeTiming next)
+    {
+        if (impactPolicy == MobImpactPolicy.QueuedCommitted
+            ? !next.SupportsQueuedImpacts
+            : next.WindupTenths < 0 || next.PeriodTenths <= next.WindupTenths)
+            throw new ArgumentException("Invalid strike timing");
+        timing=next;
     }
 
     public MobStrikeTick Tick(MapCombatRoster roster, MapTargetIndex index, IMobTargeting selector,
@@ -279,10 +287,11 @@ public sealed class MobStrikeActor
         List<MobStrikeOutcome>? events = null;
         void Record(MobStrikeEvent kind,TargetIdentity id,int value=0,bool shieldBlocked=false)
             => (events ??= new()).Add(new MobStrikeOutcome(kind,id,value){ShieldBlocked=shieldBlocked});
-        // FIFO order is guaranteed by fixed windup and strictly increasing launch times.
+        // A later swing can land before an older one after a timing change.
+        // Drain by original due time, then launch order for equal deadlines.
         // On death discard even not-yet-due hits (local conservative policy).
         // Other victim validity is evaluated at impact, including the map admission token.
-        while (queued is not null && queued.TryPeek(out var hit) && (!alive || hit.Due <= nowTenths))
+        while (queued is not null && queued.TryPeek(out var hit,out _) && (!alive || hit.Due <= nowTenths))
         {
             queued.Dequeue();
             if (!alive || roster.Find(hit.Victim) is not TargetCandidate current ||
@@ -293,17 +302,21 @@ public sealed class MobStrikeActor
         }
         // At most one new swing per tick: never synthesize missed launches after a clock gap.
         // Due impacts precede the new launch, which rechecks the live roster after lethal hits.
-        if (alive && nowTenths >= nextStart && motion.Decision.Target is TargetIdentity id && canLaunch(id))
+        // A timing transition may temporarily combine older long windups
+        // with a shorter cadence. Defer a new queued launch at capacity.
+        if (alive && nowTenths >= nextStart &&
+            (timing.WindupTenths==0||(queued?.Count??0)<MobStrikeTiming.MaxQueuedImpacts) &&
+            motion.Decision.Target is TargetIdentity id && canLaunch(id))
         {
-            if (timing.WindupTenths != 0 && (queued?.Count ?? 0) >= MobStrikeTiming.MaxQueuedImpacts)
-                throw new InvalidOperationException("Queued strike capacity invariant");
             var value=Resolve(id);
             nextStart = (long)nowTenths + timing.PeriodTenths;
             if (timing.WindupTenths == 0)
                 Record(MobStrikeEvent.Impact,id,ApplyImpact(roster,id,value.Damage,nowTenths),value.ShieldBlocked);
             else
             {
-                (queued ??= new()).Enqueue(new(id,roster.Admission(id),(long)nowTenths+timing.WindupTenths,value));
+                long deadline=(long)nowTenths+timing.WindupTenths;
+                (queued ??= new()).Enqueue(new(id,roster.Admission(id),deadline,value),
+                    (deadline,checked(++launchOrder)));
                 Record(MobStrikeEvent.Started,id);
             }
         }
