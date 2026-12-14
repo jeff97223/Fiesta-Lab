@@ -1508,6 +1508,18 @@ try
         !dotState.TryApply(bleedProfile,dotCaster,300)&&dotState.Advance(301)==802&&
         dotState.Advance(550)==0&&dotState.Active is null,
         "clock gap executes at most one pulse per frame, weaker refresh rejected and expiry wins");
+    // Zone.c aeo_Set 10374–10416: Duplicate=0 rejects lower
+    // strength, but equal strength replaces caster and refreshes the deadline.
+    var refreshedDot=new MobBleedState();
+    var replacementCaster=new TargetIdentity(772,1);
+    Check(refreshedDot.TryApply(bleedProfile,dotCaster,100)&&refreshedDot.Advance(101)==11&&
+        refreshedDot.TryApply(bleedProfile,replacementCaster,105)&&refreshedDot.Caster==replacementCaster&&
+        refreshedDot.Active is {StartedAt:105,ExpiresAt:355}&&
+        refreshedDot.Advance(105)==0&&refreshedDot.Advance(106)==11,
+        "equal-strength native DOT refresh replaces caster and resets pulse deadline");
+    Check(!refreshedDot.TryApply(pury!.Bleed!,dotCaster,107)&&
+        refreshedDot.Caster==replacementCaster&&refreshedDot.Active is {StateIndex:55,ExpiresAt:355},
+        "one periodic-state instance cannot be overwritten by a distinct native family");
     // This scenario now includes four direct strikes. Keep its target alive
     // for the coexistence assertions, independently of the IceBolt fixture.
     var bleedInfo=Info(0,"SpellFixture",100000);bleedInfo["Level"]=1u;
@@ -1630,9 +1642,8 @@ try
     Check(secondBone is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,HpOrder:6,SkillStatus:SkillStatusOutcome.Resisted}}&&
         bleedDraws.Count==0&&bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is {ExpiresAt:250},
         "resisted repeat deals direct damage without refreshing the active bleed");
-    // Run enough native pulses to reach the nonlethal floor, without a
-    // synthetic damage multiplier. Use the high-rank profile for the
-    // independent state test above; the production skill remains rank one.
+    // Expiration before any overdue pulse; the independent Core fixture
+    // covers the actual nonlethal HP floor. The production skill remains rank one.
     Check(bleedWorld.Tick(250).Single().PeriodicHits.Count==0&&
         bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is null&&
         bleedMap!.Health(1).Alive,"expiry suppresses overdue pulses even after a clock gap");
@@ -3794,7 +3805,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=522) throw new Exception("Unexpected check count");
+if(count!=524) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

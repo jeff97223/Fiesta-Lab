@@ -76,8 +76,33 @@ Check(orderedKill.HpOrder==7&&ordered.ReserveTargetHpOrder(1)==1&&ordered.Health
 for(int i=1;i<ushort.MaxValue;i++)ordered.ReserveTargetHpOrder(1);
 Check(ordered.ReserveTargetHpOrder(1)==0&&ordered.ReserveTargetHpOrder(1)==1,
     "native WORD order wraps through zero");
+// Zone.c sasa_GetDamage (11125–11143) and sasa_Routine (12677–12688):
+// action 27 cannot remove the last HP; zero damage emits no impact.
+var floor=Map(4);
+floor.Roster.Add(a,100,0,1000);
+int rewardRolls=0;
+floor.AddMob(1,Actor(4),new(0,5),new ConstantDamage(0),maxHp:12,
+    reward:new MapMobReward(30,false){RollItems=_=>{rewardRolls++;return new[]{new MapItemReward(1,1)};}});
+var floorFirst=floor.ApplyNonlethalPeriodicDamage(1,a,55,8,0);
+Check(floorFirst is {AppliedDamage:8,HpOrder:1,Health:{Hp:4}}&&
+    floor.Roster.Progress(a).Experience==0&&rewardRolls==0,
+    "periodic damage before the floor never grants XP or rolls loot");
+floor.Roster.Remove(a);
+floor.Roster.Add(b,100,0,1000);
+var floorSecond=floor.ApplyNonlethalPeriodicDamage(1,a,51,11,1);
+Check(floorSecond is {AppliedDamage:3,HpOrder:2,Health:{Hp:1}}&&
+    floor.Health(1).Alive&&floor.Roster.Progress(b).Experience==0&&rewardRolls==0,
+    "old caster generation may leave; another DOT clamps to one HP without reward");
+Check(floor.ApplyNonlethalPeriodicDamage(1,a,55,11,1)==null&&
+    floor.ApplyNonlethalPeriodicDamage(1,b,51,11,1)==null&&
+    floor.ReserveTargetHpOrder(1)==3&&rewardRolls==0,
+    "periodic pulses at one HP do not allocate orders or roll rewards");
+var floorKill=floor.ApplyPlayerHit(1,b,1,1000,2);
+Check(floorKill is {Killed:true,HpOrder:4,ExperienceAwarded:30,DropId:not null}&&
+    floor.Roster.Progress(b).Experience==30&&rewardRolls==1,
+    "only the subsequent lethal strike awards XP and rolls loot once");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 24) throw new Exception("Unexpected check count");
+if (count != 28) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {
