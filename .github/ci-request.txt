@@ -376,3 +376,5 @@ P1-20b-resistance | full | 2026-12-14 | native dispel selector, separate resisti
 P1-20c-mob-resistance | full | 2026-12-14 | load original MobResist profiles and exact ResIndex joins
 
 P1-20d-icebolt | full | 2026-12-14 | original IceBolt slow, resistance, movement and sight projection
+
+P1-20d-visibility | world | 2026-12-14 | two loaded observer sessions, active state synchronization and expiry

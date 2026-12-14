@@ -1149,6 +1149,36 @@ try
     if(iceRoster.Connect(977,1,0,297,out var iceEntry)!=Outcome.Ok||iceEntry is null)
         throw new InvalidDataException("Missing IceBolt route");
     var iceRoute=iceEntry.Value;
+    // Two loaded sessions use the same authoritative map, but independent
+    // advertised-object caches. Neither observer is in the passive mob's
+    // detection/attack radius; the original caster remains its hate target.
+    var iceObserverTransfers=new WorldTransferStore();
+    var iceObserverManager=new WorldSessions(iceObserverTransfers,iceRoster,1);
+    var iceObserverSkills=await StarterSkillCatalog.LoadAsync(Path.Combine(fixtureDirectory,"ActiveSkill.shn"),
+        Path.Combine(fixtureDirectory,"PassiveSkill.shn"));
+    var iceObserverStats=classCatalog.Find(16,1)??throw new InvalidDataException("Missing observer stats");
+    WorldSessions.Session OpenIceObserver(long account,int character,string name)
+    {
+        if(iceRoster.Create(account,1,0,character,name,1,new(700,0),iceObserverStats.MaxHp,
+            basicAppearance with {Class=16},mageKit)!=Outcome.Ok)
+            throw new InvalidDataException("Missing IceBolt observer character");
+        var viewer=iceObserverManager.Open(iceObserverTransfers.Issue(new WorldTransferIdentity(account,name,1)),name)
+            ??throw new InvalidDataException("Missing observer session");
+        var reservation=viewer.PrepareZoneEntry(0)??throw new InvalidDataException("Missing observer reservation");
+        if(viewer.RedeemZoneEntry(reservation,1,out var observerRoute)!=Outcome.Ok||observerRoute is null)
+            throw new InvalidDataException("Missing observer route");
+        _=viewer.PrepareInitialZoneBurst(_=>"RouN",iceObserverSkills,
+            cell=>Na2016PlainStarterAttributes.Resolve(starterCatalog,cell));
+        if(!viewer.MarkZoneLoadSent(observerRoute.Value)||
+            !viewer.CompleteZoneLoad(new FiestaLibReloaded.Networking.FiestaPacket(0x1803,Array.Empty<byte>())))
+            throw new InvalidDataException("Missing loaded observer");
+        return viewer;
+    }
+    var iceEarlyObserver=OpenIceObserver(978,298,"IceViewOne");
+    var iceEarlySight=iceEarlyObserver.SyncMobSight(1000);
+    Check(iceEarlySight.Count==1&&iceEarlySight[0].Opcode==0x1C09&&iceEarlySight[0].Payload.Span[0]==1,
+        "IceBolt early observer advertises a living mob without a status");
+    ushort icePublicHandle=BinaryPrimitives.ReadUInt16LittleEndian(iceEarlySight[0].Payload.Span[1..]);
     int iceSp=iceRoster.CaptureOwned(977,1,iceRoute)!.Value.Spirit!.Value.Current;
     Check(iceRoster.CastOwnedSkill(977,1,iceRoute,6020,1,0) is {Outcome:Outcome.Ok,Hit:null}&&
         iceRoster.CompleteOwnedSkill(977,1,iceRoute,2)==null&&iceDraws.Count==4,
@@ -1164,6 +1194,22 @@ try
     Check(icePackets.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C09,0x2427,0x1C18})&&
         icePackets[2].Payload.Span[2]==78&&iceDamage.Payload.Span[7]==0x21,
         "newly visible slowed mob gets native state packets and skill enchant flag");
+    var iceEarlyEffect=iceEarlyObserver.SyncMobSight(1000);
+    Check(iceEarlyEffect.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x2427,0x1C18})&&
+        iceEarlyEffect.All(p=>BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==icePublicHandle&&
+            BinaryPrimitives.ReadInt32LittleEndian(p.Payload.Span[2..])==78)&&
+        BinaryPrimitives.ReadUInt32LittleEndian(iceEarlyEffect[1].Payload.Span[6..])==10000&&
+        BinaryPrimitives.ReadUInt32LittleEndian(iceEarlyEffect[1].Payload.Span[10..])==1&&
+        iceEarlyObserver.SyncMobSight(1000).Count==0,
+        "already visible mob receives one differential IceBolt state update per viewer");
+    var iceLateObserver=OpenIceObserver(979,299,"IceViewTwo");
+    var iceLateSight=iceLateObserver.SyncMobSight(1000);
+    Check(iceLateSight.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C09,0x2427,0x1C18})&&
+        BinaryPrimitives.ReadUInt16LittleEndian(iceLateSight[0].Payload.Span[1..])==icePublicHandle&&
+        iceLateSight[1].Payload.Span.SequenceEqual(iceEarlyEffect[0].Payload.Span)&&
+        iceLateSight[2].Payload.Span.SequenceEqual(iceEarlyEffect[1].Payload.Span)&&
+        iceLateObserver.SyncMobSight(1000).Count==0,
+        "new observer sees the same active mob state without reapplying it or duplicating packets");
     iceWorld.Tick(4);iceWorld.Tick(5);
     Check(iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single().Position.X==17,
         "15 percent slow scales run steps with fractional carry, not integer permanent rounding");
@@ -1173,6 +1219,15 @@ try
     var afterIceExpiry=iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single();
     Check(beforeIceExpiry.SlowRemainingTicks==1&&afterIceExpiry.Slow is null&&
         afterIceExpiry.Position.X-beforeIceExpiry.Position.X==10,"IceBolt expiry restores full movement rate");
+    var iceEarlyReset=iceEarlyObserver.SyncMobSight(1000).Where(p=>p.Opcode==0x2428).ToArray();
+    var iceLateReset=iceLateObserver.SyncMobSight(1000).Where(p=>p.Opcode==0x2428).ToArray();
+    Check(iceEarlyReset.Length==1&&iceLateReset.Length==1&&
+        BinaryPrimitives.ReadUInt16LittleEndian(iceEarlyReset[0].Payload.Span)==icePublicHandle&&
+        BinaryPrimitives.ReadInt32LittleEndian(iceEarlyReset[0].Payload.Span[2..])==78&&
+        iceEarlyReset[0].Payload.Span.SequenceEqual(iceLateReset[0].Payload.Span)&&
+        !iceEarlyObserver.SyncMobSight(1000).Any(p=>p.Opcode is 0x2427 or 0x2428 or 0x1C18)&&
+        !iceLateObserver.SyncMobSight(1000).Any(p=>p.Opcode is 0x2427 or 0x2428 or 0x1C18),
+        "both loaded observers receive exactly one authoritative IceBolt expiration reset");
     var iceAgain=iceRoster.CastOwnedSkill(977,1,iceRoute,6020,1,153);
     var iceResisted=iceRoster.CompleteOwnedSkill(977,1,iceRoute,156);
     Check(iceAgain.Outcome==Outcome.Ok&&iceResisted is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Resisted}}&&
@@ -3540,7 +3595,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=496) throw new Exception("Unexpected check count");
+if(count!=500) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
