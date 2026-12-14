@@ -292,3 +292,5 @@ P1-11a-fix | full | 2026-12-13 | preserve excluded non-combat regen timing
 P1-11b | full | 2026-12-13 | original return gates and explicit population diagnostics
 
 P1-12a | full | 2026-12-13 | packaged play data diagnostics and client test checklist
+
+Chantier-13a | full | 2026-12-13 | native normal magical profiles and timing

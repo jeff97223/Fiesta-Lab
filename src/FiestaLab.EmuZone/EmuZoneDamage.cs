@@ -22,6 +22,21 @@ public readonly record struct PhysicalDefenseProfile(int Level, int Constitution
     public int FreeEvasion { get; init; }
 }
 
+public readonly record struct MagicalAttackProfile(int Level,int Intelligence,int Minimum,int Maximum)
+{
+    public int Dexterity { get; init; }
+    public int Aim { get; init; }
+    public int FreeDamage { get; init; }
+    public int FreeAim { get; init; }
+}
+public readonly record struct MagicalDefenseProfile(int Level,int MentalPower,int Resistance)
+{
+    public int Dexterity { get; init; }
+    public int Evasion { get; init; }
+    public int FreeArmour { get; init; }
+    public int FreeEvasion { get; init; }
+}
+
 public sealed class EmuZoneDamage : IAttackDamage
 {
     private readonly Func<int, PhysicalAttackProfile> attacks;
@@ -98,6 +113,31 @@ public sealed class EmuZoneDamage : IAttackDamage
         return DamageCalculator.ResolveDamage(source,target,
             new AttackModifiers {RollPermille=damageRoll,ForceCritical=false,Skill=skill,
                 AttackerFreeStat=a.FreeDamage,DefenderFreeStat=d.FreeArmour},rule:EngagementRule.PhysicalSkill);
+    }
+
+    // Ordinary magic uses the separate native NormalMA rule, not a skill
+    // with an invented coefficient. Neutral equipment/status subset only:
+    // shield rolls, moving-condition modifiers and criticals remain outside.
+    public static int ResolveNormalMagic(MagicalAttackProfile a,MagicalDefenseProfile d,int accuracyRoll,int damageRoll)
+    {
+        if(accuracyRoll is <0 or >999 || damageRoll is <0 or >1000 ||
+            a.Level<=0 || d.Level<=0 || a.Intelligence<0 || a.Minimum<0 || a.Maximum<a.Minimum ||
+            d.MentalPower<0 || d.Resistance<0 || a.Dexterity<0 || d.Dexterity<0 ||
+            a.Aim<0 || d.Evasion<0 || a.FreeDamage<0 || d.FreeArmour<0 || a.FreeAim<0 || d.FreeEvasion<0)
+            throw new ArgumentException("Invalid normal magic profile or roll");
+        var source=Combatant.FromBaseStats(a.Level,[new(Stat.Int,a.Intelligence),new(Stat.Dex,a.Dexterity),new(Stat.TH,a.Aim)]);
+        var item=source.Parameters.Plus(StatModifier.Item);
+        item[Stat.MAmin]=a.Minimum;
+        item[Stat.MAmax]=a.Maximum;
+        var target=Combatant.FromBaseStats(d.Level,[new(Stat.Men,d.MentalPower),new(Stat.MR,d.Resistance),
+            new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        // Native NormalMA::roe_HitRate reads TH/TB with the ordinary 850 factor.
+        if(accuracyRoll>=DamageCalculator.HitRate(new FreeAccuracyCombatant(source,a.FreeAim,0),
+            new FreeAccuracyCombatant(target,0,d.FreeEvasion))) return 0;
+        return DamageCalculator.ResolveDamage(source,target,
+            new AttackModifiers {RollPermille=damageRoll,ForceCritical=false,
+                AttackerFreeStat=a.FreeDamage,DefenderFreeStat=d.FreeArmour},
+            rule:EngagementRule.NormalMagic);
     }
 
     // NA2016 normal physical branch: 850 * TH/TB before special modifiers.

@@ -28,6 +28,10 @@ Check(Reject(()=>MobTimingProfiles.Create(W(1000,0,1000,1000))),"hit equal to pe
 Check(Reject(()=>MobTimingProfiles.Create(w with { HitType=1 })) && Reject(()=>MobTimingProfiles.Create(w with { Skill="Spell" })),"magic and skill rows rejected");
 Check(Reject(()=>MobTimingProfiles.Create(w with { AttackSpeed=65536 })) && Reject(()=>MobTimingProfiles.Create(w,-1)),"unsupported input bounded");
 Check(Reject(()=>MobTimingProfiles.Create(w with { Index=1 })),"no later weapon row fallback");
+Check(MobTimingProfiles.CreateMagical(w with {HitType=1})==new MobStrikeTiming(3,18) &&
+    Reject(()=>MobTimingProfiles.CreateMagical(w)) &&
+    Reject(()=>MobTimingProfiles.CreateMagical(w with {HitType=1,Skill="Spell"})),
+    "normal magic shares native timing without accepting physical or skill rows");
 
 TableEntry Table(string name, params Dictionary<string,object?>[] rows) => new()
 {
@@ -71,7 +75,7 @@ Check(Tick(map,17)==MobStrikeEvent.None && Tick(map,18)==MobStrikeEvent.Started 
 var old=Map(false);old.Roster.Add(p,5,0,10000);old.Spawn(1,"Fixture",new(0,0));
 Check(Tick(old,0)==MobStrikeEvent.Started && Tick(old,1)==MobStrikeEvent.Impact && Tick(old,5)==MobStrikeEvent.Started,"legacy host timing unchanged");
 Console.WriteLine($"{count} mob timing checks passed");
-if(count!=18) throw new Exception("Unexpected check count");
+if(count!=19) throw new Exception("Unexpected check count");
 sealed class OpenNavigation:IMobNavigation
 {
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;

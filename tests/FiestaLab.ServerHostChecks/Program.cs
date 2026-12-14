@@ -165,6 +165,34 @@ try
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
         9110,9011,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var rt = two.Runtime;
+    var nativeFly=rt.Data.Mobs.Get("Ec_PhinoFlie");
+    var nativeBigFly=rt.Data.Mobs.Get("BigPhinoFlie");
+    var nativeBook=rt.Data.Mobs.Get("Ec_ArchMageBook");
+    var flyWeapon=rt.Data.Weapons.NormalAgainstPlayer(nativeFly.Name) ?? throw new Exception("Missing original fly attack");
+    var bigFlyWeapon=rt.Data.Weapons.NormalAgainstPlayer(nativeBigFly.Name) ?? throw new Exception("Missing original big fly attack");
+    var bookWeapon=rt.Data.Weapons.NormalAgainstPlayer(nativeBook.Name) ?? throw new Exception("Missing original book attack");
+    Check(nativeFly.Intelligence==60 && nativeFly.Dexterity==24 &&
+        flyWeapon is {HitType:1,MinMagical:45,MaxMagical:69,PhysicalHit:48,MagicalHit:0,Range:300,StatusRate:0} &&
+        MobMagicalStrikeProfiles.Create(nativeFly,flyWeapon)==new MagicalAttackProfile(nativeFly.Level,60,45,69){Dexterity=24,Aim=48} &&
+        MobTimingProfiles.CreateMagical(flyWeapon)==new MobStrikeTiming(6,26),
+        "native Ec_PhinoFlie magic attributes and ordinary timing");
+    Check(nativeBigFly.Intelligence==17 &&
+        bigFlyWeapon is {HitType:1,MinMagical:93,MaxMagical:143,PhysicalHit:81,Range:10,StatusRate:0} &&
+        MobTimingProfiles.CreateMagical(bigFlyWeapon)==new MobStrikeTiming(6,25),
+        "native BigPhinoFlie magical melee range and timing");
+    bool curseRejected=false;
+    try{_ = MobMagicalStrikeProfiles.Create(nativeBook,bookWeapon);}
+    catch(ArgumentException){curseRejected=true;}
+    Check(nativeBook.Intelligence==228 && bookWeapon is {HitType:1,StatusName:"StaArchMageBookCurse",StatusStrength:1,StatusRate:10} &&
+        curseRejected && MobTimingProfiles.CreateMagical(bookWeapon)==new MobStrikeTiming(7,25),
+        "native book curse retained, not silently reduced to pure magic");
+    var normalMagic=MobMagicalStrikeProfiles.Create(nativeFly,flyWeapon);
+    var neutralMagicDefense=new MagicalDefenseProfile(nativeFly.Level,1,0){Dexterity=0,Evasion=0};
+    int magicHit=EmuZoneDamage.ResolveNormalMagic(normalMagic,neutralMagicDefense,0,500);
+    Check(magicHit>0 &&
+        EmuZoneDamage.ResolveNormalMagic(normalMagic,neutralMagicDefense with {Resistance=1000},0,500)<magicHit &&
+        EmuZoneDamage.ResolveNormalMagic(normalMagic,neutralMagicDefense with {Evasion=10000},999,500)==0,
+        "normal magic resolver consumes resistance and TH/TB rather than physical armour");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -784,7 +812,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 195) throw new InvalidOperationException("Unexpected check count");
+    if (count != 199) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
