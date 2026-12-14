@@ -1392,10 +1392,11 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current==beforeSp-skill.Sp,ct),
             "dressed Mage's real skill impact and SP mutation occur once; the other TCP client observes the same public combat packet");
         // Real actor TCP regression: grant by native InxName, drop a partial
-        // lot, pick it back up, drop the newly picked cell, then keep playing.
+        // lot, merge the pickup into a fitting stack, then drop again and
+        // independently exercise a whole-cell drop before bag relocation.
         var catalog=runtime.Data.InventoryItems??throw new InvalidDataException("Missing original item catalog");
         var potion=new[]{catalog.FindByIndex("BestLowSpPotion"),catalog.FindByIndex("BestLowHpPotion"),catalog.Find(3500)}
-            .FirstOrDefault(d=>d is {MaxLot:>=2}&&catalog.CanDrop(d.Id)&&
+            .FirstOrDefault(d=>d is {MaxLot:>=2}&&PlainMerchantItem.IsStack(d)&&catalog.CanDrop(d.Id)&&
                 runtime.Settings.Attributes(new InitialItemCell(9,0,d.Id,2)) is not null)
             ??throw new InvalidDataException("No droppable native potion fixture");
         byte[] CommandBody(string command)
@@ -1474,37 +1475,60 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             durableStore.Load(idA)?.Inventory is {} durableAfterDrop&&PotionLot(durableAfterDrop)==initialLot+2,
             "partial lot is saved once and both TCP peers see the player-origin drop at authoritative XY");
         byte[] handleBytes=new byte[2];BinaryPrimitives.WriteUInt16LittleEndian(handleBytes,droppedHandle);
+        var pickupTarget=(await Bag(ownerA,idA)).Cells.Where(c=>c.Box==9&&c.ItemId==potion.Id&&
+            c.Lot<potion.MaxLot!.Value).OrderBy(c=>c.Slot).First();
+        ushort expectedMergeAddress=new ZoneItemAddress(9,pickupTarget.Slot).Packed;
         await Send(za,0x3009,handleBytes);
         var pickedDelta=await Until(za,IsItemCell);
-        ushort pickedAddress=BinaryPrimitives.ReadUInt16LittleEndian(pickedDelta.Payload.Span[2..]);
+        ushort mergedAddress=BinaryPrimitives.ReadUInt16LittleEndian(pickedDelta.Payload.Span[2..]);
         var picked=await Until(za,p=>p.Opcode==0x300A);
         Check(BinaryPrimitives.ReadUInt16LittleEndian(picked.Payload.Span[6..])==0x341&&
             BinaryPrimitives.ReadUInt32LittleEndian(picked.Payload.Span[2..])==1&&
-            PotionLot(await Bag(ownerA,idA))==initialLot+3,
-            "player-origin item can be picked up exactly once with the native lot");
+            mergedAddress==expectedMergeAddress&&pickedDelta.Payload.Span[^1]==pickupTarget.Lot+1&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+3&&
+            durableStore.Load(idA)?.Inventory is {} mergedPickupSaved&&
+            mergedPickupSaved.Cells.Single(c=>c.Box==9&&c.Slot==pickupTarget.Slot).Lot==pickupTarget.Lot+1&&
+            PotionLot(await Bag(ownerB,idB))==otherInitial,
+            "actor TCP pickup merges the first fitting stack, acknowledges actual lot, persists and preserves other bag");
         await Send(za,0x3009,handleBytes);
         var duplicate=await Until(za,p=>p.Opcode==0x300A);
         Check(BinaryPrimitives.ReadUInt16LittleEndian(duplicate.Payload.Span[6..])==0x34B&&
             PotionLot(await Bag(ownerA,idA))==initialLot+3,
             "stale player-drop handle cannot duplicate the item");
-        // Exact reported sequence: 3009 then 3007 on the newly picked slot.
-        await Send(za,0x3007,DropBody(pickedAddress,1));
+        // Exact reported sequence: 3009 then 3007 on the updated slot.
+        await Send(za,0x3007,DropBody(mergedAddress,1));
         await Until(za,p=>p.Opcode==0x3C01);
-        if(await DropAck()!=0x301)throw new InvalidDataException("Full drop request refused");
+        if(await DropAck()!=0x301)throw new InvalidDataException("Merged drop request refused");
         await Send(za,0x3C02,new byte[]{1});
         var cancelledDrop=await Until(za,p=>p.Opcode==0x3025);
         Check(cancelledDrop.Payload.Span.SequenceEqual(new byte[]{0x29,0x18})&&
             PotionLot(await Bag(ownerA,idA))==initialLot+3,
-            "3007 after pickup is handled and native cancellation keeps the full cell");
+            "3007 after merged pickup is handled and native cancellation keeps the cell");
+        await Send(za,0x3007,DropBody(mergedAddress,1));
+        await Until(za,p=>p.Opcode==0x3C01);
+        if(await DropAck()!=0x301)throw new InvalidDataException("Repeated merged drop request refused");
+        await Send(za,0x3C02,new byte[]{0});
+        var reducedPickup=await Until(za,p=>IsItemCell(p)&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..])==mergedAddress);
+        Check(reducedPickup.Payload.Span[^1]==pickupTarget.Lot&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+2,
+            "confirmed drop restores the pre-pickup stack without clearing it");
+        // Preserve the prior whole-cell drop check and a separate empty
+        // address for the split tests; GM grants still allocate a new cell.
+        await Send(za,0x2001,CommandBody("&makeitem "+potion.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var separateGrant=await Until(za,IsItemCell);
+        ushort pickedAddress=BinaryPrimitives.ReadUInt16LittleEndian(separateGrant.Payload.Span[2..]);
+        if(pickedAddress==originalAddress||pickedAddress==numericAddress||pickedAddress==mergedAddress)
+            throw new InvalidDataException("Separate whole-cell drop fixture did not allocate a new cell");
         await Send(za,0x3007,DropBody(pickedAddress,1));
         await Until(za,p=>p.Opcode==0x3C01);
-        if(await DropAck()!=0x301)throw new InvalidDataException("Repeated full drop request refused");
+        if(await DropAck()!=0x301)throw new InvalidDataException("Whole-cell drop request refused");
         await Send(za,0x3C02,new byte[]{0});
         var cleared=await Until(za,p=>p.Opcode==0x3001&&p.Payload.Length==6&&
             BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..])==pickedAddress&&
             BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..])==ushort.MaxValue);
         Check(cleared.Payload.Length==6&&PotionLot(await Bag(ownerA,idA))==initialLot+2,
-            "confirmed whole-cell drop clears the exact picked inventory slot");
+            "confirmed whole-cell drop clears the exact separate inventory slot");
         // P1-14: actor-owned bag operations, with exact wire deltas and
         // immediate durable snapshot. Both clients remain connected.
         int SlotLot(CharacterInventory bag,ushort address)=>bag.Cells.SingleOrDefault(c=>
