@@ -330,6 +330,8 @@ public static class ZoneGameplayTransport
                         if (inventorySettings is not null)
                             foreach (var response in session.SyncItemSight(sightRadius))
                                 await zone.WritePacketAsync(response, token);
+                        foreach(var response in session.SyncOwnedCurse())
+                            await zone.WritePacketAsync(response,token);
                         // Persistence observes the completed tick, including player actions.
                         afterWorldTick?.Invoke();
                     }

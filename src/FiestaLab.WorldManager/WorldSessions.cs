@@ -55,6 +55,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private readonly Dictionary<int, byte> mobSwingIndices = new();
         private ushort playerHpOrder;
         private bool deathMenuSent;
+        private readonly ZoneOwnedCurseProjection curseProjection=new();
         private int lastMobFrame = -1;
         private bool normalAttackActive;
         private ZoneObjectSkillRequest? pendingSkillRequest;
@@ -405,6 +406,15 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             catch (InvalidDataException) { return false; }
             loadCompleted = true;
             return true;
+        }
+
+        // Read authoritative state after completed admission or a serial gameplay tick.
+        public IReadOnlyList<FiestaPacket> SyncOwnedCurse(bool initial=false)
+        {
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                owner.Roster.CaptureOwned(AccountId,WorldNumber,route) is not {} state)
+                return Array.Empty<FiestaPacket>();
+            return curseProjection.Sync(route,state.TbCurse,state.TbCurseRemainingTicks,initial);
         }
 
         // Trusted Zone host only: initial sight exchange after accepted client completion.

@@ -308,3 +308,5 @@ Chantier-13c2c1 | full | 2026-12-14 | native abnormal state save policies and re
 Chantier-13c2c2 | full | 2026-12-14 | combat character curse ownership save and lifecycle
 
 Chantier-13c2d | full | 2026-12-14 | native abnormal TB layer for ordinary combat accuracy
+
+Chantier-13c2e1 | full | 2026-12-14 | native abnormal state packets and owner projection

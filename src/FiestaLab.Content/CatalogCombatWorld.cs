@@ -33,6 +33,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public CharacterFreeStats FreeStats { get; init; }
     public FreeStatEffects FreeEffects { get; init; }
     public ActiveTbCurse? TbCurse { get; init; }
+    public long TbCurseRemainingTicks { get; init; }
     public byte? FreeRemaining { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
@@ -200,6 +201,7 @@ public sealed class CatalogCombatWorld
             Level = levels.TryGetValue(route.CharacterId, out byte level) ? level : null,
             FreeStats = freeStats.GetValueOrDefault(route.CharacterId),
             TbCurse = CurrentTbCurse(route.CharacterId),
+            TbCurseRemainingTicks = CurrentTbCurse(route.CharacterId) is {} curse ? curse.ExpiresAt-NowTenths : 0,
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
             Money=money.TryGetValue(route.CharacterId,out long balance)?balance:null
         };

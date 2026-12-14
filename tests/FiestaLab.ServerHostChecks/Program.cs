@@ -427,6 +427,42 @@ try
     tbProjectionWorld.Tick(3010);
     Check(tbProjectionWorld.CombatTbDelta(tbProjectionWorld.RouteOf(7)!.Value.Identity)==0,
         "expired curse contributes zero at the next resolution");
+    var nativeCurseSet=ZoneAbnormalStateCodec.Set(8000,125);
+    var nativeCurseReset=ZoneAbnormalStateCodec.Reset(8000,125);
+    Check(nativeCurseSet.Opcode==0x2427 && nativeCurseReset.Opcode==0x2428 &&
+        nativeCurseSet.Payload.Span.SequenceEqual(new byte[]{0x40,0x1f,125,0,0,0}) &&
+        nativeCurseReset.Payload.Span.SequenceEqual(nativeCurseSet.Payload.Span),
+        "native abnormal state set/reset use packed handle and four-byte index");
+    var nativeCurseInform=ZoneAbnormalStateCodec.Inform(125,301000,true);
+    var nativeCurseLogin=ZoneAbnormalStateCodec.Inform(125,301000,false);
+    Check(nativeCurseInform.Opcode==0x2429 && nativeCurseLogin.Opcode==0x242A &&
+        nativeCurseInform.Payload.Span.SequenceEqual(new byte[]{125,0,0,0,0xc8,0x97,4,0}) &&
+        nativeCurseLogin.Payload.Span.SequenceEqual(nativeCurseInform.Payload.Span),
+        "native owner inform distinguishes fresh effect and restored state");
+    var nativeCurseBrief=ZoneAbnormalStateCodec.Brief(8000,125,301000,1);
+    Check(nativeCurseBrief.Opcode==0x1c18 && nativeCurseBrief.Payload.Span.SequenceEqual(
+        new byte[]{0x40,0x1f,125,0,0,0,0xc8,0x97,4,0,1,0,0,0}),
+        "native brief state packet carries handle index time and strength");
+    Check(ZoneAbnormalStateCodec.RemainingMilliseconds(3010)==301000 &&
+        ZoneAbnormalStateCodec.RemainingMilliseconds(1)==1000 &&
+        ZoneAbnormalStateCodec.RemainingMilliseconds(11)==2000,
+        "login remaining time follows native rounded-up seconds");
+    var curseWire=new ZoneOwnedCurseProjection();
+    var curseWireRoute=new CombatRoute(7,901,new TargetIdentity(8000,1));
+    var curseWireState=new ActiveTbCurse(3507,125,1,-33,0,3010,1);
+    Check(curseWire.Sync(curseWireRoute,null,0,true).Count==0 &&
+        curseWire.Sync(curseWireRoute,curseWireState,3010).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x2429,0x1c18}) &&
+        curseWire.Sync(curseWireRoute,curseWireState,3009).Count==0,
+        "owner differential sends fresh curse once without per-tick spam");
+    var curseWireRenewed=curseWireState with {StartedAt=10,ExpiresAt=3020};
+    Check(curseWire.Sync(curseWireRoute,curseWireRenewed,3010).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x2429,0x1c18}) &&
+        curseWire.Sync(curseWireRoute,null,0).Single().Opcode==0x2428 &&
+        curseWire.Sync(curseWireRoute,null,0).Count==0,
+        "owner renewal and expiration send exactly one update/reset");
+    var curseWireNext=curseWireRoute with {MapId=902,Identity=new TargetIdentity(8000,2)};
+    Check(curseWire.Sync(curseWireNext,curseWireState,2999,true).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x242A,0x1c18}) &&
+        curseWire.Sync(curseWireNext,curseWireState,2998).Count==0,
+        "owner reload restores remaining state without fresh effect animation");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -1056,7 +1092,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 240) throw new InvalidOperationException("Unexpected check count");
+    if (count != 247) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
