@@ -1111,6 +1111,67 @@ try
         });
         w.Register(1);w.Register(2);return w;
     }
+    // Original ordinary Mage Fire Bolt scroll progression (not starter grants).
+    var fire1=combatSkillCatalog.Find(6040);
+    var fire2=combatSkillCatalog.Find(6041);
+    var fire3=combatSkillCatalog.Find(6042);
+    Check(fire1 is {IndexName:"FireBolt01",DemandLevel:5,Sp:7,Range:400,CooldownMs:5000,
+        Minimum:26,Maximum:33,HitTimeMs:133,IsPhysical:false,Slow:null,Bleed:null}&&
+        fire2 is {IndexName:"FireBolt02",DemandLevel:11,Sp:8,CooldownMs:15000,
+            Minimum:78,Maximum:99,PrerequisiteName:"FireBolt01"}&&
+        fire3 is {IndexName:"FireBolt03",DemandLevel:17,Sp:12,Minimum:128,Maximum:160,
+            PrerequisiteName:"FireBolt02"}&&
+        combatSkillCatalog.Find(6043) is null&&!mageKit.SkillIds.Contains((ushort)6040)&&
+        !combatSkillCatalog.CanUse(fire1,16,4)&&combatSkillCatalog.CanUse(fire1,16,5)&&
+        !combatSkillCatalog.CanUse(fire1,1,11),
+        "three original ordinary FireBolt ranks retain class, level, damage and cooldown");
+    var fireRoot=Path.Combine(root,"firebolt-owned");
+    var fireStore=new JsonCombatCharacterStore(fireRoot);
+    var fireWorld=SpellWorld(targetHp:100000);
+    var fireRoster=new AccountCharacterRoster(fireRoot,fireWorld,fireStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var fireStats=classCatalog.Find(16,11)??throw new InvalidDataException("Missing level 11 mage");
+    if(fireRoster.Create(986,1,0,306,"FireMage",1,new(200,0),fireStats.MaxHp,basicAppearance with {Class=16},mageKit)!=Outcome.Ok)
+        throw new InvalidDataException("Missing FireBolt character");
+    var fireSaved=fireStore.Load(306)!;
+    var fireScroll1=itemCatalog.FindByIndex("FireBolt01")??throw new InvalidDataException("Missing FireBolt01 scroll");
+    var fireScroll2=itemCatalog.FindByIndex("FireBolt02")??throw new InvalidDataException("Missing FireBolt02 scroll");
+    fireStore.Save(fireSaved with {Level=11,Experience=xpBands.At(11).PreviousExperience,
+        Hp=fireStats.MaxHp,MaxHp=fireStats.MaxHp,Spirit=new CharacterSpirit(fireStats.MaxSp,fireStats.MaxSp),
+        Inventory=new CharacterInventory(fireSaved.Inventory!.Cells.Concat(new[]{
+            new CharacterItemCell(9,20,fireScroll1.Id,1),new CharacterItemCell(9,21,fireScroll2.Id,1)}).ToArray())});
+    if(fireRoster.Connect(986,1,0,306,out var fireEntry)!=Outcome.Ok||fireEntry is null)
+        throw new InvalidDataException("Missing FireBolt route");
+    var fireRoute=fireEntry.Value;
+    int fireSp=fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Spirit!.Value.Current;
+    Check(fireRoster.CastOwnedSkill(986,1,fireRoute,6040,1,0).Outcome==Outcome.Invalid&&
+        fireRoster.CheckOwnedSkillScroll(986,1,fireRoute,21,itemCatalog,out _,out _)==0x70C&&
+        fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Spirit!.Value.Current==fireSp,
+        "FireBolt possession alone does not grant use and rank two requires rank one");
+    Check(fireRoster.LearnOwnedSkillScroll(986,1,fireRoute,20,itemCatalog,out var firstFireId)==Outcome.Ok&&firstFireId==6040&&
+        fireRoster.LearnOwnedSkillScroll(986,1,fireRoute,21,itemCatalog,out var secondFireId)==Outcome.Ok&&secondFireId==6041&&
+        fireStore.Load(306)!.LearnedSkills!.Contains((ushort)6040)&&
+        fireStore.Load(306)!.LearnedSkills!.Contains((ushort)6041)&&
+        !fireStore.Load(306)!.Inventory!.Cells.Any(c=>c.Box==9&&c.Slot is 20 or 21),
+        "original FireBolt scroll learning commits both rank ids and consumed cells");
+    if(fireRoster.Disconnect(986,1,fireRoute)!=Outcome.Ok||
+        fireRoster.Connect(986,1,0,306,out var fireRestored)!=Outcome.Ok||fireRestored is null)
+        throw new InvalidDataException("Missing reconnected FireBolt mage");
+    fireRoute=fireRestored.Value;
+    var fireResult=fireRoster.CastOwnedSkill(986,1,fireRoute,6040,1,0);
+    int fireTick=0;
+    for(int tick=1;tick<=10&&fireResult.Outcome==Outcome.Ok&&fireResult.Hit is null;tick++)
+    {
+        if(fireRoster.CompleteOwnedSkill(986,1,fireRoute,tick) is {} completion)fireResult=completion;
+        fireTick=tick;
+    }
+    Check(fireResult is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.None}}&&
+        fireWorld.Health(1,1).Hp==100000-fireResult.Hit!.Value.AppliedDamage&&
+        fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Spirit!.Value.Current==fireSp-7,
+        "learned FireBolt after reconnect resolves one magical impact and one SP payment");
+    Check(fireRoster.CastOwnedSkill(986,1,fireRoute,6040,1,fireTick).Outcome==Outcome.Cooldown&&
+        fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Spirit!.Value.Current==fireSp-7,
+        "FireBolt native cooldown refuses duplicate cast without another SP payment");
     // Real IceBolt data and an isolated owned mage, with two distinct
     // deterministic status draws at each valid authoritative impact.
     var iceSkill=combatSkillCatalog.Find(6020);
@@ -3805,7 +3866,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=524) throw new Exception("Unexpected check count");
+if(count!=529) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

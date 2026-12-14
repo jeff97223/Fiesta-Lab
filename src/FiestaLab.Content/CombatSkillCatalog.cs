@@ -102,9 +102,14 @@ public sealed class CombatSkillCatalog
         // Ownership and level still belong to the existing learning/cast path.
         bool IceBolt(int id,Dictionary<string,object?> row)=>abnormalStates is not null &&
             id is >=6020 and <=6027 && S(row,"InxName")==$"IceBolt{id-6019:00}";
+        // The three ordinary Mage FireBolt ranks use the same reviewed
+        // single-target magical path as MagicMissile. Advanced ranks remain
+        // outside this slice; no grant of scroll ownership or job change.
+        bool FireBolt(int id,Dictionary<string,object?> row)=>
+            id is >=6040 and <=6042 && S(row,"InxName")==$"FireBolt{id-6039:00}";
         var definitions = new Dictionary<ushort, InstantMagicSkill>();
         foreach (int id in wanted.Concat(activeRows.Where(pair=>archerGroups.Contains(N(pair.Value,"UseClass"))||
-                     IceBolt(pair.Key,pair.Value)).Select(pair=>pair.Key)).Distinct())
+                     IceBolt(pair.Key,pair.Value)||FireBolt(pair.Key,pair.Value)).Select(pair=>pair.Key)).Distinct())
         {
             if (!activeRows.TryGetValue(id, out var a) || !serverRows.TryGetValue(id, out var s) ||
                 !viewRows.TryGetValue(id, out var v)) continue;
@@ -113,7 +118,7 @@ public sealed class CombatSkillCatalog
             if (name != S(s, "InxName") || name != S(v, "InxName")) continue;
             bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0 && archerGroups.Contains(N(a,"UseClass"));
             bool iceBolt=IceBolt(id,a);
-            bool magical=(wanted.Contains(id)||iceBolt) && N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
+            bool magical=(wanted.Contains(id)||iceBolt||FireBolt(id,a)) && N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
             if(!physical && !magical) continue;
             var stateSlots=new[]{"A","B","C","D"}.Where(k=>S(a,"StaName"+k)!="-"&&S(a,"StaName"+k)!="").ToArray();
             MobSlowSkillEffect? slow=null;
