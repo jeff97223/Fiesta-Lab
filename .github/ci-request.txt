@@ -332,3 +332,5 @@ Chantier-13c3c1 | full | 2026-12-14 | shared simulation scheduler and determinis
 Chantier-13c3c2 | full | 2026-12-14 | shared scheduler integration and sampled tick deadline
 
 Chantier-13c3c2-fix | full | 2026-12-14 | remove shadowed discard assignment in host callback
+
+Chantier-13c3d1 | full | 2026-12-14 | bounded fair gameplay ingress mailbox
