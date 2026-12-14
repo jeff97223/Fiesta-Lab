@@ -34,3 +34,21 @@ Catalogue SQLite et exports historiques : [NA2016_SHN_Exports](https://drive.goo
 
 ### Index de symboles C/H (Drive privé)
 [Index fiesta_native_index.tsv](https://drive.google.com/file/d/1YLc-CE7x2urdAwDR3ayi_oTFVm8XSN0B/view) — 9 770 313 octets, 87 449 entrées hors en-tête, colonnes `file`, `line`, `kind`, `symbol`. SHA-256 : `e3dbd68a6d3f1cadc80a437a1b5ddcf218bf9a7bb6ad5361728902ac742c81d8`. Accès Drive, récupération locale, empreinte et recherche `CDataReader::Read` vérifiés le 14 décembre 2026. Télécharger via le connecteur Drive, rechercher localement dans le TSV (ex. `grep -F 'CDataReader::Read(' fiesta_native_index.tsv`), puis ouvrir seulement les plages correspondantes du C/H original. Ne pas injecter tout le TSV dans la conversation. Index de signatures et déclarations, non exhaustif ; vérifier les références sur le code original. Conserver les originaux et leurs accès privés ; aucun changement de partage.
+
+### Localisateurs Drive des originaux C/H
+[Dossier de référence](https://drive.google.com/drive/folders/1GIjbjIYxOsCAiyNWHaCykZOYCVdRbTe0). Les huit fichiers indexés correspondent exactement aux exemplaires locaux (SHA-256 comparés le 14 décembre 2026). Le téléchargement brut de Zone.h (137 938 805 octets), son empreinte et la lecture ciblée de HEAD à la ligne 250401 ont également été vérifiés. Les autres fichiers sont accessibles en métadonnées ; leur téléchargement complet n'a pas été retesté lors de cette vérification. Login n'est pas encore inclus dans le TSV.
+
+| Fichier | Lien direct Drive | Octets | SHA-256 vérifié |
+|---|---|---:|---|
+| Fiesta2.bin.c | [Fichier](https://drive.google.com/file/d/1GhuOm3MvCusOR2xktWUmZAjQ8XW_1JH7/view) | 37438623 | `06dd15d67f90ef47b2503df994ac30f3d27ab30de00bb21e27a57cb3f6ff017a` |
+| Fiesta2.bin.h | [Fichier](https://drive.google.com/file/d/1z5bObIMfXXhZrkweml-APMBlXNbd9SZw/view) | 20260804 | `9cc2ab7b1f50a7311b444c35a676e71cbcd48ed5f297c2df9c69314cfbd2744a` |
+| Zone.c | [Fichier](https://drive.google.com/file/d/1qVtPJc_RyxouUQrvHFvFdd8l8HBHiRw1/view) | 20978772 | `ddffae6e3705f14369b6ad2f1caa7f0fc7b65016408a9c0d1522150216cc41f3` |
+| Zone.h | [Fichier](https://drive.google.com/file/d/1yT-QBj4MTy0dR-QqJxjHlw_WLasXJ03d/view) | 137938805 | `d8fb677b90871cbd16fca6f9d4503077c57e99e9a4b6471ae1fae23223d4eb49` |
+| Character.c | [Fichier](https://drive.google.com/file/d/155fp-8ofrPxLt4e-pqlXS7zIr3QFrDKY/view) | 3808479 | `51beba9b38d2a7b7e9ee07a0a9daa1f1be26ff197e538706b7fbef65723e3eed` |
+| Character.h | [Fichier](https://drive.google.com/file/d/1de7R2hmVAogc9_WQePPtNH1S12-GAoPk/view) | 220771 | `6df66f2d7022b4b97cfb89d37f21d94ce0fde1d09461c335d1b9149fed69c521` |
+| WorldManager.c | [Fichier](https://drive.google.com/file/d/1ZuiQR34nN2N1C-d2FVMFNognNAyLqsie/view) | 3692781 | `5e1640c30ab47d2842d46613956ac90652238d893b4df7c4a5a7e20a4fbd27e3` |
+| WorldManager.h | [Fichier](https://drive.google.com/file/d/1OaFvM3WSlajt9yIxYtCCGDATdQkb4mXx/view) | 3991755 | `7d2ecd5759f9866744d3d75396f2e45ff86709d20c33ef6432335e8486612df3` |
+| Login.c | [Fichier](https://drive.google.com/file/d/1RLlna5utCa9NwBKHV_s1BIP2YJpsN79i/view) | 1055015 | Non comparé |
+| Login.h | [Fichier](https://drive.google.com/file/d/10NhdcaQjU_jT96RlZRlbnEC817dreH6W/view) | 691238 | Non comparé |
+
+[Dossier serveur NA2016](https://drive.google.com/drive/folders/13cf63d8TQmUw_2ZGE7mcwVjAitb0ZnHc) : également Account, AccountLog, GameLog, GamingoZR et XTrap4ServerDDL (contenus non inventoriés ici). [Dossier client](https://drive.google.com/drive/folders/15GPlKM50PSwsEqRNSxLsxqGfb-lgU0Rh). Utiliser l'index de symboles ou une recherche exacte, télécharger le seul original nécessaire, lire localement les lignes utiles. Ne pas injecter tout le fichier dans le contexte. Préserver les permissions Drive et l'historique ; aucun retrait des sources ChatGPT effectué par cette mise à jour.
