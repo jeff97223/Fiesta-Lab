@@ -2,7 +2,7 @@ using FiestaLab.Core;
 
 namespace FiestaLab.Content;
 
-// The narrow native BoneArrow family. Only action 26 (tick interval)
+// The reviewed native BoneArrow and PuryImpact families. Only action 26 (tick interval)
 // and action 27 (nonlethal fixed DOT damage) are executable in this slice.
 public sealed class MobBleedSkillEffect
 {
@@ -25,13 +25,14 @@ public sealed class MobBleedSkillEffect
     public static MobBleedSkillEffect? Resolve(AbnormalStateCatalog catalog,string name,uint strength,int proc)
     {
         ArgumentNullException.ThrowIfNull(catalog);
-        if(name!="StaBoneArrow"||strength is <1 or >39||proc is <1 or >1000)return null;
+        bool poison=name=="StaPuryImpactStun";
+        if((name!="StaBoneArrow"&&!poison)||strength is <1 or >39||proc is <1 or >1000)return null;
         var p=catalog.Resolve(name,strength);
-        if(p is null||p.State.Id!=205||p.State.StateIndex!=55||p.State.Duplicate!=0||
+        if(p is null||p.State.Id!=(poison?201:205)||p.State.StateIndex!=(poison?51:55)||p.State.Duplicate!=0||
             p.State.KeepTimeRatio!=0||p.State.KeepTimePower!=0||p.State.DispelIndex!=4||
             p.State.SubDispelIndex!=4||p.State.MainState!="-"||p.State.PartyRange!=0||
             p.State.PartyEnchantNumber!=0||p.State.PartyStates.Any(s=>s!="-")||
-            p.SubState.Type!=22||p.SubState.SubType!=1||p.SubState.Actions.Count!=4)return null;
+            p.SubState.Type!=(poison?33:22)||p.SubState.SubType!=1||p.SubState.Actions.Count!=4)return null;
         var a=p.SubState.Actions.Where(a=>a!=default).ToArray();
         if(a.Length!=2||a.Count(x=>x.Index==26)!=1||a.Count(x=>x.Index==27)!=1)return null;
         uint interval=a.Single(x=>x.Index==26).Argument;
@@ -68,7 +69,7 @@ public sealed class MobBleedState
         ArgumentNullException.ThrowIfNull(profile);
         if(nowTenths<0||nowTenths<lastAdvance||caster.Handle==0||caster.Session<=0)
             throw new ArgumentException("Invalid bleed application");
-        if(At(nowTenths) is {} previous&&previous.Strength>profile.Strength)return false;
+        if(At(nowTenths) is {} previous&&(previous.StateIndex!=profile.StateIndex||previous.Strength>profile.Strength))return false;
         Caster=caster;interval=profile.IntervalTenths;lastAdvance=nowTenths;
         nextAction=nowTenths;
         Active=new(profile.StateIndex,profile.Strength,profile.DamagePerTick,nowTenths,

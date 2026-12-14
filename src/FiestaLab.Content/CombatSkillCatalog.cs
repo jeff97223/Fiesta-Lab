@@ -119,6 +119,7 @@ public sealed class CombatSkillCatalog
             MobSlowSkillEffect? slow=null;
             MobBleedSkillEffect? bleed=null;
             bool boneArrow=id==4120&&name=="BoneArrow01";
+            bool puryImpact=id==4060&&name=="PuryImpact01";
             if(stateSlots.Length!=0)
             {
                 if(stateSlots.Length!=1||abnormalStates is null)continue;
@@ -127,11 +128,12 @@ public sealed class CombatSkillCatalog
                 if(strength<1)continue;
                 if(iceBolt&&magical)
                     slow=MobSlowSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
-                else if(boneArrow&&physical&&strength==1)
+                else if((boneArrow||puryImpact)&&physical&&strength==1&&
+                    S(a,"StaName"+slot)==(boneArrow?"StaBoneArrow":"StaPuryImpactStun"))
                     bleed=MobBleedSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
                 if(slow is null&&bleed is null)continue;
             }
-            else if(iceBolt||boneArrow)continue; // no damage-only fallback for reviewed stateful skills
+            else if(iceBolt||boneArrow||puryImpact)continue; // no damage-only fallback for reviewed stateful skills
             // Do not turn heals, buffs, item skills or field/area casts into a single-target strike.
             if (N(a,"First") != 0 || N(a,"Last") != 0 ||
                 N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||

@@ -1471,7 +1471,7 @@ try
     Check(aiming is {IndexName:"AimingShot01",IsPhysical:true,DemandLevel:3,CastTimeMs:100,IsMovingSkill:false,
         Sp:5,Range:450,CooldownMs:7000,Minimum:126,Maximum:144,HitRate:905,SwingTimeMs:533,HitTimeMs:233} &&
         powerShot is {IndexName:"PowerShot01",IsPhysical:true,DemandLevel:5,CastTimeMs:100,Minimum:207,Maximum:237} &&
-        combatSkillCatalog.Find(4060)==null && combatSkillCatalog.Find(4120)?.Bleed is not null,
+        combatSkillCatalog.Find(4060)?.Bleed is not null && combatSkillCatalog.Find(4120)?.Bleed is not null,
         "original archer direct-strike rows retained; stateful shots are not converted to plain damage");
     Check(archerKit.WeaponId==1250 && !archerKit.SkillIds.Contains((ushort)4000) &&
         combatSkillCatalog.CanUse(aiming!,11,3) && !combatSkillCatalog.CanUse(aiming!,11,2) &&
@@ -1486,6 +1486,15 @@ try
         !combatSkillCatalog.CanUse(bone,11,14)&&combatSkillCatalog.CanUse(bone,11,15)&&
         !archerKit.SkillIds.Contains((ushort)4120),
         "original BoneArrow base class rank and later state data, with level/ownership gates preserved");
+    var pury=combatSkillCatalog.Find(4060);
+    Check(pury is {IndexName:"PuryImpact01",DemandLevel:11,IsPhysical:true,IsMovingSkill:true,Sp:17,
+        Range:450,CooldownMs:15000,Bleed:{StateId:201,StateIndex:51,SubDispelIndex:4,DamagePerTick:8,
+        IntervalTenths:10,DurationTenths:200,TriggerPermille:1000}}&&
+        combatSkillCatalog.CanUse(pury,11,11)&&!combatSkillCatalog.CanUse(pury,11,10)&&
+        !archerKit.SkillIds.Contains((ushort)4060)&&combatSkillCatalog.Find(4160) is null&&
+        MobBleedSkillEffect.Resolve(iceStates,"StaPoisonShot",1,1000) is null&&
+        MobBleedSkillEffect.Resolve(iceStates,"StaPuryImpactStun",17,1000) is {DamagePerTick:685,DurationTenths:300},
+        "native base archer poison is PuryImpact, not the advanced PoisonShot internal family");
     var bleedProfile=bone!.Bleed!;
     var dotState=new MobBleedState();
     var dotCaster=new TargetIdentity(771,1);
@@ -1519,7 +1528,7 @@ try
     var bleedSaved=bleedStore.Load(301)!;
     bleedStore.Save(bleedSaved with {Level=15,Experience=xpBands.At(15).PreviousExperience,
         Hp=bleedStats.MaxHp,MaxHp=bleedStats.MaxHp,Spirit=new CharacterSpirit(bleedStats.MaxSp,bleedStats.MaxSp),
-        LearnedSkills=archerKit.SkillIds.Append((ushort)4120).Distinct().Order().ToArray()});
+        LearnedSkills=archerKit.SkillIds.Concat(new ushort[]{4060,4120}).Distinct().Order().ToArray()});
     if(bleedRoster.Connect(981,1,0,301,out var bleedEntry)!=Outcome.Ok||bleedEntry is null)
         throw new InvalidDataException("Missing BoneArrow route");
     var bleedRoute=bleedEntry.Value;
@@ -1599,6 +1608,44 @@ try
     Check(bleedWorld.Tick(250).Single().PeriodicHits.Count==0&&
         bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is null&&
         bleedMap!.Health(1).Alive,"expiry suppresses overdue pulses even after a clock gap");
+    // Native Type33 poison and Type22 bleeding use different state indexes
+    // and may coexist. Both effects use the same target HP order.
+    foreach(int draw in new[]{0,1,0,1})bleedDraws.Enqueue(draw);
+    var renewedBone=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,300);
+    var puryHit=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4060,1,309);
+    var bothDots=bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single();
+    Check(renewedBone is {Outcome:Outcome.Ok,Hit:{SkillStatus:SkillStatusOutcome.Applied}}&&
+        puryHit is {Outcome:Outcome.Ok,Hit:{SkillStatus:SkillStatusOutcome.Applied}}&&
+        bothDots.Bleed is {StateIndex:55,ExpiresAt:550}&&bothDots.Poison is {StateIndex:51,ExpiresAt:509}&&
+        bleedDraws.Count==0&&bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current==bleedSp-24*3-17,
+        "distinct native periodic states coexist and spend SP only on direct casts");
+    var bothSight=ZoneSightCodec.EncodeMobs(new[]{bothDots},bleedRoute.Identity.Handle,_=>(ushort)812);
+    Check(bothSight.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C09,0x2427,0x1C18,0x2427,0x1C18})&&
+        BinaryPrimitives.ReadInt32LittleEndian(bothSight[1].Payload.Span[2..])==55&&
+        BinaryPrimitives.ReadInt32LittleEndian(bothSight[3].Payload.Span[2..])==51,
+        "new viewer receives both independent status indexes");
+    var bothFrame=bleedWorld.Tick(310).Single();
+    Check(bothFrame.PeriodicHits.Select(p=>p.StateIndex).SequenceEqual(new[]{51,55})&&
+        bothFrame.PeriodicHits.Select(p=>p.AppliedDamage).SequenceEqual(new[]{8,11})&&
+        bothFrame.PeriodicHits[1].Health.Hp==bothDots.Health.Hp-19&&
+        bothFrame.PeriodicHits[1].HpOrder==unchecked((ushort)(bothFrame.PeriodicHits[0].HpOrder+1)),
+        "two effects pulse once in deterministic order with sequential target HP order");
+    var bothViewA=bleedObserverA.SyncMobSight(1000,bothFrame);
+    var bothViewB=bleedObserverB.SyncMobSight(1000,bothFrame);
+    Check(bothViewA.Where(p=>p.Opcode==0x243C).Select(p=>Convert.ToHexString(p.Payload.Span))
+        .SequenceEqual(bothViewB.Where(p=>p.Opcode==0x243C).Select(p=>Convert.ToHexString(p.Payload.Span)))&&
+        bothViewA.Count(p=>p.Opcode==0x243C)==2&&bothViewB.Count(p=>p.Opcode==0x243C)==2,
+        "both loaded viewers observe identical poison and bleeding damage");
+    var poisonEnd=bleedWorld.Tick(509).Single();
+    var poisonEndView=bleedObserverA.SyncMobSight(1000,poisonEnd);
+    Check(bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single() is {Poison:null,Bleed:{StateIndex:55}}&&
+        poisonEndView.Count(p=>p.Opcode==0x2428)==1&&
+        BinaryPrimitives.ReadInt32LittleEndian(poisonEndView.Single(p=>p.Opcode==0x2428).Payload.Span[2..])==51&&
+        poisonEnd.PeriodicHits.All(p=>p.StateIndex==55),
+        "poison expiry removes only its own state and never emits an expired pulse");
+    Check(bleedWorld.Tick(550).Single().PeriodicHits.Count==0&&
+        bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single() is {Poison:null,Bleed:null},
+        "both independent effects expire without late damage");
     var archerRoot=Path.Combine(root,"archer-aiming");
     var archerWorld=SpellWorld(targetHp:500,movementEnabled:true);
     var archerStore=new JsonCombatCharacterStore(archerRoot);
@@ -3718,7 +3765,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=511) throw new Exception("Unexpected check count");
+if(count!=518) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
