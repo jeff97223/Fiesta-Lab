@@ -324,3 +324,5 @@ Chantier-13c2f2-reprise | full | 2026-12-14 | preserve corrected book impact tes
 Chantier-13c3a | full | 2026-12-14 | native player sight record and abnormal-state bitset
 
 Chantier-13c3b1 | full | 2026-12-14 | player sight snapshots and generation-aware differential
+
+Chantier-13c3b2 | full | 2026-12-14 | loaded session player sight and integration checks

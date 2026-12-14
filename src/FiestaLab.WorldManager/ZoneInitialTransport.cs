@@ -26,7 +26,7 @@ public static class ZoneInitialTransport
             if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
                 return false;
             var sight = session.BuildInitialSight(sightRadius, settings.ResolveMapName, settings.Catalog, settings.Mobs, diagnostic);
-            foreach (var packet in equipment.Concat(sight).Concat(movement).Concat(refresh).Concat(session.SyncOwnedCurse(initial:true)))
+            foreach (var packet in equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh).Concat(session.SyncOwnedCurse(initial:true)))
                 await connection.WritePacketAsync(packet, token);
             success = true;
             return true;
@@ -107,7 +107,7 @@ public static class ZoneInitialTransport
             // Only implemented steps; unsupported original post-load packets are not fabricated.
             phase = "FinalWrite";
             Report("ZoneInitialLoad: phase=FinalWrite; event=Started");
-            foreach (var packet in equipment.Concat(sight).Concat(movement).Concat(refresh).Concat(session.SyncOwnedCurse(initial:true)))
+            foreach (var packet in equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh).Concat(session.SyncOwnedCurse(initial:true)))
                 await connection.WritePacketAsync(packet, token);
 
             success = true;

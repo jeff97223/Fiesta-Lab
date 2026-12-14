@@ -56,6 +56,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private ushort playerHpOrder;
         private bool deathMenuSent;
         private readonly ZoneOwnedCurseProjection curseProjection=new();
+        private ZonePlayerSightProjection playerSightProjection=new();
         private int lastMobFrame = -1;
         private bool normalAttackActive;
         private ZoneObjectSkillRequest? pendingSkillRequest;
@@ -426,6 +427,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         // Serial owner only. Only completed, same-world/map sessions within the
         // existing sight radius are candidates; never expose lobby or pending routes.
+        public IReadOnlyList<FiestaPacket> SyncPlayerSight(int radius)
+        {
+            if(!IsZoneLoaded || selected is not CombatRoute route) return Array.Empty<FiestaPacket>();
+            return playerSightProjection.Sync(route,CapturePlayerSight(radius));
+        }
+
         internal IReadOnlyList<PlayerSightCandidate> CapturePlayerSight(int radius)
         {
             if(radius is <1 or >1_000_000) throw new ArgumentOutOfRangeException(nameof(radius));
@@ -1568,6 +1575,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             preparedLoad = null;
             advertisedDrops.Clear();
             advertisedMobs.Clear();
+            playerSightProjection=new();
             movingMobs.Clear();
             mobSwingIndices.Clear();
             playerHpOrder=0;

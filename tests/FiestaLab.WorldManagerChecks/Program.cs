@@ -2097,6 +2097,51 @@ try
         wireTimedWorld.Health(1,1).Hp<200 && wireTimed.TickObjectSkill(25).Count==0 &&
         wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp-3 &&
         wireTimed.Close()==Outcome.Ok,"completed wire incantation resolves exactly once at deadline");
+    // Two actual admitted session objects, same serial manager and world.
+    // This does not start simultaneous TCP listeners.
+    var playerSightRoot=Path.Combine(root,"player-sight");
+    var playerSightWorld=SpellWorld(movementEnabled:true);
+    var playerSightRoster=new AccountCharacterRoster(playerSightRoot,playerSightWorld,
+        new JsonCombatCharacterStore(playerSightRoot),xpBands,classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var playerSightManager=new WorldSessions(transfers,playerSightRoster,1);
+    WorldSessions.Session SightPeer(long account,int id,string name,int map,PursuitPoint pos,out CombatRoute route)
+    {
+        if(playerSightRoster.Create(account,1,0,id,name,map,pos,42,mageAppearance,mageKit)!=Outcome.Ok)
+            throw new Exception("Missing player sight fixture");
+        var peer=playerSightManager.Open(transfers.Issue(new WorldTransferIdentity(account,name,1)),name)
+            ?? throw new Exception("Missing player sight session");
+        if(peer.Select(0,out var selectedPeer)!=Outcome.Ok || selectedPeer is null)
+            throw new Exception("Missing player sight route");
+        route=selectedPeer.Value;
+        _=peer.PrepareZoneLoadAck();
+        if(!peer.MarkZoneLoadSent(route))throw new Exception("Missing player sight ack");
+        return peer;
+    }
+    var sightA=SightPeer(981,181,"SightAlpha",1,new(100,100),out var routeA);
+    var sightB=SightPeer(982,182,"SightBeta",1,new(110,100),out var routeB);
+    var sightC=SightPeer(983,183,"SightGamma",2,new(100,100),out var routeC);
+    Check(sightA.CompleteZoneLoad(mapComplete) && sightA.SyncPlayerSight(10).Count==0,
+        "pending peer never appears before its own map completion");
+    Check(sightB.CompleteZoneLoad(mapComplete) && sightC.CompleteZoneLoad(mapComplete) &&
+        sightA.SyncPlayerSight(10).Single().Opcode==0x1C07 &&
+        sightB.SyncPlayerSight(10).Single().Opcode==0x1C07 &&
+        sightC.SyncPlayerSight(10).Count==0 &&
+        sightA.SyncPlayerSight(10).Count==0,
+        "two loaded sessions see each other once at inclusive radius, not another map");
+    playerSightWorld.Tick(0);
+    Check(sightB.MoveZoneStep(new(111,100))==Outcome.Ok &&
+        sightA.SyncPlayerSight(10).Single().Opcode==0x1C0E &&
+        sightB.SyncPlayerSight(10).Single().Opcode==0x1C0E,
+        "authoritative movement outside radius removes both player views");
+    playerSightWorld.Tick(1);
+    Check(sightB.MoveZoneStep(new(110,100))==Outcome.Ok &&
+        sightA.SyncPlayerSight(10).Single().Opcode==0x1C07 &&
+        sightB.SyncPlayerSight(10).Single().Opcode==0x1C07,
+        "authoritative movement back inside radius reannounces both views");
+    Check(sightB.Close()==Outcome.Ok && sightA.SyncPlayerSight(10).Single().Opcode==0x1C0E &&
+        sightA.SyncPlayerSight(10).Count==0 && sightA.Close()==Outcome.Ok &&
+        sightC.Close()==Outcome.Ok && playerSightWorld.PlayerCount==0,
+        "disconnect removes visible peer and all sessions save cleanly");
     // Real simulation tick, not synthetic damage packets. A passive mob is provoked
     // by the owned player's physical attack from outside its own weapon reach.
     var mobSyncRoot=Path.Combine(root,"mob-sync");
@@ -2998,7 +3043,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=432) throw new Exception("Unexpected check count");
+if(count!=437) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

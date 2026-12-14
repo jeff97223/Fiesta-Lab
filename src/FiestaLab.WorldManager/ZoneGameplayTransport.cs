@@ -335,6 +335,8 @@ public static class ZoneGameplayTransport
                         // Persistence observes the completed tick, including player actions.
                         afterWorldTick?.Invoke();
                     }
+                    foreach(var response in session.SyncPlayerSight(sightRadius))
+                        await zone.WritePacketAsync(response,token);
                     tick = timer.WaitForNextTickAsync(token).AsTask();
                 }
             }
