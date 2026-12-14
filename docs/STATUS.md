@@ -22,7 +22,7 @@
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.
 2. Valider le routage/admission avec les fournisseurs autorisés et deux vrais clients ; traiter les divergences observées.
 3. Poursuivre les lacunes P1 selon ROADMAP/ADR ; aucun passage P2 décidé. PDB/Ghidra : standby selon ROADMAP.
-4. Chantier indépendant [GM Studio](GM-STUDIO-001.md) : v0.1 Windows x64 privée livrée (Drive), catalogue SQLite et SHN en lecture seule, import/index séparé, recherche/tri, comparaison, export et copie GM. Build et démarrage Windows, 49 tests synthétiques, 100 SHN réels et import ItemInfo vérifiés ; 10 différences de projection historique ItemMerchantInfo attestées, aucune divergence inexpliquée. Reste validation interactive Windows et amélioration des performances/filtres/fiches. Aucun changement du moteur.
+4. Chantier indépendant [GM Studio](GM-STUDIO-001.md) : v0.2 Windows x64 privée livrée (Drive). V0.1 conservée ; recherche par index d'identités en session, filtres combinés, fiches de champs, 60 tests synthétiques et démarrage Windows réussis. 100 SHN et import ItemInfo revalidés ; index réel 370924 valeurs, médiane exacte <1 ms hors interface, 10 différences historiques déjà qualifiées. Reste fiches métier/graphismes et validation interactive Windows ; aucun changement moteur.
 
 ## Maintenance
 État courant uniquement : remplacer les constats dépassés, consigner chronologie et preuves dans les rapports existants. Historique Git intact. Évaluer les reprises sur trois missions ordinaires : références nécessaires, répétitions, preuves et durée si mesurable. Gain de temps et résolution des erreurs ChatGPT non démontrés.
