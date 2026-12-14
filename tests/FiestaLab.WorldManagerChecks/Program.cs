@@ -472,6 +472,17 @@ try
         mixedGear.Grade.Curse==18&&mixedGear.Grade.BlockRateDelta==50&&
         mixedGear.EffectiveClass(gradeNatural).Intelligence==13,
         "grade aggregation adds fixed primaries, direct maxima, resistance and rate deltas without multiplying item count");
+    Check(NativeAbnormalResistance.FixedGradePermille(mixedGrade,4,0)==7&&
+        NativeAbnormalResistance.FixedGradePermille(mixedGrade,3,0)==8&&
+        NativeAbnormalResistance.FixedGradePermille(mixedGrade,5,0)==9&&
+        NativeAbnormalResistance.FixedGradePermille(mixedGrade,5,2)==10&&
+        NativeAbnormalResistance.FixedGradePermille(mixedGrade,5,13)==0&&
+        NativeAbnormalResistance.FixedGradePermille(mixedGrade,0,0)==0,
+        "native dispel selectors use poison disease curse and override with slow or GTI");
+    Check(Enumerable.Range(0,1000).Count(i=>NativeAbnormalResistance.Resists(730,i))==730&&
+        !NativeAbnormalResistance.Resists(0,0)&&NativeAbnormalResistance.Resists(1000,999)&&
+        NativeAbnormalResistance.Resists(1460,999)&&!NativeAbnormalResistance.Resists(730,730),
+        "native resistance compares an independent permille draw strictly without rescaling stacked values");
     var gradeState=new CombatCharacterState(new CombatRoute(1,1,new TargetIdentity(8000,1)),new PursuitPoint(1,1),
         new MapPlayerState(80,100,new MapPlayerProgress(0,0),true,0)){ClassStats=gradeNatural,Spirit=new CharacterSpirit(40,60)};
     var gradeDelta=ZoneMapLoadCodec.EncodeEquipmentParameterChange(default,gradeGear,gradeState)
@@ -3436,7 +3447,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=483) throw new Exception("Unexpected check count");
+if(count!=485) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

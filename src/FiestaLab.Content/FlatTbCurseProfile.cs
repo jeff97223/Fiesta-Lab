@@ -8,6 +8,8 @@ public sealed class FlatTbCurseProfile
     public int StateId { get; }
     public int StateIndex { get; }
     public int SaveType { get; }
+    public int DispelIndex { get; }
+    public int SubDispelIndex { get; }
     public uint Strength { get; }
     public int TriggerPermille { get; }
     public uint KeepTimeMs { get; }
@@ -19,6 +21,8 @@ public sealed class FlatTbCurseProfile
         StateId=profile.State.Id;
         StateIndex=profile.State.StateIndex;
         SaveType=profile.State.SaveType;
+        DispelIndex=profile.State.DispelIndex;
+        SubDispelIndex=profile.State.SubDispelIndex;
         Strength=profile.SubState.Strength;
         TriggerPermille=rate;
         KeepTimeMs=profile.SubState.KeepTimeMs;
@@ -39,6 +43,16 @@ public sealed class FlatTbCurseProfile
             weapon.StatusRate is <1 or >1000 || string.IsNullOrWhiteSpace(weapon.StatusName) ||
             weapon.StatusName=="-") return null;
         return Interpret(catalog.Resolve(weapon.StatusName,(uint)weapon.StatusStrength),weapon.StatusRate);
+    }
+
+    // For trusted effect producers that explicitly follow a native resistance
+    // gate (e.g. skill enchant). No network request or skill authorization here.
+    public static FlatTbCurseProfile? ResolveResistibleEffect(AbnormalStateCatalog catalog,
+        string stateName,uint strength,int triggerPermille)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        if(strength is <1 or >39||triggerPermille is <1 or >1000)return null;
+        return Interpret(catalog.Resolve(stateName,strength),triggerPermille);
     }
 
     // Restored state uses the original public ID/strength, not an attacker

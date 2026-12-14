@@ -5,7 +5,7 @@ public readonly record struct ActiveTbCurse(int StateId,int StateIndex,uint Stre
 // Native save records contain public ID, strength, elapsed and remaining time.
 // Local DTO uses ticks, never a process-specific absolute deadline or a saved stat delta.
 public readonly record struct SavedTbCurse(int StateId,uint Strength,long ElapsedTicks,long RemainingTicks);
-public enum TbCurseApplyKind { NoProc, Applied, Renewed, WeakerIgnored, UnsupportedConflict }
+public enum TbCurseApplyKind { NoProc, Applied, Renewed, WeakerIgnored, UnsupportedConflict, Resisted }
 public readonly record struct TbCurseTransition(TbCurseApplyKind Kind,ActiveTbCurse? Expired,
     ActiveTbCurse? Active);
 
@@ -74,14 +74,18 @@ public sealed class FlatTbCurseState
 
     // Caller owns the RNG and attack eligibility. Report expiry even if an
     // impact at that same tick immediately reapplies the effect.
-    public TbCurseTransition TryApply(FlatTbCurseProfile profile,int roll,long now)
+    public TbCurseTransition TryApply(FlatTbCurseProfile profile,int roll,long now,Func<bool>? resist=null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ValidateTick(now);
         bool proc=profile.ShouldProc(roll);
-        long end=proc ? checked(now+profile.NeutralDurationTicks) : now;
+        // Resistance is a separate draw after a successful proc. The
+        // ordinary mob SwingDamage path deliberately supplies no gate.
+        bool resisted=proc&&(resist?.Invoke()??false);
+        long end=proc&&!resisted ? checked(now+profile.NeutralDurationTicks) : now;
         var expired=Advance(now);
         if(!proc) return new(TbCurseApplyKind.NoProc,expired,Active);
+        if(resisted)return new(TbCurseApplyKind.Resisted,expired,Active);
         bool renewal=Active.HasValue;
         if(Active is {} old)
         {

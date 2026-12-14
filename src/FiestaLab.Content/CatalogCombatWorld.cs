@@ -173,6 +173,26 @@ public sealed class CatalogCombatWorld
         return ApplyTbCurse(route,profile,roll);
     }
 
+    // Trusted entry point for effects whose original call site checks
+    // resistance (skill enchant / battle routine). Ordinary mob swings
+    // use ApplyMobTbCurse instead: their native routine omits this gate.
+    public TbCurseTransition? TryApplyResistibleTbCurse(CombatRoute route,FlatTbCurseProfile profile,
+        int procRoll,Func<int> resistanceRoll,InventoryItemCatalog catalog)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(resistanceRoll);
+        ArgumentNullException.ThrowIfNull(catalog);
+        if(catalog.GradeOptions is null)throw new InvalidDataException("Missing fixed grade resistance table");
+        return ApplyTbCurse(route,profile,procRoll,()=>
+        {
+            if(!inventories.TryGetValue(route.CharacterId,out var inventory))
+                throw new InvalidDataException("Missing authoritative resistance inventory");
+            var grade=CharacterEquipmentParameters.FromInventory(inventory,catalog).Grade;
+            int rate=NativeAbnormalResistance.FixedGradePermille(grade,profile.DispelIndex,profile.SubDispelIndex);
+            return NativeAbnormalResistance.Resists(rate,resistanceRoll());
+        });
+    }
+
     // Trusted synchronous impact sink. Never run from an incoming packet.
     public void ApplyMobTbCurse(TargetIdentity identity,FlatTbCurseProfile profile,int roll,int nowTenths)
     {
@@ -186,7 +206,7 @@ public sealed class CatalogCombatWorld
             }
     }
 
-    private TbCurseTransition? ApplyTbCurse(CombatRoute route,FlatTbCurseProfile profile,int roll)
+    private TbCurseTransition? ApplyTbCurse(CombatRoute route,FlatTbCurseProfile profile,int roll,Func<bool>? resist=null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if(!Current(route) || loaded[route.MapId].Roster.Hp(route.Identity)<=0) return null;
@@ -195,11 +215,12 @@ public sealed class CatalogCombatWorld
         var expected=FlatTbCurseProfile.ResolveSaved(curseCatalog,profile.StateId,profile.Strength);
         if(expected is null || expected.StateIndex!=profile.StateIndex ||
             expected.SaveType!=profile.SaveType || expected.TbDelta!=profile.TbDelta ||
+            expected.DispelIndex!=profile.DispelIndex||expected.SubDispelIndex!=profile.SubDispelIndex||
             expected.NeutralDurationTicks!=profile.NeutralDurationTicks)
             throw new InvalidDataException("Curse profile does not match world catalogue");
         if(!tbCurses.TryGetValue(route.CharacterId,out var slot))
             slot=new FlatTbCurseState();
-        var result=slot.TryApply(profile,roll,NowTenths);
+        var result=slot.TryApply(profile,roll,NowTenths,resist);
         if(slot.Active is null) tbCurses.Remove(route.CharacterId);
         else tbCurses[route.CharacterId]=slot;
         return result;

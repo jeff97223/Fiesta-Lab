@@ -234,6 +234,25 @@ try
     try{_ = tbCurse.ShouldProc(1000);}
     catch(ArgumentOutOfRangeException){invalidCurseRoll=true;}
     Check(invalidCurseRoll,"curse roll rejects out-of-domain RNG input");
+    var resistibleCurse=FlatTbCurseProfile.ResolveResistibleEffect(states,curse.State.Name,1,10)
+        ??throw new InvalidDataException("Missing native resistible curse profile");
+    Check(resistibleCurse.DispelIndex==5&&resistibleCurse.SubDispelIndex==0&&
+        FlatTbCurseProfile.ResolveResistibleEffect(states,curse.State.Name,1,1001)==null,
+        "resistible effect profile retains actual native dispel selectors");
+    int resistCalls=0;
+    var resistanceState=new FlatTbCurseState();
+    bool ResistEffect(){resistCalls++;return true;}
+    Check(resistanceState.TryApply(resistibleCurse,10,0,ResistEffect).Kind==TbCurseApplyKind.NoProc&&
+        resistCalls==0&&resistanceState.TryApply(resistibleCurse,9,1,ResistEffect).Kind==TbCurseApplyKind.Resisted&&
+        resistCalls==1&&resistanceState.Active is null,
+        "independent resistance draw happens only after successful proc");
+    var normalUnresisted=resistanceState.TryApply(tbCurse,0,2);
+    Check(normalUnresisted.Kind==TbCurseApplyKind.Applied&&
+        resistanceState.TryApply(resistibleCurse,0,3,ResistEffect).Kind==TbCurseApplyKind.Resisted&&
+        resistanceState.Active==normalUnresisted.Active&&
+        resistanceState.TryApply(resistibleCurse,0,3012,ResistEffect) is
+            {Kind:TbCurseApplyKind.Resisted,Expired:not null,Active:null},
+        "resisted reapplication never extends an existing ordinary curse and reports expiry");
     var curseState=new FlatTbCurseState();
     var otherCurseState=new FlatTbCurseState();
     Check(curseState.TryApply(tbCurse,10,0).Kind==TbCurseApplyKind.NoProc &&
@@ -333,6 +352,26 @@ try
         curseStore.Load(1)?.TbCurse is null && curseSessions.Connect(1,1)==Outcome.Ok &&
         curseWorld.Capture(curseWorld.RouteOf(1)!.Value).TbCurse is null,
         "legacy combat-v2 save without curse still connects");
+    var resistanceItems=rt.Data.InventoryItems??throw new InvalidDataException("Missing original resistance items");
+    var resistItem=Enumerable.Range(0,ushort.MaxValue).Select(i=>resistanceItems.Find((ushort)i))
+        .FirstOrDefault(d=>d is not null&&PlainEquipmentLayout.CanWear(d)&&
+            resistanceItems.GradeBonus(d.Id).Curse is >0 and <1000&&d.ItemClass!=38)
+        ??throw new InvalidDataException("Missing native wearable curse resistance item");
+    if(curseSessions.Create(3,901,new(5,0),10000)!=Outcome.Ok)
+        throw new InvalidDataException("Missing resistance fixture");
+    var resistSave=curseStore.Load(3)!;
+    curseStore.Save(resistSave with {Inventory=new CharacterInventory(new[]{new CharacterItemCell(8,(ushort)resistItem.EquipCode,resistItem.Id,1)})});
+    if(curseSessions.Connect(3,3)!=Outcome.Ok)throw new InvalidDataException("Resistance fixture admission failed");
+    var resistanceRoute=curseWorld.RouteOf(3)!.Value;
+    int nativeResistRate=resistanceItems.GradeBonus(resistItem.Id).Curse;
+    Check(curseWorld.TryApplyResistibleTbCurse(resistanceRoute,resistibleCurse,0,()=>nativeResistRate-1,resistanceItems)?.Kind==TbCurseApplyKind.Resisted&&
+        curseWorld.Capture(resistanceRoute).TbCurse is null&&
+        curseWorld.TryApplyResistibleTbCurse(resistanceRoute,resistibleCurse,0,()=>nativeResistRate,resistanceItems)?.Kind==TbCurseApplyKind.Applied&&
+        curseWorld.Capture(resistanceRoute).TbCurse is {TbDelta:-33},
+        "trusted resistible application uses current worn original grade and strict native boundary");
+    Check(curseSessions.Disconnect(resistanceRoute)==Outcome.Ok&&
+        curseWorld.TryApplyResistibleTbCurse(resistanceRoute,resistibleCurse,0,()=>throw new Exception("Stale draw"),resistanceItems) is null,
+        "stale resistance route cannot mutate or draw after disconnect");
     var curseRoute=curseWorld.RouteOf(1)!.Value;
     curseWorld.Tick(0);
     Check(curseWorld.TryApplyTbCurse(curseRoute,tbCurse,0)?.Kind==TbCurseApplyKind.Applied &&
@@ -1333,7 +1372,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 293) throw new InvalidOperationException("Unexpected check count");
+    if (count != 298) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
