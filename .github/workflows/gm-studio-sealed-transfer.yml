@@ -58,3 +58,5 @@ jobs:
           path: sealed/windows.cms
           retention-days: 1
           compression-level: 0
+
+# Retry after test-local identifier corrections.

@@ -17,7 +17,7 @@ if (args.Length == 3 && args[0] == "relations")
     System.Data.DataTable Load(string name) => ExplorerData.Load(tables.Single(t => t.Name == name));
     System.Data.DataRow Row(System.Data.DataTable d, string id) => d.Rows.Cast<System.Data.DataRow>().Single(r => RelatedRecords.Field(r, "ID") == id);
     int count = 0;
-    void Check(bool success, string label) { if (!success) throw new Exception(label); count++; Console.WriteLine("PASS " + label); }
+    void VerifyRelation(bool success, string label) { if (!success) throw new Exception(label); count++; Console.WriteLine("PASS " + label); }
     RelatedSection Match(System.Data.DataRow row, string from, string to, System.Data.DataTable? target = null)
     {
         var rule = RelatedRecords.Rules(from).First(x => x.Target == to);
@@ -25,30 +25,30 @@ if (args.Length == 3 && args[0] == "relations")
     }
     using var items = Load("ItemInfo");
     var bow = Row(items,"1250");
-    Check(RelatedRecords.Field(bow,"InxName") == "ShortBow", "ShortBow identity");
+    VerifyRelation(RelatedRecords.Field(bow,"InxName") == "ShortBow", "ShortBow identity");
     var server = Match(bow,"ItemInfo","ItemInfoServer");
-    Check(server.Rows.Rows.Count == 1, "ShortBow server exact pair");
-    Check(Match(Row(items,"9157"),"ItemInfo","ItemInfoServer").Rows.Rows.Count == 0, "ID 9157 divergent name not merged");
-    Check(Match(bow,"ItemInfo","NPCShopSlot").Rows.Rows.Count == 4, "ShortBow four shop references");
+    VerifyRelation(server.Rows.Rows.Count == 1, "ShortBow server exact pair");
+    VerifyRelation(Match(Row(items,"9157"),"ItemInfo","ItemInfoServer").Rows.Rows.Count == 0, "ID 9157 divergent name not merged");
+    VerifyRelation(Match(bow,"ItemInfo","NPCShopSlot").Rows.Rows.Count == 4, "ShortBow four shop references");
     using var viewTable = ExplorerData.FromShn(ShnReader.ReadFile(view));
     var image = Match(bow,"ItemInfo","ItemViewInfo",viewTable);
-    Check(image.Rows.Rows.Count == 1 && RelatedRecords.Field(image.Rows.Rows[0],"IconFile") == "ItemEqu000"
+    VerifyRelation(image.Rows.Rows.Count == 1 && RelatedRecords.Field(image.Rows.Rows[0],"IconFile") == "ItemEqu000"
         && RelatedRecords.Field(image.Rows.Rows[0],"IconIndex") == "40", "ShortBow real icon reference");
-    Check(viewTable.Rows.Count == 14999, "ItemViewInfo full SHN");
+    VerifyRelation(viewTable.Rows.Count == 14999, "ItemViewInfo full SHN");
     using var mobs = Load("MobInfo");
     var slime = Row(mobs,"0");
-    Check(Match(slime,"MobInfo","MobInfoServer").Rows.Rows.Count == 1, "Slime server exact pair");
-    Check(Match(slime,"MobInfo","MobWeapon").Rows.Rows.Count == 1, "Slime attack");
-    Check(Match(slime,"MobInfo","MobDropSlot").Rows.Rows.Count == 22, "Slime 22 raw drop references");
-    Check(Match(slime,"MobInfo","MobRegen").Rows.Rows.Count == 20, "Slime 20 regen references");
+    VerifyRelation(Match(slime,"MobInfo","MobInfoServer").Rows.Rows.Count == 1, "Slime server exact pair");
+    VerifyRelation(Match(slime,"MobInfo","MobWeapon").Rows.Rows.Count == 1, "Slime attack");
+    VerifyRelation(Match(slime,"MobInfo","MobDropSlot").Rows.Rows.Count == 22, "Slime 22 raw drop references");
+    VerifyRelation(Match(slime,"MobInfo","MobRegen").Rows.Rows.Count == 20, "Slime 20 regen references");
     using var skills = Load("ActiveSkill");
     var skill = Row(skills,"0");
-    Check(Match(skill,"ActiveSkill","ActiveSkillInfoServer").Rows.Rows.Count == 1, "TripleHit01 server");
+    VerifyRelation(Match(skill,"ActiveSkill","ActiveSkillInfoServer").Rows.Rows.Count == 1, "TripleHit01 server");
     var skillView = Match(skill,"ActiveSkill","ActiveSkillView");
-    Check(skillView.Rows.Rows.Count == 1 && RelatedRecords.Field(skillView.Rows.Rows[0],"IconFile") == "FighterSk00", "TripleHit01 view");
+    VerifyRelation(skillView.Rows.Rows.Count == 1 && RelatedRecords.Field(skillView.Rows.Rows[0],"IconFile") == "FighterSk00", "TripleHit01 view");
     using var passive = Load("PassiveSkill");
-    Check(Match(Row(passive,"0"),"PassiveSkill","PassiveSkillView").Rows.Rows.Count == 1, "BraveMastery01 view");
-    Check(before == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(db))) &&
+    VerifyRelation(Match(Row(passive,"0"),"PassiveSkill","PassiveSkillView").Rows.Rows.Count == 1, "BraveMastery01 view");
+    VerifyRelation(before == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(db))) &&
         beforeView == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(view))), "source hashes unchanged");
     Console.WriteLine($"PASS {count} real relationship checks");
     return;
@@ -208,14 +208,14 @@ try
     dds.AsSpan(0,128).CopyTo(alphaDds);
     BinaryPrimitives.WriteUInt32LittleEndian(alphaDds.AsSpan(16),32);
     BinaryPrimitives.WriteUInt32LittleEndian(alphaDds.AsSpan(84),0x33545844);
-    for(int b=0;b<64;b++)
+    for(int blockNo=0;blockNo<64;blockNo++)
     {
-        alphaDds.AsSpan(128+b*16,8).Fill(0x88);
-        BinaryPrimitives.WriteUInt16LittleEndian(alphaDds.AsSpan(136+b*16),0xf800);
+        alphaDds.AsSpan(128+blockNo*16,8).Fill(0x88);
+        BinaryPrimitives.WriteUInt16LittleEndian(alphaDds.AsSpan(136+blockNo*16),0xf800);
     }
     Check(DdsAtlas.DecodeTile(alphaDds,0).All(x=>x==unchecked((int)0x88ff0000)), "DXT3 explicit alpha");
     BinaryPrimitives.WriteUInt32LittleEndian(alphaDds.AsSpan(84),0x35545844);
-    for(int b=0;b<64;b++) { alphaDds.AsSpan(128+b*16,8).Clear(); alphaDds[128+b*16]=128; }
+    for(int blockNo=0;blockNo<64;blockNo++) { alphaDds.AsSpan(128+blockNo*16,8).Clear(); alphaDds[128+blockNo*16]=128; }
     Check(DdsAtlas.DecodeTile(alphaDds,0).All(x=>x==unchecked((int)0x80ff0000)), "DXT5 alpha endpoint");
     Check(AdvancedQuery.Filter(data, "bow", null, false, [new("ID", FilterOperator.GreaterOrEqual, "1251"), new("Name", FilterOperator.Contains, "Long")]).Rows.Count == 1, "combined numeric/text filters");
     Check(AdvancedQuery.Filter(data, "", null, false, [new("ID", FilterOperator.LessOrEqual, "1250"), new("Name", FilterOperator.NotEquals, "Short Bow")]).Rows.Count == 0, "combined excludes");
