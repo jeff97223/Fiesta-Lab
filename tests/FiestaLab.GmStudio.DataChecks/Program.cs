@@ -138,6 +138,25 @@ try
     Check(ExplorerData.Filter(data, "1250", "ID", true).Rows.Count == 1, "exact ID");
     Check(ExplorerData.Filter(data, "125", "ID", true).Rows.Count == 0, "not substring");
     Check(Hash(db) == hash, "catalogue unchanged");
+    var rule = RelatedRecords.Rules("ItemInfo").Single(r => r.Target == "ItemInfoServer");
+    var relatedData = data.Clone();
+    relatedData.Rows.Add(1250L, "ShortBow", "matching");
+    relatedData.Rows.Add(999L, "ShortBow", "wrong ID");
+    relatedData.Rows.Add(1250L, "WrongName", "wrong name");
+    var match = RelatedRecords.Match(data.Rows[0], rule, new(db, "ItemInfoServer", "Server"), relatedData);
+    Check(match.Rows.Rows.Count == 1 && (string)match.Rows.Rows[0]["Name"] == "matching", "relation requires both keys");
+    relatedData.Rows.Add(1250L, "ShortBow", "duplicate");
+    Check(RelatedRecords.Match(data.Rows[0], rule, new(db, "ItemInfoServer", "Server"), relatedData).Status.StartsWith("Ambigu"), "ambiguous relation");
+    Check(RelatedRecords.Rules("unknown").Count == 0, "unknown table no inferred relationship");
+    var dds = new byte[128 + 16 * 8 * 8];
+    void Header(int offset,uint value) => BinaryPrimitives.WriteUInt32LittleEndian(dds.AsSpan(offset,4),value);
+    Header(0,0x20534444); Header(4,124); Header(12,32); Header(16,64); Header(76,32); Header(80,4); Header(84,0x31545844);
+    for (int y=0;y<8;y++) for(int x=0;x<16;x++)
+        BinaryPrimitives.WriteUInt16LittleEndian(dds.AsSpan(128+(y*16+x)*8,2),x<8?(ushort)0xf800:(ushort)0x07e0);
+    Check(DdsAtlas.DecodeTile(dds,0).All(x=>x==unchecked((int)0xffff0000)), "DDS red tile");
+    Check(DdsAtlas.DecodeTile(dds,1).All(x=>x==unchecked((int)0xff00ff00)), "DDS green tile");
+    try { DdsAtlas.DecodeTile(dds,2); throw new Exception("DDS out of range accepted"); } catch (InvalidDataException) { checks++; }
+    try { DdsAtlas.DecodeTile(dds[..^1],0); throw new Exception("DDS truncated accepted"); } catch (InvalidDataException) { checks++; }
     Check(AdvancedQuery.Filter(data, "bow", null, false, [new("ID", FilterOperator.GreaterOrEqual, "1251"), new("Name", FilterOperator.Contains, "Long")]).Rows.Count == 1, "combined numeric/text filters");
     Check(AdvancedQuery.Filter(data, "", null, false, [new("ID", FilterOperator.LessOrEqual, "1250"), new("Name", FilterOperator.NotEquals, "Short Bow")]).Rows.Count == 0, "combined excludes");
     try { AdvancedQuery.Filter(data, "", null, false, [new("ID", FilterOperator.GreaterOrEqual, "bad")]); throw new Exception("invalid number accepted"); } catch (ArgumentException) { checks++; }

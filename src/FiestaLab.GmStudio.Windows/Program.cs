@@ -51,13 +51,16 @@ internal sealed class MainForm : Form
     private bool busy;
     private bool changing;
     private bool itemTable;
+    private TableRef? activeSource;
+    private string? iconFolder;
+    private IReadOnlyList<(TableRef Source, string Field, string Value)> navigation = [];
     private IdentityIndex? identityIndex;
     private readonly List<ColumnFilter> conditions = [];
     private readonly Button advanced = new() { Text = "Filtres avancés (0)", AutoSize = true };
 
     public MainForm()
     {
-        Text = "Fiesta GM Studio v0.2 — Data Explorer";
+        Text = "Fiesta GM Studio v0.3 — Data Explorer";
         Width = 1280; Height = 800; MinimumSize = new(900, 600);
         Font = new Font("Segoe UI", 10);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -73,6 +76,8 @@ internal sealed class MainForm : Form
         AddButton("Recherche tous champs", SearchAll);
         AddButton("Actualiser les sources", RefreshSources);
         AddButton("Fiche détaillée", ShowDetails);
+        AddButton("Ouvrir résultat", OpenResult);
+        AddButton("Dossier Icon", ChooseIconFolder);
         AddButton("Comparer deux sources", CompareSources);
         AddButton("Exporter CSV", ExportCsv);
         AddButton("Copier ID", () => CopyField("ID"));
@@ -82,7 +87,7 @@ internal sealed class MainForm : Form
         var filter = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(6), WrapContents = true };
         filter.Controls.AddRange([search, column, exact, advanced]);
         advanced.Click += (_, _) => { if (!busy) { try { EditFilters(); } catch (Exception e) { Error(e); } } };
-        grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && !busy) ShowDetails(); };
+        grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && !busy) { if (navigation.Count != 0) OpenResult(); else ShowDetails(); } };
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1100, 650), SplitterDistance = 315, FixedPanel = FixedPanel.Panel1 };
         theme.Items.AddRange(["Toutes les tables", "Objets / équipements", "Monstres", "Compétences / effets", "PNJ / boutiques", "Cartes", "Quêtes", "Autres"]);
         theme.SelectedIndex = 0;
@@ -102,6 +107,7 @@ internal sealed class MainForm : Form
             foreach (DataGridViewColumn col in grid.Columns)
                 if (shown.Columns.Contains(col.DataPropertyName))
                 {
+                    if (col.DataPropertyName == "__gm_hit") { col.Visible = false; continue; }
                     col.HeaderText = shown.Columns[col.DataPropertyName]!.Caption;
                     col.Width = Math.Clamp(col.HeaderText.Length * 8 + 30, 95, 250);
                     col.SortMode = DataGridViewColumnSortMode.Automatic;
@@ -163,6 +169,7 @@ internal sealed class MainForm : Form
         directFile = null;
         await RunWork(() => ExplorerData.Load(t), table => {
             SetTable(table, t.Details.Length == 0 ? t.Database : t.Details);
+            activeSource = t;
             itemTable = t.Imported ? t.Label.StartsWith("ItemInfo |", StringComparison.OrdinalIgnoreCase) : t.Name.Equals("ItemInfo", StringComparison.OrdinalIgnoreCase);
         });
     }
@@ -235,18 +242,48 @@ internal sealed class MainForm : Form
             long queryMs = clock.ElapsedMilliseconds;
             var results = new DataTable("Recherche rapide");
             results.Columns.Add("Table"); results.Columns.Add("Colonne"); results.Columns.Add("Valeur");
-            results.Columns.Add("ID"); results.Columns.Add("InxName"); results.Columns.Add("Nom");
-            foreach (var hit in hits.Hits) results.Rows.Add(hit.Source.Label, hit.Field, hit.Value, hit.Id, hit.InxName, hit.Name);
-            foreach (var error in idx.Errors) results.Rows.Add("ERREUR", "", error, "", "", "");
-            return (idx, results, hits.Truncated, buildMs, queryMs);
+            results.Columns.Add("ID"); results.Columns.Add("InxName"); results.Columns.Add("Nom"); results.Columns.Add("__gm_hit", typeof(int));
+            var nav = new List<(TableRef Source, string Field, string Value)>();
+            foreach (var hit in hits.Hits) { results.Rows.Add(hit.Source.Label, hit.Field, hit.Value, hit.Id, hit.InxName, hit.Name, nav.Count); nav.Add((hit.Source, hit.Field, hit.Value)); }
+            foreach (var error in idx.Errors) results.Rows.Add("ERREUR", "", error, "", "", "", -1);
+            return (idx, results, hits.Truncated, buildMs, queryMs, nav);
         }, result =>
         {
             identityIndex = result.idx;
             directFile = null;
             SetTable(result.results, $"Index session : {result.idx.IndexedTables} tables, {result.idx.IndexedValues:N0} valeurs ; construction {result.buildMs} ms ; recherche {result.queryMs} ms ; {result.idx.Errors.Count} erreur(s)." +
                 (result.Truncated ? " Limite 5 000 correspondances." : ""));
+            navigation = result.nav;
         });
     }
+    private async void OpenResult()
+    {
+        if (grid.CurrentRow?.DataBoundItem is not DataRowView row || !row.Row.Table.Columns.Contains("__gm_hit")) return;
+        int n = (int)row.Row["__gm_hit"];
+        if (n < 0 || n >= navigation.Count) return;
+        var hit = navigation[n];
+        await RunWork(() =>
+        {
+            var data = ExplorerData.Load(hit.Source);
+            var cols = data.Columns.Cast<DataColumn>().Where(c => ExplorerData.OriginalName(c).Equals(hit.Field, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (cols.Length != 1) throw new InvalidDataException("Champ de recherche ambigu : ouvrir la table brute.");
+            return ExplorerData.Filter(data, hit.Value, cols[0].ColumnName, true);
+        }, result =>
+        {
+            directFile = null;
+            changing = true; tables.ClearSelected(); changing = false;
+            SetTable(result, $"{hit.Source.Label} | {hit.Field} = {hit.Value} | {hit.Source.Details}");
+            activeSource = hit.Source;
+            itemTable = RelatedRecords.LogicalName(hit.Source).Equals("ItemInfo", StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    private void ChooseIconFolder()
+    {
+        using var dlg = new FolderBrowserDialog { Description = "Dossier Icon du client Fiesta (atlas DDS)" };
+        if (dlg.ShowDialog(this) == DialogResult.OK) { iconFolder = dlg.SelectedPath; status.Text = "Dossier Icon : " + iconFolder; }
+    }
+
     private void ShowDetails()
     {
         if (grid.CurrentRow?.DataBoundItem is not DataRowView row) return;
@@ -256,7 +293,67 @@ internal sealed class MainForm : Form
             ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText };
         body.DataSource = AdvancedQuery.Details(row.Row);
         var source = new TextBox { Dock = DockStyle.Top, ReadOnly = true, Multiline = true, Height = 62, Text = details };
-        dlg.Controls.Add(body); dlg.Controls.Add(source); dlg.ShowDialog(this);
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var raw = new TabPage("Champs originaux"); raw.Controls.Add(body); tabs.TabPages.Add(raw);
+        string logical = activeSource is TableRef selected ? RelatedRecords.LogicalName(selected) :
+            directFile is not null ? Path.GetFileNameWithoutExtension(directFile) : "";
+        var rules = RelatedRecords.Rules(logical);
+        var related = new TabPage("Données liées");
+        var choices = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+        var relationGrid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells };
+        var message = new Label { Dock = DockStyle.Bottom, Height = 54, AutoEllipsis = true };
+        var preview = new PictureBox { Dock = DockStyle.Right, Width = 100, SizeMode = PictureBoxSizeMode.Zoom };
+        related.Controls.Add(relationGrid); related.Controls.Add(preview); related.Controls.Add(choices); related.Controls.Add(message);
+        tabs.TabPages.Add(related);
+        foreach (var rule in rules)
+            foreach (var target in allTables.Where(t => RelatedRecords.LogicalName(t).Equals(rule.Target, StringComparison.OrdinalIgnoreCase)))
+                choices.Items.Add(new RelationChoice(rule, target));
+        if (choices.Items.Count == 0) message.Text = "Aucune table liée ouverte/importée. Les champs originaux restent disponibles.";
+        else message.Text = "Choisir explicitement une source ; les variantes ne sont jamais fusionnées.";
+        choices.SelectedIndexChanged += (_, _) =>
+        {
+            if (choices.SelectedItem is not RelationChoice choice) return;
+            preview.Image?.Dispose(); preview.Image = null;
+            try
+            {
+                using var data = ExplorerData.Load(choice.Source);
+                var result = RelatedRecords.Match(row.Row, choice.Rule, choice.Source, data);
+                relationGrid.DataSource = result.Rows;
+                foreach (DataGridViewColumn col in relationGrid.Columns)
+                    if (result.Rows.Columns.Contains(col.DataPropertyName)) col.HeaderText = result.Rows.Columns[col.DataPropertyName]!.Caption;
+                message.Text = $"{result.Status} — {result.Rows.Rows.Count} ligne(s) — {choice.Source.Label}";
+                if (choice.Rule.From.Length == 2 && result.Rows.Rows.Count == 1)
+                    TryIcon(result.Rows.Rows[0], preview, message);
+            }
+            catch (Exception e) { relationGrid.DataSource = null; message.Text = e.Message; }
+        };
+        // Raw icon references from an explicitly selected source are also supported.
+        if (RelatedRecords.Field(row.Row, "IconFile") is not null)
+        {
+            var icon = new PictureBox { Dock = DockStyle.Right, Width = 100, SizeMode = PictureBoxSizeMode.Zoom };
+            var iconInfo = new Label { Dock = DockStyle.Bottom, Height = 44 };
+            raw.Controls.Add(icon); raw.Controls.Add(iconInfo);
+            TryIcon(row.Row, icon, iconInfo);
+            dlg.FormClosed += (_, _) => icon.Image?.Dispose();
+        }
+        dlg.FormClosed += (_, _) => preview.Image?.Dispose();
+        dlg.Controls.Add(tabs); dlg.Controls.Add(source); dlg.ShowDialog(this);
+    }
+    private sealed record RelationChoice(RelationRule Rule, TableRef Source)
+    {
+        public override string ToString() => Rule.Label + " — " + Source.Label;
+    }
+    private void TryIcon(DataRow row, PictureBox preview, Label info)
+    {
+        string? file = RelatedRecords.Field(row, "IconFile");
+        string? indexValue = RelatedRecords.Field(row, "IconIndex") ?? RelatedRecords.Field(row, "Icon");
+        if (file is null || indexValue is null || file == "-") return;
+        info.Text += $" | Icône {file} #{indexValue}";
+        if (iconFolder is null) { info.Text += " — dossier Icon non choisi"; return; }
+        if (!int.TryParse(indexValue, out int tile)) { info.Text += " — index invalide"; return; }
+        try { preview.Image = IconAtlas.Load(iconFolder, file, tile); }
+        catch (Exception ex) { info.Text += " — " + ex.Message; }
     }
     private void EditFilters()
     {
@@ -377,9 +474,9 @@ internal sealed class MainForm : Form
     private void SetTable(DataTable table, string description)
     {
         changing = true;
-        current = table; details = description; itemTable = false; search.Clear(); conditions.Clear(); advanced.Text = "Filtres avancés (0)";
+        current = table; details = description; itemTable = false; activeSource = null; navigation = []; search.Clear(); conditions.Clear(); advanced.Text = "Filtres avancés (0)";
         column.Items.Clear(); column.Items.Add(new FieldChoice(null, "Toutes les colonnes"));
-        foreach (DataColumn c in table.Columns) column.Items.Add(new FieldChoice(c.ColumnName, c.Caption));
+        foreach (DataColumn c in table.Columns) if (c.ColumnName != "__gm_hit") column.Items.Add(new FieldChoice(c.ColumnName, c.Caption));
         column.SelectedIndex = 0; changing = false;
         ApplyFilter();
     }
