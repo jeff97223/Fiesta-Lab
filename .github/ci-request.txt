@@ -372,3 +372,5 @@ P1-20a-grade | full | 2026-12-14 | fixed item grade primary, damage, resource an
 P1-20a-test-compile | full | 2026-12-14 | qualify packet type and ensure both ring test calls definitely assigned
 
 P1-20b-resistance | full | 2026-12-14 | native dispel selector, separate resistible state gate, ordinary swing unchanged
+
+P1-20c-mob-resistance | full | 2026-12-14 | load original MobResist profiles and exact ResIndex joins

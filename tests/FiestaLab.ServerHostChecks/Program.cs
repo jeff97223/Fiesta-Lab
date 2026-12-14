@@ -146,6 +146,18 @@ try
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
         9110,9011,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var rt = two.Runtime;
+    Check(rt.Data.Mobs.ResistanceProfiles?.Count==37&&rt.Data.Mobs.Count==2878,
+        "original MobResist and MobInfoServer load with all 37 profiles and 2878 definitions");
+    Check(rt.Data.Mobs.Get("Slime").ResistanceIndex=="NormalElemental"&&
+        rt.Data.Mobs.Get("Slime").Resistance?.ForSubDispelIndex(2)==200&&
+        rt.Data.Mobs.Get("Slime").Resistance?.ForSubDispelIndex(1)==0&&
+        rt.Data.Mobs.Get("Mara").Resistance?.ForSubDispelIndex(7)==500,
+        "original Slime and Mara resistance categories are joined by name");
+    Check(rt.Data.Mobs.Get("Helga").Resistance?.ForSubDispelIndex(4)==900&&
+        rt.Data.Mobs.Get("Helga").Resistance?.ForSubDispelIndex(12)==1000&&
+        rt.Data.Mobs.Get("EldItemMctNina").Resistance==default(MobResistanceProfile)&&
+        rt.Data.Mobs.Get("DT_EntranceGate").Resistance==default(MobResistanceProfile),
+        "boss resistances and the two native zero profile forms are preserved");
     var nativeFly=rt.Data.Mobs.Get("Ec_PhinoFlie");
     var nativeBigFly=rt.Data.Mobs.Get("BigPhinoFlie");
     var nativeBook=rt.Data.Mobs.Get("Ec_ArchMageBook");
@@ -1372,7 +1384,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 298) throw new InvalidOperationException("Unexpected check count");
+    if (count != 301) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -39,7 +39,7 @@ jobs:
           done
           test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
-      - name: Retrieve twenty reviewed data files
+      - name: Retrieve reviewed data files
         shell: bash
         run: |
           python - <<'PY'
@@ -55,6 +55,7 @@ jobs:
               "c7e83a4f1fab0b0ee901cd9c89ac44b3d8ac0386 36032 HairInfo.shn",
               "4c40360118b9d3291b89f6c5a7b68e860ff58f2c 21122 DefaultCharacterData.txt",
               "52eb36866a909c6996f7a8083706e62b77004a22 489178 MobInfoServer.shn",
+              "1bda1ea52512843eaad38aeadc0712849934c958 2666 MobResist.shn",
               "9e58638e9a7c77a3490ce6479f3c70c5b169406f 896794 MobWeapon.shn",
               "e2bba06526b734cb7a7293cdb0bae13a9ff3581e 47304 World/Field.txt",
               "6c012035f11125f39b6a951deb137023332e3b52 73465 World/ChrCommon.txt",
@@ -69,7 +70,7 @@ jobs:
               "a8bdfb364664b80b74300f4983a78e94d41b2a2f 81513 World/ItemDropGroup.txt",
               "462403f5361bc449d15ebe2eb7390ed99e3b52d9 1372458 World/ItemDropTable.txt",
           ]
-          assert len(rows) == 20
+          assert len(rows) == 21
           for row in rows:
               digest, length, name = row.split()
               size = int(length)

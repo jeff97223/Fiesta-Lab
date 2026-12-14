@@ -22,6 +22,9 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     public int? Evasion { get; init; }
     public int? MentalPower { get; init; }
     public int? MagicResistance { get; init; }
+    // Null means the profile was not loaded, not a proven zero resistance.
+    public string? ResistanceIndex { get; init; }
+    public MobResistanceProfile? Resistance { get; init; }
     public int TypeCode { get; init; }
     public int DetectCode { get; init; }
     public MobTargetingProfile Targeting { get; init; }
@@ -31,7 +34,9 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
 public sealed class MobCatalog
 {
     private readonly Dictionary<string, MobDefinition> byName;
-    private MobCatalog(Dictionary<string, MobDefinition> definitions) => byName = definitions;
+    private MobCatalog(Dictionary<string, MobDefinition> definitions, MobResistanceCatalog? resistances)
+    { byName = definitions; ResistanceProfiles = resistances; }
+    public MobResistanceCatalog? ResistanceProfiles { get; }
     public int Count => byName.Count;
     public MobDefinition Get(string name) => byName.TryGetValue(name, out var value)
         ? value : throw new KeyNotFoundException("Unknown mob definition: " + name);
@@ -52,7 +57,10 @@ public sealed class MobCatalog
         }
         var infoTable = await Read("MobInfo.shn");
         var serverTable = await Read("MobInfoServer.shn");
-        return FromTables(infoTable, serverTable);
+        // Legacy fixture sets may omit this table. Keep that absence explicit.
+        var resistances = File.Exists(Path.Combine(folder, "MobResist.shn"))
+            ? MobResistanceCatalog.FromTable(await Read("MobResist.shn")) : null;
+        return FromTables(infoTable, serverTable, resistances);
     }
     internal static int Number(Dictionary<string, object?> row, string key)
     {
@@ -76,7 +84,7 @@ public sealed class MobCatalog
     private static string Name(Dictionary<string, object?> row) =>
         row.TryGetValue("InxName", out var v) && v is string s && !string.IsNullOrWhiteSpace(s)
             ? s : throw new InvalidDataException("Missing InxName");
-    public static MobCatalog FromTables(TableEntry info, TableEntry server)
+    public static MobCatalog FromTables(TableEntry info, TableEntry server, MobResistanceCatalog? resistances = null)
     {
         if (info.Schema.TableName != "MobInfo" || server.Schema.TableName != "MobInfoServer" ||
             info.Schema.SourceFormat != "shn" || server.Schema.SourceFormat != "shn")
@@ -115,14 +123,22 @@ public sealed class MobCatalog
             if (npc is < 0 or > 1 || type < 0 || detect < 0 || level < 0 || hp < 0 || con < 0 || ac < 0 || xp < 0 ||
                 (fightable && (level == 0 || hp == 0)))
                 throw new InvalidDataException("Invalid mob fields");
+            string? resIndex = null;
+            if (sr.TryGetValue("ResIndex", out var rawIndex))
+                resIndex = rawIndex is string index && !string.IsNullOrWhiteSpace(index)
+                    ? index : throw new InvalidDataException("Invalid mob ResIndex: " + name);
+            else if (resistances is not null)
+                throw new InvalidDataException("Missing mob ResIndex: " + name);
+            MobResistanceProfile? resistance = resIndex is null ? null :
+                resIndex.StartsWith("-", StringComparison.Ordinal) ? new MobResistanceProfile() : resistances?.Resolve(resIndex);
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
-                { TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
+                { ResistanceIndex = resIndex, Resistance = resistance, TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
                   WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
                   TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), Strength = OptionalSpeed(sr, "Str"), Dexterity = OptionalSpeed(sr, "Dex"), Intelligence = OptionalSpeed(sr, "Int"), Evasion = OptionalSpeed(sr, "TB"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))
                 throw new InvalidDataException("Duplicate mob name");
         }
         if (names.Count == 0 || seen.Count != serverById.Count) throw new InvalidDataException("Unmatched mob tables");
-        return new MobCatalog(names);
+        return new MobCatalog(names, resistances);
     }
 }
 

@@ -64,6 +64,30 @@ weapon["MinWC"] = 400u; weapon["MaxWC"] = 400u; weapon["Range"] = (ushort)10;
 string[] ic = ["ID", "Level", "MaxHP", "IsNPC", "Type"], sc = ["ID", "Con", "AC", "MonEXP", "EnemyDetectType", "DetectCha", "CutInterval", "CutNonAT", "FollowCha", "WalkChase", "ResetInterval", "Return2Regen"];
 var mobs = MobCatalog.FromTables(Make("MobInfo", ic, info), Make("MobInfoServer", sc, server));
 var weapons = MobWeaponCatalog.FromTable(Table("MobWeapon", cols, weapon), mobs);
+string[] resistanceFields = ["ResDot","ResStun","ResMoveSpeed","ResFear","ResBinding","ResReverse",
+    "ResMesmerize","ResSeverBone","ResKnockBack","ResTBMinus"];
+var resistanceRow=resistanceFields.Select((key,i)=>(key,value:(object?)(ushort)(i+1)))
+    .ToDictionary(x=>x.key,x=>x.value);
+resistanceRow["InxName"]="FixtureResistance";
+var resistanceTable=Table("MobResist",[Text(),..resistanceFields.Select(k=>Col(k,2,2))],resistanceRow);
+var resistanceProfiles=MobResistanceCatalog.FromTable(resistanceTable);
+var resistanceServer=Server(0,"RespawnFixture",150,120,17);
+resistanceServer["ResIndex"]="FixtureResistance";
+var resistanceServerTable=Table("MobInfoServer",[Text(),..sc.Select(Num),Col("ResIndex",9,32)],resistanceServer);
+var resistanceMob=MobCatalog.FromTables(Make("MobInfo",ic,info),resistanceServerTable,resistanceProfiles).Get("RespawnFixture");
+Check(resistanceMob.ResistanceIndex=="FixtureResistance"&&resistanceMob.Resistance is {} profile&&
+    Enumerable.Range(0,14).Select(profile.ForSubDispelIndex).SequenceEqual(new[]{0,2,3,4,1,0,0,6,5,7,8,9,10,0}),
+    "mob resistance joins by exact ResIndex and maps every native subtype");
+Check(MobCatalog.FromTables(Make("MobInfo",ic,info),resistanceServerTable).Get("RespawnFixture").Resistance is null&&
+    mobs.Get("RespawnFixture").Resistance is null,"legacy mob data does not silently imply zero resistance");
+resistanceServer["ResIndex"]="-";
+Check(MobCatalog.FromTables(Make("MobInfo",ic,info),resistanceServerTable,resistanceProfiles)
+    .Get("RespawnFixture").Resistance==default(MobResistanceProfile),"native hyphen explicitly means no resistance profile");
+resistanceServer["ResIndex"]="fixtureresistance";
+bool unknownResistanceRejected=false;
+try { _=MobCatalog.FromTables(Make("MobInfo",ic,info),resistanceServerTable,resistanceProfiles); }
+catch(InvalidDataException) { unknownResistanceRejected=true; }
+Check(unknownResistanceRejected,"unknown or case-mismatched native mob resistance reference is rejected");
 var nav = new ToggleNavigation();
 int created = 0;
 CatalogCombatMap Map(int id)
@@ -3447,7 +3471,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=485) throw new Exception("Unexpected check count");
+if(count!=489) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
