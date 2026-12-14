@@ -12,6 +12,7 @@ public sealed class GameDataCatalog
     public CharacterClassCatalog? ClassStats { get; }
     public CombatSkillCatalog? CombatSkills { get; }
     public InventoryItemCatalog? InventoryItems { get; }
+    public AbnormalStateCatalog? AbnormalStates { get; }
     public MobCatalog Mobs { get; }
     public MobWeaponCatalog Weapons { get; }
     public NpcPortalCatalog Npcs { get; }
@@ -21,7 +22,8 @@ public sealed class GameDataCatalog
     private GameDataCatalog(CharacterStarterCatalog characters, CharacterCreationPolicy policy,
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
         NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
-        CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems, CharacterFreeStatCatalog? freeStats)
+        CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems, CharacterFreeStatCatalog? freeStats,
+        AbnormalStateCatalog? abnormalStates)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -35,6 +37,7 @@ public sealed class GameDataCatalog
         ClassStats = classStats;
         CombatSkills = combatSkills;
         InventoryItems = inventoryItems;
+        AbnormalStates = abnormalStates;
 
         // Report missing links rather than replacing original data with guessed values.
         var statuses = new List<StarterDataStatus>();
@@ -83,8 +86,13 @@ public sealed class GameDataCatalog
             File.Exists(At("View/ActiveSkillView.shn")) ? await CombatSkillCatalog.LoadAsync(root,defaults) : null;
         var inventoryItems = File.Exists(At("ClassName.shn")) && File.Exists(At("UseClassTypeInfo.shn"))
             ? await InventoryItemCatalog.LoadAsync(root) : null;
+        // Older isolated fixture sets may omit both tables; a partial pair is
+        // not an authoritative state catalogue.
+        bool hasMainState=File.Exists(At("AbState.shn")),hasSubState=File.Exists(At("SubAbState.shn"));
+        if(hasMainState!=hasSubState) throw new InvalidDataException("Incomplete abnormal state tables");
+        var abnormalStates=hasMainState ? await AbnormalStateCatalog.LoadAsync(root) : null;
         return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,
-            File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null);
+            File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates);
     }
 }
 

@@ -296,3 +296,5 @@ P1-12a | full | 2026-12-13 | packaged play data diagnostics and client test chec
 Chantier-13a | full | 2026-12-13 | native normal magical profiles and timing
 
 Chantier-13b | full | 2026-12-14 | normal magic impact and Echo Cave rollout
+
+Chantier-13c1 | full | 2026-12-14 | native abnormal state catalog and curse lookup

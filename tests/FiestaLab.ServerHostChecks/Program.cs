@@ -222,6 +222,20 @@ try
     Check(magicMap.Tick(18).Mobs.Single().Result.Event==MobStrikeEvent.Started &&
         magicMap.Tick(24).Mobs.Single().Result.AppliedDamage>0 && magicDefenceReads==2,
         "respawned magical mob still uses magical impact resolution");
+    var states=rt.Data.AbnormalStates ?? throw new Exception("Missing original abnormal state tables");
+    Check(states.StateCount==777 && states.SubStateCount==2041 && states.AmbiguousSubStateCount==1,
+        "original abnormal state table rows and ambiguity preserved");
+    var curse=states.Resolve(bookWeapon.StatusName,(uint)bookWeapon.StatusStrength) ??
+        throw new Exception("Missing original book curse");
+    Check(curse.State is {Id:3507,StateIndex:125,Grade:2,KeepTimeRatio:0,KeepTimePower:0,
+            DispelIndex:5,SubDispelIndex:0,SaveType:1,Duplicate:0} &&
+        curse.SubState is {Id:3507,Strength:1,Type:53,SubType:1,KeepTimeMs:301000} &&
+        curse.SubState.Actions.SequenceEqual(new[]{new AbnormalStateAction(90,33),default,default,default}),
+        "original book curse uses state index 125 and flat TB-minus action 90");
+    Check(states.Resolve("staarchmagebookcurse",1)==curse &&
+        states.Resolve("StaArchMageBookCurse",2) is null && states.Resolve("UnknownState",1) is null &&
+        states.FindSubStates("SubStaWindCharge4",1).Count==2,
+        "state lookup resolves exact strength without inventing unknown or ambiguous rows");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -851,7 +865,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 204) throw new InvalidOperationException("Unexpected check count");
+    if (count != 207) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

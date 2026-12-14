@@ -130,3 +130,8 @@ ordinary_merchant_rows = [
 with ThreadPoolExecutor(max_workers=4) as pool:
     list(pool.map(fetch, ordinary_merchant_rows))
 print("40 reviewed ordinary NPC merchant tables verified")
+
+# Abnormal state gameplay tables; keep the existing 49-checksum contract.
+fetch("4d96d5cb196e3924a46fd6e4253b7c5d110b9533 227223 AbState.shn")
+fetch("37f252a459e5ad454209943a9ddfae612ae359fa 166157 SubAbState.shn")
+print("Reviewed abnormal state definitions and strength rows verified")
