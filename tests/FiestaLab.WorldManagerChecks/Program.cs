@@ -629,8 +629,9 @@ try
     var advancementStore=new JsonCombatCharacterStore(advancementRoot);
     var advancementRoster=new AccountCharacterRoster(advancementRoot,World(),advancementStore,xpBands,classStats:classCatalog);
     var advancementCreated=advancementRoster.Create(910,1,0,91,"Advance",1,new(10,0),52,basicAppearance,fighterKit);
+    var stoneStarter=fighterKit ?? throw new Exception("Missing original fighter starter kit");
     var stoneInitial=advancementStore.Load(91)!;
-    Check(stoneInitial.SoulStones==new CharacterSoulStones(fighterKit.HpStones,fighterKit.SpStones),
+    Check(stoneInitial.SoulStones==new CharacterSoulStones(stoneStarter.HpStones,stoneStarter.SpStones),
         "character creation persists original HP/SP stone grants");
     // Save an explicit depleted/partially used state; it must never be refilled
     // by historical creation defaults on login or level advancement.
@@ -659,9 +660,9 @@ try
     stoneLegacyStore.Save(stoneLegacyStore.Load(951)! with {SoulStones=null});
     if(stoneLegacySessions.Connect(951,125,fighterKit)!=Outcome.Ok || stoneLegacyWorld.RouteOf(951) is not { } stoneLegacyRoute)
         throw new Exception("Missing migrated stone route");
-    Check(stoneLegacyWorld.Capture(stoneLegacyRoute).SoulStones==new CharacterSoulStones(fighterKit.HpStones,fighterKit.SpStones) &&
+    Check(stoneLegacyWorld.Capture(stoneLegacyRoute).SoulStones==new CharacterSoulStones(stoneStarter.HpStones,stoneStarter.SpStones) &&
         stoneLegacySessions.Disconnect(stoneLegacyRoute)==Outcome.Ok &&
-        stoneLegacyStore.Load(951)!.SoulStones==new CharacterSoulStones(fighterKit.HpStones,fighterKit.SpStones),
+        stoneLegacyStore.Load(951)!.SoulStones==new CharacterSoulStones(stoneStarter.HpStones,stoneStarter.SpStones),
         "legacy save migrates historical starter stones once and persists them on disconnect");
     var prisoner=advancedCharacter with { Prison=new CharacterPrisonStatus(17,"Test reason","Test remark") };
     var prisonPacket=WorldCharacterOptions.EncodePrisonInfo(prisoner);
