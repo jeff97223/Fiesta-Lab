@@ -360,3 +360,5 @@ P1-18a-block-resolution | full | 2026-12-14 | shield-block result through all mo
 P1-18b-shield | full | 2026-12-14 | plain shield class, native hand rules, attributes, visible brief, block data through host
 
 P1-19a-amulets | full | 2026-12-14 | plain amulet cells and explicit ring request
+
+P1-19a-fix | full | 2026-12-14 | update stale ignored-3010 regression to assert native refusal and unchanged inventory

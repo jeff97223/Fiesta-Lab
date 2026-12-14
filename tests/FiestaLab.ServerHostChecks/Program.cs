@@ -1726,13 +1726,16 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             durableStore.Load(idA)?.Inventory is {} swappedSaved&&swappedSaved.Cells.SequenceEqual(swappedBag.Cells)&&
             PotionLot(await Bag(ownerB,idB))==otherInitial,
             "actor TCP full destination exchange is durable and never changes other player's bag");
-        await Send(za,0x3010,new byte[2]);await Send(za,0x3020,new byte[2]);
+        await Send(za,0x3010,new byte[2]);
+        var invalidRing=await Until(za,p=>p.Opcode==0x3011);
+        await Send(za,0x3020,new byte[2]);
         await Send(za,0x0804,Array.Empty<byte>());await Until(za,p=>p.Opcode==0x0805);
-        Check(actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3010; length=2")&&
+        Check(BinaryPrimitives.ReadUInt16LittleEndian(invalidRing.Payload.Span)==0x285&&
+            !actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3010; length=2")&&
             actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3020; length=2")&&
             !actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x300D; length=8")&&
-            PotionLot(await Bag(ownerA,idA))==initialLot+2+maxLot&&failures.IsEmpty,
-            "split is no longer ignored; remaining secondary UI and heartbeat preserve actor gameplay");
+            (await Bag(ownerA,idA)).Cells.SequenceEqual(swappedBag.Cells)&&failures.IsEmpty,
+            "invalid ring request receives refusal; split and ring handling preserve actor gameplay and heartbeat");
         await Send(wa,0x0C18,new byte[]{1});await Send(wa,0x0C1F,new byte[]{0});
         await Expect(wa,0x0C14);await Send(wa,0x0C18,new byte[]{0});
         await Until(zb,p=>p.Opcode==0x1C0E&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA);
