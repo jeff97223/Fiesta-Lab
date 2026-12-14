@@ -44,7 +44,8 @@ public sealed class MobRegenPlan
 
     // Reviewed local TXT only. ShineTable itself is not a hostile-file parser.
     public static MobRegenPlan Load(string path, MobCatalog mobs, MobWeaponCatalog weapons,
-        uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false)
+        uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false,
+        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null)
     {
         if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("Regen file too large");
         var tables = ShineTable.ParseFile(path);
@@ -79,11 +80,12 @@ public sealed class MobRegenPlan
                 N(et,r,"KillNum"), N(et,r,"RegStandard"), N(et,r,"RegMin"), N(et,r,"RegMax"), schedule.AsReadOnly());
         }).ToArray();
         return Build(new MobRegenData { MapName = Path.GetFileNameWithoutExtension(path),
-            Groups = groups, Entries = entries }, mobs, weapons, seed, firstId, maxPopulation,includeNormalMagic);
+            Groups = groups, Entries = entries }, mobs, weapons, seed, firstId, maxPopulation,includeNormalMagic,curseCatalog,cursePolicies);
     }
 
     public static MobRegenPlan Build(MobRegenData data, MobCatalog mobs, MobWeaponCatalog weapons,
-        uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false)
+        uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false,
+        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null)
     {
         ArgumentNullException.ThrowIfNull(data); ArgumentNullException.ThrowIfNull(mobs);
         ArgumentNullException.ThrowIfNull(weapons);
@@ -135,7 +137,8 @@ public sealed class MobRegenPlan
                     {
                         var weapon=weapons.NormalAgainstPlayer(mob.Name);
                         if(weapon is not {HitType:0} &&
-                            !(includeNormalMagic && MobMagicalStrikeProfiles.Supports(mob,weapon)))
+                            !(includeNormalMagic && (MobMagicalStrikeProfiles.Supports(mob,weapon) ||
+                                MobMagicalStrikeProfiles.SupportsCurse(mob,weapon,curseCatalog,cursePolicies))))
                             reason=weapon is {HitType:1} && includeNormalMagic
                                 ? "Unsupported normal magic profile or abnormal state" : "No supported physical weapon";
                     }
