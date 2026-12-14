@@ -168,6 +168,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             reports[field.RuntimeId]=result;
             Console.WriteLine($"{field.ClientMap}: monsters {result.Spawned}/{plan.DeclaredPopulation} placed; " +
                 $"{plan.Exclusions.Sum(e=>e.Count)} excluded; {result.Failures.Count} unplaced");
+            foreach(var exclusion in plan.Exclusions.GroupBy(e=>(e.MobName,e.Reason))
+                .OrderBy(g=>g.Key.MobName,StringComparer.OrdinalIgnoreCase).ThenBy(g=>g.Key.Reason,StringComparer.Ordinal))
+                Console.WriteLine($"{field.ClientMap}: population excluded {exclusion.Key.MobName} x{exclusion.Sum(e=>e.Count)} ({exclusion.Key.Reason})");
             var npcs = data.Npcs.Npcs.Where(n => string.Equals(n.Map, field.ClientMap,
                 StringComparison.OrdinalIgnoreCase)).ToArray();
             int gateCount = data.Npcs.Gates.Count(g => npcs.Any(n => n.RowId == g.Npc.RowId));

@@ -288,3 +288,5 @@ P1-10c3 | full | 2026-12-13 | native soulstone use independent cooldowns and res
 P1-11a | full | 2026-12-13 | original adjacent maps lazy registration and population
 
 P1-11a-fix | full | 2026-12-13 | preserve excluded non-combat regen timing
+
+P1-11b | full | 2026-12-13 | original return gates and explicit population diagnostics

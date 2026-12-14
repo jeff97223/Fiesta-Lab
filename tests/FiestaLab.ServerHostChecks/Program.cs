@@ -303,6 +303,50 @@ try
             rt.Roster.Disconnect(ownerId,1,loadedAdjacent)==Outcome.Ok,
             "adjacent field arrival persists and restores: "+adjacentName);
     }
+    // All directed links in the four-map profile are bound, including the
+    // returns. Use independent characters at actual gate coordinates to avoid
+    // inventing a walk or changing saved character state by teleportation.
+    var preparedMapNames=two.PreparedMaps.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var returnGates=rt.Data.Npcs.Gates.Where(g=>adjacentNames.Contains(g.Npc.Map) &&
+        preparedMapNames.Contains(g.Link.ServerMap)).ToArray();
+    Check(returnGates.Length==5 &&
+        returnGates.Any(g=>g.Npc.Argument=="GateRouCos024") &&
+        returnGates.Any(g=>g.Npc.Argument=="EchoCave1"),
+        "original adjacent maps have five directed links to prepared fields");
+    int gateCheckOrdinal=0;
+    foreach(var returnGate in returnGates)
+    {
+        int sourceId=rt.Settings.ResolveMapId(returnGate.Npc.Map) ?? throw new Exception("Missing source");
+        int destinationId=rt.Settings.ResolveMapId(returnGate.Link.ServerMap) ?? throw new Exception("Missing destination");
+        long gateAccount=890+gateCheckOrdinal++;
+        int gateCharacter=rt.Roster.AllocateCharacterId();
+        if(rt.Roster.Create(gateAccount,1,0,gateCharacter,"ReturnHero"+gateAccount,sourceId,
+            returnGate.Npc.Position,start.Hp,look,kit,0)!=Outcome.Ok ||
+            rt.Roster.Connect(gateAccount,1,0,85,out var gateRoute)!=Outcome.Ok || gateRoute is null)
+            throw new InvalidOperationException("Missing original departure: "+returnGate.Npc.Argument);
+        var gateRequest=rt.Roster.BeginOwnedPortal(gateAccount,1,gateRoute.Value,returnGate.Npc.RowId,two.Portals!.Access);
+        Check(gateRequest.Outcome==Outcome.Ok && gateRequest.Prompt is { } gateTicket &&
+            rt.Roster.ConfirmOwnedPortal(gateAccount,1,gateRoute.Value,gateTicket.Id,true,two.Portals.Access,out _)==Outcome.Ok &&
+            rt.World.RouteOf(gateCharacter) is { } gateDestination &&
+            gateDestination.MapId==destinationId && rt.World.Capture(gateDestination).Position==returnGate.Link.Arrival &&
+            rt.Roster.Disconnect(gateAccount,1,gateDestination)==Outcome.Ok &&
+            rt.Roster.SavedCharacter(gateAccount,1,0)?.MapId==destinationId,
+            "original return or connecting gate: "+returnGate.Npc.Argument);
+    }
+    // A gate with an original link outside the prepared scenario must not
+    // move the character or silently substitute another destination.
+    var unavailableGate=rt.Data.Npcs.Gates.Single(g=>g.Npc.Map=="EchoCave"&&g.Npc.Argument=="EchoCave3");
+    int unavailableSource=rt.Settings.ResolveMapId("EchoCave")!.Value;
+    int unavailableCharacter=rt.Roster.AllocateCharacterId();
+    if(rt.Roster.Create(899,1,0,unavailableCharacter,"ClosedGateHero",unavailableSource,
+        unavailableGate.Npc.Position,start.Hp,look,kit,0)!=Outcome.Ok ||
+        rt.Roster.Connect(899,1,0,86,out var unavailableRoute)!=Outcome.Ok || unavailableRoute is null)
+        throw new InvalidOperationException("Missing unavailable gate fixture");
+    Check(rt.Settings.ResolveMapId(unavailableGate.Link.ServerMap) is null &&
+        rt.Roster.BeginOwnedPortal(899,1,unavailableRoute.Value,unavailableGate.Npc.RowId,two.Portals!.Access).Outcome==Outcome.Missing &&
+        rt.World.RouteOf(unavailableCharacter)==unavailableRoute &&
+        rt.Roster.Disconnect(899,1,unavailableRoute.Value)==Outcome.Ok,
+        "unprepared original destination is refused without changing route");
     // Same production composition, real spawn/catalogue data and ordinary starter
     // stats. A test-owned session starts at a navigable spell-range position
     // near an existing low-level mob, isolating combat from the town journey.
@@ -740,7 +784,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 188) throw new InvalidOperationException("Unexpected check count");
+    if (count != 195) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
