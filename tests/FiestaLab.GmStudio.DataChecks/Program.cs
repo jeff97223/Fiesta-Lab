@@ -1,0 +1,78 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using FiestaLab.GmStudio.Data;
+using FiestaLab.GmStudio.Shn;
+using Microsoft.Data.Sqlite;
+
+var root = Path.Combine(Path.GetTempPath(), "gmstudio-" + Guid.NewGuid());
+Directory.CreateDirectory(root);
+int checks = 0;
+void Check(bool ok, string name) { if (!ok) throw new Exception(name); checks++; }
+string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+try
+{
+    string db = Path.Combine(root, "catalogue.sqlite");
+    using (var c = new SqliteConnection("Data Source=" + db))
+    {
+        c.Open(); using var q = c.CreateCommand();
+        q.CommandText = "CREATE TABLE ItemInfo(ID INTEGER, InxName TEXT, Name TEXT); INSERT INTO ItemInfo VALUES(1250,'ShortBow','Short Bow'),(1251,'LongBow','Long Bow');";
+        q.ExecuteNonQuery();
+    }
+    SqliteConnection.ClearAllPools();
+    string hash = Hash(db);
+    var tables = ExplorerData.Tables(db);
+    Check(tables.Count == 1, "catalogue tables");
+    var data = ExplorerData.Load(tables[0]);
+    Check(data.Rows.Count == 2, "catalogue rows");
+    Check(ExplorerData.Filter(data, "shortbow").Rows.Count == 1, "partial case-insensitive");
+    Check(ExplorerData.Filter(data, "1250", "ID", true).Rows.Count == 1, "exact ID");
+    Check(ExplorerData.Filter(data, "125", "ID", true).Rows.Count == 0, "not substring");
+    Check(Hash(db) == hash, "catalogue unchanged");
+    string client = Path.Combine(root, "client"), server = Path.Combine(root, "server");
+    Directory.CreateDirectory(client); Directory.CreateDirectory(server);
+    string a = Path.Combine(client, "ItemInfo.shn"), b = Path.Combine(server, "ItemInfo.shn");
+    Fixture(a, "ShortBow"); Fixture(b, "OtherBow");
+    string aHash = Hash(a), bHash = Hash(b);
+    var shn = ExplorerData.FromShn(ShnReader.ReadFile(a));
+    Check(shn.Rows.Count == 1 && ExplorerData.Filter(shn, "ShortBow").Rows.Count == 1, "direct SHN");
+    string index = Path.Combine(root, "index.sqlite");
+    Check(LocalIndex.Import(index, a, "Client", "NA2016").Success, "import client");
+    Check(LocalIndex.Import(index, b, "Serveur", "NA2016").Success, "import server");
+    Check(LocalIndex.Import(index, a, "Client", "NA2016").Existing, "dedup");
+    var sources = LocalIndex.Tables(index);
+    Check(sources.Count == 2, "separate variants");
+    var first = ExplorerData.Load(sources.Single(x => x.Label.Contains("Client")));
+    Check(ExplorerData.Filter(first, "ShortBow").Rows.Count == 1, "indexed client");
+    Check(ExplorerData.Filter(ExplorerData.Load(sources.Single(x => x.Label.Contains("Serveur"))), "OtherBow").Rows.Count == 1, "indexed server");
+    Check(sources.All(x => x.Details.Contains("SHA256")), "provenance");
+    string bad = Path.Combine(client, "Bad.shn"); File.WriteAllBytes(bad, [1,2,3]);
+    Check(!LocalIndex.Import(index, bad, "Client", "NA2016").Success, "invalid source");
+    Check(LocalIndex.Tables(index).Count == 2, "failed source not imported");
+    Check(!LocalIndex.Import(db, a, "Client", "NA2016").Success, "reject catalogue as index");
+    Check(Hash(a) == aHash && Hash(b) == bHash && Hash(db) == hash, "originals unchanged");
+    Check(LocalIndex.Discover(root).Count() == 3, "recursive discovery");
+    string csv = Path.Combine(root, "export.csv");
+    ExplorerData.ExportCsv(first, csv);
+    Check(File.ReadAllText(csv).Contains("ShortBow"), "csv");
+    try { ExplorerData.ExportCsv(first, db); throw new Exception("overwrote source"); }
+    catch (IOException) { checks++; }
+    Console.WriteLine($"PASS {checks} GM Studio data checks");
+}
+finally { SqliteConnection.ClearAllPools(); Directory.Delete(root, true); }
+
+static void Fixture(string path, string name)
+{
+    using var stream = new MemoryStream();
+    using var w = new BinaryWriter(stream, Encoding.ASCII, true);
+    w.Write(new byte[36]); w.Write(0u); w.Write(1u); w.Write(16u); w.Write(2u);
+    foreach (var col in new[] { ("ID", 2u, 2u), ("InxName", 9u, 12u) })
+    {
+        byte[] n = new byte[48]; Encoding.ASCII.GetBytes(col.Item1).CopyTo(n,0);
+        w.Write(n); w.Write(col.Item2); w.Write(col.Item3);
+    }
+    w.Write((ushort)16); w.Write((ushort)1250);
+    byte[] value = new byte[12]; Encoding.ASCII.GetBytes(name).CopyTo(value,0); w.Write(value); w.Flush();
+    var bytes = stream.ToArray(); BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(32,4), (uint)bytes.Length);
+    File.WriteAllBytes(path, bytes);
+}
