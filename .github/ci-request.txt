@@ -364,3 +364,5 @@ P1-19a-amulets | full | 2026-12-14 | plain amulet cells and explicit ring reques
 P1-19a-fix | full | 2026-12-14 | update stale ignored-3010 regression to assert native refusal and unchanged inventory
 
 P1-19b-bracelet | full | 2026-12-14 | plain bracelet class38 slot14 and native level-zero upgrade profiles
+
+P1-19b-host | full | 2026-12-14 | original bracelet integrated session and persistence checks

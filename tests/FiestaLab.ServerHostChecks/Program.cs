@@ -1258,6 +1258,58 @@ try
         rt.Roster.CaptureOwnedInventory(800,1,rr)!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==1&&
         ringReload.Close()==Outcome.Ok,
         "ring reconnect and targeted unequip preserve other ring without public appearance");
+    // Real bracelet fixture. The original level-zero upgrade is already
+    // non-neutral; it must affect the same stats used by the combat host.
+    var originalBracelet=Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i))
+        .Where(d=>d is {ItemClass:38,EquipCode:14}&&PlainEquipmentLayout.CanWear(d)&&
+            armourCatalog.EquipmentRules?.Profile(d.Id)==33&&armourCatalog.BraceletBase(d.Id) is not null&&
+            d.RequiredLevel<=xpTable.ConfiguredLevelLimit&&armourCatalog.CanEquip(d.Id,1,Math.Max(1,d.RequiredLevel))&&
+            rt.Data.ClassStats?.Find(1,(byte)Math.Max(1,d.RequiredLevel)) is not null)
+        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
+        ??throw new InvalidDataException("Missing original fighter bracelet");
+    var braceletSaved=rt.Roster.SavedCharacter(800,1,0)!;
+    byte braceletFixtureLevel=(byte)Math.Max(1,originalBracelet.RequiredLevel);
+    var braceletStats=rt.Data.ClassStats!.Find(1,braceletFixtureLevel)!;
+    var braceletCells=braceletSaved.Inventory!.Cells.ToList();
+    byte braceletBag=(byte)Enumerable.Range(0,48).First(i=>!braceletCells.Any(c=>c.Box==9&&c.Slot==i));
+    braceletCells.Add(new CharacterItemCell(9,braceletBag,originalBracelet.Id,1));
+    armourStore.Save(braceletSaved with {Level=braceletFixtureLevel,Experience=xpTable.At(braceletFixtureLevel).PreviousExperience,
+        Hp=braceletStats.MaxHp+fixtureFree.Hp,MaxHp=braceletStats.MaxHp+fixtureFree.Hp,
+        Spirit=new CharacterSpirit(braceletStats.MaxSp+fixtureFree.Sp,braceletStats.MaxSp+fixtureFree.Sp),
+        Inventory=new CharacterInventory(braceletCells.ToArray())});
+    var braceletSession=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"braceletfixture",1)),"braceletfixture")!;
+    if(braceletSession.Select(0,out var braceletRoute)!=Outcome.Ok||braceletRoute is null)
+        throw new InvalidDataException("Missing bracelet route");
+    var braceletActive=braceletRoute.Value;
+    _=braceletSession.PrepareZoneLoadAck();
+    if(!braceletSession.MarkZoneLoadSent(braceletActive)||!braceletSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Bracelet fixture map load failed");
+    var braceletBefore=rt.Roster.CaptureOwnedParameters(800,1,braceletActive)!.Value.EquipmentParameters!.Value;
+    var expectedBraceletBonus=armourCatalog.BraceletBase(originalBracelet.Id)!.Value;
+    Check(braceletSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{braceletBag}),armourSettings,out var braceletEquip)&&
+        braceletEquip.Last().Opcode==0x3011&&BinaryPrimitives.ReadUInt16LittleEndian(braceletEquip.Last().Payload.Span)==0x281&&
+        braceletEquip.Any(p=>p.Opcode==0x3002&&p.Payload.Length==18&&p.Payload.Span[2]==14)&&
+        braceletEquip.Any(p=>p.Opcode==0x1035)&&!braceletEquip.Any(p=>p.Opcode is 0x1C03 or 0x1C05)&&
+        rt.Roster.CaptureOwnedParameters(800,1,braceletActive)!.Value.EquipmentParameters is {} braceletAfter&&
+        braceletAfter.WcMin==braceletBefore.WcMin+Math.Max(0,originalBracelet.MinPhysical??0)+expectedBraceletBonus.Wc&&
+        braceletAfter.MaMin==braceletBefore.MaMin+Math.Max(0,originalBracelet.MinMagic??0)+expectedBraceletBonus.Ma&&
+        braceletAfter.Ac==braceletBefore.Ac+Math.Max(0,originalBracelet.PhysicalArmour??0)+expectedBraceletBonus.Ac&&
+        braceletAfter.Mr==braceletBefore.Mr+Math.Max(0,originalBracelet.MagicArmour??0)+expectedBraceletBonus.Mr,
+        "original bracelet applies level-zero upgrade bonus to authoritative equipment parameters");
+    if(braceletSession.Close()!=Outcome.Ok)throw new InvalidDataException("Bracelet fixture close failed");
+    var braceletReload=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"braceletfixture",1)),"braceletfixture")!;
+    if(braceletReload.Select(0,out var braceletReloadRoute)!=Outcome.Ok||braceletReloadRoute is null)
+        throw new InvalidDataException("Bracelet reconnect failed");
+    var braceletReconnected=braceletReloadRoute.Value;
+    _=braceletReload.PrepareZoneLoadAck();
+    Check(braceletReload.MarkZoneLoadSent(braceletReconnected)&&
+        braceletReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>()))&&
+        rt.Roster.CaptureOwnedInventory(800,1,braceletReconnected)!.Cells.Any(c=>c.Box==8&&c.Slot==14&&c.ItemId==originalBracelet.Id)&&
+        braceletReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{14,braceletBag}),armourSettings,out var braceletRemove)&&
+        BinaryPrimitives.ReadUInt16LittleEndian(braceletRemove.Last().Payload.Span)==0x2C1&&
+        rt.Roster.CaptureOwnedParameters(800,1,braceletReconnected)!.Value.EquipmentParameters==braceletBefore&&
+        braceletReload.Close()==Outcome.Ok,
+        "bracelet reconnects and removal restores the exact former gear profile");
     var optionLengths = new (ushort Opcode,int Length)[] {(0x7010,1024),(0x7011,24),(0x7012,60),
         (0x7013,1),(0x7014,64),(0x7015,392),(0x7016,308)};
     Check(optionLengths.All(p=>WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(p.Opcode,new byte[p.Length])) &&
@@ -1268,7 +1320,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 289) throw new InvalidOperationException("Unexpected check count");
+    if (count != 291) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
