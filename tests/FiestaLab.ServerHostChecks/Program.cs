@@ -1222,7 +1222,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     var host=MultiSessionTcpHost.RunAsync(listeners,runtime.Sessions,login,1,
         ()=>new OwnedFixtureSecurity(),()=>new RoutedFixtureZone(identities),
         socket=>new FiestaConnection(socket.GetStream()),socket=>new FiestaConnection(socket.GetStream()),
-        async(w,z,session,_,token)=>
+        async(w,z,session,route,token)=>
         {
             _=await ZoneGameplayTransport.RunActorAsync(w,z,session,actors,10000,500,token,
                 preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems));
