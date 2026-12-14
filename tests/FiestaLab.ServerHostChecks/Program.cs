@@ -48,6 +48,59 @@ try
     Check(clock.NowTenths == 4, "next session retains clock and fractional elapsed time");
     clock.Pause();
 
+    var sharedTime=new ManualSimulationTime();
+    var sharedTicks=new List<int>();
+    var sharedClock=new SharedSimulationScheduler(now=>{
+        sharedTicks.Add(now);return Array.Empty<MapCombatTick>();
+    },sharedTime);
+    Check(sharedClock.ActiveSessions==0 && !sharedClock.TryAdvance() && sharedTicks.Count==0,
+        "shared scheduler is inactive without a gameplay lease");
+    using var firstLease=sharedClock.EnterGameplay();
+    Check(sharedClock.TryAdvance() && sharedClock.LastTick==0 && !sharedClock.TryAdvance(),
+        "first global deadline is consumed only once");
+    sharedTime.Advance(TimeSpan.FromMilliseconds(100));
+    using var secondLease=sharedClock.EnterGameplay();
+    Check(sharedClock.ActiveSessions==2 && sharedClock.NowTenths==1 &&
+        sharedClock.TryAdvance() && !sharedClock.TryAdvance() && sharedTicks.SequenceEqual(new[]{0,1}),
+        "overlapping sessions share one clock and one simulation advance");
+    firstLease.Dispose();firstLease.Dispose();
+    sharedTime.Advance(TimeSpan.FromMilliseconds(250));
+    Check(sharedClock.ActiveSessions==1 && sharedClock.NowTenths==3 &&
+        sharedClock.TryAdvance() && sharedTicks.SequenceEqual(new[]{0,1,3}),
+        "leaving one session neither pauses nor replays delayed global deadlines");
+    secondLease.Dispose();
+    sharedTime.Advance(TimeSpan.FromMinutes(1));
+    Check(sharedClock.ActiveSessions==0 && sharedClock.NowTenths==3 && !sharedClock.TryAdvance(),
+        "last session releases the existing active-time clock");
+    using(var thirdLease=sharedClock.EnterGameplay())
+    {
+        sharedTime.Advance(TimeSpan.FromMilliseconds(50));
+        Check(sharedClock.NowTenths==4 && sharedClock.TryAdvance() && sharedTicks.SequenceEqual(new[]{0,1,3,4}),
+            "next gameplay lease preserves fractional elapsed time");
+    }
+    var attachedTime=new ManualSimulationTime();
+    var attachedScheduler=new SharedSimulationScheduler(_=>Array.Empty<MapCombatTick>(),attachedTime,40);
+    using(var attachedLease=attachedScheduler.EnterGameplay())
+    {
+        Check(!attachedScheduler.TryAdvance() && attachedScheduler.NowTenths==40,
+            "scheduler attachment never replays an already consumed world tick");
+        attachedTime.Advance(TimeSpan.FromMilliseconds(100));
+        Check(attachedScheduler.TryAdvance() && attachedScheduler.LastTick==41,
+            "attached world resumes on the next deadline");
+    }
+    int failedWorldCalls=0;
+    var faultScheduler=new SharedSimulationScheduler(_=>{
+        failedWorldCalls++;throw new IOException("synthetic partially applied world tick");
+    },new ManualSimulationTime());
+    using(var faultLease=faultScheduler.EnterGameplay())
+    {
+        bool firstFault=false,replayRefused=false;
+        try{_ = faultScheduler.TryAdvance();}catch(IOException){firstFault=true;}
+        try{_ = faultScheduler.TryAdvance();}catch(InvalidOperationException){replayRefused=true;}
+        Check(firstFault && replayRefused && faultScheduler.Faulted && failedWorldCalls==1,
+            "faulted world deadline is never blindly replayed");
+    }
+
     using (var shutdown = new CancellationTokenSource())
     {
         int attempts = 0, binds = 0;
@@ -1172,7 +1225,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 257) throw new InvalidOperationException("Unexpected check count");
+    if (count != 266) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

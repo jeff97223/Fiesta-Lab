@@ -326,3 +326,5 @@ Chantier-13c3a | full | 2026-12-14 | native player sight record and abnormal-sta
 Chantier-13c3b1 | full | 2026-12-14 | player sight snapshots and generation-aware differential
 
 Chantier-13c3b2 | full | 2026-12-14 | loaded session player sight and integration checks
+
+Chantier-13c3c1 | full | 2026-12-14 | shared simulation scheduler and deterministic gameplay leases
