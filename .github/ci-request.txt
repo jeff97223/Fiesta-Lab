@@ -298,3 +298,5 @@ Chantier-13a | full | 2026-12-13 | native normal magical profiles and timing
 Chantier-13b | full | 2026-12-14 | normal magic impact and Echo Cave rollout
 
 Chantier-13c1 | full | 2026-12-14 | native abnormal state catalog and curse lookup
+
+Chantier-13c2a | full | 2026-12-14 | native flat TB curse profile and neutral duration

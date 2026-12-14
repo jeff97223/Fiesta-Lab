@@ -1,0 +1,58 @@
+namespace FiestaLab.Content;
+
+// A deliberately narrow interpreter for ordinary weapon-triggered CURSETB.
+// This is a data-derived effect profile, not an active character state or
+// permission to spawn an otherwise unsupported mob.
+public sealed class FlatTbCurseProfile
+{
+    public int StateId { get; }
+    public int StateIndex { get; }
+    public uint Strength { get; }
+    public int TriggerPermille { get; }
+    public uint KeepTimeMs { get; }
+    public long NeutralDurationTicks { get; }
+    public int TbDelta { get; }
+
+    private FlatTbCurseProfile(AbnormalStateProfile profile,int rate,uint reduction)
+    {
+        StateId=profile.State.Id;
+        StateIndex=profile.State.StateIndex;
+        Strength=profile.SubState.Strength;
+        TriggerPermille=rate;
+        KeepTimeMs=profile.SubState.KeepTimeMs;
+        // Zone.c 10408–10416: default duration adds 999 ms before conversion;
+        // long intervals convert whole seconds first. Neutral set effect = 1000.
+        long rounded=(long)KeepTimeMs+999;
+        NeutralDurationTicks=rounded<60001 ? rounded*10/1000 : rounded/1000*10;
+        // Zone.c 8616–8619: action 90 changes the flat TB accumulator.
+        TbDelta=-(int)reduction;
+    }
+
+    public static FlatTbCurseProfile? Resolve(AbnormalStateCatalog catalog,MobAttackDefinition weapon)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(weapon);
+        if(weapon.Index!=0 || weapon.Skill!="-" || weapon.HitType!=1 ||
+            weapon.Issues!=WeaponIssue.None || weapon.StatusStrength is <1 or >255 ||
+            weapon.StatusRate is <1 or >1000 || string.IsNullOrWhiteSpace(weapon.StatusName) ||
+            weapon.StatusName=="-") return null;
+        var profile=catalog.Resolve(weapon.StatusName,(uint)weapon.StatusStrength);
+        if(profile is null || profile.State.Duplicate!=0 || profile.State.KeepTimeRatio!=0 ||
+            profile.State.KeepTimePower!=0 || profile.SubState.Type!=53 ||
+            profile.SubState.SubType!=1 || profile.SubState.KeepTimeMs==0 ||
+            profile.SubState.Actions.Count!=4) return null;
+        // Do not silently drop a second action or treat a rate as a flat delta.
+        var actions=profile.SubState.Actions.Where(a=>a!=default).ToArray();
+        if(actions.Length!=1 || actions[0].Index!=90 ||
+            actions[0].Argument is 0 or >int.MaxValue) return null;
+        return new(profile,weapon.StatusRate,actions[0].Argument);
+    }
+
+    // Zone.c 40109–40111: the supplied draw is in [0,1000).
+    // No RNG ownership or damage/hit policy is assumed by this interpreter.
+    public bool ShouldProc(int roll)
+    {
+        if(roll is <0 or >=1000) throw new ArgumentOutOfRangeException(nameof(roll));
+        return roll<TriggerPermille;
+    }
+}

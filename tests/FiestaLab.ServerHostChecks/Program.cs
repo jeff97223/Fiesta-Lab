@@ -236,6 +236,24 @@ try
         states.Resolve("StaArchMageBookCurse",2) is null && states.Resolve("UnknownState",1) is null &&
         states.FindSubStates("SubStaWindCharge4",1).Count==2,
         "state lookup resolves exact strength without inventing unknown or ambiguous rows");
+    var tbCurse=FlatTbCurseProfile.Resolve(states,bookWeapon) ??
+        throw new Exception("Missing supported flat-TB curse profile");
+    Check(tbCurse.StateId==3507 && tbCurse.StateIndex==125 && tbCurse.Strength==1 &&
+        tbCurse.TbDelta==-33 && tbCurse.KeepTimeMs==301000 &&
+        tbCurse.NeutralDurationTicks==3010,
+        "book curse projects a signed flat TB delta and original neutral duration");
+    Check(tbCurse.TriggerPermille==10 && Enumerable.Range(0,1000).Count(tbCurse.ShouldProc)==10 &&
+        tbCurse.ShouldProc(9) && !tbCurse.ShouldProc(10),
+        "native curse roll has exactly ten accepted draws per thousand");
+    Check(FlatTbCurseProfile.Resolve(states,flyWeapon) is null &&
+        FlatTbCurseProfile.Resolve(states,bookWeapon with {StatusStrength=2}) is null &&
+        FlatTbCurseProfile.Resolve(states,bookWeapon with {StatusName="UnknownState"}) is null &&
+        FlatTbCurseProfile.Resolve(states,bookWeapon with {StatusRate=1001}) is null,
+        "flat TB interpreter refuses missing or unsupported weapon state profiles");
+    bool invalidCurseRoll=false;
+    try{_ = tbCurse.ShouldProc(1000);}
+    catch(ArgumentOutOfRangeException){invalidCurseRoll=true;}
+    Check(invalidCurseRoll,"curse roll rejects out-of-domain RNG input");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -865,7 +883,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 207) throw new InvalidOperationException("Unexpected check count");
+    if (count != 211) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
