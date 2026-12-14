@@ -21,11 +21,12 @@ if (args.Length == 2 && args[0] == "--play")
     return await RunPlayableServerAsync(args[1]);
 }
 
-if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world"))
+if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world" or "--check-play-data"))
 {
     Console.WriteLine("Fiesta Lab ServerHost");
     Console.WriteLine("Mode diagnostic : FiestaLab.ServerHost --check-roun <dossier 9Data/Shine>");
     Console.WriteLine("Diagnostic deux cartes : FiestaLab.ServerHost --check-world <dossier 9Data/Shine>");
+    Console.WriteLine("Diagnostic donnees du mode jeu : FiestaLab.ServerHost --check-play-data <dossier 9Data/Shine>");
     Console.WriteLine("Mode serveur    : FiestaLab.ServerHost --play <dossier 9Data/Shine>");
     return 2;
 }
@@ -33,8 +34,10 @@ if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world"))
 var temporary = Directory.CreateTempSubdirectory("fiestalab-server-check-");
 try
 {
-    bool twoMaps = args[0] == "--check-world";
-    var preparation = await RouNPreparation.LoadAsync(args[1], temporary.FullName, 9110, 9011, includeForest: twoMaps);
+    bool playData = args[0] == "--check-play-data";
+    bool twoMaps = args[0] == "--check-world" || playData;
+    var preparation = await RouNPreparation.LoadAsync(args[1], temporary.FullName, 9110, 9011,
+        includeForest: twoMaps,includeAdjacent:playData);
     var runtime = preparation.Runtime;
     var start = runtime.Data.Characters.Defaults.Find(1) ??
         throw new InvalidDataException("Missing warrior start");
@@ -117,6 +120,46 @@ try
         Console.WriteLine("Two-map offline portal, regeneration positions and reconnect verified.");
         if(report.Failures.Count!=0)
             Console.WriteLine("WARNING: some supported spawn placements failed; review the reported entries.");
+    }
+    if(playData)
+    {
+        Console.WriteLine("Prepared maps: "+string.Join(", ",preparation.PreparedMaps));
+        var settings=preparation.Portals ?? throw new InvalidDataException("Missing play portal settings");
+        var names=preparation.PreparedMaps.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var links=runtime.Data.Npcs.Gates.Where(g=>names.Contains(g.Npc.Map) &&
+            names.Contains(g.Link.ServerMap)).ToArray();
+        int tested=0;
+        foreach(var link in links)
+        {
+            int from=runtime.Settings.ResolveMapId(link.Npc.Map) ??
+                throw new InvalidDataException("Unregistered source "+link.Npc.Map);
+            int to=runtime.Settings.ResolveMapId(link.Link.ServerMap) ??
+                throw new InvalidDataException("Unregistered destination "+link.Link.ServerMap);
+            long account=100+tested;
+            int characterId=runtime.Roster.AllocateCharacterId();
+            string testName="LabLink"+account;
+            if(!policy.AllowsName(testName) ||
+                runtime.Roster.Create(account,1,0,characterId,testName,from,link.Npc.Position,start.Hp,appearance,kit,0)!=Outcome.Ok ||
+                runtime.Roster.Connect(account,1,0,4,out var departure)!=Outcome.Ok || departure is null)
+                throw new InvalidDataException("Offline gate fixture failed: "+link.Npc.Argument);
+            var prompt=runtime.Roster.BeginOwnedPortal(account,1,departure.Value,link.Npc.RowId,settings.Access);
+            if(prompt.Outcome!=Outcome.Ok || prompt.Prompt is not { } ticket ||
+                runtime.Roster.ConfirmOwnedPortal(account,1,departure.Value,ticket.Id,true,settings.Access,out var destination)!=Outcome.Ok ||
+                destination is null || destination.Value.MapId!=to ||
+                runtime.World.Capture(destination.Value).Position!=link.Link.Arrival ||
+                runtime.Roster.Disconnect(account,1,destination.Value)!=Outcome.Ok ||
+                runtime.Roster.Connect(account,1,0,5,out var restored)!=Outcome.Ok || restored is null ||
+                restored.Value.MapId!=to || runtime.World.Capture(restored.Value).Position!=link.Link.Arrival ||
+                runtime.Roster.Disconnect(account,1,restored.Value)!=Outcome.Ok)
+                throw new InvalidDataException("Offline link or persistence check failed: "+link.Npc.Argument);
+            tested++;
+            Console.WriteLine($"PASS gate {link.Npc.Argument}: {link.Npc.Map} -> {link.Link.ServerMap}");
+        }
+        if(runtime.World.PlayerCount!=0 || preparation.PreparedMaps.Any(n=>
+            runtime.Settings.ResolveMapId(n) is not int map || !preparation.PlacementReports.ContainsKey(map)))
+            throw new InvalidDataException("Incomplete play map coverage or active route leak");
+        Console.WriteLine($"PASS play data: {preparation.PreparedMaps.Count} maps, {tested} directed gates, offline reconnect.");
+        Console.WriteLine("Population exclusions and unplaced slots above are limitations, not full gameplay coverage.");
     }
     Console.WriteLine("Live NA2016 authentication and network admission were not tested.");
     return 0;

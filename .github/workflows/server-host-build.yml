@@ -44,7 +44,7 @@ jobs:
           done
           test "$(git -C .upstream/ik-fiesta-emu-zone rev-parse HEAD^{tree})" = "b9d4c13ddad5345c399b46f4f34478bbb36e7e4e"
           test "$(git -C .upstream/ik-fiesta-collab rev-parse HEAD^{tree})" = "d88ba2a3360bb90a93251fd88cf29f4ee656c417"
-      - name: Retrieve reviewed startup and two-map data files
+      - name: Retrieve reviewed startup and four-map data files
         shell: bash
         run: |
           python - <<'PY'
@@ -106,7 +106,7 @@ jobs:
         run: dotnet run --project tests/FiestaLab.ServerHostChecks/FiestaLab.ServerHostChecks.csproj -c Release --no-build -- .upstream/na2016-fixture
       - name: Publish unified Windows preparation executable
         run: dotnet publish src/FiestaLab.ServerHost/FiestaLab.ServerHost.csproj -c Release -r win-x64 --self-contained true -o out/server-host
-      - name: Verify packaged diagnostics against original two-map data
+      - name: Verify packaged diagnostics against original play data
         shell: pwsh
         run: |
           & ./out/server-host/FiestaLab.ServerHost.exe --check-protocol | Tee-Object -FilePath out/server-host/VALIDATION-PROTOCOL.txt
@@ -115,6 +115,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./out/server-host/FiestaLab.ServerHost.exe --check-world .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION-WORLD.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./out/server-host/FiestaLab.ServerHost.exe --check-play-data .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION-PLAY-DATA.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path out/server-host/VALIDATION-PLAY-DATA.txt -Pattern 'PASS play data: 4 maps, 9 directed gates, offline reconnect.' -SimpleMatch)) { throw "Incomplete packaged play-data coverage" }
           "Commit: $env:GITHUB_SHA" | Set-Content out/server-host/BUILD.txt
           @'
           Fiesta Lab — offline preparation diagnostics (not proof of live playability).
@@ -122,13 +125,19 @@ jobs:
           The verified native NA2016 transport table is embedded; no Shine Engine archive is needed.
           Use: FiestaLab.ServerHost.exe --check-roun "<reviewed server 9Data/Shine directory>"
           Use: FiestaLab.ServerHost.exe --check-world "<reviewed server 9Data/Shine directory>"
-          The two data diagnostic commands read the supplied data and use disposable temporary saves.
-          The two-map diagnostic checks the original portal, population, revive coordinates
-          and reconnect; it starts at the gate for the transfer test, not a walking test.
+          Use: FiestaLab.ServerHost.exe --check-play-data "<reviewed server 9Data/Shine directory>"
+          The data diagnostics read the supplied data and use disposable temporary saves.
+          The play-data check uses the same map selection as --play; inspect prepared maps,
+          population exclusions and directed gate results. Starts at gates, not a walking test.
+          Use: FiestaLab.ServerHost.exe --play "<reviewed server 9Data/Shine directory>"
+          Preserve your existing local save directory and authorized admission configuration.
+          Back up your save directory before replacing the executable or testing a new build.
+          See TEST-P1.md for the real-client checklist. Passing CI does not close P1.
           These diagnostics start no network listeners and do not test client admission.
           Isolated synthetic session tests are run in CI and are not shipped.
           Original game data and client files are not included.
           '@ | Set-Content out/server-host/README.txt -Encoding utf8
+          Copy-Item docs/TEST-P1.md out/server-host/TEST-P1.md
       - uses: actions/upload-artifact@v4
         with:
           name: FiestaLab-Windows-ServerHost-Preparation
