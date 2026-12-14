@@ -27,9 +27,19 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
     // One local laboratory world. Only a genuine successful security/account decision
     // on this same connection can issue a reservation. The host supplies the account ID
     // and world configuration, never the incoming client.
-    public async ValueTask<bool> RunWorldSelectionAsync(FiestaConnection connection, ushort seed,
-        ISecurityAdmissionProvider? security, long accountId, LoginWorld world, ushort worldPort,
-        WorldTransferStore transfers, CancellationToken ct)
+    public ValueTask<bool> RunWorldSelectionAsync(FiestaConnection connection,ushort seed,
+        ISecurityAdmissionProvider? security,long accountId,LoginWorld world,ushort worldPort,
+        WorldTransferStore transfers,CancellationToken ct)
+        =>RunSelectionAsync(connection,seed,security,accountId,world,worldPort,transfers,ct);
+
+    public ValueTask<bool> RunRegisteredWorldSelectionAsync(FiestaConnection connection,ushort seed,
+        ISecurityAdmissionProvider? security,LoginWorld world,ushort worldPort,
+        WorldTransferStore transfers,CancellationToken ct)
+        =>RunSelectionAsync(connection,seed,security,null,world,worldPort,transfers,ct);
+
+    private async ValueTask<bool> RunSelectionAsync(FiestaConnection connection,ushort seed,
+        ISecurityAdmissionProvider? security,long? legacyId,LoginWorld world,ushort worldPort,
+        WorldTransferStore transfers,CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(transfers);
@@ -41,14 +51,15 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
         bool sent = false;
         string phase = "Authentication";
         string reason = "UnexpectedError";
-        string name = accountGate.AccountName;
+        string name=string.Empty;
         try
         {
-            if (accountId <= 0 || name.Length > 256 || worldPort == 0)
+            if (legacyId is <=0 || worldPort == 0)
                 throw new ArgumentException("Invalid trusted laboratory configuration");
             var worlds = new[] { world };
             var list = LoginWorldList.Encode(worlds);
-            var result = await RunAsync(connection, seed, security, token);
+            var authenticated=await AuthenticateAsync(connection,seed,security,token);
+            var result=authenticated.Result;
             reason = result.ToString();
             byte? refusalCode = result switch
             {
@@ -63,8 +74,9 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
                 await connection.WritePacketAsync(new FiestaPacket(0x0C09, new byte[] {refusalCode.Value, 0}), token);
                 return false;
             }
-            if (result != LoginSessionResult.AccountVerified)
-                return false;
+            if(result!=LoginSessionResult.AccountVerified||authenticated.Identity is not {} identity)return false;
+            name=identity.Account.AccountName;
+            long accountId=legacyId??identity.Id;
 
             phase = "WorldSelection";
             reason = "UnexpectedError";
@@ -167,19 +179,23 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
     }
 
-    public async ValueTask<LoginSessionResult> RunAsync(FiestaConnection connection, ushort seed,
-        ISecurityAdmissionProvider? security, CancellationToken ct)
+    public async ValueTask<LoginSessionResult> RunAsync(FiestaConnection connection,ushort seed,
+        ISecurityAdmissionProvider? security,CancellationToken ct)
+        =>(await AuthenticateAsync(connection,seed,security,ct)).Result;
+
+    private async ValueTask<(LoginSessionResult Result,RegisteredTestAccount? Identity)> AuthenticateAsync(
+        FiestaConnection connection,ushort seed,ISecurityAdmissionProvider? security,CancellationToken ct)
     {
         Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>?>>? challenge =
             security is ILoginSecuritySession session ? token => CreateChallengeAsync(session, token) : null;
         var version = await versionGate.ExchangeAsync(connection, seed, challenge, ct);
-        if (version == VersionGateResult.Rejected) return LoginSessionResult.VersionRejected;
+        if (version == VersionGateResult.Rejected) return (LoginSessionResult.VersionRejected,null);
         if (version != VersionGateResult.VersionAccepted || security is null)
-            return LoginSessionResult.SecurityUnavailable;
+            return (LoginSessionResult.SecurityUnavailable,null);
 
         var login = await connection.ReadPacketAsync(ct);
         if (login.Opcode != 0x0C5A || login.Payload.Length != 316)
-            return LoginSessionResult.InvalidRequest;
+            return (LoginSessionResult.InvalidRequest,null);
 
         // Open/pending: account derivation and the session-bound security response
         // are independent. Await both even if either rejects; never issue a world ticket
@@ -191,10 +207,11 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
 
         var securityResult = await verification;
         if (securityResult == AccountGateResult.Rejected)
-            return LoginSessionResult.InvalidRequest;
+            return (LoginSessionResult.InvalidRequest,null);
         if (securityResult != AccountGateResult.Accepted)
-            return LoginSessionResult.SecurityRejected;
-        var accountResult = await pending;
+            return (LoginSessionResult.SecurityRejected,null);
+        var decision=await pending;
+        var accountResult=decision.Result;
         // Opt-in local diagnostics only after the configured provider validates.
         // Never send this metadata to the peer or change the account decision.
         if (accountResult == AccountGateResult.Rejected && rejectionDiagnostic is not null)
@@ -202,13 +219,13 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
             try { rejectionDiagnostic(LocalTestAccount.DescribePasswordField(login)); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { }
         }
-        return accountResult switch
+        return (accountResult switch
         {
             AccountGateResult.Accepted => LoginSessionResult.AccountVerified,
             AccountGateResult.Blocked => LoginSessionResult.AccountBlocked,
             AccountGateResult.NotLoginable => LoginSessionResult.AccountNotLoginable,
             _ => LoginSessionResult.AccountRejected
-        };
+        },decision.Identity);
     }
 
     private static async ValueTask<ReadOnlyMemory<byte>?> CreateChallengeAsync(

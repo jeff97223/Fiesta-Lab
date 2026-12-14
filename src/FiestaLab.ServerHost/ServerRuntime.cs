@@ -16,15 +16,18 @@ public sealed class ServerRuntime
     public GameSessionHost Sessions { get; }
     public GameSessionSettings Settings { get; }
     public CombatAutosave Autosave { get; }
+    private readonly Func<CombatAutosave> mapAutosaveFactory;
+    public CombatAutosave CreateMapAutosave(int mapId)=>World.InMap(mapId,mapAutosaveFactory);
 
     private ServerRuntime(GameDataCatalog data, CatalogCombatWorld world,
-        AccountCharacterRoster roster, GameSessionSettings settings, CombatAutosave autosave)
+        AccountCharacterRoster roster, GameSessionSettings settings, CombatAutosave autosave, Func<CombatAutosave> mapAutosaveFactory)
     {
         Data = data;
         World = world;
         Roster = roster;
         Settings = settings;
         Autosave = autosave;
+        this.mapAutosaveFactory=mapAutosaveFactory;
         Sessions = new GameSessionHost(roster, settings);
     }
 
@@ -99,6 +102,7 @@ public sealed class ServerRuntime
         var settings = new GameSessionSettings(loginWorld, worldPort, Profile, data.Characters,
             data.CreationPolicy, roster.AllocateCharacterId, MapId, ZonePort, integrity, MapName,
             data.Skills, resolveItemAttributes, data.Npcs, data.Mobs, sightRadius);
-        return new ServerRuntime(data, world, roster, settings, autosave);
+        return new ServerRuntime(data, world, roster, settings, autosave,
+            ()=>new CombatAutosave(world,store,autosaveIntervalTenths,maxCharactersPerAdvance:1));
     }
 }

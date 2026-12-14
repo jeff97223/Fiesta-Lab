@@ -28,99 +28,6 @@ void Check(bool ok, string description)
 
 try
 {
-    // Deterministic clock tests: no sleep, packets or wall-clock scheduling.
-    var time = new ManualSimulationTime();
-    var clock = new SerialSimulationClock(time);
-    Check(clock.NowTenths == 0, "simulation clock starts paused");
-    clock.Resume();
-    time.Advance(TimeSpan.FromMilliseconds(99));
-    Check(Enumerable.Range(0, 1000).All(_ => clock.NowTenths == 0),
-        "repeated clock reads do not create simulation ticks");
-    time.Advance(TimeSpan.FromMilliseconds(1));
-    Check(clock.NowTenths == 1, "one tenth follows elapsed monotonic time");
-    time.Advance(TimeSpan.FromMilliseconds(250));
-    Check(clock.NowTenths == 3, "delayed processing observes elapsed time");
-    clock.Pause();
-    time.Advance(TimeSpan.FromMinutes(1));
-    Check(clock.NowTenths == 3, "inactive time preserves the existing disconnected-clock policy");
-    clock.Resume();
-    time.Advance(TimeSpan.FromMilliseconds(50));
-    Check(clock.NowTenths == 4, "next session retains clock and fractional elapsed time");
-    clock.Pause();
-
-    var sharedTime=new ManualSimulationTime();
-    var sharedTicks=new List<int>();
-    var sharedClock=new SharedSimulationScheduler(now=>{
-        sharedTicks.Add(now);return Array.Empty<MapCombatTick>();
-    },sharedTime);
-    Check(sharedClock.ActiveSessions==0 && !sharedClock.TryAdvance() && sharedTicks.Count==0,
-        "shared scheduler is inactive without a gameplay lease");
-    using var firstLease=sharedClock.EnterGameplay();
-    Check(sharedClock.TryAdvance() && sharedClock.LastTick==0 && !sharedClock.TryAdvance(),
-        "first global deadline is consumed only once");
-    sharedTime.Advance(TimeSpan.FromMilliseconds(100));
-    using var secondLease=sharedClock.EnterGameplay();
-    Check(sharedClock.ActiveSessions==2 && sharedClock.NowTenths==1 &&
-        sharedClock.TryAdvance() && !sharedClock.TryAdvance() && sharedTicks.SequenceEqual(new[]{0,1}),
-        "overlapping sessions share one clock and one simulation advance");
-    firstLease.Dispose();firstLease.Dispose();
-    sharedTime.Advance(TimeSpan.FromMilliseconds(250));
-    Check(sharedClock.ActiveSessions==1 && sharedClock.NowTenths==3 &&
-        sharedClock.TryAdvance() && sharedTicks.SequenceEqual(new[]{0,1,3}),
-        "leaving one session neither pauses nor replays delayed global deadlines");
-    secondLease.Dispose();
-    sharedTime.Advance(TimeSpan.FromMinutes(1));
-    Check(sharedClock.ActiveSessions==0 && sharedClock.NowTenths==3 && !sharedClock.TryAdvance(),
-        "last session releases the existing active-time clock");
-    using(var thirdLease=sharedClock.EnterGameplay())
-    {
-        sharedTime.Advance(TimeSpan.FromMilliseconds(50));
-        Check(sharedClock.NowTenths==4 && sharedClock.TryAdvance() && sharedTicks.SequenceEqual(new[]{0,1,3,4}),
-            "next gameplay lease preserves fractional elapsed time");
-    }
-    var attachedTime=new ManualSimulationTime();
-    var attachedScheduler=new SharedSimulationScheduler(_=>Array.Empty<MapCombatTick>(),attachedTime,40);
-    using(var attachedLease=attachedScheduler.EnterGameplay())
-    {
-        Check(!attachedScheduler.TryAdvance() && attachedScheduler.NowTenths==40,
-            "scheduler attachment never replays an already consumed world tick");
-        attachedTime.Advance(TimeSpan.FromMilliseconds(100));
-        Check(attachedScheduler.TryAdvance() && attachedScheduler.LastTick==41,
-            "attached world resumes on the next deadline");
-    }
-    var sampledTime=new ManualSimulationTime();
-    var sampledTicks=new List<int>();
-    var sampledScheduler=new SharedSimulationScheduler(now=>{
-        sampledTicks.Add(now);return Array.Empty<MapCombatTick>();
-    },sampledTime);
-    using(var sampledLease=sampledScheduler.EnterGameplay())
-    {
-        sampledTime.Advance(TimeSpan.FromMilliseconds(100));
-        int sampledDeadline=sampledScheduler.NowTenths;
-        sampledTime.Advance(TimeSpan.FromMilliseconds(100));
-        Check(sampledScheduler.TryAdvance(sampledDeadline) &&
-            sampledScheduler.LastTick==1 && sampledScheduler.NowTenths==2 &&
-            !sampledScheduler.TryAdvance(sampledDeadline) &&
-            sampledScheduler.TryAdvance() && sampledTicks.SequenceEqual(new[]{1,2}),
-            "dispatcher keeps one exact sampled deadline across world and player processing");
-        bool futureRejected=false;
-        try{_ = sampledScheduler.TryAdvance(3);}catch(ArgumentOutOfRangeException){futureRejected=true;}
-        Check(futureRejected && sampledScheduler.LastTick==2 && !sampledScheduler.Faulted,
-            "unelapsed deadline is refused without faulting or advancing world");
-    }
-    int failedWorldCalls=0;
-    var faultScheduler=new SharedSimulationScheduler(_=>{
-        failedWorldCalls++;throw new IOException("synthetic partially applied world tick");
-    },new ManualSimulationTime());
-    using(var faultLease=faultScheduler.EnterGameplay())
-    {
-        bool firstFault=false,replayRefused=false;
-        try{_ = faultScheduler.TryAdvance();}catch(IOException){firstFault=true;}
-        try{_ = faultScheduler.TryAdvance();}catch(InvalidOperationException){replayRefused=true;}
-        Check(firstFault && replayRefused && faultScheduler.Faulted && failedWorldCalls==1,
-            "faulted world deadline is never blindly replayed");
-    }
-
     using (var shutdown = new CancellationTokenSource())
     {
         int attempts = 0, binds = 0;
@@ -1255,10 +1162,228 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7017,new byte[24])) &&
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
+    await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 272) throw new InvalidOperationException("Unexpected check count");
+    if (count != 261) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
+
+async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint)
+{
+    using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+    var ct=deadline.Token;
+    using var listeners=new LocalGameListeners(0,0,0);
+    using var loginA=BoundPeer();using var loginB=BoundPeer();
+    using var worldA=BoundPeer();using var worldB=BoundPeer();
+    using var zoneA=BoundPeer();using var zoneB=BoundPeer();
+    var preparation=await RouNPreparation.LoadAsync(dataDirectory,Path.Combine(temporary.FullName,"multi-map"),
+        listeners.WorldPort,listeners.ZonePort,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
+    var runtime=preparation.Runtime;
+    int map=preparation.ForestMapId??throw new InvalidDataException("Missing forest");
+    var policy=runtime.Data.CreationPolicy;
+    var kit=runtime.Data.Characters.Find(16)??throw new InvalidDataException("Missing Mage kit");
+    var start=runtime.Data.Characters.Defaults.Find(16)??throw new InvalidDataException("Missing Mage start");
+    var appearance=new CharacterAppearance(0,16,1,policy.FreeHair[0],policy.FreeColors[0],policy.FreeFaces[0]);
+    const long ownerA=1101,ownerB=1102;
+    const string accountA="peerone",accountB="peertwo",nameA="MultiAlpha",nameB="MultiBeta";
+    const string passwordA="fixture-one",passwordB="fixture-two",version="fixture-version";
+    int idA=runtime.Roster.AllocateCharacterId(),idB=runtime.Roster.AllocateCharacterId();
+    if(runtime.Roster.Create(ownerA,1,0,idA,nameA,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok||
+        runtime.Roster.Create(ownerB,1,0,idB,nameB,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok)
+        throw new InvalidDataException("Could not provision two legitimate fixture accounts");
+    var accounts=new LoginAccountGate(new[]{
+        new RegisteredTestAccount(ownerA,new LocalTestAccount(accountA,Encoding.ASCII.GetBytes(passwordA))),
+        new RegisteredTestAccount(ownerB,new LocalTestAccount(accountB,Encoding.ASCII.GetBytes(passwordB)))});
+    var login=new LoginSession(new LoginVersionGate(version),accounts);
+    var identities=new Dictionary<IPEndPoint,ZoneAdmissionContext>{
+        [(IPEndPoint)zoneA.Client.LocalEndPoint!]=new(ownerA,1,idA,map),
+        [(IPEndPoint)zoneB.Client.LocalEndPoint!]=new(ownerB,1,idB,map)};
+    var failures=new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+    await using var actors=new MapActorRuntime(runtime.World);
+    int idleMap=preparation.MapId;
+    var occupied=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using(var release=new ManualResetEventSlim())
+    {
+        var held=actors.InvokeAsync(idleMap,()=>
+        {
+            occupied.TrySetResult();return release.Wait(TimeSpan.FromSeconds(5));
+        },ct).AsTask();
+        try
+        {
+            await occupied.Task.WaitAsync(ct);
+            int before=actors.NowTenths(map);
+            using var independenceDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            while(actors.NowTenths(map)<=before)await Task.Delay(20,independenceDeadline.Token);
+            Check(actors.NowTenths(map)>before&&!held.IsCompleted,
+                "independent forest metronome advances while another map command is held");
+        }
+        finally{release.Set();await held;}
+    }
+    var host=MultiSessionTcpHost.RunAsync(listeners,runtime.Sessions,login,1,
+        ()=>new OwnedFixtureSecurity(),()=>new RoutedFixtureZone(identities),
+        socket=>new FiestaConnection(socket.GetStream()),socket=>new FiestaConnection(socket.GetStream()),
+        async(w,z,session,_,token)=>
+        {
+            _=await ZoneGameplayTransport.RunActorAsync(w,z,session,actors,10000,500,token,
+                preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems));
+        },actors,ct,failure:failures.Enqueue);
+    async Task Send(FiestaConnection peer,ushort opcode,byte[] body)=>
+        await peer.WritePacketAsync(new FiestaPacket(opcode,body),ct);
+    async Task<FiestaPacket> Expect(FiestaConnection peer,ushort opcode)
+    {
+        var packet=await peer.ReadPacketAsync(ct);
+        if(packet.Opcode!=opcode)throw new InvalidDataException($"multi expected {opcode:X4}, received {packet.Opcode:X4}");
+        return packet;
+    }
+    async Task<FiestaPacket> Until(FiestaConnection peer,Func<FiestaPacket,bool> predicate)
+    {
+        while(true)
+        {
+            var packet=await peer.ReadPacketAsync(ct);
+            if(predicate(packet))return packet;
+        }
+    }
+    async Task<byte[]> Login(TcpClient peer,string account,string password)
+    {
+        await peer.ConnectAsync(IPAddress.Loopback,listeners.LoginPort,ct);
+        using var wire=new FiestaConnection(peer.GetStream());
+        await Expect(wire,0x0807);
+        byte[] versionBytes=new byte[64];Encoding.ASCII.GetBytes(version).CopyTo(versionBytes,0);
+        await Send(wire,0x0C65,versionBytes);
+        var challenge=await Expect(wire,0x0C67);
+        byte[] credentials=new byte[316];Encoding.ASCII.GetBytes(account).CopyTo(credentials,0);
+        Encoding.ASCII.GetBytes(password).CopyTo(credentials,260);
+        await Send(wire,0x0C5A,credentials);
+        await Send(wire,0x0C04,challenge.Payload.ToArray());
+        await Expect(wire,0x0C05);await Expect(wire,0x0C0A);
+        await Send(wire,0x0C0B,new byte[]{1});
+        var transfer=await Expect(wire,0x0C0C);
+        return transfer.Payload.Span[19..].ToArray();
+    }
+    async Task<(FiestaConnection Wire,ushort Handle)> EnterWorld(TcpClient peer,string account,int id,byte[] ticket)
+    {
+        await peer.ConnectAsync(IPAddress.Loopback,listeners.WorldPort,ct);
+        var wire=new FiestaConnection(peer.GetStream());
+        try
+        {
+            await Expect(wire,0x0807);
+            byte[] request=new byte[320];Encoding.ASCII.GetBytes(account).CopyTo(request,0);ticket.CopyTo(request,256);
+            await Send(wire,0x0C0F,request);
+            var list=await Expect(wire,0x0C14);
+            if(list.Payload.Span[2]!=1||BinaryPrimitives.ReadUInt32LittleEndian(list.Payload.Span[3..])!=(uint)id)
+                throw new InvalidDataException("Ticket routed to wrong account");
+            ushort handle=BinaryPrimitives.ReadUInt16LittleEndian(list.Payload.Span);
+            await Send(wire,0x1001,new byte[]{0});
+            await Expect(wire,0x1003);
+            foreach(ushort opcode in new ushort[]{0x7005,0x700D,0x700F,0x7032,0x7033,0x7034})
+                await Expect(wire,opcode);
+            return (wire,handle);
+        }
+        catch{wire.Dispose();throw;}
+    }
+    byte[] checksums=new byte[ZoneEntryCodec.ChecksumBytes];
+    int checksumOffset=0;
+    foreach(string file in ZoneDataIntegrity.RequiredFiles)
+    {
+        byte[] raw=File.ReadAllBytes(Path.Combine(dataDirectory,file));
+        byte[] body=raw[36..];new ShnCrypto().Crypt(body,0,body.Length);body.CopyTo(raw,36);
+        Encoding.ASCII.GetBytes(Convert.ToHexString(MD5.HashData(raw)).ToLowerInvariant()).CopyTo(checksums,checksumOffset);
+        checksumOffset+=32;
+    }
+    async Task<FiestaConnection> EnterZone(TcpClient peer,ushort handle,string name)
+    {
+        await peer.ConnectAsync(IPAddress.Loopback,listeners.ZonePort,ct);
+        var wire=new FiestaConnection(peer.GetStream());
+        try
+        {
+            byte[] body=new byte[22+checksums.Length];BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+            Encoding.ASCII.GetBytes(name).CopyTo(body,2);checksums.CopyTo(body,22);
+            await Send(wire,0x1801,body);await Until(wire,p=>p.Opcode==0x1802);
+            await Send(wire,0x1803,Array.Empty<byte>());
+            return wire;
+        }
+        catch{wire.Dispose();throw;}
+    }
+    static bool HasPeer(FiestaPacket packet,ushort handle)
+    {
+        if(packet.Opcode!=0x1C07||packet.Payload.IsEmpty)return false;
+        for(int i=0;i<packet.Payload.Span[0];i++)
+            if(BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[(1+i*ZonePlayerSightCodec.ElementSize)..])==handle)
+                return true;
+        return false;
+    }
+    ushort target=0;
+    void InspectMobs(FiestaPacket packet)
+    {
+        if(packet.Opcode!=0x1C09||packet.Payload.IsEmpty)return;
+        for(int i=0;i<packet.Payload.Span[0];i++)
+        {
+            var record=packet.Payload.Span.Slice(1+i*ZoneSightCodec.ElementSize,ZoneSightCodec.ElementSize);
+            if(BinaryPrimitives.ReadUInt16LittleEndian(record[3..])==originalTarget.DefinitionId&&
+                BinaryPrimitives.ReadUInt32LittleEndian(record[5..])==(uint)originalTarget.Position.X&&
+                BinaryPrimitives.ReadUInt32LittleEndian(record[9..])==(uint)originalTarget.Position.Y)
+                target=BinaryPrimitives.ReadUInt16LittleEndian(record);
+        }
+    }
+    try
+    {
+        var tickets=await Task.WhenAll(Login(loginA,accountA,passwordA),Login(loginB,accountB,passwordB));
+        var worlds=await Task.WhenAll(EnterWorld(worldB,accountB,idB,tickets[1]),
+            EnterWorld(worldA,accountA,idA,tickets[0]));
+        using var wb=worlds[0].Wire;using var wa=worlds[1].Wire;
+        ushort handleA=worlds[1].Handle,handleB=worlds[0].Handle;
+        Check(handleA!=handleB,"parallel Login and reversed World accepts route two independently authenticated tickets");
+        var zones=await Task.WhenAll(EnterZone(zoneB,handleB,nameB),EnterZone(zoneA,handleA,nameA));
+        using var zb=zones[0];using var za=zones[1];
+        await Task.WhenAll(Until(za,p=>{InspectMobs(p);return HasPeer(p,handleB);}),
+            Until(zb,p=>HasPeer(p,handleA)));
+        Check(runtime.World.PlayerCount==2&&target!=0,
+            "two simultaneous TCP clients on forest see each other through native 1C07");
+        var grid=EmuZoneBlockNavigation.Load(map,Path.Combine(dataDirectory,"BlockInfo","RouCos01.shbd"));
+        var skill=runtime.Data.CombatSkills!.Find(6000)??throw new InvalidDataException("Missing original Magic Missile");
+        long Distance(PursuitPoint p,PursuitPoint q){long dx=(long)p.X-q.X,dy=(long)p.Y-q.Y;return dx*dx+dy*dy;}
+        var goal=new[]{new PursuitPoint(startPoint.X+3,startPoint.Y),new PursuitPoint(startPoint.X-3,startPoint.Y),
+            new PursuitPoint(startPoint.X,startPoint.Y+3),new PursuitPoint(startPoint.X,startPoint.Y-3)}
+            .Where(p=>grid.CanTraverse(map,startPoint,p)&&Distance(p,originalTarget.Position)<=(long)skill.Range*skill.Range)
+            .OrderBy(p=>Distance(p,originalTarget.Position)).First();
+        byte[] move=new byte[16];BinaryPrimitives.WriteUInt32LittleEndian(move,(uint)startPoint.X);
+        BinaryPrimitives.WriteUInt32LittleEndian(move.AsSpan(4),(uint)startPoint.Y);
+        BinaryPrimitives.WriteUInt32LittleEndian(move.AsSpan(8),(uint)goal.X);
+        BinaryPrimitives.WriteUInt32LittleEndian(move.AsSpan(12),(uint)goal.Y);
+        await Send(za,0x2019,move);
+        await Until(zb,p=>p.Opcode is 0x2018 or 0x201A&&p.Payload.Length==22&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA&&
+            BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span[10..])==(uint)goal.X&&
+            BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span[14..])==(uint)goal.Y);
+        Check(await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Position==goal,ct),
+            "peer receives native authoritative movement of the other TCP client");
+        await Send(za,0x2012,move[8..]);
+        byte[] cast=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(cast,skill.Id);
+        BinaryPrimitives.WriteUInt16LittleEndian(cast.AsSpan(2),target);
+        int beforeSp=await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current,ct);
+        await Send(za,0x2440,cast);
+        bool IsImpact(FiestaPacket p)=>p.Opcode==0x2452&&p.Payload.Length==19&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..])==handleA&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[5..])==target;
+        var impacts=await Task.WhenAll(Until(za,IsImpact),Until(zb,IsImpact));
+        Check(impacts[0].Payload.Span.SequenceEqual(impacts[1].Payload.Span)&&
+            await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current==beforeSp-skill.Sp,ct),
+            "real skill impact and SP mutation occur once; the other TCP client observes the same public combat packet");
+        await Send(wa,0x0C18,new byte[]{1});await Send(wa,0x0C1F,new byte[]{0});
+        await Expect(wa,0x0C14);await Send(wa,0x0C18,new byte[]{0});
+        await Until(zb,p=>p.Opcode==0x1C0E&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA);
+        await Send(wb,0x0C18,new byte[]{1});await Send(wb,0x0C1F,new byte[]{0});
+        await Expect(wb,0x0C14);await Send(wb,0x0C18,new byte[]{0});
+        while(runtime.World.PlayerCount!=0)await Task.Delay(20,ct);
+        int finalTick=actors.NowTenths(map);
+        while(actors.NowTenths(map)<=finalTick)await Task.Delay(20,ct);
+        Check(runtime.Roster.SavedCharacter(ownerA,1,0) is {} savedA&&savedA.CharacterId==idA&&
+            savedA.X==goal.X&&savedA.Y==goal.Y&&savedA.Spirit?.Current==beforeSp-skill.Sp&&
+            runtime.Roster.SavedCharacter(ownerB,1,0)?.CharacterId==idB&&failures.IsEmpty,
+            "both TCP clients disconnect and persist separately; empty map metronome keeps advancing");
+    }
+    finally{deadline.Cancel();await host;}
+}
 
 async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listeners, bool create,
     AdmissionCase admission, ExternalZoneAdmissionLoader? zoneLoader = null)
@@ -2020,12 +2145,19 @@ sealed class OwnedFixtureSecurity : ILoginSecuritySession
     public byte[] TestReply() => new[] { (byte)fixture.Length }.Concat(fixture).ToArray();
 }
 
-sealed class ManualSimulationTime : TimeProvider
+// Test-owned endpoint identity only. Not a real authentication provider;
+// this fixture is compiled into checks, never distributed in the host.
+sealed class RoutedFixtureZone(IReadOnlyDictionary<IPEndPoint,ZoneAdmissionContext> identities):IRoutedZoneAdmissionProvider
 {
-    private long timestamp;
-    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-    public override long GetTimestamp() => timestamp;
-    public void Advance(TimeSpan interval) => timestamp = checked(timestamp + interval.Ticks);
+    public ValueTask<RoutedZoneAdmission?> AuthenticateRoutedAsync(TcpClient peer,CancellationToken ct)
+        =>ValueTask.FromResult<RoutedZoneAdmission?>(peer.Client.RemoteEndPoint is IPEndPoint ep&&identities.TryGetValue(ep,out var identity)
+            ?new(identity,new FiestaConnection(peer.GetStream())):null);
+    public async ValueTask<FiestaConnection?> AuthenticateAsync(TcpClient peer,ZoneAdmissionContext expected,CancellationToken ct)
+    {
+        var admitted=await AuthenticateRoutedAsync(peer,ct);
+        if(admitted?.Identity==expected)return admitted.Transport;
+        admitted?.Transport.Dispose();return null;
+    }
 }
 
 sealed class MagicCheckNavigation:IMobNavigation

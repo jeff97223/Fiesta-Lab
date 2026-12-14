@@ -28,12 +28,20 @@ public enum GameSessionResult
 /// fields or data checksums. There is deliberately no default peer authenticator.
 /// Local listeners may be supplied by the caller; no security provider is implemented.
 /// </summary>
-public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSettings settings)
+public sealed class GameSessionHost
 {
-    private readonly WorldTransferStore transfers = new();
-    private readonly GameSessionSettings configuration = settings;
-    private WorldSessions? manager;
-    private int running;
+    private readonly WorldTransferStore transfers=new();
+    private readonly GameSessionSettings configuration;
+    private readonly WorldSessions manager;
+    public GameSessionHost(AccountCharacterRoster roster,GameSessionSettings settings)
+    {
+        configuration=settings;
+        manager=new WorldSessions(transfers,roster,settings.World.Number);
+    }
+
+    public ValueTask<bool> RunRegisteredLoginAsync(FiestaConnection connection,LoginSession login,ushort seed,
+        ISecurityAdmissionProvider security,CancellationToken ct)
+        =>login.RunRegisteredWorldSelectionAsync(connection,seed,security,configuration.World,configuration.WorldPort,transfers,ct);
 
     /// <summary>Bind the existing serial orchestration to actual accepted TCP peers.
     /// The caller owns the listeners and supplies session-specific security, framing
@@ -95,8 +103,6 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
         ArgumentNullException.ThrowIfNull(acceptWorld);
         ArgumentNullException.ThrowIfNull(acceptAuthorizedZone);
         ArgumentNullException.ThrowIfNull(runGameplay);
-        if (Interlocked.CompareExchange(ref running, 1, 0) != 0)
-            throw new InvalidOperationException("The serial game session host is already in use.");
         var diagnosticLock = new object();
         void Report(string message)
         {
@@ -110,7 +116,6 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
         try
         {
             using var ownedLogin = loginConnection;
-            var worldManager = manager ??= new WorldSessions(transfers, roster, configuration.World.Number);
             if (!await login.RunWorldSelectionAsync(ownedLogin, seed, security, accountId,
                     configuration.World, configuration.WorldPort, transfers, ct))
             {
@@ -142,6 +147,21 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                 return GameSessionResult.WorldUnavailable;
             }
             Report("GameSession: phase=WorldAccept; event=Connected");
+            return await RunWorldAsync(world,seed,acceptAuthorizedZone,runGameplay,ct,transitionDiagnostic);
+        }
+        finally { /* The Login and accepted World transports are owned by this scope. */ }
+    }
+
+    // Independent World accept loop: the ticket itself selects the account.
+    public async Task<GameSessionResult> RunWorldAsync(FiestaConnection world,ushort seed,
+        Func<WorldLobbyEntry,CancellationToken,ValueTask<FiestaConnection?>> acceptAuthorizedZone,
+        Func<FiestaConnection,FiestaConnection,WorldSessions.Session,CombatRoute,CancellationToken,Task> runGameplay,
+        CancellationToken ct,Action<string>? transitionDiagnostic=null,MapActorRuntime? actors=null)
+    {
+        void Report(string message)=>WorldLobbyDiagnostic.Report(transitionDiagnostic,message);
+        var worldManager=manager;
+        using var ownedWorld=world;
+
             WorldLobbyEntry? lobby;
             try
             {
@@ -210,8 +230,15 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                     phase = "MapLoginValidation";
                     // Keep the existing admission checks atomic; do not expose
                     // field values, individual identity checks or checksum matches.
-                    if (lobby.Session.AdmitZoneEntry(lobby.Reservation, entry, configuration.Integrity,
-                            lobby.Reservation.MapId, out var route) != Outcome.Ok || route is null)
+                    (Outcome Result,CombatRoute? Route) Admit()
+                    {
+                        var result=lobby.Session.AdmitZoneEntry(lobby.Reservation,entry,configuration.Integrity,
+                            lobby.Reservation.MapId,out var accepted);
+                        return (result,accepted);
+                    }
+                    var admission=actors is null?Admit():await actors.InvokeAsync(lobby.Reservation.MapId,Admit,zoneDeadline.Token);
+                    var route=admission.Route;
+                    if(admission.Result!=Outcome.Ok||route is null)
                     {
                         Report("ZoneEntry: phase=MapLoginValidation; end=Rejected");
                         return GameSessionResult.ZoneRejected;
@@ -223,7 +250,7 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
                     if (!await ZoneInitialTransport.ExchangeAsync(zone, lobby.Session, route.Value,
                             configuration.ResolveMapName, configuration.Skills, configuration.Attributes,
                             configuration.Npcs, configuration.Mobs, configuration.SightRadius, loadLifetime.Token,
-                            () => initialLoadDeadlineExpired = true, Report))
+                            () => initialLoadDeadlineExpired = true, Report,actors))
                     {
                         Report("ZoneEntry: phase=InitialLoad; end=LoadFailed");
                         return GameSessionResult.ZoneLoadFailed;
@@ -284,10 +311,10 @@ public sealed class GameSessionHost(AccountCharacterRoster roster, GameSessionSe
             }
             finally
             {
-                if (activeSession.Close() != Outcome.Ok)
-                    throw new InvalidOperationException("Game session could not be closed and saved.");
+                int activeMap=activeSession.CurrentMapId;
+                var closed=actors is null||activeMap==0?activeSession.Close():
+                    await actors.InvokeAsync(activeMap,activeSession.Close,CancellationToken.None);
+                if(closed!=Outcome.Ok)throw new InvalidOperationException("Game session could not be closed and saved.");
             }
-        }
-        finally { Volatile.Write(ref running, 0); }
     }
 }

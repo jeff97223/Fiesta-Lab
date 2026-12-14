@@ -21,3 +21,13 @@ public interface IZoneAdmissionProvider
     ValueTask<FiestaConnection?> AuthenticateAsync(TcpClient peer, ZoneAdmissionContext expected,
         CancellationToken ct);
 }
+
+// Optional backward-compatible extension for permanent multi-session listeners.
+// The provider independently authenticates this exact peer and returns its
+// established identity; the host then matches an active World reservation.
+// Implementations must not use unverified map-login fields as proof.
+public sealed record RoutedZoneAdmission(ZoneAdmissionContext Identity,FiestaConnection Transport);
+public interface IRoutedZoneAdmissionProvider : IZoneAdmissionProvider
+{
+    ValueTask<RoutedZoneAdmission?> AuthenticateRoutedAsync(TcpClient peer,CancellationToken ct);
+}

@@ -100,25 +100,46 @@ public enum AccountGateResult
 }
 
 /// <summary>Session decision only. Does not emit success packets or establish a session.</summary>
-public sealed class LoginAccountGate(LocalTestAccount account)
+public sealed record RegisteredTestAccount(long Id,LocalTestAccount Account);
+internal sealed record LoginAccountDecision(AccountGateResult Result,RegisteredTestAccount? Identity);
+
+public sealed class LoginAccountGate
 {
-    internal string AccountName => account.AccountName;
+    private readonly Dictionary<string,RegisteredTestAccount> accounts;
+    private readonly RegisteredTestAccount dummy;
+    public LoginAccountGate(LocalTestAccount account):this(new[]{new RegisteredTestAccount(1,account)}){}
+    public LoginAccountGate(IEnumerable<RegisteredTestAccount> configured)
+    {
+        var list=configured.ToArray();
+        if(list.Length==0||list.Any(a=>a.Id<=0||a.Account.AccountName.Length>256)||
+            list.Select(a=>a.Id).Distinct().Count()!=list.Length)
+            throw new ArgumentException("Invalid configured account identities");
+        accounts=list.ToDictionary(a=>a.Account.AccountName,StringComparer.Ordinal);
+        dummy=list[0];
+    }
 
     // CPU-bound password derivation is independent of the network read.
     // The session owns and awaits this task; no account decision grants admission alone.
-    internal Task<AccountGateResult> CheckCredentialsAsync(FiestaPacket login, CancellationToken ct) =>
-        Task.Run(() => CheckAccount(login), ct);
+    internal Task<LoginAccountDecision> CheckCredentialsAsync(FiestaPacket login,CancellationToken ct)
+        =>Task.Run(()=>CheckAccount(login),ct);
 
-    private AccountGateResult CheckAccount(FiestaPacket login)
+    private LoginAccountDecision CheckAccount(FiestaPacket login)
     {
-        if (!account.Matches(login)) return AccountGateResult.Rejected;
-        return account.Status switch
+        if(login.Opcode!=0x0C5A||login.Payload.Length!=316)return new(AccountGateResult.Rejected,null);
+        var name=login.Payload.Span[..260];int end=name.IndexOf((byte)0);
+        if(end>=0)name=name[..end];
+        var key=Encoding.ASCII.GetString(name);
+        bool found=accounts.TryGetValue(key,out var entry);
+        var candidate=entry??dummy;
+        if(!candidate.Account.Matches(login)||!found)return new(AccountGateResult.Rejected,null);
+        var result=candidate.Account.Status switch
         {
-            LocalAccountStatus.Blocked => AccountGateResult.Blocked,
-            LocalAccountStatus.NotLoginable => AccountGateResult.NotLoginable,
-            LocalAccountStatus.Active => AccountGateResult.Accepted,
-            _ => AccountGateResult.Rejected
+            LocalAccountStatus.Blocked=>AccountGateResult.Blocked,
+            LocalAccountStatus.NotLoginable=>AccountGateResult.NotLoginable,
+            LocalAccountStatus.Active=>AccountGateResult.Accepted,
+            _=>AccountGateResult.Rejected
         };
+        return new(result,result==AccountGateResult.Accepted?candidate:null);
     }
 
     internal static bool IsWellFormedSecurityRequest(FiestaPacket request) =>
@@ -132,7 +153,7 @@ public sealed class LoginAccountGate(LocalTestAccount account)
             return AccountGateResult.Rejected;
         if (!IsWellFormedSecurityRequest(securityRequest))
             return AccountGateResult.Rejected;
-        var accountResult = CheckAccount(login);
+        var accountResult = CheckAccount(login).Result;
         if (accountResult == AccountGateResult.Rejected) return accountResult;
         // A genuine session-bound security provider is mandatory in a live host.
         // No provider and no default approval are shipped with this module.

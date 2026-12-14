@@ -47,7 +47,7 @@ public sealed class CombatAutosave
         {
             int id = pending.Dequeue();
             examined++;
-            if (world.RouteOf(id) is not CombatRoute route) { skipped++; continue; }
+            if (world.RouteOf(id) is not CombatRoute route || !world.OwnsCurrentScope(route)) { skipped++; continue; }
             try
             {
                 if (sessions.Checkpoint(route) == Outcome.Ok) saved++;

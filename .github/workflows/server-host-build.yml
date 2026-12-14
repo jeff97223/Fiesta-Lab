@@ -2,7 +2,7 @@ name: Fiesta Lab - Unified host preparation
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'validation/map-actors-20261214']
     paths:
       - '.github/workflows/server-host-build.yml'
       - 'src/FiestaLab.ServerHost/**'

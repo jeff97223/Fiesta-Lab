@@ -9,6 +9,15 @@ namespace FiestaLab.WorldManager;
 // No general GM mode, command execution, client-selected permissions or item links.
 internal static class ZoneLaboratoryCommands
 {
+    internal static int? TransferDestination(FiestaPacket packet,WorldSessions.Session session,long? authorized,ZonePortalSettings? portals)
+    {
+        if(portals is null||authorized!=session.AccountId||packet.Opcode!=0x2001)return null;
+        var body=packet.Payload.Span;
+        if(body.Length<3||body[0]!=0||body[1]!=body.Length-2||body[2]!=(byte)'&')return null;
+        string[] words=Encoding.ASCII.GetString(body[2..]).Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        return words.Length==4&&words[0].Equals("&linkto",StringComparison.OrdinalIgnoreCase)?portals.ResolveMapId(words[1]):null;
+    }
+
     internal static string? TryHandle(FiestaPacket packet, WorldSessions.Session session,
         long? authorizedAccountId, ZoneInventorySettings? inventory, ZonePortalSettings? portals,
         out IReadOnlyList<FiestaPacket> reply, out ZonePortalTransition? transition)

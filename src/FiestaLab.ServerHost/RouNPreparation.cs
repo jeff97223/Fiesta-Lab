@@ -97,13 +97,14 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var preparedNames=Array.AsReadOnly(data.Fields.Ordinary.Where(f=>selected.Contains(f.RuntimeId))
             .OrderBy(f=>f.RuntimeId).Select(f=>f.ClientMap).ToArray());
         var reports = new Dictionary<int, NavigablePopulationResult>();
-        var reportedDropLimitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var reportedDropLimitations = new System.Collections.Concurrent.ConcurrentDictionary<string,byte>(StringComparer.OrdinalIgnoreCase);
         var lootRandom=dropSeed is int lootSeed ? new Random(lootSeed) : Random.Shared;
         // Independent random draws for magic hit and damage. Explicit seed only
         // for reproducible integration tests; the normal runtime uses fresh draws.
         var magicRandom = combatSeed is int seed ? new Random(seed) : Random.Shared;
         // Independent status draws preserve existing hit/damage and loot sequences.
-        var curseRandom=combatSeed is int curseSeed ? new Random(unchecked(curseSeed^0x5a17c9e3)) : new Random();
+        var curseRandom=combatSeed is int curseSeed ? new Random(unchecked(curseSeed^0x5a17c9e3)) : Random.Shared;
+        int Draw(Random rng,int limit){if(ReferenceEquals(rng,Random.Shared))return rng.Next(limit);lock(rng)return rng.Next(limit);}
         CatalogCombatWorld? combatWorld=null;
         AccountCharacterRoster? roster = null;
         (CharacterClassStats Stats, CharacterInventory Inventory, byte Class, FreeStatEffects FreeEffects) Loadout(TargetIdentity id) =>
@@ -156,9 +157,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         IReadOnlyList<MapItemReward> RollRewards(MobDefinition mob,string? breederGroup,TargetIdentity attacker)
         {
             var result=drops.RollPlain(mob.Name,breederGroup,Loadout(attacker).Stats.Level,mob.Level,
-                limit=>lootRandom.Next(limit),
+                limit=>Draw(lootRandom,limit),
                 item=>Attributes(new InitialItemCell(9,0,item.ItemId,item.Lot)) is not null);
-            if(result.UnsupportedSelections>0 && reportedDropLimitations.Add(mob.Name))
+            if(result.UnsupportedSelections>0 && reportedDropLimitations.TryAdd(mob.Name,0))
                 Console.WriteLine($"Drop attribute coverage incomplete for {mob.Name}; selected items requiring unsupported attributes are not substituted.");
             return result.Rewards;
         }
@@ -178,7 +179,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
                     new(3,10,5),new(2,5),1),
                 500,playerStepBudget:_=>12,useDataAttackTiming:true,
-                magicRoll:()=>magicRandom.Next(1000),physicalRoll:()=>magicRandom.Next(1000),
+                magicRoll:()=>Draw(magicRandom,1000),physicalRoll:()=>Draw(magicRandom,1000),
                 rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??
                     throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id),
                 playerMagicDefense:EnableNormalMagic(field)?MagicDefense:null,
@@ -186,7 +187,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 curseImpact:enableCurse?(victim,profile,roll,now)=>
                     (combatWorld ?? throw new InvalidOperationException("Missing authoritative combat world"))
                         .ApplyMobTbCurse(victim,profile,roll,now):null,
-                curseRoll:enableCurse?()=>curseRandom.Next(1000):null);
+                curseRoll:enableCurse?()=>Draw(curseRandom,1000):null);
         },portalPlan,selected,(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)

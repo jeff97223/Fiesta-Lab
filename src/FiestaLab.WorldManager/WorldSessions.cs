@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Buffers.Binary;
 using FiestaLibReloaded.Networking;
 using FiestaLab.Content;
@@ -12,15 +13,11 @@ public sealed record ZoneReservation(int CharacterId, string CharacterName, int 
 public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacterRoster roster, byte worldNumber,
     TimeProvider? timeProvider = null)
 {
-    private readonly Dictionary<long, Session> active = new();
+    private readonly ConcurrentDictionary<long, Session> active = new();
+    private readonly object sessionIndexGate=new();
     private ushort nextHandle = 7999;
-    private readonly Dictionary<int, ZoneEntityHandles> mapHandles = new();
-    private ZoneEntityHandles HandlesFor(int mapId)
-    {
-        if (!mapHandles.TryGetValue(mapId, out var handles))
-            mapHandles.Add(mapId, handles = new ZoneEntityHandles());
-        return handles;
-    }
+    private readonly ConcurrentDictionary<int, ZoneEntityHandles> mapHandles = new();
+    private ZoneEntityHandles HandlesFor(int mapId)=>mapHandles.GetOrAdd(mapId,_=>new ZoneEntityHandles());
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private static readonly TimeSpan ZoneReservationLifetime = TimeSpan.FromSeconds(30);
 
@@ -28,12 +25,15 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     {
         if (!transfers.TryRedeem(ticket, accountName, worldNumber, out var identity) || identity is null)
             return null;
+        lock(sessionIndexGate)
+        {
         if (active.ContainsKey(identity.AccountId) || active.Count >= 128) return null;
         do { nextHandle = nextHandle >= 9499 ? (ushort)8000 : (ushort)(nextHandle + 1); }
         while (active.Values.Any(s => s.Handle == nextHandle));
         var session = new Session(this, identity, nextHandle);
-        active.Add(identity.AccountId, session);
+        if(!active.TryAdd(identity.AccountId,session))throw new InvalidOperationException("Duplicate session");
         return session;
+        }
     }
 
     private bool IsActive(Session session) =>
@@ -45,7 +45,34 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         internal WorldKqRefresh KqRefresh { get; private set; } = new();
         internal bool ReturnedToLobby { get; private set; }
         private bool logoutReady;
-        private CombatRoute? selected;
+        private CombatRoute? selectedRoute;
+        private int selectedMapId;
+        private CombatRoute? selected
+        {
+            get=>selectedRoute;
+            set{selectedRoute=value;Volatile.Write(ref selectedMapId,value?.MapId??0);}
+        }
+        public int CurrentMapId=>Volatile.Read(ref selectedMapId);
+        internal CombatRoute? CurrentRoute=>selected;
+        internal bool CanObservePeer(CombatRoute route,int radius)=>IsZoneLoaded &&
+            selected is {} viewer && viewer.MapId==route.MapId && playerSightProjection.HasPeer(route) &&
+            CapturePlayerSight(radius).Any(p=>p.Route==route);
+        internal bool CanObserveCombatPacket(CombatRoute source,FiestaPacket packet)
+        {
+            if(selected is not {} route||route.MapId!=source.MapId)return false;
+            var body=packet.Payload.Span;
+            bool Known(ushort handle)=>handle==source.Identity.Handle||
+                (owner.HandlesFor(route.MapId).ResolveMob(handle) is int id&&advertisedMobs.ContainsKey(id));
+            return packet.Opcode switch
+            {
+                0x2447 or 0x2448 or 0x244A=>body.Length>=4&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body))&&
+                    Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..])),
+                0x2452=>body.Length>=7&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]))&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[5..])),
+                0x2457=>body.Length>=4&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..])),
+                0x243D or 0x2438=>body.Length>=2&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
+                _=>false
+            };
+        }
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;
         private ushort? selectedTarget;
@@ -443,7 +470,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             long radiusSquared=(long)radius*radius;
             foreach(var peer in owner.active.Values)
             {
-                if(ReferenceEquals(peer,this) || peer.WorldNumber!=WorldNumber ||
+                if(ReferenceEquals(peer,this) || peer.WorldNumber!=WorldNumber || peer.CurrentMapId!=route.MapId ||
                     peer.selected is not CombatRoute other || other.MapId!=route.MapId || !peer.IsZoneLoaded ||
                     owner.Roster.CaptureOwned(peer.AccountId,peer.WorldNumber,other) is not {} state ||
                     state.State.Hp<=0 || peer.SelectedCharacter() is not {} character ||
@@ -1714,7 +1741,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             pending = null;
             tutorialQuestion = null;
             ResetZoneLoad();
-            owner.active.Remove(AccountId);
+            lock(owner.sessionIndexGate) owner.active.TryRemove(AccountId,out _);
             return Outcome.Ok;
         }
     }

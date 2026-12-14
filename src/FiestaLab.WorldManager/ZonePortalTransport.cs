@@ -35,6 +35,7 @@ internal sealed class ZonePortalTransport(WorldSessions.Session session, ZonePor
 {
     private sealed record Pending(PortalPrompt Prompt, int Destination, ushort MapIndex, PursuitPoint Origin);
     private Pending? pending;
+    internal int? PendingDestination=>pending?.Destination;
 
     internal bool TryHandle(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply,
         out ZonePortalTransition? transition)

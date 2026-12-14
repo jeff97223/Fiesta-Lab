@@ -7,10 +7,14 @@ namespace FiestaLab.WorldManager;
 // session and must close/save it on any failed exchange. No listener or admission path.
 public static class ZoneInitialTransport
 {
+    private static ValueTask<T> Execute<T>(MapActorRuntime? actors,int mapId,Func<T> operation,CancellationToken ct)
+        =>actors is null?ValueTask.FromResult(operation()):actors.InvokeAsync(mapId,operation,ct);
+
     // Same admitted Zone connection, no repeated login or integrity handshake.
     internal static async ValueTask<bool> ReloadAsync(FiestaConnection connection,
         WorldSessions.Session session, ZonePortalTransition transition,
-        ZonePortalSettings settings, int sightRadius, CancellationToken ct, Action<string>? diagnostic = null)
+        ZonePortalSettings settings, int sightRadius, CancellationToken ct, Action<string>? diagnostic = null,
+        MapActorRuntime? actors=null)
     {
         bool prepared = false, success = false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -18,16 +22,21 @@ public static class ZoneInitialTransport
         var token = deadline.Token;
         try
         {
-            if (!session.PrepareSameZoneReload(transition.Route)) return false;
+            if (!await Execute(actors,transition.Route.MapId,()=>session.PrepareSameZoneReload(transition.Route),token)) return false;
             prepared = true;
             await connection.WritePacketAsync(transition.Command, token);
-            if (!session.MarkZoneLoadSent(transition.Route)) return false;
+            if (!await Execute(actors,transition.Route.MapId,()=>session.MarkZoneLoadSent(transition.Route),token)) return false;
             var completion = await connection.ReadPacketAsync(token);
-            if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
-                return false;
-            var sight = session.BuildInitialSight(sightRadius, settings.ResolveMapName, settings.Catalog, settings.Mobs, diagnostic);
-            foreach (var packet in equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh).Concat(session.SyncOwnedCurse(initial:true)))
-                await connection.WritePacketAsync(packet, token);
+            var packets=await Execute(actors,transition.Route.MapId,()=>
+            {
+                if(!session.CompleteZoneLoad(completion,out var equipment,out var movement,out var refresh))
+                    return null;
+                var sight=session.BuildInitialSight(sightRadius,settings.ResolveMapName,settings.Catalog,settings.Mobs,diagnostic);
+                return equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh)
+                    .Concat(session.SyncOwnedCurse(initial:true)).ToArray();
+            },token);
+            if(packets is null)return false;
+            foreach(var packet in packets)await connection.WritePacketAsync(packet,token);
             success = true;
             return true;
         }
@@ -35,7 +44,7 @@ public static class ZoneInitialTransport
         {
             if (!success)
             {
-                if (prepared) session.InvalidateInitialLoad(transition.Route);
+                if (prepared) await Execute(actors,transition.Route.MapId,()=>{session.InvalidateInitialLoad(transition.Route);return true;},CancellationToken.None);
                 connection.Dispose();
             }
         }
@@ -54,7 +63,7 @@ public static class ZoneInitialTransport
         WorldSessions.Session session, CombatRoute route, Func<int,string?> resolveMap,
         StarterSkillCatalog skills, Func<InitialItemCell,byte[]?> attributes,
         NpcPortalCatalog npcs, MobCatalog mobs, int sightRadius, CancellationToken ct,
-        Action? onDeadlineExpired, Action<string>? diagnostic)
+        Action? onDeadlineExpired, Action<string>? diagnostic,MapActorRuntime? actors=null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(session);
@@ -74,16 +83,17 @@ public static class ZoneInitialTransport
         try
         {
             Report("ZoneInitialLoad: phase=Preparation; event=Started");
-            if (!session.CanBeginInitialLoad(route)) return false;
             token.ThrowIfCancellationRequested();
-            // The complete first burst is prepared before any write.
-            var burst = session.PrepareInitialZoneBurst(resolveMap, skills, attributes);
+            // The complete first burst is prepared inside the owner, before any write.
+            var burst=await Execute(actors,route.MapId,()=>
+                session.CanBeginInitialLoad(route)?session.PrepareInitialZoneBurst(resolveMap,skills,attributes):null,token);
+            if(burst is null)return false;
             prepared = true;
             phase = "InitialWrite";
             Report("ZoneInitialLoad: phase=InitialWrite; event=Started");
             foreach (var packet in burst)
                 await connection.WritePacketAsync(packet, token);
-            if (!session.MarkZoneLoadSent(route)) return false;
+            if (!await Execute(actors,route.MapId,()=>session.MarkZoneLoadSent(route),token)) return false;
 
             phase = "Read";
             FiestaPacket completion;
@@ -94,21 +104,24 @@ public static class ZoneInitialTransport
                 completion = await connection.ReadPacketAsync(token);
                 Report($"ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x{completion.Opcode:X4}; length={completion.Payload.Length}");
                 if (completion.Opcode != 0x7C06 || !completion.Payload.IsEmpty) break;
-                var character = session.SelectedCharacter();
+                var character = await Execute(actors,route.MapId,session.SelectedCharacter,token);
                 if (character is null) return false;
                 await connection.WritePacketAsync(WorldCharacterOptions.EncodePrisonInfo(character), token);
             }
             phase = "Finalization";
             Report("ZoneInitialLoad: phase=Finalization; event=Started");
-            if (!session.CompleteZoneLoad(completion, out var equipment, out var movement, out var refresh))
-                return false;
-
-            var sight = session.BuildInitialSight(sightRadius, resolveMap, npcs, mobs, diagnostic);
-            // Only implemented steps; unsupported original post-load packets are not fabricated.
+            var packets=await Execute(actors,route.MapId,()=>
+            {
+                if(!session.CompleteZoneLoad(completion,out var equipment,out var movement,out var refresh))
+                    return null;
+                var sight=session.BuildInitialSight(sightRadius,resolveMap,npcs,mobs,diagnostic);
+                return equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh)
+                    .Concat(session.SyncOwnedCurse(initial:true)).ToArray();
+            },token);
+            if(packets is null)return false;
             phase = "FinalWrite";
             Report("ZoneInitialLoad: phase=FinalWrite; event=Started");
-            foreach (var packet in equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh).Concat(session.SyncOwnedCurse(initial:true)))
-                await connection.WritePacketAsync(packet, token);
+            foreach(var packet in packets)await connection.WritePacketAsync(packet,token);
 
             success = true;
             reason = "Completed";
@@ -139,7 +152,7 @@ public static class ZoneInitialTransport
             {
                 if (!success)
                 {
-                    if (prepared) session.InvalidateInitialLoad(route);
+                    if(prepared)await Execute(actors,route.MapId,()=>{session.InvalidateInitialLoad(route);return true;},CancellationToken.None);
                     connection.Dispose();
                 }
             }

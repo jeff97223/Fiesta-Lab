@@ -2,7 +2,7 @@ name: Fiesta Lab - Controlled CI
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'validation/map-actors-20261214']
     paths:
       - '.github/ci-request.txt'
 concurrency:
