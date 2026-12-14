@@ -54,6 +54,9 @@ internal sealed class MainForm : Form
     private readonly string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FiestaLab", "GMStudio", "workspace.json");
     private readonly bool persistSettings;
     private string? importFolder;
+    private string? clientRoot, serverRoot;
+    private string[] atlasFolders = [];
+    private readonly Label rootsLabel = new() { Dock = DockStyle.Top, AutoSize = false, Height = 42, Padding = new(7), AutoEllipsis = true };
     private readonly ViewHistory<ViewState> history = new(8, 2_500_000);
     private sealed record ViewState(DataTable Table, string Details, TableRef? Source, string? DirectFile, bool ItemTable, IReadOnlyList<(TableRef Source, string Field, string Value)> Navigation, string Search, string? Column, bool Exact, ColumnFilter[] Conditions);
     private bool restoringHistory;
@@ -67,13 +70,14 @@ internal sealed class MainForm : Form
     public MainForm(bool restoreSettings = true)
     {
         persistSettings = restoreSettings;
-        Text = "Fiesta GM Studio v0.4 — Data Explorer";
+        Text = "Fiesta GM Studio v0.5 — Data Explorer";
         Width = 1280; Height = 800; MinimumSize = new(900, 600);
         Font = new Font("Segoe UI", 10);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         charset.Items.AddRange(["Historique CP1252", "Windows-1252", "Coréen CP949", "UTF-8", "GB2312"]);
         charset.SelectedIndex = 0;
         side.Items.AddRange(["Non précisé", "Client", "Serveur"]); side.SelectedIndex = 0;
+        AddButton("Configurer client / serveur", ConfigureRoots);
         AddButton("Ouvrir SQLite", OpenCatalogue);
         AddButton("Ouvrir SHN", OpenShn);
         AddButton("Importer dossier SHN", ImportFolder);
@@ -85,7 +89,7 @@ internal sealed class MainForm : Form
         AddButton("Fiche détaillée", ShowDetails);
         AddButton("Ouvrir résultat", OpenResult);
         AddButton("Retour", GoBack);
-        AddButton("Dossier Icon", ChooseIconFolder);
+        AddButton("Dossier Icon (manuel)", ChooseIconFolder);
         AddButton("Comparer deux sources", CompareSources);
         AddButton("Exporter CSV", ExportCsv);
         AddButton("Copier ID", () => CopyField("ID"));
@@ -101,7 +105,7 @@ internal sealed class MainForm : Form
         theme.Items.AddRange(["Toutes les tables", "Objets / équipements", "Monstres", "Compétences / effets", "PNJ / boutiques", "Cartes", "Quêtes", "Autres"]);
         theme.SelectedIndex = 0;
         split.Panel1.Controls.Add(tables); split.Panel1.Controls.Add(theme); split.Panel2.Controls.Add(grid);
-        Controls.Add(split); Controls.Add(filter); Controls.Add(bar); Controls.Add(status);
+        Controls.Add(split); Controls.Add(filter); Controls.Add(rootsLabel); Controls.Add(bar); Controls.Add(status);
         tables.DisplayMember = nameof(TableRef.Label);
         theme.SelectedIndexChanged += (_, _) => { if (!busy) ApplyTheme(); };
         tables.SelectedIndexChanged += (_, _) => { if (!changing && !busy && tables.SelectedItem is TableRef t) LoadTable(t); };
@@ -124,6 +128,7 @@ internal sealed class MainForm : Form
         };
         status.Text = "Ouvrir le catalogue SQLite ou un SHN. Aucun fichier original n'est modifié.";
         if (restoreSettings) RestoreSettings();
+        UpdateRootLabel();
         try { ReloadTables(); }
         catch (Exception ex) { status.Text = ex.Message; }
         if (restoreSettings && catalogue is not null && tables.Items.Count > 0)
@@ -141,6 +146,7 @@ internal sealed class MainForm : Form
             catalogue = s.Catalogue;
             iconFolder = s.IconFolder;
             importFolder = s.ImportFolder;
+            clientRoot = s.ClientRoot; serverRoot = s.ServerRoot; atlasFolders = s.AtlasFolders ?? [];
             if (catalogue is not null && !File.Exists(catalogue))
             {
                 status.Text = "Catalogue mémorisé introuvable : " + catalogue;
@@ -155,13 +161,13 @@ internal sealed class MainForm : Form
     private void SaveSettings()
     {
         if (!persistSettings) return;
-        try { new WorkspaceSettings(catalogue, iconFolder, importFolder, side.Text, version.Text, charset.SelectedIndex).Save(settingsPath); }
+        try { new WorkspaceSettings(catalogue, iconFolder, importFolder, side.Text, version.Text, charset.SelectedIndex, clientRoot, serverRoot, atlasFolders).Save(settingsPath); }
         catch (Exception ex) { status.Text = "Préférences non enregistrées : " + ex.Message; }
     }
     private void ForgetSettings()
     {
         if (MessageBox.Show(this, "Oublier le catalogue et les dossiers mémorisés ? L'index importé et les originaux seront conservés.", "Préférences", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        catalogue = null; iconFolder = null; importFolder = null;
+        catalogue = null; iconFolder = null; importFolder = null; clientRoot = null; serverRoot = null; atlasFolders = []; UpdateRootLabel();
         history.Clear(); directFile = null;
         ReloadTables();
         SetTable(new DataTable("Sources"), "Chemins oubliés ; index local conservé.");
@@ -270,8 +276,81 @@ internal sealed class MainForm : Form
             SetTable(log, $"{results.Count(x => x.Success)} réussis, {results.Count(x => !x.Success)} erreurs. Chaque source reste distincte.");
         });
     }
+    private void UpdateRootLabel()
+    {
+        rootsLabel.Text = "Client : " + (clientRoot ?? "non configuré") + Environment.NewLine +
+            "Serveur : " + (serverRoot ?? "non configuré");
+    }
+    private void ConfigureRoots()
+    {
+        using var dlg = new Form { Text = "Dossiers racines Fiesta", Size = new Size(820,300), StartPosition = FormStartPosition.CenterParent };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Padding = new(12) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 105));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));
+        var client = new TextBox { Dock = DockStyle.Fill, Text = clientRoot ?? "" };
+        var server = new TextBox { Dock = DockStyle.Fill, Text = serverRoot ?? "" };
+        void AddPath(string label, TextBox input, int row)
+        {
+            var browse = new Button { Text = "Parcourir…", Dock = DockStyle.Fill };
+            browse.Click += (_,_) => { using var f = new FolderBrowserDialog { SelectedPath = input.Text, Description = label }; if(f.ShowDialog(dlg)==DialogResult.OK) input.Text=f.SelectedPath; };
+            layout.Controls.Add(new Label { Text=label, AutoSize=true },0,row);
+            layout.Controls.Add(input,1,row); layout.Controls.Add(browse,2,row);
+        }
+        AddPath("Client",client,0); AddPath("Serveur",server,1);
+        var note = new Label { Text = "Choisis les dossiers globaux, pas Shine / ressystem. GM Studio recherche les SHN, atlas DDS et ressources graphiques dans les sous-dossiers. Les fichiers d'origine restent intacts. Version et encodage : ceux de la barre principale.", Dock=DockStyle.Fill };
+        layout.Controls.Add(note,0,2); layout.SetColumnSpan(note,3);
+        var ok = new Button { Text = "Enregistrer et analyser", AutoSize=true, DialogResult=DialogResult.OK };
+        layout.Controls.Add(ok,1,3); dlg.AcceptButton=ok; dlg.Controls.Add(layout);
+        if(dlg.ShowDialog(this)!=DialogResult.OK) return;
+        string? c = string.IsNullOrWhiteSpace(client.Text)?null:Path.GetFullPath(client.Text.Trim());
+        string? s = string.IsNullOrWhiteSpace(server.Text)?null:Path.GetFullPath(server.Text.Trim());
+        SourceDiscovery.ValidateRoots(c,s);
+        if (c is null && s is null) { status.Text="Indiquer au moins une racine."; return; }
+        if (!string.Equals(clientRoot,c,StringComparison.OrdinalIgnoreCase)) { atlasFolders=[]; iconFolder=null; }
+        clientRoot=c; serverRoot=s; UpdateRootLabel(); SaveSettings(); ScanRoots();
+    }
+    private async void ScanRoots()
+    {
+        string? c=clientRoot,s=serverRoot;
+        string v=version.Text.Trim();
+        if (v.Length==0) { Error(new ArgumentException("Version obligatoire.")); return; }
+        var enc=SelectedEncoding();
+        await RunWork(() =>
+        {
+            var report=new DataTable("Analyse des sources");
+            report.Columns.Add("Côté"); report.Columns.Add("Ressource"); report.Columns.Add("Chemin"); report.Columns.Add("État"); report.Columns.Add("Détail");
+            string[] discovered=[];
+            int imported=0,existing=0,errors=0;
+            foreach(var pair in new[]{(Side:"Client",Root:c),(Side:"Serveur",Root:s)})
+            {
+                if(pair.Root is null) continue;
+                try
+                {
+                    var scan=SourceDiscovery.Scan(pair.Root);
+                    if(pair.Side=="Client") discovered=scan.AtlasFolders.ToArray();
+                    report.Rows.Add(pair.Side,"Racine",scan.Root,"Analysé",$"{scan.ShnFiles.Count} SHN ; {scan.AtlasFolders.Count} dossiers DDS");
+                    foreach(var folder in scan.Folders) report.Rows.Add(pair.Side,folder.Kind,folder.Path,"Détecté",folder.Count==0?"":folder.Count.ToString());
+                    foreach(var warning in scan.Warnings) { errors++; report.Rows.Add(pair.Side,"Analyse",pair.Root,"Avertissement",warning); }
+                    foreach(var file in scan.ShnFiles)
+                    {
+                        var r=LocalIndex.Import(index,file,pair.Side,v,enc);
+                        if(!r.Success) errors++; else if(r.Existing) existing++; else imported++;
+                        report.Rows.Add(pair.Side,"SHN",file,r.Success?(r.Existing?"Déjà indexé":"Importé"):"Erreur",r.Message);
+                    }
+                }
+                catch(Exception e) { errors++; report.Rows.Add(pair.Side,"Racine",pair.Root,"Erreur",e.Message); }
+            }
+            return (report,discovered,imported,existing,errors);
+        }, result =>
+        {
+            atlasFolders=result.discovered; SaveSettings(); ReloadTables();
+            SetTable(result.report,$"{result.imported} nouveaux SHN, {result.existing} déjà indexés, {result.errors} erreurs/avertissements ; {atlasFolders.Length} dossiers DDS client. Anciennes variantes conservées.");
+        });
+    }
     private void RefreshSources()
     {
+        if(clientRoot is not null || serverRoot is not null) { ScanRoots(); return; }
         ReloadTables();
         if (tables.Items.Count > 0) tables.SelectedIndex = 0;
         else status.Text = "Sources actualisées.";
@@ -419,9 +498,9 @@ internal sealed class MainForm : Form
         string? indexValue = RelatedRecords.Field(row, "IconIndex") ?? RelatedRecords.Field(row, "Icon");
         if (file is null || indexValue is null || file == "-") return;
         info.Text += $" | Icône {file} #{indexValue}";
-        if (iconFolder is null) { info.Text += " — dossier Icon non choisi"; return; }
+        if (iconFolder is null && atlasFolders.Length == 0) { info.Text += " — aucune ressource DDS détectée"; return; }
         if (!int.TryParse(indexValue, out int tile)) { info.Text += " — index invalide"; return; }
-        try { preview.Image = IconAtlas.Load(iconFolder, file, tile); }
+        try { string path = SourceDiscovery.ResolveAtlas(file, atlasFolders, iconFolder); preview.Image = IconAtlas.Load(path, tile); }
         catch (Exception ex) { info.Text += " — " + ex.Message; }
     }
     private void EditFilters()

@@ -6,11 +6,8 @@ namespace FiestaLab.GmStudio.Windows;
 
 internal static class IconAtlas
 {
-    public static Bitmap Load(string folder, string file, int tile)
+    public static Bitmap Load(string path, int tile)
     {
-        if (file.Length == 0 || file.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_' && c != '-'))
-            throw new InvalidDataException("Nom d'atlas invalide");
-        string path = Path.Combine(folder, file + ".dds");
         using var stream = File.OpenRead(path);
         if (stream.Length > 64 * 1024 * 1024 || stream.Length < 128) throw new InvalidDataException("Taille DDS non prise en charge");
         byte[] bytes = new byte[(int)stream.Length]; stream.ReadExactly(bytes);

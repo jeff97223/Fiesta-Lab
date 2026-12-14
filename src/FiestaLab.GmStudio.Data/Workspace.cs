@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace FiestaLab.GmStudio.Data;
 
 public sealed record WorkspaceSettings(string? Catalogue = null, string? IconFolder = null,
-    string? ImportFolder = null, string Side = "Non précisé", string Version = "NA2016", int EncodingIndex = 0)
+    string? ImportFolder = null, string Side = "Non précisé", string Version = "NA2016", int EncodingIndex = 0,
+    string? ClientRoot = null, string? ServerRoot = null, string[]? AtlasFolders = null)
 {
     public static WorkspaceSettings Load(string path)
     {

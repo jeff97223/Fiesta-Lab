@@ -308,6 +308,35 @@ try
     Check(!LocalIndex.Import(db, a, "Client", "NA2016").Success, "reject catalogue as index");
     Check(Hash(a) == aHash && Hash(b) == bHash && Hash(db) == hash, "originals unchanged");
     Check(LocalIndex.Discover(root).Count() == 3, "recursive discovery");
+    string scanClient = Path.Combine(root,"ClientInstall"), scanServer = Path.Combine(root,"ServerInstall");
+    string res = Path.Combine(scanClient,"nested","ressystem"), art = Path.Combine(scanClient,"other","Icon");
+    string shine = Path.Combine(scanServer,"9Data","Shine"), mapArt=Path.Combine(scanClient,"resmap");
+    foreach(string folder in new[]{res,art,shine,mapArt}) Directory.CreateDirectory(folder);
+    string originalClient=Path.Combine(res,"ItemInfo.SHN"), originalServer=Path.Combine(shine,"ItemInfo.shn");
+    Fixture(originalClient,"ShortBow"); Fixture(originalServer,"OtherBow");
+    File.WriteAllBytes(Path.Combine(art,"ItemEqu000.dds"),dds);
+    File.WriteAllText(Path.Combine(mapArt,"map.nif"),"fixture");
+    SourceDiscovery.ValidateRoots(scanClient,scanServer);
+    var clientScan=SourceDiscovery.Scan(scanClient); var serverScan=SourceDiscovery.Scan(scanServer);
+    Check(clientScan.ShnFiles.SequenceEqual(new[]{originalClient}) && serverScan.ShnFiles.SequenceEqual(new[]{originalServer}),"root discovery side and extension");
+    Check(clientScan.Folders.Any(f=>f.Path==res && f.Kind=="SHN") && serverScan.Folders.Any(f=>f.Path==shine && f.Kind=="Dossier reconnu"),"canonical folder recognition");
+    Check(clientScan.Folders.Any(f=>f.Path==mapArt && f.Kind=="Autres ressources graphiques"),"other asset detection");
+    Check(SourceDiscovery.ResolveAtlas("ItemEqu000",clientScan.AtlasFolders)==Path.Combine(art,"ItemEqu000.dds"),"automatic atlas discovery");
+    string duplicate=Path.Combine(mapArt,"ItemEqu000.dds"); File.Copy(Path.Combine(art,"ItemEqu000.dds"),duplicate);
+    var rescanned=SourceDiscovery.Scan(scanClient);
+    try { SourceDiscovery.ResolveAtlas("ItemEqu000",rescanned.AtlasFolders); throw new Exception("ambiguous atlas accepted"); } catch(InvalidDataException) { checks++; }
+    Check(SourceDiscovery.ResolveAtlas("ItemEqu000",rescanned.AtlasFolders,art)==Path.Combine(art,"ItemEqu000.dds"),"manual atlas override");
+    try { SourceDiscovery.ValidateRoots(scanClient,res); throw new Exception("nested roots accepted"); } catch(ArgumentException) { checks++; }
+    var configured=workspace with { ClientRoot=scanClient, ServerRoot=scanServer, AtlasFolders=clientScan.AtlasFolders.ToArray() };
+    configured.Save(pref); var restored=WorkspaceSettings.Load(pref);
+    Check(restored.ClientRoot==scanClient && restored.ServerRoot==scanServer && restored.AtlasFolders!.SequenceEqual(clientScan.AtlasFolders),"roots persistence");
+    string autoIndex=Path.Combine(root,"auto.sqlite");
+    var originalHash=Hash(originalClient);
+    Check(LocalIndex.Import(autoIndex,clientScan.ShnFiles.Single(),"Client","NA2016").Success &&
+        LocalIndex.Import(autoIndex,serverScan.ShnFiles.Single(),"Serveur","NA2016").Success &&
+        LocalIndex.Tables(autoIndex).Count==2,"automatic import separates variants");
+    Check(LocalIndex.Import(autoIndex,clientScan.ShnFiles.Single(),"Client","NA2016").Existing && Hash(originalClient)==originalHash,"repeat scan and original intact");
+
     string csv = Path.Combine(root, "export.csv");
     ExplorerData.ExportCsv(first, csv);
     Check(File.ReadAllText(csv).Contains("ShortBow"), "csv");
