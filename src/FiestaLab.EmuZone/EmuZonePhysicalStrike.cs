@@ -18,6 +18,13 @@ public sealed class EmuZonePhysicalStrike : IMobStrikeDamage
         roll = rollPermille;
         this.accuracyRoll=accuracyRoll;
     }
-    public int Calculate(TargetIdentity victim) => accuracyRoll is null ? EmuZoneDamage.ResolvePhysical(attack, defence(victim), roll) :
-        EmuZoneDamage.ResolvePhysicalWithAccuracy(attack,defence(victim),accuracyRoll(),accuracyRoll());
+    public int Calculate(TargetIdentity victim)=>Resolve(victim).Damage;
+    public MobStrikeResolution Resolve(TargetIdentity victim)
+    {
+        var target=defence(victim);
+        if(EmuZoneDamage.RollShieldBlock(target.ShieldBlockPermille,
+            ()=>accuracyRoll?.Invoke()??Math.Min(999,roll)))return new(0,true);
+        return new(accuracyRoll is null?EmuZoneDamage.ResolvePhysical(attack,target,roll):
+            EmuZoneDamage.ResolvePhysicalWithAccuracy(attack,target,accuracyRoll(),accuracyRoll()));
+    }
 }

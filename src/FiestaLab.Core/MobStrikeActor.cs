@@ -141,9 +141,14 @@ public sealed class MapCombatRoster
     }
 }
 
+public readonly record struct MobStrikeResolution(int Damage,bool ShieldBlocked=false);
+
 public interface IMobStrikeDamage
 {
     int Calculate(TargetIdentity victim);
+    // Legacy calculators retain their damage-only contract. New calculators
+    // return an immutable resolution so a queued block cannot become a miss.
+    MobStrikeResolution Resolve(TargetIdentity victim)=>new(Calculate(victim));
     // Invoked only for an authoritative, resolved attempt, after HP mutation.
     // Zero damage can be a miss; the native status roll also follows misses.
     void AfterImpact(TargetIdentity victim,int nowTenths,int appliedDamage,bool survived) { }
@@ -158,12 +163,16 @@ public readonly record struct MobStrikeTiming(int WindupTenths, int PeriodTenths
 }
 public enum MobImpactPolicy { Revalidate, Committed, QueuedCommitted }
 public enum MobStrikeEvent { None, Started, Impact, Cancelled }
-public readonly record struct MobStrikeOutcome(MobStrikeEvent Event, TargetIdentity Victim, int AppliedDamage);
+public readonly record struct MobStrikeOutcome(MobStrikeEvent Event, TargetIdentity Victim, int AppliedDamage)
+{
+    public bool ShieldBlocked { get; init; }
+}
 public readonly record struct MobStrikeTick(MobActorTick Motion, MobStrikeEvent Event, TargetIdentity? Victim, int AppliedDamage)
 {
     // In queued mode the legacy scalar fields describe the first event only.
     // Consumers of queued mode must read all ordered outcomes, not sum both representations.
     public IReadOnlyList<MobStrikeOutcome> Events { get; init; } = Array.Empty<MobStrikeOutcome>();
+    public bool ShieldBlocked { get; init; }
 }
 
 // Legacy policies use one pending strike; queued mode supports overlapping committed swings.
@@ -176,9 +185,9 @@ public sealed class MobStrikeActor
     private readonly IMobStrikeDamage damage;
     private TargetIdentity? pending;
     private long due, nextStart, pendingAdmission;
-    private int pendingDamage;
+    private MobStrikeResolution pendingDamage;
     private readonly MobImpactPolicy impactPolicy;
-    private readonly record struct QueuedHit(TargetIdentity Victim, long Admission, long Due, int Damage);
+    private readonly record struct QueuedHit(TargetIdentity Victim, long Admission, long Due, MobStrikeResolution Resolution);
     private Queue<QueuedHit>? queued;
     public int PendingCount => impactPolicy == MobImpactPolicy.QueuedCommitted ? queued?.Count ?? 0 : pending is null ? 0 : 1;
     internal bool IsQuiescent => PendingCount == 0 && actor.IsQuiescent;
@@ -220,10 +229,9 @@ public sealed class MobStrikeActor
         {
             // Consume the attempt before calling the trusted calculator. No automatic retry on exception.
             pending = null;
-            int value = impactPolicy == MobImpactPolicy.Committed ? pendingDamage : damage.Calculate(id);
-            if (value < 0) throw new InvalidOperationException("Negative strike damage");
-            int applied = ApplyImpact(roster,id,value,nowTenths);
-            return new(motion, MobStrikeEvent.Impact, id, applied);
+            var value = impactPolicy == MobImpactPolicy.Committed ? pendingDamage : Resolve(id);
+            int applied = ApplyImpact(roster,id,value.Damage,nowTenths);
+            return new MobStrikeTick(motion,MobStrikeEvent.Impact,id,applied){ShieldBlocked=value.ShieldBlocked};
         }
         if (pending is TargetIdentity victim)
         {
@@ -243,15 +251,20 @@ public sealed class MobStrikeActor
             return new(motion, MobStrikeEvent.None, null, 0);
         if (impactPolicy == MobImpactPolicy.Committed)
         {
-            int value = damage.Calculate(id);
-            if (value < 0) throw new InvalidOperationException("Negative strike damage");
-            pendingDamage = value;
+            pendingDamage = Resolve(id);
             pendingAdmission = roster.Admission(id);
         }
         pending = id;
         due = (long)nowTenths + timing.WindupTenths;
         nextStart = (long)nowTenths + timing.PeriodTenths;
         return timing.WindupTenths == 0 ? Impact(id) : new(motion, MobStrikeEvent.Started, id, 0);
+    }
+    private MobStrikeResolution Resolve(TargetIdentity victim)
+    {
+        var value=damage.Resolve(victim);
+        if(value.Damage<0||value.ShieldBlocked&&value.Damage!=0)
+            throw new InvalidOperationException("Invalid strike resolution");
+        return value;
     }
     private int ApplyImpact(MapCombatRoster roster,TargetIdentity victim,int value,int nowTenths)
     {
@@ -264,8 +277,8 @@ public sealed class MobStrikeActor
         Func<TargetIdentity,bool> canLaunch, int nowTenths, bool alive)
     {
         List<MobStrikeOutcome>? events = null;
-        void Record(MobStrikeEvent kind, TargetIdentity id, int value = 0)
-            => (events ??= new()).Add(new(kind,id,value));
+        void Record(MobStrikeEvent kind,TargetIdentity id,int value=0,bool shieldBlocked=false)
+            => (events ??= new()).Add(new MobStrikeOutcome(kind,id,value){ShieldBlocked=shieldBlocked});
         // FIFO order is guaranteed by fixed windup and strictly increasing launch times.
         // On death discard even not-yet-due hits (local conservative policy).
         // Other victim validity is evaluated at impact, including the map admission token.
@@ -276,7 +289,7 @@ public sealed class MobStrikeActor
                 !current.Alive || !current.Eligible || roster.Admission(hit.Victim) != hit.Admission)
                 Record(MobStrikeEvent.Cancelled, hit.Victim);
             else
-                Record(MobStrikeEvent.Impact, hit.Victim, ApplyImpact(roster,hit.Victim,hit.Damage,nowTenths));
+                Record(MobStrikeEvent.Impact,hit.Victim,ApplyImpact(roster,hit.Victim,hit.Resolution.Damage,nowTenths),hit.Resolution.ShieldBlocked);
         }
         // At most one new swing per tick: never synthesize missed launches after a clock gap.
         // Due impacts precede the new launch, which rechecks the live roster after lethal hits.
@@ -284,11 +297,10 @@ public sealed class MobStrikeActor
         {
             if (timing.WindupTenths != 0 && (queued?.Count ?? 0) >= MobStrikeTiming.MaxQueuedImpacts)
                 throw new InvalidOperationException("Queued strike capacity invariant");
-            int value = damage.Calculate(id);
-            if (value < 0) throw new InvalidOperationException("Negative strike damage");
+            var value=Resolve(id);
             nextStart = (long)nowTenths + timing.PeriodTenths;
             if (timing.WindupTenths == 0)
-                Record(MobStrikeEvent.Impact,id,ApplyImpact(roster,id,value,nowTenths));
+                Record(MobStrikeEvent.Impact,id,ApplyImpact(roster,id,value.Damage,nowTenths),value.ShieldBlocked);
             else
             {
                 (queued ??= new()).Enqueue(new(id,roster.Admission(id),(long)nowTenths+timing.WindupTenths,value));
@@ -297,7 +309,7 @@ public sealed class MobStrikeActor
         }
         if (events is null) return new(motion,MobStrikeEvent.None,null,0);
         var first = events[0];
-        return new(motion,first.Event,first.Victim,first.AppliedDamage) { Events = events.AsReadOnly() };
+        return new(motion,first.Event,first.Victim,first.AppliedDamage) { Events = events.AsReadOnly(),ShieldBlocked=first.ShieldBlocked };
     }
 
 }

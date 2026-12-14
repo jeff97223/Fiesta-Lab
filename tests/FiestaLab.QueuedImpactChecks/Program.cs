@@ -28,6 +28,14 @@ x.D.Value=30;
 Check(Tick(x,5).Event==MobStrikeEvent.Started && x.S.PendingCount==2 && x.R.Hp(a)==100,"second launch before first lands");
 Check(Tick(x,7).AppliedDamage==20 && x.S.PendingCount==1 && x.R.Hp(a)==80,"first due hit captures original damage");
 Check(Tick(x,12).Events.Select(e=>e.Event).SequenceEqual(new[]{MobStrikeEvent.Impact,MobStrikeEvent.Started}) && x.R.Hp(a)==50 && x.D.Calls==3,"impact before new launch on same tick");
+var block=Setup();block.D.Block=true;Tick(block,0);
+block.D.Block=false;block.D.Value=0;Tick(block,5);
+var blockedImpact=Tick(block,7);
+Check(blockedImpact.ShieldBlocked&&blockedImpact.Events.Single().ShieldBlocked&&
+    blockedImpact.AppliedDamage==0&&block.R.Hp(a)==100,"queued shield block survives later miss resolution without HP loss");
+var missedImpact=Tick(block,12);
+Check(!missedImpact.Events[0].ShieldBlocked&&missedImpact.Events[0].AppliedDamage==0&&
+    block.R.Hp(a)==100,"subsequent queued ordinary miss retains distinct result");
 var gap=Setup();Tick(gap,0);Tick(gap,5);
 var result=Tick(gap,20);
 Check(result.Events.Select(e=>e.Event).SequenceEqual(new[]{MobStrikeEvent.Impact,MobStrikeEvent.Impact,MobStrikeEvent.Started}) && gap.R.Hp(a)==60 && gap.D.Calls==3 && gap.S.PendingCount==1,"drain overdue FIFO hits, no catchup launches");
@@ -65,12 +73,14 @@ map.ObserveDamage(1,a,10,1000,0);
 map.Tick(0);map.Tick(5);
 Check(map.Tick(12).Mobs.Single().Result.Events.Count==3 && map.Roster.Hp(a)==60,"map exposes all events");
 Console.WriteLine($"{count} queued impact checks passed");
-if(count!=19)throw new Exception("Unexpected check count");
+if(count!=21)throw new Exception("Unexpected check count");
 sealed class Damage:IMobStrikeDamage
 {
     public int Value=20;
     public int Calls;
+    public bool Block;
     public int Calculate(TargetIdentity victim){Calls++;return Value;}
+    public MobStrikeResolution Resolve(TargetIdentity victim)=>new(Block?0:Calculate(victim),Block);
 }
 sealed class OpenNavigation:IMobNavigation
 {

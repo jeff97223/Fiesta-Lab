@@ -609,7 +609,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                             if (ev.Victim==route.Identity) events.Add((entry.MobId,ev));
                     }
                     else if (entry.Result.Victim==route.Identity && entry.Result.Event!=MobStrikeEvent.None)
-                        events.Add((entry.MobId,new MobStrikeOutcome(entry.Result.Event,route.Identity,entry.Result.AppliedDamage)));
+                        events.Add((entry.MobId,new MobStrikeOutcome(entry.Result.Event,route.Identity,entry.Result.AppliedDamage)
+                            {ShieldBlocked=entry.Result.ShieldBlocked}));
                 }
                 int hp=currentHp;
                 long remaining=(long)hp+events.Where(e=>e.Hit.Event==MobStrikeEvent.Impact).Sum(e=>(long)e.Hit.AppliedDamage);
@@ -630,7 +631,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     {
                         playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
                         packets.Add(ZoneMobMotionCodec.Impact(handle,Handle,hit.AppliedDamage,
-                            checked((int)remaining),playerHpOrder,index));
+                            checked((int)remaining),playerHpOrder,index,hit.ShieldBlocked));
                     }
                     else if(hit.Event==MobStrikeEvent.Cancelled)
                         packets.Add(ZoneNormalAttackCodec.EncodeStop(handle));

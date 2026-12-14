@@ -21,6 +21,7 @@ public readonly record struct PhysicalDefenseProfile(int Level, int Constitution
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
     public int AbnormalTbDelta { get; init; }
+    public double ShieldBlockPermille { get; init; }
 }
 
 public readonly record struct MagicalAttackProfile(int Level,int Intelligence,int Minimum,int Maximum)
@@ -37,6 +38,7 @@ public readonly record struct MagicalDefenseProfile(int Level,int MentalPower,in
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
     public int AbnormalTbDelta { get; init; }
+    public double ShieldBlockPermille { get; init; }
 }
 
 public sealed class EmuZoneDamage : IAttackDamage
@@ -54,6 +56,24 @@ public sealed class EmuZoneDamage : IAttackDamage
     public int Calculate(int attackerId, PlayerState attacker, int defenderId, MobState defender)
     {
         return ResolvePhysical(attacks(attackerId), defences(defenderId), rollPermille);
+    }
+
+    // Native NormalPY::roe_ShieldBlock: (Item.Plus.ShieldAC +
+    // Upgrade.Plus.ShieldAC) * PassiveSkill.Rate.ShieldAC / 1000,
+    // with the free CON bonus only if that product is positive.
+    // The current plain slice has no upgrade/passive block layer.
+    public static double PlainShieldBlockPermille(int shieldAc,int freeConBlock)
+    {
+        if(shieldAc<0||freeConBlock<0)throw new ArgumentOutOfRangeException(nameof(shieldAc));
+        return shieldAc>0?(double)shieldAc+freeConBlock:0;
+    }
+    public static bool RollShieldBlock(double rate,Func<int> roll)
+    {
+        if(!double.IsFinite(rate)||rate<0)throw new ArgumentOutOfRangeException(nameof(rate));
+        if(rate==0)return false; // no change to legacy RNG sequence
+        int value=roll();
+        if(value is <0 or >999)throw new ArgumentOutOfRangeException(nameof(roll));
+        return value<rate;
     }
 
     // First magic skill slice: use upstream magical rules and actual base/equipped stats.

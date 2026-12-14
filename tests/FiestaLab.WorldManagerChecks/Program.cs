@@ -308,6 +308,25 @@ try
           defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
     var starterCatalog=await CharacterStarterCatalog.LoadAsync(defaults,args[1]);
     var itemCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    Check(EmuZoneDamage.PlainShieldBlockPermille(0,100)==0&&
+        EmuZoneDamage.PlainShieldBlockPermille(150,25)==175&&
+        EmuZoneDamage.RollShieldBlock(175,()=>174)&&!EmuZoneDamage.RollShieldBlock(175,()=>175)&&
+        !EmuZoneDamage.RollShieldBlock(0,()=>throw new Exception("No block draw without rate")),
+        "native plain block threshold and free CON gate preserve nonshield RNG");
+    int shieldDraws=0;
+    int ShieldDraw(){shieldDraws++;return 0;}
+    var shieldVictim=new TargetIdentity(8000,1);
+    var shieldPhysical=new EmuZonePhysicalStrike(new PhysicalAttackProfile(1,5,10,15),
+        _=>new PhysicalDefenseProfile(1,5,0){ShieldBlockPermille=100},500,ShieldDraw);
+    var shieldMagical=new EmuZoneMagicalStrike(new MagicalAttackProfile(1,5,10,15),
+        _=>new MagicalDefenseProfile(1,5,0){ShieldBlockPermille=100},500,ShieldDraw);
+    Check(shieldPhysical.Resolve(shieldVictim)==new MobStrikeResolution(0,true)&&
+        shieldMagical.Resolve(shieldVictim)==new MobStrikeResolution(0,true)&&shieldDraws==2,
+        "both ordinary attack schools block before accuracy and damage rolls");
+    var blockWire=ZoneMobMotionCodec.Impact(1,8000,0,42,1,1,true);
+    Check(blockWire.Payload.Span[4]==8&&BinaryPrimitives.ReadUInt16LittleEndian(blockWire.Payload.Span[6..])==0&&
+        BinaryPrimitives.ReadUInt32LittleEndian(blockWire.Payload.Span[8..])==42,
+        "shield block uses independent native bit with unchanged authoritative HP");
     var nativeEquip=itemCatalog.EquipmentRules??throw new Exception("Missing native equipment matrix");
     Check(nativeEquip.ProfileCount==34&&nativeEquip.Flag(18,15)==1&&nativeEquip.Flag(18,16)==1&&
         nativeEquip.Flag(19,10)==1&&nativeEquip.Flag(21,12)==1&&nativeEquip.Flag(22,12)==1&&
@@ -3279,7 +3298,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=465) throw new Exception("Unexpected check count");
+if(count!=468) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

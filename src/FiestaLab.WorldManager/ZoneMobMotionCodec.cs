@@ -45,13 +45,14 @@ public static class ZoneMobMotionCodec
         return new FiestaPacket(0x2447,body);
     }
 
-    public static FiestaPacket Impact(ushort mob,ushort victim,int damage,int hp,ushort order,byte index)
+    public static FiestaPacket Impact(ushort mob,ushort victim,int damage,int hp,ushort order,byte index,bool shieldBlocked=false)
     {
-        if(damage<0 || hp<0 || order==0) throw new InvalidDataException("Invalid mob impact");
+        if(damage<0 || hp<0 || order==0 || shieldBlocked&&damage!=0) throw new InvalidDataException("Invalid mob impact");
         var body=new byte[16];
         BinaryPrimitives.WriteUInt16LittleEndian(body,mob);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),victim);
-        if(damage==0) body[4]=4; // resolved ordinary miss, not a cancellation
+        if(shieldBlocked)body[4]=8; // native isshieldblock, distinct from ismissed
+        else if(damage==0)body[4]=4; // resolved ordinary miss, not a cancellation
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(6),(ushort)Math.Min(damage,ushort.MaxValue));
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),(uint)hp);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(12),order);

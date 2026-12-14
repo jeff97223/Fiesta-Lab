@@ -12,7 +12,13 @@ public sealed class EmuZoneMagicalStrike(MagicalAttackProfile attack,
         if(survived) afterSurvivingImpact?.Invoke(victim,nowTenths);
     }
 
-    public int Calculate(TargetIdentity victim) =>
-        EmuZoneDamage.ResolveNormalMagic(attack,defence(victim),
-            random?.Invoke() ?? Math.Min(999,rollPermille),random?.Invoke() ?? rollPermille);
+    public int Calculate(TargetIdentity victim)=>Resolve(victim).Damage;
+    public MobStrikeResolution Resolve(TargetIdentity victim)
+    {
+        var target=defence(victim);
+        if(EmuZoneDamage.RollShieldBlock(target.ShieldBlockPermille,
+            ()=>random?.Invoke()??Math.Min(999,rollPermille)))return new(0,true);
+        return new(EmuZoneDamage.ResolveNormalMagic(attack,target,
+            random?.Invoke()??Math.Min(999,rollPermille),random?.Invoke()??rollPermille));
+    }
 }
