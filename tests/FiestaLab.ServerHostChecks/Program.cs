@@ -491,7 +491,7 @@ try
     var bookImpactTestWorld=new CatalogCombatWorld(mapId=> {
         var map=new CatalogCombatMap(mapId,64,rt.Data.Mobs,rt.Data.Weapons,
             new MagicCheckNavigation(),(_,_,_)=>true,
-            _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(60,3000,4000,4000),
+            _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(nativeBook.Level,1,1,1),
             _=>throw new Exception("Unexpected physical attack"),
             (mob,weapon)=>new MobRuntimeRules(mob.Strength??0,weapon.Range,new(3,10,5),new(2,5),1),
             0,useDataAttackTiming:true,magicRoll:()=>999,
@@ -508,15 +508,19 @@ try
     Check(bookImpactTestWorld.Join(9,904,9,new(5,0),10000)==Outcome.Ok,
         "explicit curse-aware isolated map admits original book without stripping status");
     var bookImpactRoute=bookImpactTestWorld.RouteOf(9)!.Value;
-    bookImpactTestWorld.Tick(0);
-    bookImpactTestWorld.Tick(6);
-    Check(bookProcDraws==0 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is null,
-        "no status RNG at launch or before authoritative impact");
+    // Enter genuine retaliation rather than assuming this original mob auto-acquires.
+    var provoke=bookImpactTestWorld.Attack(bookImpactRoute,1,0);
+    if(provoke.Hit is not {AppliedDamage:>0,Killed:false})
+        throw new InvalidOperationException($"Book fixture requires nonlethal initial hit: {provoke}");
+    var bookLaunch=bookImpactTestWorld.Tick(0).Single().Mobs.Single().Result;
+    var bookWaiting=bookImpactTestWorld.Tick(6).Single().Mobs.Single().Result;
+    Check(bookLaunch.Event==MobStrikeEvent.Started && bookWaiting.Event==MobStrikeEvent.None && bookProcDraws==0 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is null,
+         $"no status RNG at launch or before authoritative impact (detect={nativeBook.Targeting.DetectCode}, launch={bookLaunch.Event}, wait={bookWaiting.Event}, draws={bookProcDraws})");
     var bookMiss=bookImpactTestWorld.Tick(7).Single().Mobs.Single().Result;
     Check(bookMiss.Event==MobStrikeEvent.Impact && bookMiss.AppliedDamage==0 &&
         bookProcDraws==1 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is
             {StateIndex:125,StartedAt:7,ExpiresAt:3017,TbDelta:-33},
-        "native post-swing roll also triggers on a resolved miss");
+         $"native post-swing roll also triggers on a resolved miss (event={bookMiss.Event}, damage={bookMiss.AppliedDamage}, draws={bookProcDraws}, state={bookImpactTestWorld.Capture(bookImpactRoute).TbCurse})");
     bookProcRoll=10;
     bookImpactTestWorld.Tick(25);
     bookImpactTestWorld.Tick(32);
