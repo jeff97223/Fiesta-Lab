@@ -83,3 +83,50 @@ print("Reviewed native item sale authority verified")
 # Server-only consumable effects, independent of the client checksum contract.
 fetch("654387af63062b0663c0bb065d0329a15e22daca 21676 ItemUseEffect.shn")
 print("Reviewed native item use effects verified")
+
+# All original ordinary item/weapon/title merchant tables matched to NPC.txt.
+ordinary_merchant_rows = [
+    "66f85e503b2456cf2c0f02f80218474c984b2092 1799 NPCItemList/AdlAertsina.txt",
+    "1479907e4b3618c5eb3a75c5e5644f9856c213c7 1569 NPCItemList/AdlLoussier.txt",
+    "77cdfe90a5fbaff6742e6d82a98e55c50469f5a1 2010 NPCItemList/AdlSmithAlexia.txt",
+    "0a78021ee1757bda480deddfdb50f18a31c14a89 1278 NPCItemList/AlruinItemMctGeric.txt",
+    "19395670bbe62b6cf475e26cfaa9d2f0d31177c5 3416 NPCItemList/AlruinSmithMacurdos.txt",
+    "572e6b1df0acb7b0abb8ae2d67bae3eb1ea74265 1229 NPCItemList/BeraGuardArcher.txt",
+    "f6c3a27b3fba4b1a3f4b2a4052646ee04d45e089 518 NPCItemList/BeraItemEdmong.txt",
+    "d056d75aa8a200da19ee9c5b700d2d93b017a2a1 607 NPCItemList/BeraItemMilly.txt",
+    "872e425546b25127f6e69925ae8f3c68d8d946b3 3227 NPCItemList/BeraSmithMcDilan.txt",
+    "dab32ca1e2ae331aeb9d300757e5a5faf05433b6 1566 NPCItemList/Chaoming.txt",
+    "3dd9732e760558485ae91db4daf8d7ec073bc096 410 NPCItemList/Daliy_Merchant.txt",
+    "1c1ecbc867c9a23e9492f5f77d91178b0a2c94d6 392 NPCItemList/Egg_Digger.txt",
+    "4906d1275821d577e76d2da7f8c804b1c439fb10 1995 NPCItemList/EldArcGuard03.txt",
+    "0f114b8f514d599c2f48e49d7aaefe241855c696 812 NPCItemList/EldFurnitureForestTall.txt",
+    "395f0cc06295eaf3986326d89b59b1047b62a676 572 NPCItemList/EldItemMctKenton.txt",
+    "dc93d85449e420e361595b3668e689f2d675b237 597 NPCItemList/EldItemMctNina.txt",
+    "2d4f7891252e6e4dcc1cc7e3d10dff19c705a803 4808 NPCItemList/EldSmithKarls.txt",
+    "2f18b6c1653e4158c062ffded04b799f0fb0f308 1126 NPCItemList/EldWeaponTitleMctBran.txt",
+    "a3cf8be5f019cb97d654eb9f97573b94031b2f2d 561 NPCItemList/GB_MasterRoan.txt",
+    "0533108f62e09bf1e10e3dd0e2e6772eef9f1162 3061 NPCItemList/HednisSmithRohan.txt",
+    "58fc142fe60ebfaef087e3cbe9e9871406d59d1a 3927 NPCItemList/IM_Arena01.txt",
+    "adc643795ff7b6f067f589dd9cb3623710a5965f 5154 NPCItemList/IM_Arena02.txt",
+    "d88856249dcce15bac45d4eadc34c2255e2b814d 363 NPCItemList/IM_Arena_TE.txt",
+    "600ca866cf101819805a8045585ae38ed9a733aa 518 NPCItemList/ItemMctJelluin.txt",
+    "b7b55d0aa8a399c4f36f97e44f0d4372a16779f9 379 NPCItemList/KQSpring_Bman.txt",
+    "b7b55d0aa8a399c4f36f97e44f0d4372a16779f9 379 NPCItemList/KQSpring_Rman.txt",
+    "87f941b0f12d164225f8b0d424bdb716ddd06631 1478 NPCItemList/LC_MachineBlue.txt",
+    "f8dd6eb215bb2866769e691b8cc841fd34d501a6 1478 NPCItemList/LC_MachineRed.txt",
+    "e334f3fc5d2eb8ab6069153ad9dc3654bdfee713 405 NPCItemList/MineDigger.txt",
+    "f55aab66ded633943828411fb035f1f3219ad208 810 NPCItemList/RouFurnitureForestTom.txt",
+    "1f35b559f2b0efe26597ad51f93233f9ef4a94f6 551 NPCItemList/RouItemMctPey.txt",
+    "18782b70ab29a746effef410e993423975614fee 3023 NPCItemList/RouSmithJames.txt",
+    "394069529aeb56276bbf0a558f362fcb8bd602b1 1387 NPCItemList/RouT_Smith.txt",
+    "ac0445accff17b21525ad96d520b7c286902d39f 903 NPCItemList/RouWeaponTitleMctZach.txt",
+    "9de4c8981d4c37dfb5ac217cf2c5d340e4df6780 1200 NPCItemList/SD_Futureming.txt",
+    "45ac73e50b026664bac109c2e8adb627de94f2b9 753 NPCItemList/UrgSwaItemMct.txt",
+    "2fdfc645b465a127279b84e9efe79533e4305270 812 NPCItemList/UruFurnitureForestTeem.txt",
+    "45ac73e50b026664bac109c2e8adb627de94f2b9 753 NPCItemList/UruItemMctVellon.txt",
+    "5533785eaabbf569078557a24f2dc0fd1bf727cc 2854 NPCItemList/UruSmithHans.txt",
+    "ebd4c6dd07666fc247f558db8edf19be3bc8813a 419 NPCItemList/WeddingDreian.txt",
+]
+with ThreadPoolExecutor(max_workers=4) as pool:
+    list(pool.map(fetch, ordinary_merchant_rows))
+print("40 reviewed ordinary NPC merchant tables verified")

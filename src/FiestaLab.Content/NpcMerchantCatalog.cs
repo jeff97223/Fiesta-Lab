@@ -19,12 +19,26 @@ public sealed class NpcMerchantCatalog
         npc.Role.Equals("Merchant",StringComparison.OrdinalIgnoreCase) &&
         npc.Argument.Equals("Skill",StringComparison.OrdinalIgnoreCase);
 
+    // Native nrb_Role chooses a distinct table-menu opcode for each ordinary
+    // merchant family. SoulStone and Guild use separate handlers/currencies.
+    public static ushort? TableMenuOpcode(NpcPlacement npc)
+    {
+        if(!npc.Role.Equals("Merchant",StringComparison.OrdinalIgnoreCase)) return null;
+        return npc.Argument.ToUpperInvariant() switch
+        {
+            "WEAPON"=>0x3C09,
+            "SKILL"=>0x3C0A,
+            "ITEM" or "WEAPONTITLE"=>0x3C0B,
+            _=>null
+        };
+    }
+
     // All filenames come from trusted installed NPC placements, never a packet.
     public static NpcMerchantCatalog Load(string directory,IEnumerable<NpcPlacement> placements,
         InventoryItemCatalog items)
     {
         var lists=new Dictionary<string,IReadOnlyList<NpcMerchantOffer>>(StringComparer.OrdinalIgnoreCase);
-        foreach(var npc in placements.Where(IsSkillMerchant))
+        foreach(var npc in placements.Where(n=>TableMenuOpcode(n).HasValue))
         {
             string name=npc.MobName;
             if(lists.ContainsKey(name)) continue;

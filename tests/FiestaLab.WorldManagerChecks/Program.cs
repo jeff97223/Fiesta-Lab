@@ -326,7 +326,12 @@ try
     var merchants=NpcMerchantCatalog.Load(merchantRoot,new[]{
         new NpcPlacement(1,"RouSkillRubi","RouN",new(6307,7147),-74,1,"Merchant","Skill"),
         new NpcPlacement(2,"RouT_Skill","RouT",new(6311,7149),-59,1,"Merchant","Skill"),
-        new NpcPlacement(3,"MissingMerchant","RouN",new(1,1),0,1,"Merchant","Skill")
+        new NpcPlacement(3,"MissingMerchant","RouN",new(1,1),0,1,"Merchant","Skill"),
+        new NpcPlacement(4,"RouSmithJames","RouN",new(5645,8824),-62,1,"Merchant","Weapon"),
+        new NpcPlacement(5,"RouItemMctPey","RouN",new(6992,6571),-120,1,"Merchant","Item"),
+        new NpcPlacement(6,"RouWeaponTitleMctZach","RouN",new(5709,8541),215,1,"Merchant","WeaponTitle"),
+        new NpcPlacement(7,"RouFurnitureForestTom","RouN",new(6031,8477),127,1,"Merchant","Item"),
+        new NpcPlacement(8,"RouSoulMctJulia","RouN",new(7305,8999),60,1,"Merchant","SoulStone")
     },itemCatalog);
     var rubi=merchants.Find("RouSkillRubi") ?? throw new Exception("Missing original Rubi shop");
     var tutorialShop=merchants.Find("RouT_Skill") ?? throw new Exception("Missing tutorial skill shop");
@@ -339,6 +344,25 @@ try
         !merchants.Offers("RouT_Skill",6220) && merchants.Offers("RouSkillRubi",6220) &&
         !merchants.Offers("MissingMerchant",6200) && !merchants.Offers("RouSkillRubi",ushort.MaxValue),
         "offers are merchant-specific, not a global item shop");
+    var smithOffers=merchants.Find("RouSmithJames") ?? throw new Exception("Missing original smith");
+    var itemOffers=merchants.Find("RouItemMctPey") ?? throw new Exception("Missing original item shop");
+    var titleOffers=merchants.Find("RouWeaponTitleMctZach") ?? throw new Exception("Missing original title shop");
+    Check(smithOffers.Any(o=>o is {Tab:0,Position:0,ItemId:250,IndexName:"ShortSword"}) &&
+        smithOffers.Any(o=>o is {Tab:0,Position:12,ItemId:1250,IndexName:"ShortBow"}) &&
+        smithOffers.Any(o=>o is {Tab:1,Position:3,ItemId:3,IndexName:"LeatherShirt"}),
+        "original smith table keeps weapon and armour tab coordinates");
+    Check(itemOffers.Any(o=>o is {Tab:0,Position:0,IndexName:"Grade6",ItemId:not null}) &&
+        titleOffers.Any(o=>o is {Tab:0,Position:0,IndexName:"WTL_Ratman",ItemId:not null}) &&
+        merchants.Find("RouFurnitureForestTom") is not null && merchants.Find("RouSoulMctJulia") is null,
+        "ordinary item/title/furniture lists are loaded without routing soulstones as ordinary items");
+    var smithMenu=ZoneMerchantCodec.TableShop(0x3C09,17085,smithOffers);
+    var itemMenu=ZoneMerchantCodec.TableShop(0x3C0B,17086,itemOffers);
+    Check(smithMenu.Opcode==0x3C09 && itemMenu.Opcode==0x3C0B &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(smithMenu.Payload.Span[2..])==17085 &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(itemMenu.Payload.Span[2..])==17086 &&
+        smithMenu.Payload.Length==4+3*smithOffers.Count(o=>o.ItemId.HasValue) &&
+        itemMenu.Payload.Length==4+3*itemOffers.Count(o=>o.ItemId.HasValue),
+        "native weapon and item table commands use their own opcodes with the shared three-byte grid");
     var shopPacket=ZoneMerchantCodec.SkillShop(17084,rubi);
     var shopBody=shopPacket.Payload.ToArray();
     var knownOffers=rubi.Where(o=>o.ItemId.HasValue).ToArray();
@@ -2680,7 +2704,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=391) throw new Exception("Unexpected check count");
+if(count!=394) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

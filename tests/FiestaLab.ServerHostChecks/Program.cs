@@ -182,6 +182,11 @@ try
     Check(skillMerchants.Length==14 && two.Portals?.Merchants is { } allMerchants &&
         skillMerchants.All(name=>allMerchants.Find(name) is not null),
         "assembled two-map host loads all 14 original skill merchant lists including high tabs");
+    var tableMerchants=rt.Data.Npcs.Npcs.Where(n=>NpcMerchantCatalog.TableMenuOpcode(n).HasValue)
+        .Select(n=>n.MobName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    Check(tableMerchants.Length==54 && two.Portals?.Merchants is { } ordinaryMerchants &&
+        tableMerchants.All(name=>ordinaryMerchants.Find(name) is not null),
+        "assembled host loads all 54 original ordinary table merchants");
     var hednisTab=two.Portals?.Merchants?.Find("HednisSkillGrunt")?.Where(o=>o.Tab==8).ToArray();
     Check(hednisTab is {Length:34} &&
         hednisTab[0] is {Position:0,IndexName:"BenTear03"} &&
@@ -669,7 +674,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 177) throw new InvalidOperationException("Unexpected check count");
+    if (count != 178) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -702,12 +702,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             string? map=settings.ResolveMapName(route.MapId);
             var npc=settings.Catalog.Npcs.SingleOrDefault(n=>n.RowId==row &&
                 string.Equals(n.Map,map,StringComparison.OrdinalIgnoreCase));
-            if(npc is null || !NpcMerchantCatalog.IsSkillMerchant(npc)) return false;
+            if(npc is null || NpcMerchantCatalog.TableMenuOpcode(npc) is not ushort opcode) return false;
             var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
             var offers=settings.Merchants?.Find(npc.MobName);
             if(state is null || state.Value.State.Hp==0 || !state.Value.State.Eligible ||
                 offers is null || !WithinMerchantRange(state.Value.Position,npc.Position)) return true;
-            var menu=ZoneMerchantCodec.SkillShop(handle,offers);
+            var menu=ZoneMerchantCodec.TableShop(opcode,handle,offers);
             openMerchant=new(route,npc,state.Value.Position);
             reply=new[]{menu};
             return true;
@@ -730,7 +730,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 CloseMerchant();
                 reply=Refuse(0x204);return true;
             }
-            if(settings.Merchants?.Offers(menu.Npc.MobName,itemId)!=true ||
+            if(!NpcMerchantCatalog.IsSkillMerchant(menu.Npc) || settings.Merchants?.Offers(menu.Npc.MobName,itemId)!=true ||
                 inventorySettings.Catalog is not { } catalog ||
                 catalog.Find(itemId) is not {ItemClass:11,ItemType:1,MaxLot:1,BuyPrice:>0,BuyDemandLevel:>=0} item ||
                 lot!=1 || inventorySettings.BagCapacity is <1 or >1024)
@@ -772,7 +772,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(openMerchant is not { } menu || menu.Route!=route || state is null ||
                 state.Value.State.Hp==0 || !state.Value.State.Eligible ||
                 !WithinMerchantRange(state.Value.Position,menu.Origin) ||
-                settings.Merchants?.Find(menu.Npc.MobName) is null)
+                !NpcMerchantCatalog.IsSkillMerchant(menu.Npc) || settings.Merchants?.Find(menu.Npc.MobName) is null)
             {CloseMerchant();reply=Refuse(0x382);return true;}
             if(slot>=inventorySettings.BagCapacity){reply=Refuse(0x384);return true;}
             var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
