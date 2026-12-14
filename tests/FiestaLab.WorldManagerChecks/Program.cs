@@ -446,14 +446,51 @@ try
         braceletCell is {Opcode:0x3002}&&braceletCell.Payload.Length==18&&PlainEquipmentLayout.AvatarIndex(14)==-1,
         "original bracelet uses dedicated slot and 13-byte cell with no avatar field");
     var braceletGear=CharacterEquipmentParameters.FromInventory(braceletPlan!,itemCatalog);
+    var braceletGrade=itemCatalog.GradeBonus(originalBracelet.Id);
     var braceletBonus=itemCatalog.BraceletBase(originalBracelet.Id)!.Value;
-    Check(braceletGear.WcMin==Math.Max(0,originalBracelet.MinPhysical??0)+braceletBonus.Wc&&
-        braceletGear.WcMax==Math.Max(Math.Max(0,originalBracelet.MinPhysical??0),originalBracelet.MaxPhysical??0)+braceletBonus.Wc&&
-        braceletGear.MaMin==Math.Max(0,originalBracelet.MinMagic??0)+braceletBonus.Ma&&
+    Check(braceletGear.WcMin==Math.Max(0,originalBracelet.MinPhysical??0)+braceletBonus.Wc+braceletGrade.Wc&&
+        braceletGear.WcMax==Math.Max(Math.Max(0,originalBracelet.MinPhysical??0),originalBracelet.MaxPhysical??0)+braceletBonus.Wc+braceletGrade.Wc&&
+        braceletGear.MaMin==Math.Max(0,originalBracelet.MinMagic??0)+braceletBonus.Ma+braceletGrade.Ma&&
         braceletGear.Ac==Math.Max(0,originalBracelet.PhysicalArmour??0)+braceletBonus.Ac&&
         braceletGear.Mr==Math.Max(0,originalBracelet.MagicArmour??0)+braceletBonus.Mr&&
         braceletGear.ShieldAc==Math.Max(0,originalBracelet.ShieldAc??0)+braceletBonus.ShieldAc,
         "bracelet level-zero upgrade adds exactly once to original flat stats");
+    var grades=itemCatalog.GradeOptions??throw new InvalidDataException("Missing native GradeItemOption");
+    Check(grades.Count==3857&&grades.Find("StrBronzeRing").Str==1&&grades.Find("ConBronzeRing").Con==1&&
+        grades.Find("DexBronzeRing").Dex==1&&grades.Find("IntBronzeRing").Int==1&&grades.Find("not_a_native_item")==default,
+        "native fixed grade table includes original bronze ring primary options and neutral unknown entry");
+    var gradeRing=itemCatalog.FindByIndex("ConBronzeRing")??throw new InvalidDataException("Missing native constitution ring");
+    var gradeRingPair=new CharacterInventory(new[]{new CharacterItemCell(8,15,gradeRing.Id,1),new CharacterItemCell(8,16,gradeRing.Id,1)});
+    var gradeGear=CharacterEquipmentParameters.FromInventory(gradeRingPair,itemCatalog);
+    var gradeNatural=new CharacterClassStats(1,5,5,5,5,0,5,100,60,0);
+    Check(gradeGear.Grade.Con==2&&gradeGear.GradeHp==10&&gradeGear.EffectiveClass(gradeNatural).Constitution==7&&
+        gradeGear.EffectiveClass(gradeNatural).Strength==5&&gradeGear.GradeSp==0,
+        "two native constitution rings add primary points and five HP per point independently");
+    var mixedGrade=new NativeGradeBonus(1,2,3,4,5,7,8,9,10,50,25,11,12,13,14);
+    var mixedGear=new CharacterEquipmentParameters(13,13,0,100,80,14,14,0,0,0){Grade=mixedGrade.Add(mixedGrade)};
+    Check(mixedGear.GradeHp==42&&mixedGear.GradeSp==74&&mixedGear.TotalAim==110&&
+        mixedGear.Grade.Curse==18&&mixedGear.Grade.BlockRateDelta==50&&
+        mixedGear.EffectiveClass(gradeNatural).Intelligence==13,
+        "grade aggregation adds fixed primaries, direct maxima, resistance and rate deltas without multiplying item count");
+    var gradeState=new CombatCharacterState(new CombatRoute(1,1,new TargetIdentity(8000,1)),new PursuitPoint(1,1),
+        new MapPlayerState(80,100,new MapPlayerProgress(0,0),true,0)){ClassStats=gradeNatural,Spirit=new CharacterSpirit(40,60)};
+    var gradeDelta=ZoneMapLoadCodec.EncodeEquipmentParameterChange(default,gradeGear,gradeState)
+        ??throw new InvalidDataException("Missing grade delta");
+    bool HasGradeValue(FiestaPacket packet,byte flag,int value)
+    {
+        for(int i=0;i<packet.Payload.Span[0];i++)
+            if(packet.Payload.Span[1+5*i]==flag&&BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.Span[(2+5*i)..])==value)return true;
+        return false;
+    }
+    Check(HasGradeValue(gradeDelta,1,7)&&HasGradeValue(gradeDelta,0x10,110),
+        "native parameter delta publishes primary total and new maximum HP together");
+    var rateAtk=new PhysicalAttackProfile(1,5,10,10){Dexterity=10,Aim=100};
+    var rateDef=new PhysicalDefenseProfile(1,5,0){Dexterity=10,Evasion=100};
+    var neutralAccuracy=EmuZoneDamage.NormalAccuracyPermille(rateAtk,rateDef);
+    Check(EmuZoneDamage.NormalAccuracyPermille(rateAtk with {AimRateDelta=100},rateDef)>neutralAccuracy&&
+        EmuZoneDamage.NormalAccuracyPermille(rateAtk,rateDef with {EvasionRateDelta=100})<neutralAccuracy&&
+        EmuZoneDamage.EffectiveEvasion(1,10,100,0,0,1100)>EmuZoneDamage.EffectiveEvasion(1,10,100,0,0),
+        "grade accuracy and evasion rates feed native engagement accessors");
     var effects=itemCatalog.UseEffects ?? throw new Exception("Missing original ItemUseEffect table");
     Check(effects.Count==240 && effects.DirectRecoveryCount==51 &&
         effects.Find("BestLowHpPotion")?.DirectRecovery==new ItemDirectRecovery(250,0) &&
@@ -3399,7 +3436,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=478) throw new Exception("Unexpected check count");
+if(count!=483) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

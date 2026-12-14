@@ -1210,12 +1210,11 @@ try
         "worn sword and shield reconnect with different native briefs; unequip removes block contribution");
     // Original ordinary ring, at its actual class/level. Separate persisted
     // fixture after the shield scenario. 3010 selects the requested position.
-    var originalRing=Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i))
-        .Where(d=>d is {ItemClass:4}&&PlainEquipmentLayout.IsRingSlot(d.EquipCode)&&
-            PlainEquipmentLayout.CanWear(d)&&armourCatalog.EquipmentRules?.Profile(d.Id)==18&&
-            d.RequiredLevel<=xpTable.ConfiguredLevelLimit&&armourCatalog.CanEquip(d.Id,1,Math.Max(1,d.RequiredLevel)))
-        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
-        ??throw new InvalidDataException("Missing original fighter ring");
+    var originalRing=armourCatalog.FindByIndex("ConBronzeRing")
+        ??throw new InvalidDataException("Missing original constitution ring");
+    if(!PlainEquipmentLayout.CanWear(originalRing)||armourCatalog.EquipmentRules?.Profile(originalRing.Id)!=18||
+        !armourCatalog.CanEquip(originalRing.Id,1,Math.Max(1,originalRing.RequiredLevel)))
+        throw new InvalidDataException("Original constitution ring is not eligible for fixture class");
     var ringSaved=rt.Roster.SavedCharacter(800,1,0)!;
     byte ringFixtureLevel=(byte)Math.Max(1,originalRing.RequiredLevel);
     var ringStats=rt.Data.ClassStats!.Find(1,ringFixtureLevel)!;
@@ -1228,12 +1227,15 @@ try
         Hp=ringStats.MaxHp+fixtureFree.Hp,MaxHp=ringStats.MaxHp+fixtureFree.Hp,
         Spirit=new CharacterSpirit(ringStats.MaxSp+fixtureFree.Sp,ringStats.MaxSp+fixtureFree.Sp),
         Inventory=new CharacterInventory(ringCells.ToArray())});
+    int ringBaseHp=0,ringCurrentHp=0;
     var ringSession=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"ringfixture",1)),"ringfixture")!;
     if(ringSession.Select(0,out var ringRoute)==Outcome.Ok&&ringRoute is {} ringActive)
     {
         _=ringSession.PrepareZoneLoadAck();
         if(!ringSession.MarkZoneLoadSent(ringActive)||!ringSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
             throw new InvalidDataException("Ring fixture map load failed");
+        var ringBefore=rt.Roster.CaptureOwnedParameters(800,1,ringActive)!.Value;
+        ringBaseHp=ringBefore.State.MaxHp;ringCurrentHp=ringBefore.State.Hp;
         Check(ringSession.TryHandleInventoryCommand(new FiestaPacket(0x3010,new byte[]{ringSourceA,16}),armourSettings,out var ringRight)&&
             ringRight.Last().Opcode==0x3011&&BinaryPrimitives.ReadUInt16LittleEndian(ringRight.Last().Payload.Span)==0x281&&
             ringRight.Any(p=>p.Opcode==0x3002&&p.Payload.Length==43&&p.Payload.Span[2]==16)&&
@@ -1242,6 +1244,12 @@ try
             BinaryPrimitives.ReadUInt16LittleEndian(ringLeft.Last().Payload.Span)==0x281&&
             rt.Roster.CaptureOwnedInventory(800,1,ringActive)!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==2,
             "explicit right ring and automatic left ring produce private inventory cells");
+        var ringAfter=rt.Roster.CaptureOwnedParameters(800,1,ringActive)!.Value;
+        Check(ringAfter.State.MaxHp==ringBaseHp+10&&ringAfter.State.Hp==ringCurrentHp&&
+            ringAfter.EquipmentParameters!.Value.Grade.Con==ringBefore.EquipmentParameters!.Value.Grade.Con+2&&
+            ringRight.Any(p=>p.Opcode==0x1035&&Param(p,0x10)==ringBaseHp+5)&&
+            ringLeft.Any(p=>p.Opcode==0x1035&&Param(p,0x10)==ringBaseHp+10),
+            "two native constitution rings add ten maximum HP without restoring current HP");
         Check(ringSession.Close()==Outcome.Ok&&rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==2,
             "two independently worn rings persist");
     }
@@ -1250,13 +1258,16 @@ try
     if(ringReload.Select(0,out var ringReloadRoute)!=Outcome.Ok||ringReloadRoute is null)
         throw new InvalidDataException("Ring reconnect failed");
     var rr=ringReloadRoute.Value;
-    _=ringReload.PrepareZoneLoadAck();
+    var ringReloadAck=ringReload.PrepareZoneLoadAck();
+    Check(BinaryPrimitives.ReadUInt32LittleEndian(ringReloadAck.Payload.Span[146..])==ringBaseHp+10&&
+        rt.Roster.CaptureOwned(800,1,rr)!.Value.State.Hp==ringCurrentHp,
+        "grade maximum HP survives reconnect without double application or refill");
     Check(ringReload.MarkZoneLoadSent(rr)&&ringReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>()),out var ringAppearance,out _)&&
         !ringAppearance.Any(p=>p.Opcode is 0x1C03 or 0x1C05&&p.Payload.Span[5] is 15 or 16)&&
         ringReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{16,ringSourceA}),armourSettings,out var removeRing)&&
         BinaryPrimitives.ReadUInt16LittleEndian(removeRing.Last().Payload.Span)==0x2C1&&
         rt.Roster.CaptureOwnedInventory(800,1,rr)!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==1&&
-        ringReload.Close()==Outcome.Ok,
+        rt.Roster.CaptureOwned(800,1,rr)!.Value.State.MaxHp==ringBaseHp+5&&ringReload.Close()==Outcome.Ok,
         "ring reconnect and targeted unequip preserve other ring without public appearance");
     // Real bracelet fixture. The original level-zero upgrade is already
     // non-neutral; it must affect the same stats used by the combat host.
@@ -1286,13 +1297,14 @@ try
         throw new InvalidDataException("Bracelet fixture map load failed");
     var braceletBefore=rt.Roster.CaptureOwnedParameters(800,1,braceletActive)!.Value.EquipmentParameters!.Value;
     var expectedBraceletBonus=armourCatalog.BraceletBase(originalBracelet.Id)!.Value;
+    var expectedBraceletGrade=armourCatalog.GradeBonus(originalBracelet.Id);
     Check(braceletSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{braceletBag}),armourSettings,out var braceletEquip)&&
         braceletEquip.Last().Opcode==0x3011&&BinaryPrimitives.ReadUInt16LittleEndian(braceletEquip.Last().Payload.Span)==0x281&&
         braceletEquip.Any(p=>p.Opcode==0x3002&&p.Payload.Length==18&&p.Payload.Span[2]==14)&&
         braceletEquip.Any(p=>p.Opcode==0x1035)&&!braceletEquip.Any(p=>p.Opcode is 0x1C03 or 0x1C05)&&
         rt.Roster.CaptureOwnedParameters(800,1,braceletActive)!.Value.EquipmentParameters is {} braceletAfter&&
-        braceletAfter.WcMin==braceletBefore.WcMin+Math.Max(0,originalBracelet.MinPhysical??0)+expectedBraceletBonus.Wc&&
-        braceletAfter.MaMin==braceletBefore.MaMin+Math.Max(0,originalBracelet.MinMagic??0)+expectedBraceletBonus.Ma&&
+        braceletAfter.WcMin==braceletBefore.WcMin+Math.Max(0,originalBracelet.MinPhysical??0)+expectedBraceletBonus.Wc+expectedBraceletGrade.Wc&&
+        braceletAfter.MaMin==braceletBefore.MaMin+Math.Max(0,originalBracelet.MinMagic??0)+expectedBraceletBonus.Ma+expectedBraceletGrade.Ma&&
         braceletAfter.Ac==braceletBefore.Ac+Math.Max(0,originalBracelet.PhysicalArmour??0)+expectedBraceletBonus.Ac&&
         braceletAfter.Mr==braceletBefore.Mr+Math.Max(0,originalBracelet.MagicArmour??0)+expectedBraceletBonus.Mr,
         "original bracelet applies level-zero upgrade bonus to authoritative equipment parameters");
@@ -1320,7 +1332,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 291) throw new InvalidOperationException("Unexpected check count");
+    if (count != 293) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
