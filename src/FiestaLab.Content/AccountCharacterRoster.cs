@@ -528,11 +528,22 @@ public sealed class AccountCharacterRoster
             return new(Outcome.Invalid,null);
         var inventory = world.CaptureInventory(route);
         if (inventory is null) return new(Outcome.Invalid,null);
-        var worn = inventory.Cells.Where(c=>c.Box==8).ToArray();
-        if (worn.Length>1) return new(Outcome.Invalid,null);
-        MagicWeaponPower? weapon = worn.Length==0 ? new MagicWeaponPower(0,0) :
-            skill.IsPhysical ? combatSkills.PhysicalWeapon(worn[0].ItemId) : combatSkills.Weapon(worn[0].ItemId);
-        if (weapon is not MagicWeaponPower power) return new(Outcome.Invalid,null);
+        // Count actual weapon positions, not all worn armour cells. The old
+        // worn.Length>1 rejected any dressed character's skill request.
+        var weapons=inventory.Cells.Where(c=>c.Box==8&&PlainEquipmentLayout.IsWeaponSlot(c.Slot)).ToArray();
+        if(weapons.Length>1)return new(Outcome.Invalid,null); // existing single-weapon layout invariant
+        MagicWeaponPower? weapon=weapons.Length==0?new MagicWeaponPower(0,0):
+            skill.IsPhysical?combatSkills.PhysicalWeapon(weapons[0].ItemId):combatSkills.Weapon(weapons[0].ItemId);
+        if(weapon is not MagicWeaponPower power)return new(Outcome.Invalid,null);
+        // Flat damage from all currently represented worn equipment belongs
+        // to the same authoritative projection as the initial/delta stats.
+        // Old isolated fixtures without ItemInfo retain their weapon-only source.
+        if(parameterItems is not null)
+        {
+            var gear=CharacterEquipmentParameters.FromInventory(inventory,parameterItems);
+            power=skill.IsPhysical?new MagicWeaponPower(gear.WcMin,gear.WcMax):
+                new MagicWeaponPower(gear.MaMin,gear.MaMax);
+        }
         var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving);
         AdvanceAfterReward(route,before.Value,result);
         return result;

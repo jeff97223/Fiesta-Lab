@@ -868,6 +868,45 @@ try
         });
         w.Register(1);w.Register(2);return w;
     }
+    // P1-15a: original Mage equipment, distinct from the existing bare starter
+    // scenario. A real catalogue armoured character must still cast the skill.
+    var mageArmour=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .Where(d=>d is {ItemClass:6 or 8}&&PlainEquipmentLayout.CanWear(d)&&
+            itemCatalog.CanEquip(d.Id,16,Math.Max(1,d.RequiredLevel))&&
+            d.RequiredLevel<=10&&classCatalog.Find(16,(byte)Math.Max(1,d.RequiredLevel)) is not null)
+        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
+        ??throw new InvalidDataException("Missing original Mage armour fixture");
+    byte gearMageLevel=(byte)Math.Max(1,mageArmour.RequiredLevel);
+    var gearMageStats=classCatalog.Find(16,gearMageLevel)!;
+    var gearMageRoot=Path.Combine(root,"mage-worn-armour");
+    var gearMageStore=new JsonCombatCharacterStore(gearMageRoot);
+    var gearMageWorld=SpellWorld(targetHp:500);
+    var gearMageRoster=new AccountCharacterRoster(gearMageRoot,gearMageWorld,gearMageStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog,parameterItems:itemCatalog);
+    if(gearMageRoster.Create(971,1,0,197,"GearMage",1,new(10,0),gearMageStats.MaxHp,
+        basicAppearance with {Class=16},mageKit)!=Outcome.Ok)throw new InvalidDataException("Missing gear mage");
+    var gearMageSaved=gearMageStore.Load(197)!;
+    gearMageStore.Save(gearMageSaved with {Level=gearMageLevel,Experience=xpBands.At(gearMageLevel).PreviousExperience,
+        Hp=gearMageStats.MaxHp,MaxHp=gearMageStats.MaxHp,
+        Spirit=new CharacterSpirit(gearMageStats.MaxSp,gearMageStats.MaxSp),
+        Inventory=new CharacterInventory(gearMageSaved.Inventory!.Cells.Append(
+            new CharacterItemCell(8,(ushort)mageArmour.EquipCode,mageArmour.Id,1)).ToArray())});
+    if(gearMageRoster.Connect(971,1,0,197,out var gearMageEntry)!=Outcome.Ok||gearMageEntry is null)
+        throw new InvalidDataException("Gear mage could not connect");
+    var gearMageRoute=gearMageEntry.Value;
+    var gearMageInventory=gearMageRoster.CaptureOwnedInventory(971,1,gearMageRoute)!;
+    var gearMageProjection=CharacterEquipmentParameters.FromInventory(gearMageInventory,itemCatalog);
+    var wornDefs=gearMageInventory.Cells.Where(c=>c.Box==8).Select(c=>itemCatalog.Find(c.ItemId)!).ToArray();
+    Check(wornDefs.Length==2&&gearMageProjection.WcMin==wornDefs.Sum(d=>Math.Max(0,d.MinPhysical??0))&&
+        gearMageProjection.MaMin==wornDefs.Sum(d=>Math.Max(0,d.MinMagic??0))&&
+        gearMageProjection.Ac==wornDefs.Sum(d=>Math.Max(0,d.PhysicalArmour??0)),
+        "original staff and armour project flat equipment stats together");
+    int gearMageSp=gearMageRoster.CaptureOwned(971,1,gearMageRoute)!.Value.Spirit!.Value.Current;
+    Check(gearMageRoster.CastOwnedSkill(971,1,gearMageRoute,6000,1,0) is {Outcome:Outcome.Ok,Hit:null}&&
+        gearMageRoster.CompleteOwnedSkill(971,1,gearMageRoute,3) is {Outcome:Outcome.Ok,SkillLaunched:true}&&
+        gearMageRoster.CompleteOwnedSkill(971,1,gearMageRoute,4) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}}&&
+        gearMageRoster.CaptureOwned(971,1,gearMageRoute)!.Value.Spirit!.Value.Current==gearMageSp-combatSkillCatalog.Find(6000)!.Sp,
+        "dressed Mage casts original Magic Missile and spends SP once with staff plus armour");
     var spellRoot=Path.Combine(root,"spell");
     var spellStore=new JsonCombatCharacterStore(spellRoot);
     var spellWorld=SpellWorld();
@@ -1083,11 +1122,16 @@ try
     Check(archerRoster.Create(935,1,0,99,"AimArcher",1,new(10,0),archerStats.MaxHp,basicAppearance with {Class=11},archerKit)==Outcome.Ok,
         "original unlearned archer created without modifying starter kit");
     var archerSaved=archerStore.Load(99)!;
+    var archerArmour=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .Where(d=>d is {ItemClass:6 or 8}&&PlainEquipmentLayout.CanWear(d)&&itemCatalog.CanEquip(d.Id,11,3))
+        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
+        ??throw new InvalidDataException("Missing original level-three Archer armour");
     archerStore.Save(archerSaved with {Level=3,Experience=xpBands.At(3).PreviousExperience,
         Spirit=new CharacterSpirit(archerStats.MaxSp,archerStats.MaxSp),
         Inventory=new CharacterInventory(archerSaved.Inventory!.Cells.Concat(new[]{
             new CharacterItemCell(9,10,6200,1),new CharacterItemCell(9,11,6200,1),
-            new CharacterItemCell(9,12,6220,1),new CharacterItemCell(9,13,6201,1)}).ToArray())});
+            new CharacterItemCell(9,12,6220,1),new CharacterItemCell(9,13,6201,1),
+            new CharacterItemCell(8,(ushort)archerArmour.EquipCode,archerArmour.Id,1)}).ToArray())});
     if(archerRoster.Connect(935,1,0,99,out var archerEntry)!=Outcome.Ok || archerEntry is null)
         throw new Exception("Missing archer route");
     var archerRoute=archerEntry.Value;
@@ -1123,6 +1167,8 @@ try
         archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,0,moving:true).Outcome==Outcome.Cooldown &&
         archerRoster.CastOwnedSkill(935,1,archerRoute,4000,1,0) is {Outcome:Outcome.Ok,Hit:null},
         "actual Aiming Shot requires stationary cast and does not grant Power Shot");
+    Check(archerRoster.CaptureOwnedInventory(935,1,archerRoute)!.Cells.Count(c=>c.Box==8)==2,
+        "learned physical skill starts while original bow and armour are both worn");
     archerWorld.Tick(1);
     Check(archerRoster.MoveOwned(935,1,archerRoute,new(11,0))==Outcome.Ok &&
         archerRoster.CompleteOwnedSkill(935,1,archerRoute,1)?.Outcome==Outcome.Missing &&
@@ -3120,7 +3166,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=448) throw new Exception("Unexpected check count");
+if(count!=451) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

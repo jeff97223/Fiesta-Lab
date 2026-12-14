@@ -1164,7 +1164,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 279) throw new InvalidOperationException("Unexpected check count");
+    if (count != 280) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1191,6 +1191,23 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     if(runtime.Roster.Create(ownerA,1,0,idA,nameA,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok||
         runtime.Roster.Create(ownerB,1,0,idB,nameB,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok)
         throw new InvalidDataException("Could not provision two legitimate fixture accounts");
+    // Use real class-compatible armour and the required original level. This
+    // reproduces the dressed character on the production actor TCP path.
+    var gearCatalog=runtime.Data.InventoryItems??throw new InvalidDataException("Missing item catalogue");
+    var mageArmour=Enumerable.Range(0,ushort.MaxValue).Select(i=>gearCatalog.Find((ushort)i))
+        .Where(d=>d is {ItemClass:6 or 8}&&PlainEquipmentLayout.CanWear(d)&&d.RequiredLevel<=3&&
+            gearCatalog.CanEquip(d.Id,16,Math.Max(1,d.RequiredLevel)))
+        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
+        ??throw new InvalidDataException("Missing original low-level Mage armour");
+    byte gearLevel=(byte)Math.Max(1,mageArmour.RequiredLevel);
+    var gearStats=runtime.Data.ClassStats!.Find(16,gearLevel)
+        ??throw new InvalidDataException("Missing original class stats");
+    var gearStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"multi-map"));
+    var gearSaved=gearStore.Load(idA)!;
+    gearStore.Save(gearSaved with {Level=gearLevel,Experience=runtime.Data.Experience!.At(gearLevel).PreviousExperience,
+        Hp=gearStats.MaxHp,MaxHp=gearStats.MaxHp,Spirit=new CharacterSpirit(gearStats.MaxSp,gearStats.MaxSp),
+        Inventory=new CharacterInventory(gearSaved.Inventory!.Cells.Append(
+            new CharacterItemCell(8,(ushort)mageArmour.EquipCode,mageArmour.Id,1)).ToArray())});
     var accounts=new LoginAccountGate(new[]{
         new RegisteredTestAccount(ownerA,new LocalTestAccount(accountA,Encoding.ASCII.GetBytes(passwordA))),
         new RegisteredTestAccount(ownerB,new LocalTestAccount(accountB,Encoding.ASCII.GetBytes(passwordB)))});
@@ -1341,6 +1358,9 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             Until(zb,p=>HasPeer(p,handleA)));
         Check(runtime.World.PlayerCount==2&&target!=0,
             "two simultaneous TCP clients on forest see each other through native 1C07");
+        Check(await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedInventory(ownerA,1,
+            runtime.World.RouteOf(idA)!.Value)!.Cells.Count(c=>c.Box==8)==2,ct),
+            "actor TCP Mage enters forest wearing original staff and class-eligible armour");
         var grid=EmuZoneBlockNavigation.Load(map,Path.Combine(dataDirectory,"BlockInfo","RouCos01.shbd"));
         var skill=runtime.Data.CombatSkills!.Find(6000)??throw new InvalidDataException("Missing original Magic Missile");
         long Distance(PursuitPoint p,PursuitPoint q){long dx=(long)p.X-q.X,dy=(long)p.Y-q.Y;return dx*dx+dy*dy;}
@@ -1370,7 +1390,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         var impacts=await Task.WhenAll(Until(za,IsImpact),Until(zb,IsImpact));
         Check(impacts[0].Payload.Span.SequenceEqual(impacts[1].Payload.Span)&&
             await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current==beforeSp-skill.Sp,ct),
-            "real skill impact and SP mutation occur once; the other TCP client observes the same public combat packet");
+            "dressed Mage's real skill impact and SP mutation occur once; the other TCP client observes the same public combat packet");
         // Real actor TCP regression: grant by native InxName, drop a partial
         // lot, pick it back up, drop the newly picked cell, then keep playing.
         var catalog=runtime.Data.InventoryItems??throw new InvalidDataException("Missing original item catalog");

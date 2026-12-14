@@ -109,9 +109,6 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         AccountCharacterRoster? roster = null;
         (CharacterClassStats Stats, CharacterInventory Inventory, byte Class, FreeStatEffects FreeEffects) Loadout(TargetIdentity id) =>
             roster?.CombatLoadout(id) ?? throw new InvalidDataException("Missing authoritative combat loadout");
-        InventoryItemDefinition? WornWeapon(CharacterInventory inventory) =>
-            inventory.Cells.Where(c=>c.Box==8).Select(c=>itemsCatalog.Find(c.ItemId))
-                .FirstOrDefault(i=>i?.ItemClass==5);
         // Original base class stats and equipped ItemInfo WC/AC, with provisional
         // P1 normal-attack cadence/range fallback; no hardcoded weapon ID or damage.
         PlayerAttackRules? Rules(TargetIdentity id)
@@ -125,11 +122,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         PhysicalAttackProfile Attack(TargetIdentity id)
         {
             var loadout = Loadout(id);
-            var weapon = WornWeapon(loadout.Inventory);
-            int min = Math.Max(0,weapon?.MinPhysical ?? 0);
-            return new(loadout.Stats.Level,loadout.Stats.Strength,min,Math.Max(min,weapon?.MaxPhysical ?? min))
-                { Dexterity=loadout.Stats.Dexterity, Aim=loadout.Inventory.Cells.Where(c=>c.Box==8)
-                    .Sum(c=>Math.Max(0,itemsCatalog.Find(c.ItemId)?.Aim ?? 0)),
+            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
+            return new(loadout.Stats.Level,loadout.Stats.Strength,gear.WcMin,gear.WcMax)
+                { Dexterity=loadout.Stats.Dexterity, Aim=gear.Aim,
                     FreeDamage=loadout.FreeEffects.Wc, FreeMagicDamage=loadout.FreeEffects.Ma, FreeAim=loadout.FreeEffects.Aim };
         }
         PhysicalDefenseProfile Defense(TargetIdentity id)

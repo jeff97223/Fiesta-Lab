@@ -344,3 +344,5 @@ Owner-map-actors-final | full | 2026-12-14 | complete per-map ticking, independe
 P1-live-drop-inxname | full | 2026-12-14 | native drop confirmation, ground transfer, item index names and actor TCP regression
 
 P1-14-inventory-stacks | full | 2026-12-14 | native bag split and merge, durable actor relocation, TCP regression
+
+P1-15a-equipped-combat | full | 2026-12-14 | fix dressed character skill rejection and flat equipment damage projection

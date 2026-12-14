@@ -16,15 +16,17 @@ public readonly record struct CharacterEquipmentParameters(
         ArgumentNullException.ThrowIfNull(catalog);
         var equipped = inventory.Cells.Where(c => c.Box == 8).Select(c =>
             catalog.Find(c.ItemId) ?? throw new InvalidDataException("Missing equipped item definition")).ToArray();
-        // Keep the same plain weapon selection as the authoritative P1 combat host.
-        var weapon = equipped.FirstOrDefault(i => i.ItemClass == 5);
-        int wcMin = Math.Max(0, weapon?.MinPhysical ?? 0);
-        int maMin = Math.Max(0, weapon?.MinMagic ?? 0);
-        return new(wcMin, Math.Max(wcMin, weapon?.MaxPhysical ?? wcMin),
+        // Zone.c so_RecalcEquipParam 165821–165828 accumulates the flat
+        // MinWC/MaxWC/MinMA/MaxMA of every equipped item, not just the weapon.
+        int wcMin = equipped.Sum(i=>Math.Max(0,i.MinPhysical??0));
+        int wcMax = equipped.Sum(i=>Math.Max(Math.Max(0,i.MinPhysical??0),i.MaxPhysical??0));
+        int maMin = equipped.Sum(i=>Math.Max(0,i.MinMagic??0));
+        int maMax = equipped.Sum(i=>Math.Max(Math.Max(0,i.MinMagic??0),i.MaxMagic??0));
+        return new(wcMin,wcMax,
             equipped.Sum(i => Math.Max(0, i.PhysicalArmour ?? 0)),
             equipped.Sum(i => Math.Max(0, i.Aim ?? 0)),
             equipped.Sum(i => Math.Max(0, i.Evasion ?? 0)),
-            maMin, Math.Max(maMin, weapon?.MaxMagic ?? maMin),
+            maMin,maMax,
             equipped.Sum(i => Math.Max(0, i.MagicArmour ?? 0)),
             equipped.Sum(i => Math.Max(0, i.MagicAim ?? 0)),
             equipped.Sum(i => Math.Max(0, i.MagicEvasion ?? 0)));
