@@ -125,7 +125,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
             return new(loadout.Stats.Level,loadout.Stats.Strength,gear.WcMin,gear.WcMax)
                 { Dexterity=loadout.Stats.Dexterity, Aim=gear.Aim,
-                    FreeDamage=loadout.FreeEffects.Wc, FreeMagicDamage=loadout.FreeEffects.Ma, FreeAim=loadout.FreeEffects.Aim };
+                    FreeDamage=loadout.FreeEffects.Wc, FreeMagicDamage=loadout.FreeEffects.Ma, FreeAim=loadout.FreeEffects.Aim,
+                    AimRateDelta=gear.Grade.HitRateDelta };
         }
         PhysicalDefenseProfile Defense(TargetIdentity id)
         {
@@ -135,6 +136,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 { Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                     FreeArmour=loadout.FreeEffects.Ac,FreeEvasion=loadout.FreeEffects.Evasion,
                     ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
+                    EvasionRateDelta=gear.Grade.BlockRateDelta,
                     AbnormalTbDelta=roster?.CombatTbDelta(id)??0 };
         }
         MagicalDefenseProfile MagicDefense(TargetIdentity id)
@@ -146,6 +148,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                 FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion,
                 ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
+                    EvasionRateDelta=gear.Grade.BlockRateDelta,
                 AbnormalTbDelta=roster?.CombatTbDelta(id)??0
             };
         }

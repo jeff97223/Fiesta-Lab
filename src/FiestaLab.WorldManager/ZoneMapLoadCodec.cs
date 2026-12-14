@@ -44,17 +44,20 @@ public static class ZoneMapLoadCodec
             // reserved position not populated by this native player function.
             int[] values = [stats.Strength, stats.Constitution, stats.Dexterity,
                 stats.Intelligence, 0, stats.MentalPower];
-            for (int i = 0; i < values.Length; i++)
+            var effective=(state.EquipmentParameters??default).EffectiveClass(stats);
+            int[] totals=[effective.Strength,effective.Constitution,effective.Dexterity,
+                effective.Intelligence,0,effective.MentalPower];
+            for(int i=0;i<values.Length;i++)
             {
-                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(18 + i * 8, 4), values[i]);
-                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(22 + i * 8, 4), i == 4 ? 0 : Math.Max(1, values[i]));
+                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(18+i*8,4),values[i]);
+                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(22+i*8,4),totals[i]);
             }
         }
         if (state.EquipmentParameters is CharacterEquipmentParameters gear)
         {
             // Pure weapon/armour slots remain zero. These are native Total
             // cluster values, not the result of a damage or accuracy roll.
-            int[] values = [gear.WcMin, gear.WcMax, gear.Ac, gear.Aim, ProjectEvasion(state,gear),
+            int[] values = [gear.WcMin, gear.WcMax, gear.Ac, gear.TotalAim, ProjectEvasion(state,gear),
                 gear.MaMin, gear.MaMax, gear.Mr, gear.MagicAim, gear.MagicEvasion];
             for (int i = 0; i < values.Length; i++)
                 BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(70 + i * 8, 4), values[i]);
@@ -174,8 +177,8 @@ public static class ZoneMapLoadCodec
             if(state.TbCurse is not null) throw new InvalidDataException("Missing class data for cursed TB");
             return gear.Evasion;
         }
-        return checked((int)EmuZoneDamage.EffectiveEvasion(stats.Level,stats.Dexterity,gear.Evasion,
-            state.FreeEffects.Evasion,state.TbCurse?.TbDelta??0));
+        return checked((int)EmuZoneDamage.EffectiveEvasion(stats.Level,gear.EffectiveClass(stats).Dexterity,gear.Evasion,
+            state.FreeEffects.Evasion,state.TbCurse?.TbDelta??0,1000+gear.Grade.BlockRateDelta));
     }
 
     public static FiestaPacket EncodeEvasionRefresh(int value)
@@ -194,25 +197,39 @@ public static class ZoneMapLoadCodec
     public static FiestaPacket? EncodeEquipmentParameterChange(
         CharacterEquipmentParameters before,CharacterEquipmentParameters after,CombatCharacterState? state=null)
     {
-        int[] oldValues=[before.WcMin,before.WcMax,before.Ac,before.Aim,before.Evasion,
-            before.MaMin,before.MaMax,before.Mr,before.MagicAim,before.MagicEvasion];
-        int[] newValues=[after.WcMin,after.WcMax,after.Ac,after.Aim,after.Evasion,
-            after.MaMin,after.MaMax,after.Mr,after.MagicAim,after.MagicEvasion];
+        var changes=new List<(byte Flag,int Old,int New)>();
+        void Add(byte flag,int oldValue,int newValue)
+        {
+            if(oldValue!=newValue)changes.Add((flag,oldValue,newValue));
+        }
         if(state is {} current)
         {
-            oldValues[4]=ProjectEvasion(current,before);
-            newValues[4]=ProjectEvasion(current,after);
+            if(current.ClassStats is {} natural)
+            {
+                var old=before.EffectiveClass(natural);var next=after.EffectiveClass(natural);
+                Add(0,old.Strength,next.Strength);Add(1,old.Constitution,next.Constitution);
+                Add(2,old.Dexterity,next.Dexterity);Add(3,old.Intelligence,next.Intelligence);
+                Add(5,old.MentalPower,next.MentalPower);
+            }
+            Add(0x10,current.State.MaxHp,checked(current.State.MaxHp+after.GradeHp-before.GradeHp));
+            if(current.Spirit is {} sp)Add(0x11,sp.Maximum,checked(sp.Maximum+after.GradeSp-before.GradeSp));
         }
-        int count=Enumerable.Range(0,newValues.Length).Count(i=>oldValues[i]!=newValues[i]);
-        if(count==0)return null;
-        var body=new byte[1+5*count];
-        body[0]=(byte)count;
-        int offset=1;
-        for(int i=0;i<newValues.Length;i++)
+        int[] oldValues=[before.WcMin,before.WcMax,before.Ac,before.TotalAim,before.Evasion,
+            before.MaMin,before.MaMax,before.Mr,before.MagicAim,before.MagicEvasion];
+        int[] newValues=[after.WcMin,after.WcMax,after.Ac,after.TotalAim,after.Evasion,
+            after.MaMin,after.MaMax,after.Mr,after.MagicAim,after.MagicEvasion];
+        if(state is {} frame)
         {
-            if(oldValues[i]==newValues[i])continue;
-            body[offset]=(byte)(6+i);
-            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(offset+1,4),newValues[i]);
+            oldValues[4]=ProjectEvasion(frame,before);newValues[4]=ProjectEvasion(frame,after);
+        }
+        for(int i=0;i<newValues.Length;i++)Add((byte)(6+i),oldValues[i],newValues[i]);
+        if(changes.Count==0)return null;
+        var body=new byte[1+5*changes.Count];body[0]=(byte)changes.Count;
+        int offset=1;
+        foreach(var change in changes)
+        {
+            body[offset]=change.Flag;
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(offset+1,4),change.New);
             offset+=5;
         }
         return new FiestaPacket(0x1035,body);

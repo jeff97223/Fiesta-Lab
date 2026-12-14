@@ -13,6 +13,7 @@ public readonly record struct PhysicalAttackProfile(int Level, int Strength, int
     public int FreeDamage { get; init; }
     public int FreeMagicDamage { get; init; }
     public int FreeAim { get; init; }
+    public int AimRateDelta { get; init; }
 }
 public readonly record struct PhysicalDefenseProfile(int Level, int Constitution, int Armour)
 {
@@ -20,6 +21,7 @@ public readonly record struct PhysicalDefenseProfile(int Level, int Constitution
     public int Evasion { get; init; }
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
+    public int EvasionRateDelta { get; init; }
     public int AbnormalTbDelta { get; init; }
     public double ShieldBlockPermille { get; init; }
 }
@@ -30,6 +32,7 @@ public readonly record struct MagicalAttackProfile(int Level,int Intelligence,in
     public int Aim { get; init; }
     public int FreeDamage { get; init; }
     public int FreeAim { get; init; }
+    public int AimRateDelta { get; init; }
 }
 public readonly record struct MagicalDefenseProfile(int Level,int MentalPower,int Resistance)
 {
@@ -37,6 +40,7 @@ public readonly record struct MagicalDefenseProfile(int Level,int MentalPower,in
     public int Evasion { get; init; }
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
+    public int EvasionRateDelta { get; init; }
     public int AbnormalTbDelta { get; init; }
     public double ShieldBlockPermille { get; init; }
 }
@@ -83,7 +87,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         int targetLevel,int mentalPower,int resistance,int minFlat,int maxFlat,int minRate,int maxRate,
         int hitRate,int rollPermille,int? damageRollPermille=null,
         int attackerDexterity=0,int attackerAim=0,int targetDexterity=0,int targetEvasion=0,
-        int freeMagicDamage=0,int freeMagicArmour=0,int freeAim=0,int freeEvasion=0)
+        int freeMagicDamage=0,int freeMagicArmour=0,int freeAim=0,int freeEvasion=0,int aimRateDelta=0)
     {
         if (rollPermille is < 0 or > 1000 || damageRollPermille is < 0 or > 1000)
             throw new ArgumentOutOfRangeException(nameof(rollPermille));
@@ -95,6 +99,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         item[Stat.MAmin]=minWeapon;
         item[Stat.MAmax]=maxWeapon;
         item[Stat.TH]=attackerAim;
+        source.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TH]=checked(1000+aimRateDelta);
         var target = Combatant.FromBaseStats(targetLevel,[new(Stat.Men,mentalPower),new(Stat.MR,resistance),
             new(Stat.Dex,targetDexterity),new(Stat.TB,targetEvasion)]);
         // NA2016 Zone.h SHT_FROM_MA_NORMAL_HITRATE = 1; Zone.c magical
@@ -127,6 +132,8 @@ public sealed class EmuZoneDamage : IAttackDamage
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Con,d.Constitution),new(Stat.AC,d.Armour),
             new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
         target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=d.AbnormalTbDelta;
+        target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=checked(1000+d.EvasionRateDelta);
+        source.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TH]=checked(1000+a.AimRateDelta);
         var accuracy=new Fiesta.Emu.Zone.Skill.ActiveSkillInfoServer((uint)hitRate,Fiesta.Emu.Zone.Skill.SkillHitType.AsNormal);
         if(a.FreeDamage<0 || d.FreeArmour<0 || a.FreeAim<0 || d.FreeEvasion<0)
             throw new ArgumentOutOfRangeException(nameof(a));
@@ -155,6 +162,8 @@ public sealed class EmuZoneDamage : IAttackDamage
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Men,d.MentalPower),new(Stat.MR,d.Resistance),
             new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
         target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=d.AbnormalTbDelta;
+        target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=checked(1000+d.EvasionRateDelta);
+        source.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TH]=checked(1000+a.AimRateDelta);
         // Native NormalMA::roe_HitRate reads TH/TB with the ordinary 850 factor.
         if(accuracyRoll>=DamageCalculator.HitRate(new FreeAccuracyCombatant(source,a.FreeAim,0),
             new FreeAccuracyCombatant(target,0,d.FreeEvasion))) return 0;
@@ -171,6 +180,8 @@ public sealed class EmuZoneDamage : IAttackDamage
         var source=Combatant.FromBaseStats(a.Level,[new(Stat.Dex,a.Dexterity),new(Stat.TH,a.Aim)]);
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
         target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=d.AbnormalTbDelta;
+        target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=checked(1000+d.EvasionRateDelta);
+        source.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TH]=checked(1000+a.AimRateDelta);
         // The native free DEX contributions are applied AFTER the accessor floor;
         // folding them into gear or natural DEX would change low-stat results.
         return DamageCalculator.HitRate(new FreeAccuracyCombatant(source,a.FreeAim,0),
@@ -178,12 +189,13 @@ public sealed class EmuZoneDamage : IAttackDamage
     }
     // Exposes the same accessor used by both normal attack schools.
     // The free DEX contribution is deliberately added after roe_TB's floor.
-    public static double EffectiveEvasion(int level,int dexterity,int evasion,int freeEvasion,int abnormalTbDelta)
+    public static double EffectiveEvasion(int level,int dexterity,int evasion,int freeEvasion,int abnormalTbDelta,int rate=1000)
     {
         if(level<=0 || dexterity<0 || evasion<0 || freeEvasion<0)
             throw new ArgumentOutOfRangeException(nameof(evasion));
         var target=Combatant.FromBaseStats(level,[new(Stat.Dex,dexterity),new(Stat.TB,evasion)]);
         target.Parameters.Plus(StatModifier.AbnormalState)[Stat.TB]=abnormalTbDelta;
+        target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=rate;
         return DamageCalculator.ToBlockRating(target)+freeEvasion;
     }
 

@@ -350,7 +350,7 @@ public sealed class CatalogCombatWorld
     }
 
     internal Outcome ChangeEquipment(CombatRoute route, Func<CharacterInventory, CharacterInventory?> change,
-        Action<CombatCharacterSnapshot> save)
+        Action<CombatCharacterSnapshot> save,InventoryItemCatalog? catalog=null)
     {
         OutsideTick();
         if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
@@ -359,9 +359,35 @@ public sealed class CatalogCombatWorld
         if (state.Hp == 0 || !state.Eligible) return Outcome.Invalid;
         var next = change(inventory);
         if (next is null) return Outcome.Invalid;
-        save(CaptureSnapshot(route) with {Inventory=next});
-        inventories[route.CharacterId] = next;
+        PersistEquipmentChange(route,inventory,next,catalog,save);
         return Outcome.Ok;
+    }
+
+    // Save inventory and resource maxima atomically before publishing.
+    // Preserve current HP/SP, clamp only on a reduction; never refill.
+    private void PersistEquipmentChange(CombatRoute route,CharacterInventory before,CharacterInventory after,
+        InventoryItemCatalog? catalog,Action<CombatCharacterSnapshot> save)
+    {
+        var snapshot=CaptureSnapshot(route);
+        if(catalog?.GradeOptions is not null)
+        {
+            var old=CharacterEquipmentParameters.FromInventory(before,catalog);
+            var next=CharacterEquipmentParameters.FromInventory(after,catalog);
+            int hpMax=checked(snapshot.MaxHp+next.GradeHp-old.GradeHp);
+            if(hpMax<=0)throw new InvalidDataException("Invalid equipment maximum HP");
+            var spirit=snapshot.Spirit;
+            if(spirit is {} sp)
+            {
+                int spMax=checked(sp.Maximum+next.GradeSp-old.GradeSp);
+                if(spMax<0)throw new InvalidDataException("Invalid equipment maximum SP");
+                spirit=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
+            }
+            snapshot=snapshot with {MaxHp=hpMax,Hp=Math.Min(snapshot.Hp,hpMax),Spirit=spirit};
+        }
+        save(snapshot with {Inventory=after});
+        inventories[route.CharacterId]=after;
+        loaded[route.MapId].Roster.SetMaximumHealth(route.Identity,snapshot.MaxHp);
+        if(snapshot.Spirit is {} currentSp)spirits[route.CharacterId]=currentSp;
     }
 
     // Single-owner local transaction: persist both inventory and skill list in
@@ -483,8 +509,7 @@ public sealed class CatalogCombatWorld
             inventory.Cells.Select(c=>c==expected?c with {Lot=c.Lot-quantity}:c).ToArray()).Copy();
         return loaded[route.MapId].TryDropPlayerItem(route.Identity,new(expected.ItemId,quantity),NowTenths,()=>
         {
-            save(CaptureSnapshot(route) with {Inventory=next});
-            inventories[route.CharacterId]=next;
+            PersistEquipmentChange(route,inventory,next,catalog,save);
             return Outcome.Ok;
         });
     }
@@ -593,7 +618,8 @@ public sealed class CatalogCombatWorld
 
     // Advancement is explicit and monotonic; editing the XP table alone never changes a saved level.
     internal Outcome CommitFreeStats(CombatRoute route, CharacterFreeStats next, FreeStatEffects effects,
-        CharacterClassStats natural, ushort? consumeSlot, ushort itemId, Action<CombatCharacterSnapshot> save)
+        CharacterClassStats natural, ushort? consumeSlot, ushort itemId, Action<CombatCharacterSnapshot> save,
+        CharacterEquipmentParameters gear=default)
     {
         OutsideTick();
         if(!Current(route))return Outcome.Missing;
@@ -605,7 +631,7 @@ public sealed class CatalogCombatWorld
             inventory=inventory?.ConsumeBagItem(slot,itemId);
             if(inventory is null)return Outcome.Invalid;
         }
-        int hpMax=checked(natural.MaxHp+effects.Hp), spMax=checked(natural.MaxSp+effects.Sp);
+        int hpMax=checked(natural.MaxHp+effects.Hp+gear.GradeHp), spMax=checked(natural.MaxSp+effects.Sp+gear.GradeSp);
         var nextSp=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
         save(CaptureSnapshot(route) with {FreeStats=next,Inventory=inventory,MaxHp=hpMax,
             Hp=Math.Min(state.State.Hp,hpMax),Spirit=nextSp});
@@ -616,7 +642,8 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
-    internal void AdvanceLevel(CombatRoute route, byte level, CharacterClassStats? stats, FreeStatEffects effects = default)
+    internal void AdvanceLevel(CombatRoute route, byte level, CharacterClassStats? stats, FreeStatEffects effects=default,
+        CharacterEquipmentParameters gear=default)
     {
         OutsideTick();
         if (!Current(route) || level == 0 ||
@@ -625,10 +652,10 @@ public sealed class CatalogCombatWorld
         if (stats is not null)
         {
             if (stats.Level != level) throw new InvalidDataException("Class parameter level mismatch");
-            loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, checked(stats.MaxHp+effects.Hp));
+            loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, checked(stats.MaxHp+effects.Hp+gear.GradeHp));
             if (spirits.TryGetValue(route.CharacterId, out var spirit))
             {
-                int maximum=checked(stats.MaxSp+effects.Sp);
+                int maximum=checked(stats.MaxSp+effects.Sp+gear.GradeSp);
                 spirits[route.CharacterId] = new(Math.Min(spirit.Current, maximum), maximum);
             }
         }

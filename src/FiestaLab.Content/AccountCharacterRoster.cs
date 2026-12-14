@@ -223,7 +223,8 @@ public sealed class AccountCharacterRoster
         }
         else if(remain==0||current.FreeStats.At(index)>=freeStatCatalog.MaxAllocation)return 0xAC2;
         var next=current.FreeStats.Change(index,decrease?-1:1);
-        return world.CommitFreeStats(route,next,freeStatCatalog.Effects(next),natural,resetSlot,itemId,store.Save)==Outcome.Ok
+        return world.CommitFreeStats(route,next,freeStatCatalog.Effects(next),natural,resetSlot,itemId,store.Save,
+            current.EquipmentParameters??default)==Outcome.Ok
             ? (ushort)0 : (ushort)0xAC7;
     }
 
@@ -237,6 +238,8 @@ public sealed class AccountCharacterRoster
         var character = entries.SingleOrDefault(c => c.CharacterId == inputs.CharacterId);
         if (character?.Appearance is not { } appearance ||
             classStats?.Find(appearance.Class, inputs.Level) is not { } stats) return null;
+        if(parameterItems?.GradeOptions is not null)
+            stats=CharacterEquipmentParameters.FromInventory(inputs.Inventory,parameterItems).EffectiveClass(stats);
         return (stats, inputs.Inventory, appearance.Class, freeStatCatalog?.Effects(inputs.FreeStats) ?? default);
     }
 
@@ -306,14 +309,14 @@ public sealed class AccountCharacterRoster
         if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
         var entry = entries.Single(c => c.CharacterId == route.CharacterId);
         if (entry.Appearance is not { } appearance) return Outcome.Invalid;
-        return world.ChangeEquipment(route, inventory => inventory.EquipWeapon(source,catalog,appearance.Class,level,capacity,requestedRing),store.Save);
+        return world.ChangeEquipment(route, inventory => inventory.EquipWeapon(source,catalog,appearance.Class,level,capacity,requestedRing),store.Save,catalog);
     }
 
     public Outcome UnequipOwnedWeapon(long accountId, byte worldNumber, CombatRoute route,
         ushort source, ushort destination)
     {
         if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
-        return world.ChangeEquipment(route, inventory => inventory.UnequipWeapon(source, destination),store.Save);
+        return world.ChangeEquipment(route, inventory => inventory.UnequipWeapon(source, destination),store.Save,parameterItems);
     }
 
     public Outcome LootOwnedItem(long accountId, byte worldNumber, CombatRoute route, long dropId,
@@ -542,6 +545,7 @@ public sealed class AccountCharacterRoster
         if(parameterItems is not null)
         {
             var gear=CharacterEquipmentParameters.FromInventory(inventory,parameterItems);
+            if(parameterItems.GradeOptions is not null)stats=gear.EffectiveClass(stats);
             power=skill.IsPhysical?new MagicWeaponPower(gear.WcMin,gear.WcMax):
                 new MagicWeaponPower(gear.MaMin,gear.MaMax);
         }
@@ -573,7 +577,9 @@ public sealed class AccountCharacterRoster
             {
                 var entry = entries.Single(c => c.CharacterId == route.CharacterId);
                 var stats = entry.Appearance is { } appearance ? classStats?.Find(appearance.Class, next) : null;
-                world.AdvanceLevel(route, next, stats, freeStatCatalog?.Effects(after.FreeStats) ?? default);
+                var gear=parameterItems is not null&&world.CaptureInventory(route) is {} inventory
+                    ?CharacterEquipmentParameters.FromInventory(inventory,parameterItems):default;
+                world.AdvanceLevel(route,next,stats,freeStatCatalog?.Effects(after.FreeStats)??default,gear);
             }
         }
     }
@@ -646,8 +652,24 @@ public sealed class AccountCharacterRoster
         if (entry is null) return Outcome.Missing;
         if (entries.Any(c => c.AccountId == accountId && world.RouteOf(c.CharacterId) is not null))
             return Outcome.Invalid;
-        var result = sessions.Connect(entry.CharacterId, handle, entry.StarterKit,
-            xp => ResolveExperience(xp)?.Level);
+        // Older saves predate fixed item grade bonuses. Normalize at admission
+        // using the same class/free-stat/grade layers; no refill on migration.
+        CombatCharacterSnapshot Normalize(CombatCharacterSnapshot snapshot)
+        {
+            if(parameterItems?.GradeOptions is null||snapshot.Inventory is null||
+                snapshot.Spirit is not {} spirit||entry.Appearance is not {} appearance||
+                snapshot.Level is not byte level||classStats?.Find(appearance.Class,level) is not {} natural)
+                return snapshot;
+            var gear=CharacterEquipmentParameters.FromInventory(snapshot.Inventory,parameterItems);
+            if(gear.GradeHp==0&&gear.GradeSp==0)return snapshot;
+            var free=freeStatCatalog?.Effects(snapshot.FreeStats)??default;
+            int hpMax=checked(natural.MaxHp+free.Hp+gear.GradeHp),
+                spMax=checked(natural.MaxSp+free.Sp+gear.GradeSp);
+            return snapshot with {MaxHp=hpMax,Hp=Math.Min(snapshot.Hp,hpMax),
+                Spirit=new CharacterSpirit(Math.Min(spirit.Current,spMax),spMax)};
+        }
+        var result=sessions.Connect(entry.CharacterId,handle,entry.StarterKit,
+            xp=>ResolveExperience(xp)?.Level,Normalize);
         if (result == Outcome.Ok)
             route = world.RouteOf(entry.CharacterId) ?? throw new InvalidOperationException("Missing route after connect");
         return result;

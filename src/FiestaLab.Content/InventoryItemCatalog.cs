@@ -44,6 +44,8 @@ public sealed class InventoryItemCatalog
     public ItemUseEffectCatalog? UseEffects { get; private set; }
     public NativeEquipmentRules? EquipmentRules { get; private set; }
     public NativeBraceletUpgradeCatalog? BraceletUpgrades { get; private set; }
+    public NativeGradeOptionCatalog? GradeOptions { get; private set; }
+    public NativeGradeBonus GradeBonus(ushort id)=>Find(id) is {} item?GradeOptions?.Find(item.IndexName)??default:default;
     public NativeBraceletBonus? BraceletBase(ushort id)=>Find(id) is {ItemClass:38,BasicUpgradeIndex:int index}
         ?BraceletUpgrades?.AtZero(index):null;
     public int Count => items.Count;
@@ -147,6 +149,8 @@ public sealed class InventoryItemCatalog
                 await Read("ItemInfoServer"),await Read("ItemServerEquipTypeInfo"));
         if(File.Exists(Path.Combine(directory,"BRAccUpgradeInfo.shn")))
             catalog.BraceletUpgrades=NativeBraceletUpgradeCatalog.FromTable(await Read("BRAccUpgradeInfo"));
+        if(File.Exists(Path.Combine(directory,"GradeItemOption.shn")))
+            catalog.GradeOptions=NativeGradeOptionCatalog.FromTable(await Read("GradeItemOption"));
         if(File.Exists(Path.Combine(directory,"ItemUseEffect.shn")))
             catalog.UseEffects=ItemUseEffectCatalog.FromTable(await Read("ItemUseEffect"));
         return catalog;

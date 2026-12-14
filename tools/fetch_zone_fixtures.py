@@ -146,3 +146,7 @@ print("Reviewed native item equip authority verified")
 # Bracelet upgrade profile, server-only; level zero is not zero bonus.
 fetch("faaf8d01906ed9af9ac15ded9ed101efc4dababc 1888 BRAccUpgradeInfo.shn")
 print("Reviewed native bracelet level-zero profiles verified")
+
+# Fixed grade options, server-only; not per-instance random options.
+fetch("cd6c1dfbae976ce9512a887af4c6f87a5f221bc6 247796 GradeItemOption.shn")
+print("Reviewed native grade item options verified")

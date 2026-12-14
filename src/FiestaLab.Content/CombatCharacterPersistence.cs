@@ -159,7 +159,7 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
         }) ? Outcome.Ok : Outcome.Invalid;
     }
     public Outcome Connect(int id, ushort handle, CharacterStarterKit? starterKit = null,
-        Func<long, byte?>? migrateLevel = null)
+        Func<long, byte?>? migrateLevel=null,Func<CombatCharacterSnapshot,CombatCharacterSnapshot>? normalize=null)
     {
         if (id <= 0 || handle == 0 || world.RouteOf(id) is not null) return Outcome.Invalid;
         var state = store.Load(id);
@@ -183,7 +183,8 @@ public sealed class CombatCharacterSessions(CatalogCombatWorld world, ICombatCha
             state=state with {SoulStones=new(starterKit.HpStones,starterKit.SpStones)};
         if (state.Level is null && migrateLevel is not null)
             state = state with { Level = migrateLevel(state.Experience) };
-        return world.RestoreSnapshot(state, handle);
+        if(normalize is not null)state=normalize(state);
+        return world.RestoreSnapshot(state,handle);
     }
     public Outcome Checkpoint(CombatRoute route)
     {

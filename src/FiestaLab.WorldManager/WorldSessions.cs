@@ -1223,6 +1223,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     CharacterEquipmentParameters.FromInventory(proposed,catalog),
                     owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route));
             }
+            var beforeDrop=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
             var result=owner.Roster.DropOwnedItem(AccountId,WorldNumber,route,cell,pending.Quantity,catalog);
             if(result!=Outcome.Ok)
             {
@@ -1237,8 +1238,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 var appearance=new byte[3];
                 BinaryPrimitives.WriteUInt16LittleEndian(appearance,Handle);
                 appearance[2]=(byte)cell.Slot;
-                packets.Add(new FiestaPacket(0x1C04,appearance));
+                if(PlainEquipmentLayout.AvatarIndex(cell.Slot)>=0)packets.Add(new FiestaPacket(0x1C04,appearance));
                 if(parameterChange is not null)packets.Add(parameterChange);
+                AppendEquipmentResourceChanges(packets,route,beforeDrop);
             }
             reply=packets.AsReadOnly();
             return true;
@@ -1513,10 +1515,24 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     packets.Add(new FiestaPacket(0x1C04, appearance));
                 }
                 if(parameterChange is not null)packets.Add(parameterChange);
+                AppendEquipmentResourceChanges(packets,route,state);
             }
             packets.Add(ZoneInventoryCodec.Ack(ack, success));
             reply = packets.AsReadOnly();
             return true;
+        }
+
+        private void AppendEquipmentResourceChanges(List<FiestaPacket> packets,CombatRoute route,CombatCharacterState? before)
+        {
+            var after=owner.Roster.CaptureOwned(AccountId,WorldNumber,route)
+                ??throw new InvalidOperationException("Missing post-equipment state");
+            if(before?.State.Hp!=after.State.Hp)
+            {
+                playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                packets.Add(ZoneMobMotionCodec.Health(after.State.Hp,playerHpOrder));
+            }
+            if(after.Spirit is {} sp&&before?.Spirit?.Current!=sp.Current)
+                packets.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)sp.Current));
         }
 
         // One native item-use reservation for scrolls and direct potions.
