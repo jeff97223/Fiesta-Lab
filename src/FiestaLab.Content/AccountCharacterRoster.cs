@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FiestaLab.Core;
@@ -46,7 +47,8 @@ public sealed class AccountCharacterRoster
     private readonly CharacterFreeStatCatalog? freeStatCatalog;
     private readonly int experienceCeiling;
     private readonly string filename;
-    private readonly List<OwnedCharacter> entries;
+    private volatile ImmutableList<OwnedCharacter> entries;
+    private readonly object catalogueGate=new();
     private long nextCharacterId = 1;
     private const int MaxBytes = 1024 * 1024;
     private static readonly JsonSerializerOptions Options = new()
@@ -74,7 +76,7 @@ public sealed class AccountCharacterRoster
         string root = Path.GetFullPath(directory);
         Directory.CreateDirectory(root);
         filename = Path.Combine(root, "character-roster-v1.json");
-        entries = Read();
+        entries = Read().ToImmutableList();
     }
 
     private static bool Valid(OwnedCharacter? entry) =>
@@ -102,6 +104,8 @@ public sealed class AccountCharacterRoster
     /// The ID is not a persisted character until Create succeeds.</summary>
     public int AllocateCharacterId()
     {
+        lock(catalogueGate)
+        {
         if (entries.Count != 0)
             nextCharacterId = Math.Max(nextCharacterId, (long)entries.Max(c => c.CharacterId) + 1);
         while (nextCharacterId <= int.MaxValue)
@@ -112,6 +116,7 @@ public sealed class AccountCharacterRoster
             if (available) return id;
         }
         throw new InvalidOperationException("Character ID space exhausted");
+        }
     }
 
     // Character ID, initial map, position and HP are chosen by trusted server code.
@@ -120,6 +125,8 @@ public sealed class AccountCharacterRoster
         CharacterStarterKit? starterKit = null, uint? tutorialState = null,
         CharacterPrisonStatus? prison = null)
     {
+        lock(catalogueGate)
+        {
         var entry = new OwnedCharacter(accountId, worldNumber, slot, characterId, name) { Appearance = appearance, StarterKit = starterKit, TutorialState = tutorialState, Prison = prison };
         if (!Valid(entry) || entries.Any(c => Conflicts(c, entry))) return Outcome.Invalid;
         var next = entries.Append(entry).ToList();
@@ -131,13 +138,16 @@ public sealed class AccountCharacterRoster
         // A failed roster write leaves an unowned snapshot, not an accessible character.
         // Never reassign an existing snapshot; recovery of orphans is a trusted maintenance task.
         Write(bytes);
-        entries.Add(entry);
+        entries=entries.Add(entry);
         return Outcome.Ok;
+        }
     }
 
     // Persist only an explicit 0 -> 2 transition for the exact owned character.
     public Outcome SkipTutorial(long accountId, byte worldNumber, byte slot, int characterId)
     {
+        lock(catalogueGate)
+        {
         int index = entries.FindIndex(c => c.AccountId == accountId && c.WorldNumber == worldNumber &&
             c.Slot == slot && c.CharacterId == characterId && c.TutorialState == 0);
         if (index < 0 || world.RouteOf(characterId) is not null) return Outcome.Invalid;
@@ -147,8 +157,9 @@ public sealed class AccountCharacterRoster
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Options);
         if (bytes.Length > MaxBytes) return Outcome.Invalid;
         Write(bytes);
-        entries[index] = updated;
+        entries=entries.SetItem(index,updated);
         return Outcome.Ok;
+        }
     }
 
     // Trusted WorldManager may inspect only a snapshot belonging to its account/world.

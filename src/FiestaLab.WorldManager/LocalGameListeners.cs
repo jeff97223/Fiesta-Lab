@@ -19,9 +19,9 @@ public sealed class LocalGameListeners : IDisposable
         zone = new TcpListener(IPAddress.Loopback, zonePort);
         try
         {
-            login.Start(1);
-            world.Start(1);
-            zone.Start(1);
+            login.Start(128);
+            world.Start(128);
+            zone.Start(128);
         }
         catch
         {

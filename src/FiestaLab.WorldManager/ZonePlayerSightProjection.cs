@@ -14,6 +14,8 @@ public sealed class ZonePlayerSightProjection
 {
     private CombatRoute? viewer;
     private readonly Dictionary<ushort,PlayerSightCandidate> advertised=new();
+    private readonly HashSet<ushort> moving=new();
+    internal bool HasPeer(CombatRoute route)=>advertised.TryGetValue(route.Identity.Handle,out var peer)&&peer.Route==route;
 
     private static FiestaPacket Remove(ushort handle)
     {
@@ -21,6 +23,10 @@ public sealed class ZonePlayerSightProjection
         BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
         return new(0x1C0E,body);
     }
+
+    private static PursuitPoint Point(byte[] record)=>new(
+        checked((int)BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(22))),
+        checked((int)BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(26))));
 
     public IReadOnlyList<FiestaPacket> Sync(CombatRoute current,IReadOnlyList<PlayerSightCandidate> candidates)
     {
@@ -46,10 +52,13 @@ public sealed class ZonePlayerSightProjection
         // A newly loaded map owns a new client scene; old-map deletes are inappropriate.
         bool fresh=viewer!=current;
         var packets=new List<FiestaPacket>();
+        if(fresh)moving.Clear();
         if(!fresh)
             foreach(var old in advertised.OrderBy(p=>p.Key))
                 if(!next.TryGetValue(old.Key,out var candidate) || candidate.Route!=old.Value.Route)
-                    packets.Add(Remove(old.Key));
+                {
+                    packets.Add(Remove(old.Key));moving.Remove(old.Key);
+                }
         var added=next.Values.Where(c=>fresh ||
             !advertised.TryGetValue(c.Route.Identity.Handle,out var old) || old.Route!=c.Route)
             .OrderBy(c=>c.Route.Identity.Handle).ToArray();
@@ -64,6 +73,14 @@ public sealed class ZonePlayerSightProjection
             {
                 ushort handle=candidate.Route.Identity.Handle;
                 if(!advertised.TryGetValue(handle,out var old) || old.Route!=candidate.Route) continue;
+                var from=Point(old.Record);var to=Point(candidate.Record);
+                if(from!=to)
+                {
+                    long dx=(long)to.X-from.X,dy=(long)to.Y-from.Y;
+                    packets.Add(ZoneMobMotionCodec.Move(handle,from,to,dx*dx+dy*dy>9));
+                    moving.Add(handle);
+                }
+                else if(moving.Remove(handle))packets.Add(ZoneMobMotionCodec.Stop(handle,to));
                 if(old.Curse==candidate.Curse) continue;
                 if(old.Curse is {} removed && (candidate.Curse is null || candidate.Curse.Value.StateIndex!=removed.StateIndex))
                     packets.Add(ZoneAbnormalStateCodec.Reset(handle,removed.StateIndex));

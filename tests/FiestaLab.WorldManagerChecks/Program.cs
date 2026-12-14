@@ -647,6 +647,16 @@ try
     Check(playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x1C07 &&
         playerView.Sync(sightViewer,new[]{sightCandidate}).Count==0,
         "visible peer is advertised once, with no duplicate unchanged sight");
+    var movedRecord=sightRecord.ToArray();
+    var oldX=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(movedRecord.AsSpan(22));
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(movedRecord.AsSpan(22),oldX+3);
+    var movedCandidate=sightCandidate with {Record=movedRecord};
+    Check(playerView.Sync(sightViewer,new[]{movedCandidate}).Single().Opcode==0x2018&&
+        playerView.Sync(sightViewer,new[]{movedCandidate}).Single().Opcode==0x2013&&
+        playerView.Sync(sightViewer,new[]{movedCandidate}).Count==0&&
+        playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x2018&&
+        playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x2013,
+        "existing visible peer emits native movement and stop without reappearance");
     Check(playerView.Sync(sightViewer,new[]{cursedCandidate}).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x2427,0x1C18}) &&
         playerView.Sync(sightViewer,new[]{cursedCandidate with {RemainingTicks=3009}}).Count==0 &&
         playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x2428,
@@ -3053,7 +3063,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=438) throw new Exception("Unexpected check count");
+if(count!=439) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

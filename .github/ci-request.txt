@@ -336,3 +336,7 @@ Chantier-13c3c2-fix | full | 2026-12-14 | remove shadowed discard assignment in 
 Chantier-13c3d1 | full | 2026-12-14 | bounded fair gameplay ingress mailbox
 
 Owner-map-actors-1 | full | 2026-12-14 | permanent listeners, native magic profile and 28-character batches, retire unused global mailbox
+
+Map actor migration | full | 2026-12-14 | complete two-player TCP and independent metronomes
+
+Owner-map-actors-final | full | 2026-12-14 | complete per-map ticking, independently routed TCP sessions and two-client integration

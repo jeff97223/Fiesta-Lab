@@ -204,11 +204,13 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
         includeForest: true, autosaveIntervalTenths: autosaveInterval, includeAdjacent: true);
     var runtime = preparation.Runtime;
 
-    // Local laboratory fixture only: the 32 ASCII characters are the test secret.
-    var password = Encoding.ASCII.GetBytes("098f6bcd4621d373cade4e832627b4f6");
-    LocalTestAccount account;
-    try { account = new LocalTestAccount("test", password); }
-    finally { CryptographicOperations.ZeroMemory(password); }
+    LoginAccountGate accounts;
+    try{accounts=ConfiguredTestAccounts.Load(Environment.GetEnvironmentVariable("FIESTALAB_TEST_ACCOUNTS"));}
+    catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
+    {
+        Console.Error.WriteLine("Configuration des comptes de test refusee.");
+        return 2;
+    }
 
     var admissionLoader = new ExternalAdmissionLoader();
     if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusee par defaut : aucun plugin valide configure.");
@@ -217,67 +219,42 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
 
     Action<string>? loginDiagnostic = Environment.GetEnvironmentVariable("FIESTALAB_LOGIN_DIAGNOSTICS") == "1"
         ? Console.Error.WriteLine : null;
-    var login = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account), loginDiagnostic);
+    var login = new LoginSession(new LoginVersionGate("10022024000000"), accounts, loginDiagnostic);
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 
     Console.WriteLine("Demarrage Fiesta Lab ServerHost en local (127.0.0.1) :");
-    Console.WriteLine("  - Login        : port 9010 (compte de laboratoire: test)");
+    Console.WriteLine("  - Login        : port 9010 (comptes de test configures)");
     Console.WriteLine("  - WorldManager : port 9110");
     Console.WriteLine($"  - Zone ({string.Join(" / ",preparation.PreparedMaps)}) : port 9011");
-    Console.WriteLine($"  - Autosave     : {autosaveInterval / 10} s de gameplay actif");
+    Console.WriteLine($"  - Autosave     : {autosaveInterval / 10} s de simulation par carte");
     Console.WriteLine("Appuyez sur Ctrl+C pour arreter le serveur.");
 
     const ushort seed = 1;
-    var scheduler = new SharedSimulationScheduler(runtime.World.Tick,
-        previousWorldTick: runtime.World.LastTickTenths);
+    var autosaves=runtime.World.RegisteredMaps.ToDictionary(id=>id,runtime.CreateMapAutosave);
+    await using var actors=new MapActorRuntime(runtime.World,id=>
+    {
+        var saved=autosaves[id].Advance();
+        foreach(var failure in saved.Failures)
+            Console.Error.WriteLine($"Autosave echouee : personnage {failure.CharacterId}, {failure.ErrorType}");
+    });
     try
     {
-        await SerialHostLoop.RunAsync(
-            () => new LocalGameListeners(9010, 9110, 9011),
-            async (listeners, serverToken) =>
+        using var listeners=new LocalGameListeners(9010,9110,9011);
+        await MultiSessionTcpHost.RunAsync(listeners,runtime.Sessions,login,seed,
+            admissionLoader.CreateProvider,zoneAdmissionLoader.CreateProvider,
+            socket=>new FiestaConnection(socket.GetStream(),new FiestaRollingCipher(protocolTable,seed),NullCipher.Instance),
+            socket=>new FiestaConnection(socket.GetStream(),new FiestaRollingCipher(protocolTable,seed),NullCipher.Instance),
+            async(w,z,session,_,token)=>
             {
-                var sessionResult = await runtime.Sessions.RunLocalAsync(
-                    listeners,
-                    login,
-                    seed,
-                    admissionLoader.CreateProvider(),
-                    1,
-                    socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
-                    socket => new FiestaConnection(socket.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance),
-                    // Independent operator-supplied authentication; missing or failed providers deny.
-                    (socket, entry, token) => zoneAdmissionLoader.AdmitAsync(socket, entry, token, Console.Error.WriteLine),
-                    async (w, z, session, _, token) =>
-                    {
-                        using (scheduler.EnterGameplay())
-                        {
-                            var gameplay = await ZoneGameplayTransport.RunAsync(w, z, session, 10000, 500,
-                                () => scheduler.NowTenths, now => { scheduler.TryAdvance(now); }, token,
-                                portalSettings: preparation.Portals, inventorySettings: new ZoneInventorySettings(runtime.Settings.Attributes, runtime.Data.InventoryItems),
-                                combatFrames: () => scheduler.Frames, previousWorldTick: scheduler.LastTick,
-                                afterWorldTick: () =>
-                                {
-                                    var saved = runtime.Autosave.Advance();
-                                    foreach (var failure in saved.Failures)
-                                        Console.Error.WriteLine($"Autosave echouee : personnage {failure.CharacterId}, {failure.ErrorType}");
-                                }, packetDiagnostic: loginDiagnostic,
-                                // This local host only admits its configured test account (ID 1).
-                                // Explicit opt-in; disabled for every other host and account.
-                                laboratoryAccountId: Environment.GetEnvironmentVariable("FIESTALAB_LAB_COMMANDS") == "1"
-                                    ? 1L : null);
-                            // Report the exact gameplay stop reason; no packet bodies, login
-                            // credentials or security data are written to the console.
-                            Console.WriteLine("Fin gameplay : " + gameplay.End +
-                                (gameplay.Opcode is ushort op ? $" (opcode 0x{op:X4})" : ""));
-                        }
-                    },
-                    serverToken, loginDiagnostic);
-                Console.WriteLine("Session terminee : " + sessionResult);
-            },
-            ex => Console.Error.WriteLine(ex is OperationCanceledException
-                ? "Session expiree ou annulee localement ; serveur maintenu."
-                : "Session interrompue : " + ex.Message),
-            stop.Token);
+                var gameplay=await ZoneGameplayTransport.RunActorAsync(w,z,session,actors,10000,500,token,
+                    preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems),
+                    laboratoryAccountId:Environment.GetEnvironmentVariable("FIESTALAB_LAB_COMMANDS")=="1"?1L:null,
+                    packetDiagnostic:loginDiagnostic);
+                Console.WriteLine("Fin gameplay : "+gameplay.End+
+                    (gameplay.Opcode is ushort op?$" (opcode 0x{op:X4})":""));
+            },actors,stop.Token,loginDiagnostic,
+            ex=>Console.Error.WriteLine("Session interrompue : "+ex.GetType().Name));
     }
     catch (SocketException ex)
     {

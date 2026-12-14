@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using FiestaLab.Core;
 namespace FiestaLab.Content;
 
@@ -45,30 +46,92 @@ public sealed class CatalogCombatWorld
 {
     private readonly Func<int, CatalogCombatMap> factory;
     private readonly HashSet<int> registered = new();
-    private readonly SortedDictionary<int, CatalogCombatMap> loaded = new();
-    private readonly Dictionary<int, CombatRoute> routes = new();
-    private readonly Dictionary<int, CharacterInventory> inventories = new();
-    private readonly Dictionary<int,IReadOnlyList<ushort>> learnedSkills=new();
-    private readonly Dictionary<int,long> money=new();
-    private readonly Dictionary<int, CharacterSpirit> spirits = new();
-    private readonly Dictionary<int, CharacterSoulStones> soulStones = new();
-    private readonly Dictionary<int,SoulStoneCooldowns> stoneDeadlines=new();
-    private readonly Dictionary<int, byte> levels = new();
-    private readonly Dictionary<int,CharacterFreeStats> freeStats = new();
-    private readonly Dictionary<int,FlatTbCurseState> tbCurses=new();
+    private readonly ConcurrentIndex<int, CatalogCombatMap> loaded = new();
+    private readonly ConcurrentIndex<int, CombatRoute> routes = new();
+    private readonly ConcurrentIndex<int, CharacterInventory> inventories = new();
+    private readonly ConcurrentIndex<int,IReadOnlyList<ushort>> learnedSkills = new();
+    private readonly ConcurrentIndex<int,long> money = new();
+    private readonly ConcurrentIndex<int, CharacterSpirit> spirits = new();
+    private readonly ConcurrentIndex<int, CharacterSoulStones> soulStones = new();
+    private readonly ConcurrentIndex<int,SoulStoneCooldowns> stoneDeadlines = new();
+    private readonly ConcurrentIndex<int, byte> levels = new();
+    private readonly ConcurrentIndex<int,CharacterFreeStats> freeStats = new();
+    private readonly ConcurrentIndex<int,FlatTbCurseState> tbCurses = new();
     private AbnormalStateCatalog? curseCatalog;
     private AbnormalStateSavePolicies? cursePolicies;
-    private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
-    private readonly Dictionary<int, int> lastMove = new();
+    private readonly ConcurrentIndex<int, Dictionary<int,long>> skillCooldowns = new();
+    private readonly ConcurrentIndex<int, int> lastMove = new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
         CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false);
-    private readonly Dictionary<int,PendingMagic> pendingMagic=new();
+    private readonly ConcurrentIndex<int,PendingMagic> pendingMagic = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
-    private readonly Dictionary<int, PortalPrompt> prompts = new();
+    private readonly ConcurrentIndex<int, PortalPrompt> prompts = new();
     private long promptSequence;
     private long generation;
-    private int lastTick = -1, lastEvent = -1;
-    private bool ticking;
+    private sealed class ConcurrentIndex<TKey,TValue> : ConcurrentDictionary<TKey,TValue> where TKey:notnull
+    {
+        public void Add(TKey key,TValue value)
+        {
+            if(!TryAdd(key,value)) throw new InvalidOperationException("Duplicate authoritative index");
+        }
+        public bool Remove(TKey key)=>TryRemove(key,out _);
+    }
+    private sealed class MapClock
+    {
+        public int Tick=-1, Event=-1;
+        public bool Ticking;
+    }
+    private readonly MapClock legacyClock=new();
+    private readonly Dictionary<int,MapClock> mapClocks=new();
+    [ThreadStatic] private static CatalogCombatWorld? scopedWorld;
+    [ThreadStatic] private static int scopedMap;
+    private int? ScopeMap=>ReferenceEquals(scopedWorld,this)?scopedMap:null;
+    private MapClock Clock=>ScopeMap is int map?mapClocks[map]:legacyClock;
+    private int lastTick {get=>Clock.Tick;set=>Clock.Tick=value;}
+    private int lastEvent {get=>Clock.Event;set=>Clock.Event=value;}
+    private bool ticking {get=>Clock.Ticking;set=>Clock.Ticking=value;}
+    public IReadOnlyList<int> RegisteredMaps=>registered.Order().ToArray();
+    internal bool OwnsCurrentScope(CombatRoute route)=>ScopeMap is null||route.MapId==ScopeMap;
+    // Call once before starting map actors: factory/catalogue composition is still serial.
+    public void PrepareRegisteredMaps()
+    {
+        foreach(int id in RegisteredMaps)
+        {
+            var map=Prepare(id,out bool exists);
+            if(!exists)loaded.Add(id,map);
+        }
+    }
+    // A synchronous actor operation owns the map for the entire call. No awaits
+    // are permitted inside the scope. Cross-map commits own both map gates.
+    public T InMap<T>(int mapId,Func<T> operation)
+    {
+        if(!registered.Contains(mapId))throw new ArgumentException("Unregistered map",nameof(mapId));
+        var previousWorld=scopedWorld;int previousMap=scopedMap;
+        scopedWorld=this;scopedMap=mapId;
+        try{return operation();}
+        finally{scopedWorld=previousWorld;scopedMap=previousMap;}
+    }
+    public MapCombatTick TickMap(int mapId,int nowTenths)
+    {
+        if(ScopeMap!=mapId)throw new InvalidOperationException("Map tick requires its actor scope");
+        OutsideTick();
+        if(nowTenths<0 || nowTenths<=lastTick || nowTenths<lastEvent)
+            throw new ArgumentException("Invalid map clock");
+        lastTick=nowTenths;ticking=true;
+        try
+        {
+            foreach(var route in routes.Values.Where(r=>r.MapId==mapId))
+                if(tbCurses.TryGetValue(route.CharacterId,out var slot)&&slot.Advance(nowTenths) is not null)
+                    tbCurses.Remove(route.CharacterId);
+            var map=loaded[mapId];
+            var result=map.Tick(nowTenths);
+            foreach(var route in routes.Values.Where(r=>r.MapId==mapId))
+                if(tbCurses.ContainsKey(route.CharacterId)&&map.Roster.Hp(route.Identity)==0)
+                    RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Death);
+            return result;
+        }
+        finally{ticking=false;}
+    }
     public CatalogCombatWorld(Func<int, CatalogCombatMap> factory) =>
         this.factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
@@ -167,7 +230,7 @@ public sealed class CatalogCombatWorld
     internal int[] ConnectedCharacterIds()
     {
         OutsideTick();
-        return routes.Keys.OrderBy(id => id).ToArray();
+        return routes.Values.Where(r=>ScopeMap is null || r.MapId==ScopeMap).Select(r=>r.CharacterId).Order().ToArray();
     }
     public CombatRoute? RouteOf(int characterId) => routes.TryGetValue(characterId, out var route) ? route : null;
     private void OutsideTick()
@@ -189,6 +252,7 @@ public sealed class CatalogCombatWorld
     {
         OutsideTick();
         if (mapId <= 0 || !registered.Add(mapId)) throw new ArgumentException("Invalid or duplicate map");
+        mapClocks.Add(mapId,new());
     }
     public Outcome Join(int characterId, int mapId, ushort handle, PursuitPoint arrival,
         int maxHp, long initialExperience = 0, int initialItems = 0)
@@ -197,14 +261,13 @@ public sealed class CatalogCombatWorld
         if (characterId <= 0 || !registered.Contains(mapId) || routes.ContainsKey(characterId) ||
             handle == 0 || maxHp <= 0 || initialExperience < 0 || initialItems is < 0 or > 10)
             return Outcome.Invalid;
-        var identity = new TargetIdentity(handle, checked(generation + 1));
+        var identity = new TargetIdentity(handle, Interlocked.Increment(ref generation));
         var map = Prepare(mapId, out bool exists);
         var result = map.AcceptPlayer(identity, arrival,
             new(maxHp, maxHp, new(initialExperience, initialItems), true, 0));
         if (result != Outcome.Ok) return result;
         if (!exists) loaded.Add(mapId, map);
         routes.Add(characterId, new(characterId, mapId, identity));
-        generation = identity.Session;
         return Outcome.Ok;
     }
     public CombatCharacterState Capture(CombatRoute route)
@@ -576,7 +639,7 @@ public sealed class CatalogCombatWorld
             if(snapshot.Hp==0 && restoredCurse.Capture(NowTenths,policies,AbnormalStateSaveReason.Death) is null)
                 restoredCurse=null;
         }
-        var identity = new TargetIdentity(handle, checked(generation + 1));
+        var identity = new TargetIdentity(handle, Interlocked.Increment(ref generation));
         var map = Prepare(snapshot.MapId, out bool exists);
         var state = new MapPlayerState(snapshot.Hp, snapshot.MaxHp,
             new(snapshot.Experience, snapshot.Items), snapshot.Eligible,
@@ -597,7 +660,6 @@ public sealed class CatalogCombatWorld
         if(restoredCurse is {Active:not null}) tbCurses.Add(snapshot.CharacterId,restoredCurse);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
             skillCooldowns.Add(snapshot.CharacterId,delays.ToDictionary(k=>k.Key,k=>checked(k.Value+NowTenths)));
-        generation = identity.Session;
         return Outcome.Ok;
     }
 
@@ -609,7 +671,7 @@ public sealed class CatalogCombatWorld
             return Outcome.Invalid;
         var source = loaded[route.MapId];
         var state = source.Roster.Capture(route.Identity);
-        var identity = new TargetIdentity(handle, checked(generation + 1));
+        var identity = new TargetIdentity(handle, Interlocked.Increment(ref generation));
         var destination = Prepare(destinationId, out bool exists);
         var result = destination.AcceptPlayer(identity, arrival, state);
         if (result != Outcome.Ok) return result;
@@ -623,7 +685,6 @@ public sealed class CatalogCombatWorld
         routes[route.CharacterId] = new(route.CharacterId, destinationId, identity);
         RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Link);
         prompts.Remove(route.CharacterId);
-        generation = identity.Session;
         return Outcome.Ok;
     }
     // Ordinary death-menu resurrection, not an arbitrary player teleport.
@@ -635,7 +696,7 @@ public sealed class CatalogCombatWorld
         var source=loaded[route.MapId];
         var state=source.Roster.Capture(route.Identity);
         if(state.Hp!=0) return Outcome.Invalid;
-        var next=new TargetIdentity(route.Identity.Handle,checked(generation+1));
+        var next=new TargetIdentity(route.Identity.Handle,Interlocked.Increment(ref generation));
         int hp=(int)Math.Max(1L,(long)state.MaxHp*307/1024);
         Outcome result;
         if(destinationId==route.MapId)
@@ -658,7 +719,6 @@ public sealed class CatalogCombatWorld
         RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Death);
         if(destinationId!=route.MapId) RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Link);
         prompts.Remove(route.CharacterId);
-        generation=next.Session;
         return Outcome.Ok;
     }
 
@@ -741,7 +801,7 @@ public sealed class CatalogCombatWorld
             return new(Outcome.Missing,null);
         var result = CheckPortal(route,portal,access);
         if (result != Outcome.Ok) return new(result,null);
-        var prompt = new PortalPrompt(checked(++promptSequence),route,portal.Id,(long)NowTenths+portal.ConfirmWindowTenths);
+        var prompt = new PortalPrompt(Interlocked.Increment(ref promptSequence),route,portal.Id,(long)NowTenths+portal.ConfirmWindowTenths);
         prompts[route.CharacterId] = prompt;
         return new(Outcome.Ok,prompt);
     }
@@ -903,7 +963,7 @@ public sealed class CatalogCombatWorld
             var results = new List<MapCombatTick>(loaded.Count);
             foreach(var pair in tbCurses.ToArray())
                 if(pair.Value.Advance(nowTenths) is not null) tbCurses.Remove(pair.Key);
-            foreach (var map in loaded.Values) results.Add(map.Tick(nowTenths));
+            foreach (var map in loaded.OrderBy(p=>p.Key).Select(p=>p.Value)) results.Add(map.Tick(nowTenths));
             foreach(int id in tbCurses.Keys.ToArray())
             {
                 var route=routes[id];
