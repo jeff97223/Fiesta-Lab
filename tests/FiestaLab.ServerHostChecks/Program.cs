@@ -265,6 +265,17 @@ try
           reentered!.Value.MapId==forest && rt.Roster.CombatLoadout(reentered.Value.Identity) is {FreeEffects:{Wc:1}} &&
           rt.Roster.Disconnect(800,1,reentered.Value)==Outcome.Ok,
           "reconnection can restore a character in the populated map");
+    var adjacentSource=new FieldPopulationSource(Path.Combine(dataDirectory,"MobRegen"),
+        rt.Data.Fields,rt.Data.Mobs,rt.Data.Weapons);
+    var flowerPlan=adjacentSource.LoadPlan(rt.Settings.ResolveMapId("RouCos02")!.Value);
+    var flowerRows=flowerPlan.Entries.Where(e=>e.MobIndex=="FLOWER1" &&
+        (e.RegenIndex=="Waypoint01"||e.RegenIndex=="Waypoint02")).ToArray();
+    Check(flowerRows.Length==2 && flowerRows.All(e=>e.MobNum==3 && e.RegStandard==180 && e.RegMin==10 && e.RegMax==80) &&
+        flowerPlan.Exclusions.Where(e=>e.MobName=="FLOWER1" &&
+            (e.Group=="Waypoint01"||e.Group=="Waypoint02") &&
+            e.Reason.Contains("standard outside declared min/max")).Sum(e=>e.Count)==6 &&
+        flowerPlan.Slots.Count+flowerPlan.Exclusions.Sum(e=>e.Count)==flowerPlan.DeclaredPopulation,
+        "original non-combat flower rows retain native timing and six explicitly excluded resource slots");
     // Each extra field uses the real directed link and exact server arrival.
     // Test-owned starting positions at original gates isolate loading from walking.
     foreach(var adjacentName in adjacentNames)
@@ -729,7 +740,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 187) throw new InvalidOperationException("Unexpected check count");
+    if (count != 188) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -104,8 +104,8 @@ public sealed class MobRegenPlan
         foreach (var e in data.Entries)
         {
             if (!groups.ContainsKey(e.RegenIndex) || string.IsNullOrWhiteSpace(e.MobIndex) ||
-                e.MobNum < 0 || e.KillNum < 0 || e.RegMin < 0 || e.RegMax < e.RegStandard ||
-                e.RegStandard < e.RegMin || e.RegStandard > int.MaxValue / 10)
+                e.MobNum < 0 || e.KillNum < 0 || e.RegMin < 0 || e.RegMax < e.RegMin ||
+                e.RegStandard < 0 || e.RegStandard > int.MaxValue / 10)
                 throw new InvalidDataException("Invalid regen row or missing area");
             total += e.MobNum;
             if (total > maxPopulation || (long)firstId + total - 1 > int.MaxValue)
@@ -137,9 +137,18 @@ public sealed class MobRegenPlan
             }
             if (reason is not null)
             {
+                // Rows outside the implemented combat population can have
+                // distinct native timing semantics (RouCos02 FLOWER1).
+                // Preserve their original counts and timing in Entries.
+                if(e.RegStandard<e.RegMin || e.RegStandard>e.RegMax)
+                    reason += "; standard outside declared min/max";
                 excluded.Add(new(g.GroupIndex,e.MobIndex,e.MobNum,reason));
                 continue;
             }
+            // Do not relax the validated combat respawn contract or guess
+            // how the native adaptive scheduler interprets these bounds.
+            if(e.RegStandard<e.RegMin || e.RegStandard>e.RegMax)
+                throw new InvalidDataException("Unsupported combat regen timing: "+e.RegenIndex+"/"+e.MobIndex);
             for (int i = 0; i < e.MobNum; i++)
             {
                 uint slotSeed = ((uint)random.rand() << 15) | (uint)random.rand();

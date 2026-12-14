@@ -286,3 +286,5 @@ P1-10c2 | full | 2026-12-13 | native soulstone shop and atomic purchase
 P1-10c3 | full | 2026-12-13 | native soulstone use independent cooldowns and reservation
 
 P1-11a | full | 2026-12-13 | original adjacent maps lazy registration and population
+
+P1-11a-fix | full | 2026-12-13 | preserve excluded non-combat regen timing
