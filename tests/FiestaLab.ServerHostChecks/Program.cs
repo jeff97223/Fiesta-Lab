@@ -1164,7 +1164,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 273) throw new InvalidOperationException("Unexpected check count");
+    if (count != 279) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1399,7 +1399,8 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         Check(ZoneItemAddress.Decode(originalAddress).Box==9&&PotionLot(await Bag(ownerA,idA))==initialLot+2,
             "actor TCP makeitem resolves a real case-insensitive ItemInfo InxName and count");
         await Send(za,0x2001,CommandBody("&makeitem "+potion.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-        _=await Until(za,IsItemCell);
+        var numericGrant=await Until(za,IsItemCell);
+        ushort numericAddress=BinaryPrimitives.ReadUInt16LittleEndian(numericGrant.Payload.Span[2..]);
         Check(PotionLot(await Bag(ownerA,idA))==initialLot+3,
             "actor TCP makeitem retains numeric ID and default count");
         await Send(za,0x2001,CommandBody("&makeitem InvalidFixtureNameThatDoesNotExist 2"));
@@ -1484,13 +1485,85 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..])==ushort.MaxValue);
         Check(cleared.Payload.Length==6&&PotionLot(await Bag(ownerA,idA))==initialLot+2,
             "confirmed whole-cell drop clears the exact picked inventory slot");
-        await Send(za,0x300D,new byte[8]);await Send(za,0x3010,new byte[2]);await Send(za,0x3020,new byte[2]);
+        // P1-14: actor-owned bag operations, with exact wire deltas and
+        // immediate durable snapshot. Both clients remain connected.
+        int SlotLot(CharacterInventory bag,ushort address)=>bag.Cells.SingleOrDefault(c=>
+            c.Box==9&&c.Slot==ZoneItemAddress.Decode(address).Slot)?.Lot??0;
+        async Task<(ushort Code,List<FiestaPacket> Deltas)> BagOp(ushort from,ushort to,uint? quantity)
+        {
+            var body=new byte[quantity.HasValue?8:4];
+            BinaryPrimitives.WriteUInt16LittleEndian(body,from);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),to);
+            if(quantity is uint count)BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4),count);
+            await Send(za,quantity.HasValue?(ushort)0x300D:(ushort)0x300B,body);
+            var deltas=new List<FiestaPacket>();
+            ushort ack=quantity.HasValue?(ushort)0x300E:(ushort)0x300C;
+            while(true)
+            {
+                var response=await za.ReadPacketAsync(ct);
+                if(response.Opcode==0x3001)deltas.Add(response);
+                if(response.Opcode==ack)
+                {
+                    if(response.Payload.Length!=2)throw new InvalidDataException("Invalid bag ACK size");
+                    return (BinaryPrimitives.ReadUInt16LittleEndian(response.Payload.Span),deltas);
+                }
+            }
+        }
+        var joined=await BagOp(numericAddress,originalAddress,null);
+        var joinedBag=await Bag(ownerA,idA);
+        Check(joined.Code==0x241&&joined.Deltas.Count==2&&
+            SlotLot(joinedBag,originalAddress)==2&&SlotLot(joinedBag,numericAddress)==0&&
+            PotionLot(joinedBag)==initialLot+2&&
+            durableStore.Load(idA)?.Inventory is {} joinedSaved&&SlotLot(joinedSaved,originalAddress)==2,
+            "actor TCP relocation merges complete lot and saves before ACK");
+        var divided=await BagOp(originalAddress,pickedAddress,1);
+        var dividedBag=await Bag(ownerA,idA);
+        Check(divided.Code==0x441&&divided.Deltas.Count==2&&
+            divided.Deltas.All(p=>BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==
+                BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..]))&&
+            SlotLot(dividedBag,originalAddress)==1&&SlotLot(dividedBag,pickedAddress)==1&&
+            PotionLot(dividedBag)==initialLot+2&&
+            durableStore.Load(idA)?.Inventory is {} dividedSaved&&SlotLot(dividedSaved,pickedAddress)==1,
+            "actor TCP split sends native 300E success and two independent cell deltas after save");
+        var invalidSplit=await BagOp(originalAddress,pickedAddress,1);
+        var excessiveSplit=await BagOp(originalAddress,numericAddress,uint.MaxValue);
+        Check(invalidSplit.Code==0x447&&excessiveSplit.Code==0x447&&
+            invalidSplit.Deltas.Count==0&&excessiveSplit.Deltas.Count==0&&
+            (await Bag(ownerA,idA)).Cells.SequenceEqual(dividedBag.Cells),
+            "actor TCP invalid or excessive split refuses without inventory mutation");
+        var rejoin=await BagOp(pickedAddress,originalAddress,null);
+        Check(rejoin.Code==0x241&&rejoin.Deltas.Count==2&&
+            SlotLot(await Bag(ownerA,idA),originalAddress)==2,
+            "actor TCP can merge the separated lot again");
+        int maxLot=potion.MaxLot!.Value;
+        await Send(za,0x2001,CommandBody("&makeitem "+potion.IndexName+" "+maxLot.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var fullGrant=await Until(za,IsItemCell);
+        ushort fullAddress=BinaryPrimitives.ReadUInt16LittleEndian(fullGrant.Payload.Span[2..]);
+        // Split a single unit from the full destination, then merge the
+        // two-unit source into the one-unit space; the excess must stay.
+        var makeSpace=await BagOp(fullAddress,pickedAddress,1);
+        if(makeSpace.Code!=0x441)throw new InvalidDataException("Could not split native max stack");
+        var capped=await BagOp(originalAddress,fullAddress,null);
+        var cappedBag=await Bag(ownerA,idA);
+        Check(capped.Code==0x241&&capped.Deltas.Count==2&&
+            SlotLot(cappedBag,fullAddress)==maxLot&&SlotLot(cappedBag,originalAddress)==1&&
+            SlotLot(cappedBag,pickedAddress)==1&&PotionLot(cappedBag)==initialLot+2+maxLot,
+            "actor TCP overflow merge respects original MaxLot and preserves excess");
+        var fullSwap=await BagOp(originalAddress,fullAddress,null);
+        var swappedBag=await Bag(ownerA,idA);
+        Check(fullSwap.Code==0x241&&fullSwap.Deltas.Count==2&&
+            SlotLot(swappedBag,originalAddress)==maxLot&&SlotLot(swappedBag,fullAddress)==1&&
+            PotionLot(swappedBag)==initialLot+2+maxLot&&
+            durableStore.Load(idA)?.Inventory is {} swappedSaved&&swappedSaved.Cells.SequenceEqual(swappedBag.Cells)&&
+            PotionLot(await Bag(ownerB,idB))==otherInitial,
+            "actor TCP full destination exchange is durable and never changes other player's bag");
+        await Send(za,0x3010,new byte[2]);await Send(za,0x3020,new byte[2]);
         await Send(za,0x0804,Array.Empty<byte>());await Until(za,p=>p.Opcode==0x0805);
-        Check(actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x300D; length=8")&&
-            actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3010; length=2")&&
+        Check(actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3010; length=2")&&
             actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3020; length=2")&&
-            PotionLot(await Bag(ownerA,idA))==initialLot+2&&failures.IsEmpty,
-            "recognized secondary inventory/UI requests do not mutate inventory or terminate actor gameplay");
+            !actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x300D; length=8")&&
+            PotionLot(await Bag(ownerA,idA))==initialLot+2+maxLot&&failures.IsEmpty,
+            "split is no longer ignored; remaining secondary UI and heartbeat preserve actor gameplay");
         await Send(wa,0x0C18,new byte[]{1});await Send(wa,0x0C1F,new byte[]{0});
         await Expect(wa,0x0C14);await Send(wa,0x0C18,new byte[]{0});
         await Until(zb,p=>p.Opcode==0x1C0E&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA);
@@ -1501,6 +1574,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         while(actors.NowTenths(map)<=finalTick)await Task.Delay(20,ct);
         Check(runtime.Roster.SavedCharacter(ownerA,1,0) is {} savedA&&savedA.CharacterId==idA&&
             savedA.X==goal.X&&savedA.Y==goal.Y&&savedA.Spirit?.Current==beforeSp-skill.Sp&&
+            durableStore.Load(idA)?.Inventory is {} finalBag&&finalBag.Cells.SequenceEqual(swappedBag.Cells)&&
             runtime.Roster.SavedCharacter(ownerB,1,0)?.CharacterId==idB&&failures.IsEmpty,
             "both TCP clients disconnect and persist separately; empty map metronome keeps advancing");
     }

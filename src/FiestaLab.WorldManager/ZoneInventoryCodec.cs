@@ -19,6 +19,18 @@ public readonly record struct ZoneItemAddress(byte Box, ushort Slot)
 // location and item ID, with class attributes only when the cell is occupied.
 public static class ZoneInventoryCodec
 {
+    // Zone.h PROTO_NC_ITEM_SPLIT_REQ: two packed ITEM_INVEN addresses and u32 lot.
+    public static bool TryReadSplit(FiestaPacket packet,out ZoneItemAddress from,out ZoneItemAddress to,out uint lot)
+    {
+        from=to=default;lot=0;
+        if(packet.Opcode!=0x300D||packet.Payload.Length!=8)return false;
+        var body=packet.Payload.Span;
+        from=ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(body));
+        to=ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]));
+        lot=BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+        return true;
+    }
+
     public static FiestaPacket Ack(ushort opcode, ushort code)
     {
         var bytes = new byte[2];

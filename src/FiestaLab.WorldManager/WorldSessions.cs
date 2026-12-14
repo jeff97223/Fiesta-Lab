@@ -1336,12 +1336,68 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // A single map actor owns the preflight, durable commit and reply.
+        // Cell deltas are prepared before mutation. Lot-only changes keep their
+        // own addresses (no shortcut swap); real moves/exchanges keep the old contract.
+        public bool TryHandleBagRelocation(FiestaPacket packet,ZoneInventorySettings settings,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded||selected is not CombatRoute route||settings.BagCapacity is <1 or >1024)return false;
+            bool split=packet.Opcode==0x300D;
+            ZoneItemAddress from,to;
+            uint? lot=null;
+            if(split)
+            {
+                if(!ZoneInventoryCodec.TryReadSplit(packet,out from,out to,out uint amount))return false;
+                lot=amount;
+            }
+            else
+            {
+                if(packet.Opcode!=0x300B||packet.Payload.Length!=4)return false;
+                from=ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span));
+                to=ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[2..]));
+            }
+            ushort ack=split?(ushort)0x300E:(ushort)0x300C;
+            ushort success=split?(ushort)0x441:(ushort)0x241;
+            ushort failure=split?(ushort)0x447:(ushort)0x242;
+            reply=new[]{ZoneInventoryCodec.Ack(ack,failure)};
+            if(from.Box!=9||to.Box!=9||from.Slot>=settings.BagCapacity||to.Slot>=settings.BagCapacity)
+                return true;
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            var inventory=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route);
+            if(state is not {} current||current.State.Hp<=0||!current.State.Eligible||inventory is null||
+                pendingScroll is not null)return true;
+            if(from==to)
+            {
+                if(!split)reply=new[]{ZoneInventoryCodec.Ack(ack,success)};
+                return true;
+            }
+            if(inventory.PlanBagRelocation(from.Slot,to.Slot,settings.Catalog,settings.BagCapacity,lot,
+                out var proposed,out bool exchange)!=Outcome.Ok||proposed is null)return true;
+            CharacterItemCell? At(ZoneItemAddress address)=>proposed.Cells.SingleOrDefault(
+                c=>c.Box==address.Box&&c.Slot==address.Slot);
+            // Full merge consumes the source slot: preserve the relocation
+            // pairing so the client can retarget its shortcut to the survivor.
+            bool paired=exchange||(!split&&At(from) is null);
+            var first=ZoneInventoryCodec.Cell(paired?to:from,from,At(from),settings.Attributes);
+            var second=ZoneInventoryCodec.Cell(paired?from:to,to,At(to),settings.Attributes);
+            if(first is null||second is null)return true;
+            var result=owner.Roster.RelocateOwnedBagStack(AccountId,WorldNumber,route,
+                from.Slot,to.Slot,settings.Catalog,settings.BagCapacity,lot);
+            if(result!=Outcome.Ok)return true;
+            reply=new[]{first,second,ZoneInventoryCodec.Ack(ack,success)};
+            return true;
+        }
+
         public bool TryHandleInventoryCommand(FiestaPacket packet, ZoneInventorySettings settings,
             out IReadOnlyList<FiestaPacket> reply)
         {
             reply = Array.Empty<FiestaPacket>();
             if (!IsZoneLoaded || selected is not CombatRoute route ||
                 settings.BagCapacity is < 1 or > 1024) return false;
+            if(packet.Opcode is 0x300B or 0x300D)
+                return TryHandleBagRelocation(packet,settings,out reply);
             var body = packet.Payload.Span;
             ushort ack, success, failure;
             ZoneItemAddress from, to;
@@ -1352,12 +1408,6 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 c => c.Box == address.Box && c.Slot == address.Slot);
             switch (packet.Opcode)
             {
-                case 0x300B:
-                    if (body.Length != 4) return false;
-                    ack = 0x300C; success = 0x241; failure = 0x242;
-                    from = ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(body));
-                    to = ZoneItemAddress.Decode(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]));
-                    break;
                 case 0x300F:
                     if (body.Length != 1) return false;
                     ack = 0x3011; success = 0x281; failure = 0x285;
@@ -1379,7 +1429,6 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             bool ValidAddress(ZoneItemAddress a) => a.Box == 9
                 ? a.Slot < settings.BagCapacity : a.Box == 8 && PlainEquipmentLayout.IsSlot(a.Slot);
             if (state.Value.State.Hp <= 0 || !ValidAddress(from) || !ValidAddress(to)) return true;
-            if (packet.Opcode == 0x300B && (from.Box != 9 || to.Box != 9)) return true;
             if (from == to)
             {
                 reply = Array.AsReadOnly(new[] { ZoneInventoryCodec.Ack(ack, success) });
@@ -1388,9 +1437,6 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var source = At(from);
             var destination = At(to);
             if (source is null || (destination is not null && packet.Opcode == 0x3012)) return true;
-            // Native irm_Exchange swaps differing bag items. Same-item merge requires
-            // original MaxLot and attribute-aware relocation.
-            if (packet.Opcode == 0x300B && destination?.ItemId == source.ItemId) return true;
             var moved = source with { Box = to.Box, Slot = to.Slot };
             var displaced = destination is null ? null : destination with { Box = from.Box, Slot = from.Slot };
             var first = ZoneInventoryCodec.Cell(to, from, displaced, settings.Attributes);
@@ -1412,7 +1458,6 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             Outcome outcome = packet.Opcode switch
             {
-                0x300B => owner.Roster.MoveOwnedBagStack(AccountId, WorldNumber, route, from.Slot, to.Slot),
                 0x300F when settings.Catalog is { } catalog =>
                     owner.Roster.EquipOwnedWeapon(AccountId, WorldNumber, route, from.Slot, catalog,
                         state.Value.ExperienceBand?.Level ?? (byte)1),

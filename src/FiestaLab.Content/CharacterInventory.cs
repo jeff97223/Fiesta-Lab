@@ -138,16 +138,80 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         return null;
     }
 
-    // Zone.c sp_ItemReloc: move to empty cell or exchange different item IDs.
-    // Same-item merge/split needs MaxLot and attribute-aware rules.
-    internal CharacterInventory? MoveBagStack(ushort source, ushort destination)
+    // Zone.c sp_ItemReloc and sp_NC_ITEM_SPLIT_REQ. Only plain bag cells
+    // are represented; per-instance attributes and storage boxes are separate.
+    // A non-null splitLot means a strict split into an empty slot.
+    public Outcome PlanBagRelocation(ushort source,ushort destination,InventoryItemCatalog? catalog,
+        int capacity,uint? splitLot,out CharacterInventory? next,out bool exchange)
     {
-        if (source == destination || source > 1023 || destination > 1023) return null;
-        var item = Cells.SingleOrDefault(c => c.Box == 9 && c.Slot == source);
-        var other = Cells.SingleOrDefault(c => c.Box == 9 && c.Slot == destination);
-        if (item is null || other?.ItemId == item.ItemId) return null;
-        return new CharacterInventory(Cells.Select(c => c == item
-            ? c with { Slot = destination } : c == other
-                ? c with { Slot = source } : c).ToArray()).Copy();
+        next=null;exchange=false;
+        if(capacity is <1 or >1024||source>=capacity||destination>=capacity||source==destination)
+            return Outcome.Invalid;
+        var item=Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==source);
+        var other=Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==destination);
+        if(item is null)return Outcome.Missing;
+        var def=catalog?.Find(item.ItemId);
+        bool stack=def is not null&&PlainMerchantItem.IsStack(def);
+        int maximum=def?.MaxLot??0;
+        CharacterItemCell? left;
+        CharacterItemCell right;
+        if(splitLot is uint lot)
+        {
+            if(other is not null||!stack||item.Lot>maximum||lot==0||lot>=(uint)item.Lot)
+                return Outcome.Invalid;
+            left=item with {Lot=item.Lot-(int)lot};
+            right=item with {Slot=destination,Lot=(int)lot};
+        }
+        else if(other is not null&&other.ItemId==item.ItemId&&stack)
+        {
+            if(item.Lot>maximum||other.Lot>maximum)return Outcome.Invalid;
+            if(other.Lot==maximum)
+            {
+                // Native same-bag relocation exchanges when destination is full.
+                exchange=true;
+                left=other with {Slot=source};
+                right=item with {Slot=destination};
+            }
+            else
+            {
+                int moved=Math.Min(item.Lot,maximum-other.Lot);
+                left=moved==item.Lot?null:item with {Lot=item.Lot-moved};
+                right=other with {Lot=other.Lot+moved};
+            }
+        }
+        else
+        {
+            // Identical non-stack items are safe only for reviewed plain
+            // single-item layouts; no inferred per-instance attributes.
+            if(other?.ItemId==item.ItemId&&
+                (def is null||!PlainMerchantItem.IsSingle(def)||item.Lot!=1||other.Lot!=1))
+                return Outcome.Invalid;
+            exchange=true;
+            left=other is null?null:other with {Slot=source};
+            right=item with {Slot=destination};
+        }
+        // Preserve the existing list order for ordinary moves/exchanges.
+        // Split adds only its new cell; merge removes only the consumed cell.
+        var cells=new List<CharacterItemCell>(Cells.Count+1);
+        foreach(var cell in Cells)
+        {
+            if(cell==item)
+            {
+                if(exchange)cells.Add(right);
+                else if(left is not null)cells.Add(left);
+            }
+            else if(cell==other)
+            {
+                if(exchange&&left is not null)cells.Add(left);
+                else if(!exchange)cells.Add(right);
+            }
+            else cells.Add(cell);
+        }
+        if(!exchange&&other is null)cells.Add(right);
+        next=new CharacterInventory(cells.ToArray()).Copy();
+        return Outcome.Ok;
     }
+
+    internal CharacterInventory? MoveBagStack(ushort source,ushort destination)
+        =>PlanBagRelocation(source,destination,null,1024,null,out var next,out _)==Outcome.Ok?next:null;
 }

@@ -31,7 +31,6 @@ internal static class ZoneSecondaryRequests
         0x201C => packet.Payload.Length == 2, // NC_ACT_NPCMENUOPEN_REQ: mobid
         // Recognized but not yet implemented inventory operations. Consume
         // only the native request shape, without acknowledgement or mutation.
-        0x300D => packet.Payload.Length == 8, // NC_ITEM_SPLIT_REQ: two ITEM_INVEN + u32 lot
         0x3010 => packet.Payload.Length == 2, // NC_ITEM_RINGEQUIP_REQ: slot, equip
         0x301C => packet.Payload.Length == 8, // NC_ITEM_DEPOSIT_REQ: cen
         0x301E => packet.Payload.Length == 8, // NC_ITEM_WITHDRAW_REQ: cen

@@ -286,6 +286,16 @@ public sealed class AccountCharacterRoster
         return world.MoveBagStack(route, source, destination);
     }
 
+    // Commit a server-recomputed bag plan in one durable snapshot. Wire
+    // quantities are never a grant and no caller supplies a replacement inventory.
+    public Outcome RelocateOwnedBagStack(long accountId,byte worldNumber,CombatRoute route,
+        ushort source,ushort destination,InventoryItemCatalog? catalog,int capacity,uint? splitLot)
+    {
+        if(CaptureOwned(accountId,worldNumber,route) is not {} state||!state.State.Eligible||state.State.Hp<=0)
+            return Outcome.Invalid;
+        return world.RelocateBagStack(route,source,destination,catalog,capacity,splitLot,store.Save);
+    }
+
     // The level is resolved by trusted server gameplay code, not an incoming packet.
     // Current class comes from the owned roster; class evolution is not implemented yet.
     public Outcome EquipOwnedWeapon(long accountId, byte worldNumber, CombatRoute route,

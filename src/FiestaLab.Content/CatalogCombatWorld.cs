@@ -335,6 +335,20 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    internal Outcome RelocateBagStack(CombatRoute route,ushort source,ushort destination,
+        InventoryItemCatalog? catalog,int capacity,uint? splitLot,Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inventory))return Outcome.Missing;
+        var state=Capture(route).State;
+        if(!state.Eligible||state.Hp<=0)return Outcome.Invalid;
+        var result=inventory.PlanBagRelocation(source,destination,catalog,capacity,splitLot,out var next,out _);
+        if(result!=Outcome.Ok||next is null)return result==Outcome.Ok?Outcome.Invalid:result;
+        save(CaptureSnapshot(route) with {Inventory=next});
+        inventories[route.CharacterId]=next;
+        return Outcome.Ok;
+    }
+
     internal Outcome ChangeEquipment(CombatRoute route, Func<CharacterInventory, CharacterInventory?> change,
         Action<CombatCharacterSnapshot> save)
     {

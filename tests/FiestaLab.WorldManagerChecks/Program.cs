@@ -1820,6 +1820,46 @@ try
         ordinarySession.TryHandleMerchantPurchase(BuyOrdinary(stackDef.Id,uint.MaxValue),merchantSettings,scrollSettings,out var tooMany) &&
         tooMany.Single().Payload.Span.SequenceEqual(new byte[]{11,2}) && shopStore.Load(102)!.Money==afterStackBuy,
         "full inventory permits fitting merge only; unaffordable oversized request has no mutation");
+    // P1-14: use the real catalogue MaxLot and plain item layout, independent
+    // of the shop transaction. Never manufacture a new total quantity.
+    int nativeMax=stackDef.MaxLot!.Value;
+    var nativeSplit=new FiestaLibReloaded.Networking.FiestaPacket(0x300D,
+        Convert.FromHexString("1424162401000000"));
+    Check(ZoneInventoryCodec.TryReadSplit(nativeSplit,out var splitFrom,out var splitTo,out uint splitCount)&&
+        splitFrom==new ZoneItemAddress(9,20)&&splitTo==new ZoneItemAddress(9,22)&&splitCount==1&&
+        !ZoneInventoryCodec.TryReadSplit(new FiestaLibReloaded.Networking.FiestaPacket(0x300D,new byte[7]),
+            out _,out _,out _),
+        "native split request uses two packed ITEM_INVEN addresses and a u32 lot");
+    var lots=new CharacterInventory(new[]{new CharacterItemCell(9,0,stackDef.Id,3),
+        new CharacterItemCell(9,1,stackDef.Id,nativeMax-1)});
+    int AtLot(CharacterInventory? bag,ushort slot)=>bag?.Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==slot)?.Lot??0;
+    int SumLot(CharacterInventory? bag)=>bag?.Cells.Where(c=>c.ItemId==stackDef.Id).Sum(c=>c.Lot)??0;
+    Check(lots.PlanBagRelocation(0,2,itemCatalog,3,1,out var divided,out bool divideExchange)==Outcome.Ok&&
+        !divideExchange&&AtLot(divided,0)==2&&AtLot(divided,2)==1&&SumLot(divided)==SumLot(lots),
+        "plain split into empty bag slot preserves total and leaves source in place");
+    Check(lots.PlanBagRelocation(0,2,itemCatalog,3,0,out _,out _)==Outcome.Invalid&&
+        lots.PlanBagRelocation(0,2,itemCatalog,3,3,out _,out _)==Outcome.Invalid&&
+        lots.PlanBagRelocation(0,2,itemCatalog,3,uint.MaxValue,out _,out _)==Outcome.Invalid&&
+        lots.PlanBagRelocation(0,1,itemCatalog,3,1,out _,out _)==Outcome.Invalid&&
+        lots.PlanBagRelocation(0,3,itemCatalog,3,1,out _,out _)==Outcome.Invalid&&
+        lots.PlanBagRelocation(0,0,itemCatalog,3,1,out _,out _)==Outcome.Invalid&&
+        lots.PlanBagRelocation(0,2,null,3,1,out _,out _)==Outcome.Invalid&&
+        AtLot(lots,0)==3&&AtLot(lots,1)==nativeMax-1,
+        "zero, whole, oversized, occupied, outside bag, same-cell and unknown-catalog splits refuse without mutation");
+    Check(divided!.PlanBagRelocation(2,0,itemCatalog,3,null,out var reunited,out bool mergeExchange)==Outcome.Ok&&
+        !mergeExchange&&AtLot(reunited,0)==3&&AtLot(reunited,2)==0&&SumLot(reunited)==SumLot(lots),
+        "full merge consumes exactly the source cell");
+    Check(lots.PlanBagRelocation(0,1,itemCatalog,3,null,out var overflow,out bool overflowExchange)==Outcome.Ok&&
+        !overflowExchange&&AtLot(overflow,0)==2&&AtLot(overflow,1)==nativeMax&&SumLot(overflow)==SumLot(lots),
+        "overflow merge fills destination to native MaxLot and keeps remainder");
+    Check(overflow!.PlanBagRelocation(0,1,itemCatalog,3,null,out var swapped,out bool fullExchange)==Outcome.Ok&&
+        fullExchange&&AtLot(swapped,0)==nativeMax&&AtLot(swapped,1)==2&&SumLot(swapped)==SumLot(lots),
+        "native same-bag relocation exchanges two stacks when destination is full");
+    var single=new CharacterInventory(new[]{new CharacterItemCell(9,0,swordDef.Id,1)});
+    Check(single.PlanBagRelocation(0,1,itemCatalog,2,1,out _,out _)==Outcome.Invalid&&
+        single.PlanBagRelocation(0,1,itemCatalog,2,null,out var movedSingle,out bool moveExchange)==Outcome.Ok&&
+        moveExchange&&movedSingle!.Cells.Single().Slot==1&&movedSingle.Cells.Single().ItemId==swordDef.Id,
+        "plain single equipment cannot split and its ordinary bag movement is preserved");
     Check(ordinarySession.Close()==Outcome.Ok && shopRoster.Connect(939,1,0,124,out var ordinaryAgain)==Outcome.Ok &&
         ordinaryAgain is { } ordinaryCurrent && shopRoster.CaptureOwned(939,1,ordinaryCurrent)!.Value.Money==afterStackBuy &&
         shopRoster.CaptureOwnedInventory(939,1,ordinaryCurrent)!.Cells.Any(c=>c.Box==9&&c.ItemId==stackDef.Id&&c.Lot==stackDef.MaxLot.Value) &&
@@ -3080,7 +3120,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=441) throw new Exception("Unexpected check count");
+if(count!=448) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
