@@ -46,7 +46,7 @@ public static class Na2016PlainStarterAttributes
     {
         ArgumentNullException.ThrowIfNull(catalog);
         return catalog.Find(cell.ItemId) is { } item
-            ? (item.ItemClass is 6 or 7 or 8 && !PlainEquipmentLayout.CanWear(item)
+            ? (item.ItemClass is 4 or 6 or 7 or 8 && !PlainEquipmentLayout.CanWear(item)
                 ? null : ResolvePlain(cell, item.ItemClass, item.EquipCode)) : null;
     }
 
@@ -74,6 +74,17 @@ public static class Na2016PlainStarterAttributes
         {
             var bytes=new byte[13];
             bytes[12]=1;
+            return bytes;
+        }
+        // Zone.c Amulet::iac_itemcreate -o / ClearItemOptionUpgrade:
+        // empty upgrade header at 12 and ordinary option header at 37.
+        // No expiry, binding, enhancement or random options in this model.
+        if(itemClass==4&&PlainEquipmentLayout.IsAmuletSlot(equip)&&cell.Lot==1&&
+            (cell.Box==9||cell.Box==8&&(cell.Slot==equip||
+                PlainEquipmentLayout.IsRingSlot(equip)&&PlainEquipmentLayout.IsRingSlot(cell.Slot))))
+        {
+            var bytes=new byte[38];
+            bytes[12]=1;bytes[37]=1;
             return bytes;
         }
         // Keep the observed starter vault profile until its class initializer

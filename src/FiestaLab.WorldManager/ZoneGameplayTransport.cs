@@ -31,7 +31,7 @@ public static partial class ZoneGameplayTransport
         ZonePortalTransition? transition = null;
         // A server menu is single-use. Any competing inventory mutation or
         // new NPC/transfer command invalidates the pending cell confirmation.
-        if(packet.Opcode is 0x3003 or 0x3006 or 0x3009 or 0x300B or 0x300D or 0x300F or 0x3012 or 0x3015 or
+        if(packet.Opcode is 0x3003 or 0x3006 or 0x3009 or 0x300B or 0x300D or 0x300F or 0x3010 or 0x3012 or 0x3015 or
             0x105C or 0x1062 or 0x104E or 0x200A ||
             (packet.Opcode==0x2001&&packet.Payload.Length>=3&&packet.Payload.Span[2]==(byte)'&'))
             session.CancelItemDrop();
@@ -156,6 +156,7 @@ public static partial class ZoneGameplayTransport
             case 0x300B:
             case 0x300D:
             case 0x300F:
+            case 0x3010:
             case 0x3012:
                 if (inventorySettings is null) return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                 accepted = session.TryHandleInventoryCommand(packet, inventorySettings, out reply);

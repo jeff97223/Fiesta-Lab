@@ -41,7 +41,7 @@ public static class ZonePlayerSightCodec
         body[34]=appearance.Hair;body[35]=appearance.HairColor;body[36]=appearance.Face;
         // 20 u16 item IDs followed by 3 upgrade bytes in a 45-byte shape union.
         body.AsSpan(37,40).Fill(0xff);
-        foreach(var cell in worn)
+        foreach(var cell in worn.Where(c=>PlainEquipmentLayout.AvatarIndex(c.Slot)>=0))
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(37+2*PlainEquipmentLayout.AvatarIndex(cell.Slot)),cell.ItemId);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(82),ushort.MaxValue); // no polymorph
         body[84]=0xff; // no stop emoticon

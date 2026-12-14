@@ -390,6 +390,41 @@ try
         twoHandPlan.Cells.Any(c=>c.Box==9&&c.ItemId==250)&&
         swapShield.PlanEquip(0,itemCatalog,twoHandClass,Math.Max(1,twoHandWeapon.RequiredLevel),1,out _,out _)==null,
         "native two-hand weapon replaces sword and moves shield only when bag has space");
+    var nativeRing=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .FirstOrDefault(d=>d is {ItemClass:4}&&PlainEquipmentLayout.IsRingSlot(d.EquipCode)&&
+            PlainEquipmentLayout.CanWear(d)&&nativeEquip.Profile(d.Id)==18&&
+            Enumerable.Range(1,31).Any(c=>itemCatalog.CanEquip(d.Id,c,Math.Max(1,d.RequiredLevel))))
+        ??throw new InvalidDataException("Missing original ring");
+    int ringLevel=Math.Max(1,nativeRing.RequiredLevel);
+    int ringClass=Enumerable.Range(1,31).First(c=>itemCatalog.CanEquip(nativeRing.Id,c,ringLevel));
+    var ringBag=new CharacterInventory(new[]{new CharacterItemCell(9,0,nativeRing.Id,1),new CharacterItemCell(9,1,nativeRing.Id,1),
+        new CharacterItemCell(9,2,nativeRing.Id,1)});
+    var firstRing=ringBag.PlanEquip(0,itemCatalog,ringClass,ringLevel,3,out var firstRingSlot,out _);
+    var secondRing=firstRing?.PlanEquip(1,itemCatalog,ringClass,ringLevel,3,out _,out _);
+    Check(firstRing is not null&&firstRingSlot==15&&secondRing is not null&&
+        secondRing.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==2&&
+        secondRing.Cells.Any(c=>c.Box==8&&c.Slot==16),
+        "native ring auto equip uses separate positions 15 then 16");
+    var targetedRing=ringBag.PlanEquip(0,itemCatalog,ringClass,ringLevel,3,out var targetedRingSlot,out _,16);
+    var ringSwap=secondRing?.PlanEquip(2,itemCatalog,ringClass,ringLevel,3,out _,out _,16);
+    Check(targetedRing is not null&&targetedRingSlot==16&&ringSwap is not null&&
+        ringSwap.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==2&&
+        ringSwap.Cells.Any(c=>c.Box==9&&c.Slot==2)&&
+        ringBag.PlanEquip(0,itemCatalog,ringClass,ringLevel,3,out _,out _,12)==null,
+        "explicit ring slot supports right ring swap and rejects non-ring positions");
+    var rightRingAttr=Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(8,16,nativeRing.Id,1));
+    var leftRingAttr=Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(8,15,nativeRing.Id,1));
+    var ringDelta=ZoneInventoryCodec.Cell(new(9,0),new(8,16),new CharacterItemCell(8,16,nativeRing.Id,1),
+        c=>Na2016PlainStarterAttributes.Resolve(itemCatalog,c));
+    Check(rightRingAttr is {Length:38}&&leftRingAttr is {Length:38}&&rightRingAttr.SequenceEqual(leftRingAttr)&&
+        rightRingAttr[12]==1&&rightRingAttr[37]==1&&rightRingAttr.Sum(b=>(int)b)==2&&
+        ringDelta is {Opcode:0x3002}&&ringDelta.Payload.Length==43&&
+        PlainEquipmentLayout.AvatarIndex(15)==-1&&PlainEquipmentLayout.AvatarIndex(16)==-1,
+        "plain amulet attributes have native 38-byte layout in either ring slot and no public avatar field");
+    var ringGear=CharacterEquipmentParameters.FromInventory(secondRing!,itemCatalog);
+    Check(ringGear.Ac==2*Math.Max(0,nativeRing.PhysicalArmour??0)&&ringGear.Mr==2*Math.Max(0,nativeRing.MagicArmour??0)&&
+        ringGear.Aim==2*Math.Max(0,nativeRing.Aim??0)&&ringGear.Evasion==2*Math.Max(0,nativeRing.Evasion??0),
+        "both equipped rings contribute their original flat parameters independently");
     var effects=itemCatalog.UseEffects ?? throw new Exception("Missing original ItemUseEffect table");
     Check(effects.Count==240 && effects.DirectRecoveryCount==51 &&
         effects.Find("BestLowHpPotion")?.DirectRecovery==new ItemDirectRecovery(250,0) &&
@@ -3335,7 +3370,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=471) throw new Exception("Unexpected check count");
+if(count!=475) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

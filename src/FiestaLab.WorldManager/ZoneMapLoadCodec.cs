@@ -100,14 +100,14 @@ public static class ZoneMapLoadCodec
             body[2] = slot;
             packets.Add(new FiestaPacket(0x1C04, body));
         }
-        foreach (var cell in worn)
+        foreach (var cell in worn.Where(c=>PlainEquipmentLayout.AvatarIndex(c.Slot)>=0))
             packets.Add(EncodeWornAppearance(handle,cell,catalog));
         return packets.AsReadOnly();
     }
 
     public static FiestaPacket EncodeWornAppearance(ushort handle,CharacterItemCell cell,InventoryItemCatalog? catalog=null)
     {
-        if(cell.Box!=8 || cell.Lot!=1 || !PlainEquipmentLayout.IsSlot(cell.Slot))
+        if(cell.Box!=8 || cell.Lot!=1 || PlainEquipmentLayout.AvatarIndex(cell.Slot)<0)
             throw new InvalidDataException("Invalid plain worn cell");
         bool weapon=PlainEquipmentLayout.IsWeapon(cell,catalog);
         // Native armour: handle, item ID, upgrade, equipment slot.

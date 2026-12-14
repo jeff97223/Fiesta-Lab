@@ -1208,6 +1208,56 @@ try
         unequipShield.Last().Opcode==0x3013&&BinaryPrimitives.ReadUInt16LittleEndian(unequipShield.Last().Payload.Span)==0x2C1&&
         rt.Roster.CaptureOwnedParameters(800,1,shieldReconnected)!.Value.EquipmentParameters!.Value.ShieldAc==shieldBefore&&shieldReload.Close()==Outcome.Ok,
         "worn sword and shield reconnect with different native briefs; unequip removes block contribution");
+    // Original ordinary ring, at its actual class/level. Separate persisted
+    // fixture after the shield scenario. 3010 selects the requested position.
+    var originalRing=Enumerable.Range(0,ushort.MaxValue).Select(i=>armourCatalog.Find((ushort)i))
+        .Where(d=>d is {ItemClass:4}&&PlainEquipmentLayout.IsRingSlot(d.EquipCode)&&
+            PlainEquipmentLayout.CanWear(d)&&armourCatalog.EquipmentRules?.Profile(d.Id)==18&&
+            d.RequiredLevel<=xpTable.ConfiguredLevelLimit&&armourCatalog.CanEquip(d.Id,1,Math.Max(1,d.RequiredLevel)))
+        .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
+        ??throw new InvalidDataException("Missing original fighter ring");
+    var ringSaved=rt.Roster.SavedCharacter(800,1,0)!;
+    byte ringFixtureLevel=(byte)Math.Max(1,originalRing.RequiredLevel);
+    var ringStats=rt.Data.ClassStats!.Find(1,ringFixtureLevel)!;
+    var ringCells=ringSaved.Inventory!.Cells.ToList();
+    byte ringSourceA=(byte)Enumerable.Range(0,48).First(i=>!ringCells.Any(c=>c.Box==9&&c.Slot==i));
+    ringCells.Add(new CharacterItemCell(9,ringSourceA,originalRing.Id,1));
+    byte ringSourceB=(byte)Enumerable.Range(0,48).First(i=>!ringCells.Any(c=>c.Box==9&&c.Slot==i));
+    ringCells.Add(new CharacterItemCell(9,ringSourceB,originalRing.Id,1));
+    armourStore.Save(ringSaved with {Level=ringFixtureLevel,Experience=xpTable.At(ringFixtureLevel).PreviousExperience,
+        Hp=ringStats.MaxHp+fixtureFree.Hp,MaxHp=ringStats.MaxHp+fixtureFree.Hp,
+        Spirit=new CharacterSpirit(ringStats.MaxSp+fixtureFree.Sp,ringStats.MaxSp+fixtureFree.Sp),
+        Inventory=new CharacterInventory(ringCells.ToArray())});
+    var ringSession=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"ringfixture",1)),"ringfixture")!;
+    if(ringSession.Select(0,out var ringRoute)==Outcome.Ok&&ringRoute is {} ringActive)
+    {
+        _=ringSession.PrepareZoneLoadAck();
+        if(!ringSession.MarkZoneLoadSent(ringActive)||!ringSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+            throw new InvalidDataException("Ring fixture map load failed");
+        Check(ringSession.TryHandleInventoryCommand(new FiestaPacket(0x3010,new byte[]{ringSourceA,16}),armourSettings,out var ringRight)&&
+            ringRight.Last().Opcode==0x3011&&BinaryPrimitives.ReadUInt16LittleEndian(ringRight.Last().Payload.Span)==0x281&&
+            ringRight.Any(p=>p.Opcode==0x3002&&p.Payload.Length==43&&p.Payload.Span[2]==16)&&
+            !ringRight.Any(p=>p.Opcode is 0x1C03 or 0x1C05)&&
+            ringSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{ringSourceB}),armourSettings,out var ringLeft)&&
+            BinaryPrimitives.ReadUInt16LittleEndian(ringLeft.Last().Payload.Span)==0x281&&
+            rt.Roster.CaptureOwnedInventory(800,1,ringActive)!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==2,
+            "explicit right ring and automatic left ring produce private inventory cells");
+        Check(ringSession.Close()==Outcome.Ok&&rt.Roster.SavedCharacter(800,1,0)!.Inventory!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==2,
+            "two independently worn rings persist");
+    }
+    else throw new InvalidDataException("Missing ring route");
+    var ringReload=manager.Open(tickets.Issue(new WorldTransferIdentity(800,"ringfixture",1)),"ringfixture")!;
+    if(ringReload.Select(0,out var ringReloadRoute)!=Outcome.Ok||ringReloadRoute is null)
+        throw new InvalidDataException("Ring reconnect failed");
+    var rr=ringReloadRoute.Value;
+    _=ringReload.PrepareZoneLoadAck();
+    Check(ringReload.MarkZoneLoadSent(rr)&&ringReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>()),out var ringAppearance,out _)&&
+        !ringAppearance.Any(p=>p.Opcode is 0x1C03 or 0x1C05&&p.Payload.Span[5] is 15 or 16)&&
+        ringReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{16,ringSourceA}),armourSettings,out var removeRing)&&
+        BinaryPrimitives.ReadUInt16LittleEndian(removeRing.Last().Payload.Span)==0x2C1&&
+        rt.Roster.CaptureOwnedInventory(800,1,rr)!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==1&&
+        ringReload.Close()==Outcome.Ok,
+        "ring reconnect and targeted unequip preserve other ring without public appearance");
     var optionLengths = new (ushort Opcode,int Length)[] {(0x7010,1024),(0x7011,24),(0x7012,60),
         (0x7013,1),(0x7014,64),(0x7015,392),(0x7016,308)};
     Check(optionLengths.All(p=>WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(p.Opcode,new byte[p.Length])) &&
@@ -1218,7 +1268,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 286) throw new InvalidOperationException("Unexpected check count");
+    if (count != 289) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -87,7 +87,8 @@ public sealed class ServerRuntime
             if (worn.Count(c=>PlainEquipmentLayout.IsWeapon(c,data.InventoryItems))>1 ||
                 worn.Any(c=>!PlainEquipmentLayout.IsSlot(c.Slot)||c.Lot!=1)) return null;
             var equipment = Enumerable.Repeat(ushort.MaxValue, 20).ToArray();
-            foreach (var cell in worn) equipment[PlainEquipmentLayout.AvatarIndex(cell.Slot)] = cell.ItemId;
+            foreach (var cell in worn.Where(c=>PlainEquipmentLayout.AvatarIndex(c.Slot)>=0))
+                equipment[PlainEquipmentLayout.AvatarIndex(cell.Slot)]=cell.ItemId;
             return new AvatarPresentation
             {
                 Level = band is CharacterExperienceBand b ? b.Level : start.Level, LoginMap = map, Gender = appearance.Gender,

@@ -57,7 +57,7 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
     // Native automatic conflict removal needs free bag cells BEFORE equipping;
     // the incoming cell is occupied and reserved, not available to the iterator.
     public CharacterInventory? PlanEquip(ushort source,InventoryItemCatalog catalog,int classId,int level,
-        int capacity,out ushort destination,out IReadOnlyList<EquipmentDisplacement> displaced)
+        int capacity,out ushort destination,out IReadOnlyList<EquipmentDisplacement> displaced,ushort? requestedRing=null)
     {
         destination=0;displaced=Array.Empty<EquipmentDisplacement>();
         if(capacity is <1 or >1024||source>=capacity)return null;
@@ -65,13 +65,23 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         if(item is null||item.Lot!=1||catalog.Find(item.ItemId) is not {} def||
             !PlainEquipmentLayout.CanWear(def)||!catalog.CanEquip(item.ItemId,classId,level))return null;
         var rules=catalog.EquipmentRules;
-        if(def.ItemClass==7&&rules is null)return null;
+        if(def.ItemClass is 4 or 7&&rules is null)return null;
         ushort slot=(ushort)def.EquipCode;
+        if(requestedRing.HasValue&&(def.ItemClass!=4||!PlainEquipmentLayout.IsRingSlot(slot)||
+            !PlainEquipmentLayout.IsRingSlot(requestedRing.Value)))return null;
         if(rules is not null)
         {
-            // Present wire attributes still support only the reviewed plain
-            // layout. Do not silently substitute other slots or classes.
-            if(rules.SelectSlot(item.ItemId,this) is not ushort selected||selected!=slot)return null;
+            if(rules.SelectSlot(item.ItemId,this) is not ushort selected)return null;
+            // Rings share ISET profile 18. Ordinary equip chooses the first
+            // free permitted position, explicit 3010 chooses the named ring.
+            if(def.ItemClass==4&&PlainEquipmentLayout.IsRingSlot(slot))
+            {
+                if(rules.Profile(item.ItemId) is not int profile||
+                    !PlainEquipmentLayout.IsRingSlot(selected))return null;
+                slot=requestedRing??selected;
+                if(rules.Flag(profile,slot)!=1)return null;
+            }
+            else if(selected!=slot)return null;
         }
         var conflicts=new List<EquipmentDisplacement>();
         var occupied=Cells.Where(c=>c.Box==9).Select(c=>(int)c.Slot).ToHashSet();
@@ -105,8 +115,8 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         return next;
     }
 
-    internal CharacterInventory? EquipWeapon(ushort source,InventoryItemCatalog catalog,int classId,int level,int capacity=48)
-        =>PlanEquip(source,catalog,classId,level,capacity,out _,out _);
+    internal CharacterInventory? EquipWeapon(ushort source,InventoryItemCatalog catalog,int classId,int level,int capacity=48,ushort? requestedRing=null)
+        =>PlanEquip(source,catalog,classId,level,capacity,out _,out _,requestedRing);
 
     internal CharacterInventory? UnequipWeapon(ushort source, ushort destination)
     {
