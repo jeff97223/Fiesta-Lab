@@ -350,3 +350,5 @@ P1-15a-equipped-combat | full | 2026-12-14 | fix dressed character skill rejecti
 P1-16-loot-pickup-merge | full | 2026-12-14 | native pickup merge and full-bag persistence, actor TCP regression
 
 P1-16-counts | full | 2026-12-14 | verified 457 World and 281 Host assertions; retain exact count guards
+
+P1-17a-peer-equipment | full | 2026-12-14 | visible equipment deltas on map actor, exact wire and two-peer regression

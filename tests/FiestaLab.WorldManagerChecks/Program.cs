@@ -662,6 +662,30 @@ try
         playerView.Sync(sightViewer,new[]{cursedCandidate with {RemainingTicks=3009}}).Count==0 &&
         playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x2428,
         "visible peer curse set and reset use native observer notifications without per-tick spam");
+    // Public equipment updates for an already advertised generation.
+    var changedGearRecord=sightRecord.ToArray();
+    BinaryPrimitives.WriteUInt16LittleEndian(changedGearRecord.AsSpan(43),ushort.MaxValue);
+    var removedGearCandidate=sightCandidate with {Record=changedGearRecord};
+    var removedGear=playerView.Sync(sightViewer,new[]{removedGearCandidate}).Single();
+    Check(removedGear.Opcode==0x1C04&&removedGear.Payload.Length==3&&
+        BinaryPrimitives.ReadUInt16LittleEndian(removedGear.Payload.Span)==sightPeer.Identity.Handle&&
+        removedGear.Payload.Span[2]==7&&playerView.Sync(sightViewer,new[]{removedGearCandidate}).Count==0,
+        "visible peer armour removal uses one public 1C04 without per-tick spam");
+    var restoredGear=playerView.Sync(sightViewer,new[]{sightCandidate}).Single();
+    Check(restoredGear.Opcode==0x1C03&&restoredGear.Payload.Length==6&&
+        BinaryPrimitives.ReadUInt16LittleEndian(restoredGear.Payload.Span)==sightPeer.Identity.Handle&&
+        BinaryPrimitives.ReadUInt16LittleEndian(restoredGear.Payload.Span[2..])==251&&restoredGear.Payload.Span[5]==7,
+        "visible peer re-equips armour with native item and slot, no inventory data");
+    var swappedWeaponRecord=sightRecord.ToArray();
+    BinaryPrimitives.WriteUInt16LittleEndian(swappedWeaponRecord.AsSpan(41),252);
+    var swappedWeapon=playerView.Sync(sightViewer,new[]{sightCandidate with {Record=swappedWeaponRecord}}).Single();
+    var restoredWeapon=playerView.Sync(sightViewer,new[]{sightCandidate}).Single();
+    Check(swappedWeapon.Opcode==0x1C05&&swappedWeapon.Payload.Length==9&&
+        BinaryPrimitives.ReadUInt16LittleEndian(swappedWeapon.Payload.Span[2..])==252&&swappedWeapon.Payload.Span[5]==12&&
+        BinaryPrimitives.ReadUInt16LittleEndian(swappedWeapon.Payload.Span[6..])==ushort.MaxValue&&
+        restoredWeapon.Opcode==0x1C05&&BinaryPrimitives.ReadUInt16LittleEndian(restoredWeapon.Payload.Span[2..])==250&&
+        playerView.Sync(sightViewer,new[]{sightCandidate}).Count==0,
+        "visible peer weapon replacement and restoration emit exact plain weapon updates once");
     var sightDelete=playerView.Sync(sightViewer,Array.Empty<PlayerSightCandidate>()).Single();
     Check(sightDelete.Opcode==0x1C0E && sightDelete.Payload.Length==2 &&
         System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(sightDelete.Payload.Span)==sightPeer.Identity.Handle &&
@@ -3229,7 +3253,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=457) throw new Exception("Unexpected check count");
+if(count!=460) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

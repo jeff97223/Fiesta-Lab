@@ -1164,7 +1164,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 281) throw new InvalidOperationException("Unexpected check count");
+    if (count != 282) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1361,6 +1361,27 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         Check(await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedInventory(ownerA,1,
             runtime.World.RouteOf(idA)!.Value)!.Cells.Count(c=>c.Box==8)==2,ct),
             "actor TCP Mage enters forest wearing original staff and class-eligible armour");
+        // A sees and changes its own armour; B is already in sight and
+        // must receive only the public appearance updates via its actor tick.
+        var peerGearBag=await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedInventory(ownerA,1,
+            runtime.World.RouteOf(idA)!.Value)!,ct);
+        byte freeGearSlot=(byte)Enumerable.Range(0,48).First(i=>!peerGearBag.Cells.Any(c=>c.Box==9&&c.Slot==i));
+        byte peerArmourSlot=(byte)mageArmour.EquipCode;
+        await Send(za,0x3012,new[]{peerArmourSlot,freeGearSlot});
+        var peerUnequipAck=await Until(za,p=>p.Opcode==0x3013);
+        var peerRemovedGear=await Until(zb,p=>p.Opcode==0x1C04&&p.Payload.Length==3&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA&&p.Payload.Span[2]==peerArmourSlot);
+        await Send(za,0x300F,new[]{freeGearSlot});
+        var peerEquipAck=await Until(za,p=>p.Opcode==0x3011);
+        var peerRestoredGear=await Until(zb,p=>p.Opcode==0x1C03&&p.Payload.Length==6&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA&&p.Payload.Span[5]==peerArmourSlot);
+        Check(BinaryPrimitives.ReadUInt16LittleEndian(peerUnequipAck.Payload.Span)==0x2C1&&
+            peerRemovedGear.Payload.Span[2]==peerArmourSlot&&
+            BinaryPrimitives.ReadUInt16LittleEndian(peerEquipAck.Payload.Span)==0x281&&
+            BinaryPrimitives.ReadUInt16LittleEndian(peerRestoredGear.Payload.Span[2..])==mageArmour.Id&&
+            await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedInventory(ownerA,1,
+                runtime.World.RouteOf(idA)!.Value)!.Cells.Any(c=>c.Box==8&&c.Slot==peerArmourSlot&&c.ItemId==mageArmour.Id),ct),
+            "already visible TCP peer observes authoritative unequip and equip without new appearance record");
         var grid=EmuZoneBlockNavigation.Load(map,Path.Combine(dataDirectory,"BlockInfo","RouCos01.shbd"));
         var skill=runtime.Data.CombatSkills!.Find(6000)??throw new InvalidDataException("Missing original Magic Missile");
         long Distance(PursuitPoint p,PursuitPoint q){long dx=(long)p.X-q.X,dy=(long)p.Y-q.Y;return dx*dx+dy*dy;}

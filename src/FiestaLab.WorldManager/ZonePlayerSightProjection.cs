@@ -15,6 +15,11 @@ public sealed class ZonePlayerSightProjection
     private CombatRoute? viewer;
     private readonly Dictionary<ushort,PlayerSightCandidate> advertised=new();
     private readonly HashSet<ushort> moving=new();
+    // Only the visible plain equipment slots already encoded by 1C07.
+    // The brief contains public item IDs, never private bag cells or options.
+    private static readonly (ushort Slot,int Offset)[] VisibleEquipment=
+        Enumerable.Range(1,29).Where(slot=>PlainEquipmentLayout.IsSlot(slot)&&PlainEquipmentLayout.AvatarIndex(slot)>=0)
+        .Select(slot=>((ushort)slot,37+2*PlainEquipmentLayout.AvatarIndex(slot))).ToArray();
     internal bool HasPeer(CombatRoute route)=>advertised.TryGetValue(route.Identity.Handle,out var peer)&&peer.Route==route;
 
     private static FiestaPacket Remove(ushort handle)
@@ -81,6 +86,24 @@ public sealed class ZonePlayerSightProjection
                     moving.Add(handle);
                 }
                 else if(moving.Remove(handle))packets.Add(ZoneMobMotionCodec.Stop(handle,to));
+                // Native so_ply_EquipmentChange emits public 1C03/04/05
+                // for visible gear. Use the same authoritative brief snapshot
+                // that a newly arriving observer receives, and emit only changes.
+                foreach(var (slot,offset) in VisibleEquipment)
+                {
+                    ushort previous=BinaryPrimitives.ReadUInt16LittleEndian(old.Record.AsSpan(offset));
+                    ushort currentItem=BinaryPrimitives.ReadUInt16LittleEndian(candidate.Record.AsSpan(offset));
+                    if(previous==currentItem)continue;
+                    if(currentItem==ushort.MaxValue)
+                    {
+                        var body=new byte[3];
+                        BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+                        body[2]=(byte)slot;
+                        packets.Add(new FiestaPacket(0x1C04,body));
+                    }
+                    else packets.Add(ZoneMapLoadCodec.EncodeWornAppearance(handle,
+                        new CharacterItemCell(8,slot,currentItem,1)));
+                }
                 if(old.Curse==candidate.Curse) continue;
                 if(old.Curse is {} removed && (candidate.Curse is null || candidate.Curse.Value.StateIndex!=removed.StateIndex))
                     packets.Add(ZoneAbnormalStateCodec.Reset(handle,removed.StateIndex));
