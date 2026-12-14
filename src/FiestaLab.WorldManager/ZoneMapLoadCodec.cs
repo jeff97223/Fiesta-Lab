@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using FiestaLab.Content;
+using FiestaLab.EmuZone;
 using FiestaLibReloaded.Networking;
 
 namespace FiestaLab.WorldManager;
@@ -53,7 +54,7 @@ public static class ZoneMapLoadCodec
         {
             // Pure weapon/armour slots remain zero. These are native Total
             // cluster values, not the result of a damage or accuracy roll.
-            int[] values = [gear.WcMin, gear.WcMax, gear.Ac, gear.Aim, gear.Evasion,
+            int[] values = [gear.WcMin, gear.WcMax, gear.Ac, gear.Aim, ProjectEvasion(state,gear),
                 gear.MaMin, gear.MaMax, gear.Mr, gear.MagicAim, gear.MagicEvasion];
             for (int i = 0; i < values.Length; i++)
                 BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(70 + i * 8, 4), values[i]);
@@ -163,17 +164,45 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(0x1035, parameters);
     }
 
+    // Zone.c 210395–210402 and 333978–333979: displayed TB is the
+    // engagement accessor (including its floor) plus free DEX, not gear TB.
+    // Older isolated fixtures lacking class data retain their plain gear values.
+    public static int ProjectEvasion(CombatCharacterState state,CharacterEquipmentParameters gear)
+    {
+        if(state.ClassStats is not {} stats)
+        {
+            if(state.TbCurse is not null) throw new InvalidDataException("Missing class data for cursed TB");
+            return gear.Evasion;
+        }
+        return checked((int)EmuZoneDamage.EffectiveEvasion(stats.Level,stats.Dexterity,gear.Evasion,
+            state.FreeEffects.Evasion,state.TbCurse?.TbDelta??0));
+    }
+
+    public static FiestaPacket EncodeEvasionRefresh(int value)
+    {
+        if(value<0) throw new ArgumentOutOfRangeException(nameof(value));
+        var body=new byte[6];
+        body[0]=1;body[1]=0x0A;
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(2),value);
+        return new FiestaPacket(0x1035,body);
+    }
+
     // Native Cluster::c_compare: emit only changed Total fields. A zero is
     // a real replacement value when the last contribution is removed.
     // The supported plain gear layer cannot modify natural primary stats,
     // free point allocations, current HP/SP, or their maxima.
     public static FiestaPacket? EncodeEquipmentParameterChange(
-        CharacterEquipmentParameters before,CharacterEquipmentParameters after)
+        CharacterEquipmentParameters before,CharacterEquipmentParameters after,CombatCharacterState? state=null)
     {
         int[] oldValues=[before.WcMin,before.WcMax,before.Ac,before.Aim,before.Evasion,
             before.MaMin,before.MaMax,before.Mr,before.MagicAim,before.MagicEvasion];
         int[] newValues=[after.WcMin,after.WcMax,after.Ac,after.Aim,after.Evasion,
             after.MaMin,after.MaMax,after.Mr,after.MagicAim,after.MagicEvasion];
+        if(state is {} current)
+        {
+            oldValues[4]=ProjectEvasion(current,before);
+            newValues[4]=ProjectEvasion(current,after);
+        }
         int count=Enumerable.Range(0,newValues.Length).Count(i=>oldValues[i]!=newValues[i]);
         if(count==0)return null;
         var body=new byte[1+5*count];

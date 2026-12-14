@@ -414,7 +414,14 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(!IsZoneLoaded || selected is not CombatRoute route ||
                 owner.Roster.CaptureOwned(AccountId,WorldNumber,route) is not {} state)
                 return Array.Empty<FiestaPacket>();
-            return curseProjection.Sync(route,state.TbCurse,state.TbCurseRemainingTicks,initial);
+            var packets=curseProjection.Sync(route,state.TbCurse,state.TbCurseRemainingTicks,initial);
+            if(initial || packets.Count==0) return packets;
+            var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)
+                ?? throw new InvalidDataException("Missing authoritative curse parameters");
+            if(parameters.EquipmentParameters is not {} gear || parameters.ClassStats is null)
+                throw new InvalidDataException("Missing equipment or class data for curse projection");
+            return packets.Append(ZoneMapLoadCodec.EncodeEvasionRefresh(
+                ZoneMapLoadCodec.ProjectEvasion(parameters,gear))).ToArray();
         }
 
         // Trusted Zone host only: initial sight exchange after accepted client completion.
@@ -1243,7 +1250,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     c==destination?displaced!:c).ToArray());
                 var beforeGear=CharacterEquipmentParameters.FromInventory(inventory,equipmentCatalog);
                 var afterGear=CharacterEquipmentParameters.FromInventory(proposed,equipmentCatalog);
-                parameterChange=ZoneMapLoadCodec.EncodeEquipmentParameterChange(beforeGear,afterGear);
+                var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route);
+                parameterChange=ZoneMapLoadCodec.EncodeEquipmentParameterChange(beforeGear,afterGear,parameters);
             }
             Outcome outcome = packet.Opcode switch
             {

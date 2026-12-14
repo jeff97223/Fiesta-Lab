@@ -463,6 +463,29 @@ try
     Check(curseWire.Sync(curseWireNext,curseWireState,2999,true).Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x242A,0x1c18}) &&
         curseWire.Sync(curseWireNext,curseWireState,2998).Count==0,
         "owner reload restores remaining state without fresh effect animation");
+    var tbNativeStats=rt.Data.ClassStats?.Find(1,1) ?? throw new Exception("Missing original class stats");
+    var tbGear=new CharacterEquipmentParameters(0,0,0,0,100,0,0,0,0,0);
+    var tbParamState=new CombatCharacterState(curseWireRoute,new PursuitPoint(5,0),default)
+        {ClassStats=tbNativeStats,EquipmentParameters=tbGear,FreeEffects=new FreeStatEffects(0,0,0,0,0,7,0,0,0,0)};
+    int uncursedWireTb=ZoneMapLoadCodec.ProjectEvasion(tbParamState,tbGear);
+    var cursedParamState=tbParamState with {TbCurse=curseWireState};
+    int cursedWireTb=ZoneMapLoadCodec.ProjectEvasion(cursedParamState,tbGear);
+    Check(uncursedWireTb==tbNativeStats.Dexterity+100+7 && cursedWireTb==uncursedWireTb-33 &&
+        ZoneMapLoadCodec.ProjectEvasion(cursedParamState,tbGear with {Evasion=0})==
+        Math.Max(1,tbNativeStats.Dexterity-33)+7,
+        "displayed TB follows native accessor and free DEX instead of gear alone");
+    var tbWireRefresh=ZoneMapLoadCodec.EncodeEvasionRefresh(cursedWireTb);
+    Check(tbWireRefresh.Opcode==0x1035 && tbWireRefresh.Payload.Length==6 &&
+        tbWireRefresh.Payload.Span[0]==1 && tbWireRefresh.Payload.Span[1]==0x0a &&
+        BinaryPrimitives.ReadInt32LittleEndian(tbWireRefresh.Payload.Span[2..])==cursedWireTb,
+        "curse parameter update replaces only native TB flag with effective rating");
+    var tbNewGear=tbGear with {Evasion=110};
+    var tbGearRefresh=ZoneMapLoadCodec.EncodeEquipmentParameterChange(tbGear,tbNewGear,cursedParamState);
+    Check(tbGearRefresh is not null && tbGearRefresh.Payload.Span[0]==1 &&
+        tbGearRefresh.Payload.Span[1]==0x0a &&
+        BinaryPrimitives.ReadInt32LittleEndian(tbGearRefresh.Payload.Span[2..])==cursedWireTb+10 &&
+        ZoneMapLoadCodec.EncodeEquipmentParameterChange(tbGear,tbGear,cursedParamState) is null,
+        "equipment changes cannot overwrite cursed TB with a plain item value");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -1092,7 +1115,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 247) throw new InvalidOperationException("Unexpected check count");
+    if (count != 250) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1582,7 +1605,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         // Compare the actual TCP 1802 packet against the original class row
         // and currently worn ItemInfo values (not starter grant assumptions).
         var parameterRoute = runtime.World.RouteOf(loaded.Id)!.Value;
-        var parameterState = runtime.Roster.CaptureOwned(accountId, 1, parameterRoute)!.Value;
+        var parameterState = runtime.Roster.CaptureOwnedParameters(accountId, 1, parameterRoute)!.Value;
         var classRow = parameterState.ClassStats ?? throw new InvalidDataException("Missing original class row");
         var wornItems = runtime.Roster.CaptureOwnedInventory(accountId, 1, parameterRoute)!.Cells
             .Where(c=>c.Box==8).Select(c=>runtime.Data.InventoryItems!.Find(c.ItemId)!).ToArray();
@@ -1590,7 +1613,8 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         int[] primary = [classRow.Strength,classRow.Constitution,classRow.Dexterity,classRow.Intelligence,0,classRow.MentalPower];
         int[] itemTotals = [Math.Max(0,equippedWeapon?.MinPhysical ?? 0),Math.Max(0,equippedWeapon?.MaxPhysical ?? 0),
             wornItems.Sum(i=>Math.Max(0,i.PhysicalArmour ?? 0)),wornItems.Sum(i=>Math.Max(0,i.Aim ?? 0)),
-            wornItems.Sum(i=>Math.Max(0,i.Evasion ?? 0)),Math.Max(0,equippedWeapon?.MinMagic ?? 0),
+            checked((int)EmuZoneDamage.EffectiveEvasion(classRow.Level,classRow.Dexterity,
+                wornItems.Sum(i=>Math.Max(0,i.Evasion ?? 0)),parameterState.FreeEffects.Evasion,0)),Math.Max(0,equippedWeapon?.MinMagic ?? 0),
             Math.Max(0,equippedWeapon?.MaxMagic ?? 0),wornItems.Sum(i=>Math.Max(0,i.MagicArmour ?? 0)),
             wornItems.Sum(i=>Math.Max(0,i.MagicAim ?? 0)),wornItems.Sum(i=>Math.Max(0,i.MagicEvasion ?? 0))];
         var parameterBody = initial.Single(p=>p.Opcode==0x1802).Payload.ToArray();
