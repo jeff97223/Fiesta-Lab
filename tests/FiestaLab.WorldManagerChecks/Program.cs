@@ -3229,7 +3229,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=451) throw new Exception("Unexpected check count");
+if(count!=457) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
