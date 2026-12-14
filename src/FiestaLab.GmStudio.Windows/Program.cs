@@ -51,10 +51,13 @@ internal sealed class MainForm : Form
     private bool busy;
     private bool changing;
     private bool itemTable;
+    private IdentityIndex? identityIndex;
+    private readonly List<ColumnFilter> conditions = [];
+    private readonly Button advanced = new() { Text = "Filtres avancés (0)", AutoSize = true };
 
     public MainForm()
     {
-        Text = "Fiesta GM Studio — Data Explorer";
+        Text = "Fiesta GM Studio v0.2 — Data Explorer";
         Width = 1280; Height = 800; MinimumSize = new(900, 600);
         Font = new Font("Segoe UI", 10);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -66,7 +69,10 @@ internal sealed class MainForm : Form
         AddButton("Importer dossier SHN", ImportFolder);
         bar.Controls.AddRange([new Label { Text = "Côté", AutoSize = true, Margin = new(8, 8, 2, 0) }, side,
             version, charset]);
-        AddButton("Rechercher partout", SearchAll);
+        AddButton("Recherche rapide ID / noms", SearchIdentity);
+        AddButton("Recherche tous champs", SearchAll);
+        AddButton("Actualiser les sources", RefreshSources);
+        AddButton("Fiche détaillée", ShowDetails);
         AddButton("Comparer deux sources", CompareSources);
         AddButton("Exporter CSV", ExportCsv);
         AddButton("Copier ID", () => CopyField("ID"));
@@ -74,7 +80,9 @@ internal sealed class MainForm : Form
         AddButton("&makeitem", MakeItem);
 
         var filter = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(6), WrapContents = true };
-        filter.Controls.AddRange([search, column, exact]);
+        filter.Controls.AddRange([search, column, exact, advanced]);
+        advanced.Click += (_, _) => { if (!busy) { try { EditFilters(); } catch (Exception e) { Error(e); } } };
+        grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && !busy) ShowDetails(); };
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1100, 650), SplitterDistance = 315, FixedPanel = FixedPanel.Panel1 };
         theme.Items.AddRange(["Toutes les tables", "Objets / équipements", "Monstres", "Compétences / effets", "PNJ / boutiques", "Cartes", "Quêtes", "Autres"]);
         theme.SelectedIndex = 0;
@@ -128,6 +136,7 @@ internal sealed class MainForm : Form
         try
         {
             tables.Items.Clear();
+            identityIndex = null;
             allTables = (catalogue is null ? Array.Empty<TableRef>() : ExplorerData.Tables(catalogue)).Concat(LocalIndex.Tables(index)).ToArray();
             foreach (var t in allTables.Where(MatchesTheme)) tables.Items.Add(t);
         }
@@ -203,6 +212,90 @@ internal sealed class MainForm : Form
             SetTable(log, $"{results.Count(x => x.Success)} réussis, {results.Count(x => !x.Success)} erreurs. Chaque source reste distincte.");
         });
     }
+    private void RefreshSources()
+    {
+        ReloadTables();
+        if (tables.Items.Count > 0) tables.SelectedIndex = 0;
+        else status.Text = "Sources actualisées.";
+    }
+    private async void SearchIdentity()
+    {
+        string query = search.Text.Trim();
+        if (query.Length == 0) return;
+        bool whole = exact.Checked;
+        var sources = allTables.ToArray();
+        var cached = identityIndex;
+        await RunWork(() =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var idx = cached ?? IdentityIndex.Build(sources);
+            long buildMs = cached is null ? clock.ElapsedMilliseconds : 0;
+            clock.Restart();
+            var hits = idx.Search(query, whole);
+            long queryMs = clock.ElapsedMilliseconds;
+            var results = new DataTable("Recherche rapide");
+            results.Columns.Add("Table"); results.Columns.Add("Colonne"); results.Columns.Add("Valeur");
+            results.Columns.Add("ID"); results.Columns.Add("InxName"); results.Columns.Add("Nom");
+            foreach (var hit in hits.Hits) results.Rows.Add(hit.Source.Label, hit.Field, hit.Value, hit.Id, hit.InxName, hit.Name);
+            foreach (var error in idx.Errors) results.Rows.Add("ERREUR", "", error, "", "", "");
+            return (idx, results, hits.Truncated, buildMs, queryMs);
+        }, result =>
+        {
+            identityIndex = result.idx;
+            directFile = null;
+            SetTable(result.results, $"Index session : {result.idx.IndexedTables} tables, {result.idx.IndexedValues:N0} valeurs ; construction {result.buildMs} ms ; recherche {result.queryMs} ms ; {result.idx.Errors.Count} erreur(s)." +
+                (result.Truncated ? " Limite 5 000 correspondances." : ""));
+        });
+    }
+    private void ShowDetails()
+    {
+        if (grid.CurrentRow?.DataBoundItem is not DataRowView row) return;
+        using var dlg = new Form { Text = "Fiche — " + row.Row.Table.TableName, Size = new Size(850, 650), StartPosition = FormStartPosition.CenterParent };
+        var body = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText };
+        body.DataSource = AdvancedQuery.Details(row.Row);
+        var source = new TextBox { Dock = DockStyle.Top, ReadOnly = true, Multiline = true, Height = 62, Text = details };
+        dlg.Controls.Add(body); dlg.Controls.Add(source); dlg.ShowDialog(this);
+    }
+    private void EditFilters()
+    {
+        if (current is null) return;
+        using var dlg = new Form { Text = "Filtres combinés (ET)", Size = new Size(820, 420), StartPosition = FormStartPosition.CenterParent };
+        var fields = current.Columns.Cast<DataColumn>().Select(c => new FieldChoice(c.ColumnName, c.Caption)).ToArray();
+        var work = conditions.ToList();
+        var list = new ListBox { Dock = DockStyle.Fill };
+        var selectors = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new(8) };
+        var field = new ComboBox { Width = 235, DropDownStyle = ComboBoxStyle.DropDownList };
+        field.Items.AddRange(fields.Cast<object>().ToArray());
+        if (fields.Length != 0) field.SelectedIndex = 0;
+        var op = new ComboBox { Width = 130, DropDownStyle = ComboBoxStyle.DropDownList };
+        op.Items.AddRange(["Contient", "Égale", "Différent", "Au moins", "Au plus", "Vide", "NULL"]); op.SelectedIndex = 0;
+        var val = new TextBox { Width = 150 };
+        var add = new Button { Text = "Ajouter", AutoSize = true };
+        var remove = new Button { Text = "Supprimer", AutoSize = true };
+        void Render()
+        {
+            list.Items.Clear();
+            foreach (var f in work) list.Items.Add($"{fields.First(x => x.Key == f.Column).Label} — {op.Items[(int)f.Operator]} — {f.Value}");
+        }
+        add.Click += (_, _) =>
+        {
+            if (field.SelectedItem is not FieldChoice f || f.Key is not string key) return;
+            work.Add(new(key, (FilterOperator)op.SelectedIndex, val.Text)); Render();
+        };
+        remove.Click += (_, _) => { if (list.SelectedIndex >= 0) { work.RemoveAt(list.SelectedIndex); Render(); } };
+        selectors.Controls.AddRange([field, op, val, add, remove]);
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new(8) };
+        var apply = new Button { Text = "Appliquer", AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
+        bottom.Controls.AddRange([apply, cancel]); dlg.Controls.Add(list); dlg.Controls.Add(selectors); dlg.Controls.Add(bottom);
+        dlg.AcceptButton = apply; dlg.CancelButton = cancel; Render();
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        // Validate before replacing the active filters.
+        _ = AdvancedQuery.Filter(current, search.Text, (column.SelectedItem as FieldChoice)?.Key, exact.Checked, work);
+        conditions.Clear(); conditions.AddRange(work); advanced.Text = $"Filtres avancés ({conditions.Count})"; ApplyFilter();
+    }
     private async void SearchAll()
     {
         string query = search.Text.Trim();
@@ -274,17 +367,17 @@ internal sealed class MainForm : Form
     private async Task RunWork<T>(Func<T> work, Action<T> success)
     {
         if (busy) return;
-        busy = true; bar.Enabled = false; tables.Enabled = false; theme.Enabled = false; search.Enabled = false; column.Enabled = false; exact.Enabled = false; UseWaitCursor = true;
+        busy = true; bar.Enabled = false; tables.Enabled = false; theme.Enabled = false; advanced.Enabled = false; search.Enabled = false; column.Enabled = false; exact.Enabled = false; UseWaitCursor = true;
         status.Text = "Chargement local…";
         try { var result = await Task.Run(work); if (!IsDisposed) success(result); }
         catch (Exception ex) { if (!IsDisposed) { status.Text = ex.Message; Error(ex); } }
-        finally { if (!IsDisposed) { busy = false; bar.Enabled = true; tables.Enabled = true; theme.Enabled = true; search.Enabled = true; column.Enabled = true; exact.Enabled = true; UseWaitCursor = false; } }
+        finally { if (!IsDisposed) { busy = false; bar.Enabled = true; tables.Enabled = true; theme.Enabled = true; advanced.Enabled = true; search.Enabled = true; column.Enabled = true; exact.Enabled = true; UseWaitCursor = false; } }
     }
     private string details = "";
     private void SetTable(DataTable table, string description)
     {
         changing = true;
-        current = table; details = description; itemTable = false; search.Clear();
+        current = table; details = description; itemTable = false; search.Clear(); conditions.Clear(); advanced.Text = "Filtres avancés (0)";
         column.Items.Clear(); column.Items.Add(new FieldChoice(null, "Toutes les colonnes"));
         foreach (DataColumn c in table.Columns) column.Items.Add(new FieldChoice(c.ColumnName, c.Caption));
         column.SelectedIndex = 0; changing = false;
@@ -295,7 +388,7 @@ internal sealed class MainForm : Form
     private void ApplyFilter()
     {
         if (current is null || changing) return;
-        shown = ExplorerData.Filter(current, search.Text, (column.SelectedItem as FieldChoice)?.Key, exact.Checked);
+        shown = AdvancedQuery.Filter(current, search.Text, (column.SelectedItem as FieldChoice)?.Key, exact.Checked, conditions);
         grid.DataSource = shown;
         status.Text = $"{shown.Rows.Count:N0} / {current.Rows.Count:N0} lignes — {details}";
     }

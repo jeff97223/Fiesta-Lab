@@ -89,6 +89,17 @@ try
     Check(ExplorerData.Filter(data, "1250", "ID", true).Rows.Count == 1, "exact ID");
     Check(ExplorerData.Filter(data, "125", "ID", true).Rows.Count == 0, "not substring");
     Check(Hash(db) == hash, "catalogue unchanged");
+    Check(AdvancedQuery.Filter(data, "bow", null, false, [new("ID", FilterOperator.GreaterOrEqual, "1251"), new("Name", FilterOperator.Contains, "Long")]).Rows.Count == 1, "combined numeric/text filters");
+    Check(AdvancedQuery.Filter(data, "", null, false, [new("ID", FilterOperator.LessOrEqual, "1250"), new("Name", FilterOperator.NotEquals, "Short Bow")]).Rows.Count == 0, "combined excludes");
+    try { AdvancedQuery.Filter(data, "", null, false, [new("ID", FilterOperator.GreaterOrEqual, "bad")]); throw new Exception("invalid number accepted"); } catch (ArgumentException) { checks++; }
+    var card = AdvancedQuery.Details(data.Rows[0]);
+    Check(card.Rows.Count == 3 && (string)card.Rows[1][1] == "ShortBow", "details all fields");
+    var ids = IdentityIndex.Build(tables);
+    Check(ids.Errors.Count == 0 && ids.IndexedValues == 6, "identity index");
+    Check(ids.Search("shortbow", true).Hits.Count == 1, "identity exact");
+    Check(ids.Search("bow", false).Hits.Count == 4, "identity substring");
+    Check(ids.Search("bow", false, 1).Truncated, "identity limit");
+    Check(ids.Search("1250", true).Hits.Single().InxName == "ShortBow", "identity ID");
     string client = Path.Combine(root, "client"), server = Path.Combine(root, "server");
     Directory.CreateDirectory(client); Directory.CreateDirectory(server);
     string a = Path.Combine(client, "ItemInfo.shn"), b = Path.Combine(server, "ItemInfo.shn");
@@ -102,6 +113,9 @@ try
     Check(LocalIndex.Import(index, a, "Client", "NA2016").Existing, "dedup");
     var sources = LocalIndex.Tables(index);
     Check(sources.Count == 2, "separate variants");
+    var mixed = IdentityIndex.Build(tables.Concat(sources));
+    Check(mixed.Errors.Count == 0 && mixed.Search("1250", true).Hits.Count == 3, "identity distinct variants");
+    Check(mixed.Search("OtherBow", true).Hits.Single().Source.Imported, "identity imported metadata");
     var first = ExplorerData.Load(sources.Single(x => x.Label.Contains("Client")));
     Check(ExplorerData.Filter(first, "ShortBow").Rows.Count == 1, "indexed client");
     Check(ExplorerData.Filter(ExplorerData.Load(sources.Single(x => x.Label.Contains("Serveur"))), "OtherBow").Rows.Count == 1, "indexed server");
