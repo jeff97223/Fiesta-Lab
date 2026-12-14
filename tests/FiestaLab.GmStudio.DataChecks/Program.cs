@@ -8,6 +8,32 @@ using Microsoft.Data.Sqlite;
 
 
 
+
+if (args.Length == 2 && args[0] == "commands")
+{
+    string dbFile = args[1];
+    string before = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dbFile)));
+    var sources = ExplorerData.Tables(dbFile);
+    using var items = ExplorerData.Load(sources.Single(s => s.Name == "ItemInfo"));
+    var bow = items.Rows.Cast<System.Data.DataRow>().Single(r => RelatedRecords.Field(r, "ID") == "1250");
+    if (GmCommands.MakeItem(bow, 1, true) != "&makeitem 1250 1" ||
+        GmCommands.MakeItem(bow, 1, false) != "&makeitem ShortBow 1") throw new Exception("ShortBow command");
+    try { GmCommands.MakeItem(bow, 2, true); throw new Exception("ShortBow MaxLot ignored"); }
+    catch (ArgumentException) { }
+    using var maps = ExplorerData.Load(sources.Single(s => s.Name == "MapInfo"));
+    var rou = maps.Rows.Cast<System.Data.DataRow>().Single(r => RelatedRecords.Field(r, "MapName") == "RouN");
+    string command = GmCommands.LinkTo(RelatedRecords.Field(rou, "MapName")!,
+        int.Parse(RelatedRecords.Field(rou, "RegenX")!), int.Parse(RelatedRecords.Field(rou, "RegenY")!));
+    if (command != "&linkto RouN 6445 8630") throw new Exception("Raw MapInfo coordinate command");
+    using var npcs = ExplorerData.Load(sources.Single(s => s.Name == "ShineNPC"));
+    var james = npcs.Rows.Cast<System.Data.DataRow>().Single(r => RelatedRecords.Field(r, "MobName") == "RouSmithJames");
+    if (GmCommands.LinkTo(RelatedRecords.Field(james, "Map")!, int.Parse(RelatedRecords.Field(james, "Coord-X")!),
+        int.Parse(RelatedRecords.Field(james, "Coord-Y")!)) != "&linkto RouN 5645 8824") throw new Exception("NPC raw coordinate command");
+    if (before != Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dbFile)))) throw new Exception("Original changed");
+    Console.WriteLine("PASS 6 real command checks (syntax/raw coordinates/MaxLot/hash; no in-game execution)");
+    return;
+}
+
 if (args.Length == 3 && args[0] == "relations")
 {
     string db = args[1], view = args[2];
