@@ -50,6 +50,12 @@ try
     Check(ExplorerData.Filter(first, "ShortBow").Rows.Count == 1, "indexed client");
     Check(ExplorerData.Filter(ExplorerData.Load(sources.Single(x => x.Label.Contains("Serveur"))), "OtherBow").Rows.Count == 1, "indexed server");
     Check(sources.All(x => x.Details.Contains("SHA256")), "provenance");
+    var second = ExplorerData.Load(sources.Single(x => x.Label.Contains("Serveur")));
+    var comparison = ExplorerData.CompareRows(first, second, "ID", "1250");
+    Check(comparison.Rows.Cast<System.Data.DataRow>().Any(r => (string)r[0] == "InxName" &&
+        (string)r[1] == "ShortBow" && (string)r[2] == "OtherBow" && (string)r[3] == "Différent"), "explicit difference");
+    try { ExplorerData.CompareRows(first, second, "ID", "9999"); throw new Exception("missing match accepted"); }
+    catch (InvalidDataException) { checks++; }
     string bad = Path.Combine(client, "Bad.shn"); File.WriteAllBytes(bad, [1,2,3]);
     Check(!LocalIndex.Import(index, bad, "Client", "NA2016").Success, "invalid source");
     Check(LocalIndex.Tables(index).Count == 2, "failed source not imported");

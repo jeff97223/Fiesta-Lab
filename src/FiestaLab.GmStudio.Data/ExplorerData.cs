@@ -126,6 +126,49 @@ public static class ExplorerData
         exact ? value.Equals(query, StringComparison.OrdinalIgnoreCase) :
         value.Contains(query, StringComparison.OrdinalIgnoreCase);
 
+
+    public static DataTable CompareRows(DataTable left, DataTable right, string key, string value)
+    {
+        static DataRow Unique(DataTable table, string key, string value)
+        {
+            var cols = table.Columns.Cast<DataColumn>().Where(c => OriginalName(c).Equals(key, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (cols.Length != 1) throw new InvalidDataException($"{table.TableName}: clé {key} absente ou ambiguë.");
+            var matches = table.Rows.Cast<DataRow>().Where(r => r[cols[0]] is not DBNull &&
+                Display(r[cols[0]]).Equals(value, StringComparison.Ordinal)).Take(2).ToArray();
+            if (matches.Length != 1) throw new InvalidDataException($"{table.TableName}: {key}={value}, {(matches.Length == 0 ? "aucune ligne" : "plusieurs lignes")}. Aucun rapprochement forcé.");
+            return matches[0];
+        }
+        var a = Unique(left, key, value);
+        var b = Unique(right, key, value);
+        var result = new DataTable("Comparaison");
+        result.Columns.Add("Champ"); result.Columns.Add("Source A"); result.Columns.Add("Source B"); result.Columns.Add("État");
+        // Compare only unambiguous original names; retain every ambiguous or
+        // unnamed field as a separate source-only entry, never assume alignment.
+        var lc = left.Columns.Cast<DataColumn>().ToArray();
+        var rc = right.Columns.Cast<DataColumn>().ToArray();
+        var used = new HashSet<DataColumn>();
+        static string Show(object obj) => obj is DBNull ? "(NULL)" : Display(obj);
+        static bool Equal(object a, object b) =>
+            a is DBNull || b is DBNull ? a is DBNull && b is DBNull :
+            a is byte[] ba && b is byte[] bb ? ba.AsSpan().SequenceEqual(bb) :
+            a is string sa && b is string sb ? sa == sb :
+            a is string || b is string || a is byte[] || b is byte[] ? false : Display(a) == Display(b);
+        foreach (var col in lc)
+        {
+            string name = OriginalName(col);
+            var matches = rc.Where(c => OriginalName(c) == name).ToArray();
+            if (!string.IsNullOrWhiteSpace(name) && lc.Count(c => OriginalName(c) == name) == 1 && matches.Length == 1)
+            {
+                var other = matches[0]; used.Add(other);
+                result.Rows.Add(name, Show(a[col]), Show(b[other]), Equal(a[col], b[other]) ? "Identique" : "Différent");
+            }
+            else result.Rows.Add(col.Caption, Show(a[col]), "(non rapproché)", "A uniquement / ambigu");
+        }
+        foreach (var col in rc.Where(c => !used.Contains(c)))
+            result.Rows.Add(col.Caption, "(non rapproché)", Show(b[col]), "B uniquement / ambigu");
+        return result;
+    }
+
     public static void ExportCsv(DataTable table, string path)
     {
         // Never allow an export to overwrite an existing original or catalogue.

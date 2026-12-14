@@ -26,6 +26,8 @@ internal sealed class MainForm : Form
 {
     private readonly string index = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FiestaLab", "GMStudio", "index.sqlite");
     private readonly ListBox tables = new() { Dock = DockStyle.Fill };
+    private readonly ComboBox theme = new() { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+    private IReadOnlyList<TableRef> allTables = [];
     private readonly DataGridView grid = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
@@ -65,6 +67,7 @@ internal sealed class MainForm : Form
         bar.Controls.AddRange([new Label { Text = "Côté", AutoSize = true, Margin = new(8, 8, 2, 0) }, side,
             version, charset]);
         AddButton("Rechercher partout", SearchAll);
+        AddButton("Comparer deux sources", CompareSources);
         AddButton("Exporter CSV", ExportCsv);
         AddButton("Copier ID", () => CopyField("ID"));
         AddButton("Copier InxName", () => CopyField("InxName"));
@@ -73,9 +76,12 @@ internal sealed class MainForm : Form
         var filter = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(6), WrapContents = true };
         filter.Controls.AddRange([search, column, exact]);
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1100, 650), SplitterDistance = 315, FixedPanel = FixedPanel.Panel1 };
-        split.Panel1.Controls.Add(tables); split.Panel2.Controls.Add(grid);
+        theme.Items.AddRange(["Toutes les tables", "Objets / équipements", "Monstres", "Compétences / effets", "PNJ / boutiques", "Cartes", "Quêtes", "Autres"]);
+        theme.SelectedIndex = 0;
+        split.Panel1.Controls.Add(tables); split.Panel1.Controls.Add(theme); split.Panel2.Controls.Add(grid);
         Controls.Add(split); Controls.Add(filter); Controls.Add(bar); Controls.Add(status);
         tables.DisplayMember = nameof(TableRef.Label);
+        theme.SelectedIndexChanged += (_, _) => { if (!busy) ApplyTheme(); };
         tables.SelectedIndexChanged += (_, _) => { if (!changing && !busy && tables.SelectedItem is TableRef t) LoadTable(t); };
         search.TextChanged += (_, _) => QueueFilter();
         column.SelectedIndexChanged += (_, _) => QueueFilter();
@@ -122,9 +128,25 @@ internal sealed class MainForm : Form
         try
         {
             tables.Items.Clear();
-            if (catalogue is not null) foreach (var t in ExplorerData.Tables(catalogue)) tables.Items.Add(t);
-            foreach (var t in LocalIndex.Tables(index)) tables.Items.Add(t);
+            allTables = (catalogue is null ? Array.Empty<TableRef>() : ExplorerData.Tables(catalogue)).Concat(LocalIndex.Tables(index)).ToArray();
+            foreach (var t in allTables.Where(MatchesTheme)) tables.Items.Add(t);
         }
+        finally { changing = false; }
+    }
+    private bool MatchesTheme(TableRef t)
+    {
+        string name = (t.Imported ? t.Label.Split('|')[0] : t.Name).Trim();
+        bool Starts(params string[] prefixes) => prefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        int group = Starts("Item", "Equip", "SetItem", "Weapon", "Armor", "Upgrade", "Produce") ? 1 :
+            Starts("Mob", "Monster") ? 2 : Starts("Skill", "ActiveSkill", "PassiveSkill", "AbState", "ActionEffect", "AreaSkill") ? 3 :
+            Starts("NPC", "Shop", "Store", "GB_") ? 4 : Starts("Map", "Field", "Instance", "Gate", "Portal") ? 5 :
+            Starts("Quest") ? 6 : 7;
+        return theme.SelectedIndex == 0 || theme.SelectedIndex == group;
+    }
+    private void ApplyTheme()
+    {
+        changing = true;
+        try { tables.Items.Clear(); foreach (var t in allTables.Where(MatchesTheme)) tables.Items.Add(t); }
         finally { changing = false; }
     }
     private async void LoadTable(TableRef t)
@@ -174,7 +196,7 @@ internal sealed class MainForm : Form
             return result;
         }, results =>
         {
-            ReloadTables();
+            directFile = null; ReloadTables();
             var log = new DataTable("Import");
             log.Columns.Add("Fichier"); log.Columns.Add("État"); log.Columns.Add("Détail");
             foreach (var x in results) log.Rows.Add(x.File, x.Success ? x.Existing ? "Déjà indexé" : "Importé" : "Erreur", x.Message);
@@ -186,7 +208,7 @@ internal sealed class MainForm : Form
         string query = search.Text.Trim();
         if (query.Length == 0) return;
         bool whole = exact.Checked;
-        var sources = tables.Items.Cast<TableRef>().ToArray();
+        var sources = allTables.ToArray();
         await RunWork(() =>
         {
             var results = new DataTable("Recherche globale");
@@ -216,16 +238,47 @@ internal sealed class MainForm : Form
                 catch (Exception ex) { results.Rows.Add(source.Label, "ERREUR", ex.Message, "", "", ""); }
             }
             return (results, false);
-        }, result => SetTable(result.Item1, result.Item2 ? "Recherche globale limitée à 5 000 résultats. Affiner la recherche." : "Recherche globale terminée."));
+        }, result => { directFile = null; SetTable(result.Item1, result.Item2 ? "Recherche globale limitée à 5 000 résultats. Affiner la recherche." : "Recherche globale terminée."); });
+    }
+    private async void CompareSources()
+    {
+        if (allTables.Count < 2) { status.Text = "Ouvrir ou importer au moins deux tables à comparer."; return; }
+        using var dlg = new Form { Text = "Comparer une ligne — clés exactes", Width = 740, Height = 290, StartPosition = FormStartPosition.CenterParent };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5, Padding = new(12) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var a = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = nameof(TableRef.Label) };
+        var b = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = nameof(TableRef.Label) };
+        a.Items.AddRange(allTables.Cast<object>().ToArray()); b.Items.AddRange(allTables.Cast<object>().ToArray());
+        a.SelectedIndex = tables.SelectedItem is TableRef selected ? Math.Max(0, a.Items.IndexOf(selected)) : 0;
+        b.SelectedIndex = a.SelectedIndex == 0 ? 1 : 0;
+        var key = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+        key.Items.AddRange(["ID", "InxName"]); key.SelectedIndex = 0;
+        var value = new TextBox { Dock = DockStyle.Fill, Text = Field("ID") };
+        key.SelectedIndexChanged += (_, _) => value.Text = Field(key.Text);
+        var ok = new Button { Text = "Comparer", DialogResult = DialogResult.OK, AutoSize = true };
+        layout.Controls.Add(new Label { Text = "Source A", AutoSize = true }, 0, 0); layout.Controls.Add(a, 1, 0);
+        layout.Controls.Add(new Label { Text = "Source B", AutoSize = true }, 0, 1); layout.Controls.Add(b, 1, 1);
+        layout.Controls.Add(new Label { Text = "Clé", AutoSize = true }, 0, 2); layout.Controls.Add(key, 1, 2);
+        layout.Controls.Add(new Label { Text = "Valeur exacte", AutoSize = true }, 0, 3); layout.Controls.Add(value, 1, 3);
+        layout.Controls.Add(ok, 1, 4); dlg.Controls.Add(layout); dlg.AcceptButton = ok;
+        if (dlg.ShowDialog(this) != DialogResult.OK || a.SelectedItem is not TableRef left || b.SelectedItem is not TableRef right) return;
+        string field = key.Text, input = value.Text;
+        if (left == right || input.Length == 0) { Error(new ArgumentException("Deux sources distinctes et une clé sont nécessaires.")); return; }
+        await RunWork(() =>
+        {
+            using var l = ExplorerData.Load(left);
+            using var r = ExplorerData.Load(right);
+            return ExplorerData.CompareRows(l, r, field, input);
+        }, result => { directFile = null; SetTable(result, $"A : {left.Label} | B : {right.Label} | {field}={input}"); });
     }
     private async Task RunWork<T>(Func<T> work, Action<T> success)
     {
         if (busy) return;
-        busy = true; bar.Enabled = false; tables.Enabled = false; search.Enabled = false; column.Enabled = false; exact.Enabled = false; UseWaitCursor = true;
+        busy = true; bar.Enabled = false; tables.Enabled = false; theme.Enabled = false; search.Enabled = false; column.Enabled = false; exact.Enabled = false; UseWaitCursor = true;
         status.Text = "Chargement local…";
         try { var result = await Task.Run(work); if (!IsDisposed) success(result); }
         catch (Exception ex) { if (!IsDisposed) { status.Text = ex.Message; Error(ex); } }
-        finally { if (!IsDisposed) { busy = false; bar.Enabled = true; tables.Enabled = true; search.Enabled = true; column.Enabled = true; exact.Enabled = true; UseWaitCursor = false; } }
+        finally { if (!IsDisposed) { busy = false; bar.Enabled = true; tables.Enabled = true; theme.Enabled = true; search.Enabled = true; column.Enabled = true; exact.Enabled = true; UseWaitCursor = false; } }
     }
     private string details = "";
     private void SetTable(DataTable table, string description)
