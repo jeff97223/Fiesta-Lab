@@ -618,6 +618,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                             ZoneAbnormalStateCodec.RemainingMilliseconds(mob.PoisonRemainingTicks),poison.Strength));
                     }
                 }
+                if(old.ArmourBreak!=mob.ArmourBreak)
+                {
+                    if(old.ArmourBreak is {} oldArmour&&(mob.ArmourBreak is null||mob.ArmourBreak.Value.StateIndex!=oldArmour.StateIndex))
+                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,oldArmour.StateIndex));
+                    if(mob.ArmourBreak is {} armour)
+                    {
+                        packets.Add(ZoneAbnormalStateCodec.Set(handle,armour.StateIndex));
+                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,armour.StateIndex,
+                            ZoneAbnormalStateCodec.RemainingMilliseconds(mob.ArmourBreakRemainingTicks),armour.Strength));
+                    }
+                }
                 if (old.Position != mob.Position)
                 {
                     bool running = motion is not null && motion.TryGetValue(mob.RuntimeId,out var entry) &&

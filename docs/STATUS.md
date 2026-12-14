@@ -39,7 +39,9 @@
 
 - P1-22a : FireBolt ordinaire 6040–6042 (niveaux 5/11/17), branche magique mono-cible existante, valeurs SHN et prérequis conservés. Aucun ajout aux compétences de départ ; tests avec deux vrais parchemins, reconnexion, impact et SP/cooldown. 529 World confirmés par [CI 49406665012](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49406665012) (Core, Network, World success) ; client réel non validé. Les débuffs guerrier SeverBone/RedSlash ont une portée SHN 0, à résoudre par la voie native de mêlée avant leur activation.
 
-- P1-22b : résolution native de la portée des compétences mono-cible sur monstres, via MobInfo.AbsoluteSize, marge minimale 50 ou 10 % et tolérance 25 % plafonnée à 60. Portée SHN conservée brute ; données historiques sans taille : ancien comportement positif, refus pour zéro. Contrôle au début et à la réservation du lancement, pas de nouveau contrôle à l'impact. 534 World attendus ; CI-full demandée. Débuffs guerrier pas encore activés.
+- P1-22b : résolution native de la portée des compétences mono-cible sur monstres, via MobInfo.AbsoluteSize, marge minimale 50 ou 10 % et tolérance 25 % plafonnée à 60. Portée SHN conservée brute ; données historiques sans taille : ancien comportement positif, refus pour zéro. Contrôle au début et à la réservation du lancement, pas de nouveau contrôle à l'impact. 534 World attendus ; [CI 49411064021](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49411064021) success. Débuffs guerrier pas encore activés à ce lot.
+
+- P1-22c : Fatal Slash RedSlash01/02 (40/41), premiers rangs guerrier 7/17, action native 73 réduction AC de 8/17, durée non renforcée 20 s, état 1, résistance SubDispelIndex4. Etat partagé, projection dégâts physiques normaux/compétences, visibilité et retrait; garde DemandType/TwoHand pour cette famille seulement. 540 World attendus, CI-full demandée. Bone Slicer et empowerment non raccordés; client réel non validé.
 
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.

@@ -392,3 +392,5 @@ P1-21d | full | 2026-12-14 | native DOT floor/reward boundary and equal-strength
 P1-22a | full | 2026-12-14 | ordinary mage FireBolt ranks and native scroll acquisition
 
 P1-22b | full | 2026-12-14 | native object skill range and MobInfo absolute size
+
+P1-22c | full | 2026-12-14 | ordinary Fatal Slash shared armour reduction

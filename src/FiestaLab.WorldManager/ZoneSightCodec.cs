@@ -116,6 +116,13 @@ public static class ZoneSightCodec
                 packets.Add(ZoneAbnormalStateCodec.Brief(handle,bleed.StateIndex,
                     ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].BleedRemainingTicks),bleed.Strength));
             }
+            if(mobs[i].ArmourBreak is {} armour)
+            {
+                ushort handle=entries[i].Handle;
+                packets.Add(ZoneAbnormalStateCodec.Set(handle,armour.StateIndex));
+                packets.Add(ZoneAbnormalStateCodec.Brief(handle,armour.StateIndex,
+                    ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].ArmourBreakRemainingTicks),armour.Strength));
+            }
             if(mobs[i].Poison is {} poison)
             {
                 ushort handle=entries[i].Handle;

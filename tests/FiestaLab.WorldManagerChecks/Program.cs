@@ -1573,6 +1573,90 @@ try
         MobBleedSkillEffect.Resolve(iceStates,"StaPoisonShot",1,1000) is null&&
         MobBleedSkillEffect.Resolve(iceStates,"StaPuryImpactStun",17,1000) is {DamagePerTick:685,DurationTenths:300},
         "native base archer poison is PuryImpact, not the advanced PoisonShot internal family");
+    var red1=combatSkillCatalog.Find(40);
+    var red2=combatSkillCatalog.Find(41);
+    Check(red1 is {IndexName:"RedSlash01",IsPhysical:true,DemandLevel:7,Range:0,Sp:11,
+        Minimum:29,Maximum:35,CooldownMs:15000,ArmourBreak:{StateId:1,StateIndex:1,
+        SubDispelIndex:4,Strength:1,Reduction:8,DurationTenths:200}}&&
+        red2 is {IndexName:"RedSlash02",DemandLevel:17,PrerequisiteName:"RedSlash01",ArmourBreak:{Strength:2,Reduction:17}}&&
+        combatSkillCatalog.Find(42) is null&&!combatSkillCatalog.CanUse(red1,1,6)&&
+        combatSkillCatalog.CanUse(red1,1,7)&&!combatSkillCatalog.CanUse(red1,16,7)&&
+        combatSkillCatalog.CanUseReviewedWeapon(red1,250),
+        "native ordinary Fatal Slash ranks preserve zero range, state, weapon and class gates");
+    var broken=ActiveMobArmourBreak.Apply(null,red1!.ArmourBreak!,10)!.Value;
+    var upgraded=ActiveMobArmourBreak.Apply(broken,red2!.ArmourBreak!,20)!.Value;
+    var armourBasis=new PhysicalDefenseProfile(7,5,120);
+    Check(broken is {Reduction:8,StartedAt:10,ExpiresAt:210}&&broken.Project(armourBasis).Armour==112&&
+        upgraded.Project(armourBasis).Armour==103&&armourBasis.Armour==120&&
+        upgraded.Project(armourBasis with {Armour=2}).Armour==0&&
+        ActiveMobArmourBreak.Apply(upgraded,red1.ArmourBreak!,21) is null&&
+        ActiveMobArmourBreak.Apply(upgraded,red2.ArmourBreak!,22) is {ExpiresAt:222}&&
+        ActiveMobArmourBreak.Apply(upgraded,red1.ArmourBreak!,220) is {Reduction:8},
+        "flat AC break is non-mutating, floors safely, rejects weaker refresh and expires exactly");
+    var armourInfo=Info(0,"ArmourFixture",100000);armourInfo["Level"]=7u;armourInfo["AbsoluteSize"]=1000u;
+    var armourServer=Server(0,"ArmourFixture",5,120,0);armourServer["ResIndex"]="FixtureResistance";
+    var armourMobs=MobCatalog.FromTables(Make("MobInfo",[..ic,"AbsoluteSize"],armourInfo),
+        Table("MobInfoServer",[Text(),..sc.Select(Num),Col("ResIndex",9,32)],armourServer),resistanceProfiles);
+    var armourWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"ArmourFixture")),armourMobs);
+    var armourDraws=new Queue<int>(new[]{0,999});
+    CatalogCombatMap? armourMap=null;
+    var armourWorld=new CatalogCombatWorld(id=>{
+        var m=new CatalogCombatMap(id,64,armourMobs,armourWeapons,new ToggleNavigation(),(_,_,_)=>true,
+            _=>new PlayerAttackRules(50,5,1000),_=>new(7,100,300,300),_=>new(7,5,120),
+            (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),500,
+            physicalRoll:()=>0,mobSkillStatusRoll:()=>armourDraws.Dequeue());
+        m.Spawn(1,"ArmourFixture",new(0,0));armourMap=m;return m;
+    });
+    armourWorld.Register(1);
+    var armourRoot=Path.Combine(root,"fatal-slash");
+    var armourStore=new JsonCombatCharacterStore(armourRoot);
+    var armourRoster=new AccountCharacterRoster(armourRoot,armourWorld,armourStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var armourStats=classCatalog.Find(1,7)??throw new InvalidDataException("Missing level 7 fighter");
+    var armourKit=fighterKit??throw new InvalidDataException("Missing fighter kit");
+    if(armourRoster.Create(987,1,0,307,"SlashFighter",1,new(80,0),armourStats.MaxHp,basicAppearance,armourKit)!=Outcome.Ok||
+        armourRoster.Create(988,1,0,308,"SlashObserver",1,new(10,0),armourStats.MaxHp,basicAppearance,armourKit)!=Outcome.Ok)
+        throw new InvalidDataException("Missing Fatal Slash characters");
+    var armourScroll=itemCatalog.FindByIndex("RedSlash01")??throw new InvalidDataException("Missing Fatal Slash scroll");
+    var armourSaved=armourStore.Load(307)!;
+    armourStore.Save(armourSaved with {Level=7,Experience=xpBands.At(7).PreviousExperience,
+        Hp=armourStats.MaxHp,MaxHp=armourStats.MaxHp,Spirit=new CharacterSpirit(armourStats.MaxSp,armourStats.MaxSp),
+        Inventory=new CharacterInventory(armourSaved.Inventory!.Cells.Append(new CharacterItemCell(9,20,armourScroll.Id,1)).ToArray())});
+    if(armourRoster.Connect(987,1,0,307,out var armourEntry)!=Outcome.Ok||armourEntry is null||
+        armourRoster.Connect(988,1,0,308,out var armourObserverEntry)!=Outcome.Ok||armourObserverEntry is null)
+        throw new InvalidDataException("Missing Fatal Slash routes");
+    var armourRoute=armourEntry.Value;
+    var armourObserverRoute=armourObserverEntry.Value;
+    int armourSp=armourRoster.CaptureOwned(987,1,armourRoute)!.Value.Spirit!.Value.Current;
+    var plainHit=armourRoster.AttackOwned(988,1,armourObserverRoute,1,0);
+    Check(plainHit.Hit is {AppliedDamage:>0}&&
+        armourRoster.CastOwnedSkill(987,1,armourRoute,40,1,0).Outcome==Outcome.Invalid&&
+        armourRoster.LearnOwnedSkillScroll(987,1,armourRoute,20,itemCatalog,out var learnedSlash)==Outcome.Ok&&learnedSlash==40,
+        "actual Fatal Slash scroll unlocks the ordinary fighter melee skill");
+    var slashResult=armourRoster.CastOwnedSkill(987,1,armourRoute,40,1,1);
+    int slashTick=1;
+    for(int tick=2;tick<=15&&slashResult.Outcome==Outcome.Ok&&slashResult.Hit is null;tick++)
+    {
+        if(armourRoster.CompleteOwnedSkill(987,1,armourRoute,tick) is {} completion)slashResult=completion;
+        slashTick=tick;
+    }
+    var slashVisible=armourRoster.CaptureOwnedVisibleMobs(988,1,armourObserverRoute,1000)!.Single();
+    Check(slashResult is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Applied}}&&
+        armourDraws.Count==0&&slashVisible.ArmourBreak is {Reduction:8}&&
+        armourRoster.CaptureOwned(987,1,armourRoute)!.Value.Spirit!.Value.Current==armourSp-11,
+        "native melee range and resistance-gated AC debuff resolve on the shared mob");
+    int duringTick=Math.Max(slashTick+1,5);
+    var boostedHit=armourRoster.AttackOwned(988,1,armourObserverRoute,1,duringTick);
+    var restoredHit=armourRoster.AttackOwned(988,1,armourObserverRoute,1,(int)slashVisible.ArmourBreak!.Value.ExpiresAt);
+    Check(boostedHit.Hit is {} boosted&&plainHit.Hit is {} baseline&&boosted.AppliedDamage>baseline.AppliedDamage&&
+        restoredHit.Hit?.AppliedDamage==baseline.AppliedDamage&&
+        armourMap!.Definition(1).Armour==120&&
+        armourRoster.CaptureOwnedVisibleMobs(988,1,armourObserverRoute,1000)!.Single().ArmourBreak is null,
+        "another player benefits from shared AC reduction until the exact deadline, not after");
+    var slashWire=ZoneSightCodec.EncodeMobs(new[]{slashVisible},armourObserverRoute.Identity.Handle,_=>(ushort)99);
+    Check(slashWire.Any(p=>p.Opcode==0x2427&&BinaryPrimitives.ReadInt32LittleEndian(p.Payload.Span[2..])==1)&&
+        slashWire.Any(p=>p.Opcode==0x1C18&&BinaryPrimitives.ReadInt32LittleEndian(p.Payload.Span[2..])==1),
+        "late sight projects the native RedSlash bit and brief state");
     var bleedProfile=bone!.Bleed!;
     var dotState=new MobBleedState();
     var dotCaster=new TargetIdentity(771,1);
@@ -3883,7 +3967,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=534) throw new Exception("Unexpected check count");
+if(count!=540) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
