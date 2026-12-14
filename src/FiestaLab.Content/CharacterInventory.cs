@@ -127,7 +127,39 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         return Outcome.Ok;
     }
 
-    // Ordinary loot remains a separate path; purchase merging is not a loot-policy change.
+    // Zone.c so_ply_PickupItem 244787–244846: try the first identical
+    // stack that fits the entire ground lot, otherwise take one free cell.
+    // Only the already-supported plain byte-lot classes are merged here.
+    // Keep this plan shared by wire preflight and authoritative persistence.
+    public Outcome PlanLootPickup(MapItemReward item, InventoryItemDefinition definition, int capacity,
+        out CharacterInventory? next, out CharacterItemCell? acquired)
+    {
+        next=null; acquired=null;
+        if(!item.IsValid || item.ItemId!=definition.Id || capacity is <1 or >1024)
+            return Outcome.Invalid;
+        if(definition.ItemClass is 0 or 14)
+        {
+            if(!PlainMerchantItem.IsStack(definition) || item.Lot>definition.MaxLot.GetValueOrDefault())
+                return Outcome.Invalid;
+            int maximum=definition.MaxLot.GetValueOrDefault();
+            var existing=Cells.Where(c=>c.Box==9 && c.Slot<capacity && c.ItemId==item.ItemId &&
+                c.Lot>0 && c.Lot<=maximum-item.Lot).OrderBy(c=>c.Slot).FirstOrDefault();
+            if(existing is not null)
+            {
+                var merged=existing with {Lot=existing.Lot+item.Lot};
+                next=new CharacterInventory(Cells.Select(c=>c==existing?merged:c).ToArray()).Copy();
+                acquired=merged;
+                return Outcome.Ok;
+            }
+        }
+        next=AddDrop(item,capacity);
+        if(next is null)return Outcome.Full;
+        acquired=next.Cells.Single(c=>!Cells.Any(old=>old.Box==c.Box&&old.Slot==c.Slot));
+        return Outcome.Ok;
+    }
+
+    // Allocate a new cell only; the merchant and pickup paths choose their
+    // own merge policy before using this primitive. GM grants are unchanged.
     internal CharacterInventory? AddDrop(MapItemReward item, int bagCapacity)
     {
         if (!item.IsValid || bagCapacity is < 1 or > 1024) return null;

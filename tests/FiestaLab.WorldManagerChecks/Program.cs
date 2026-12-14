@@ -1866,6 +1866,25 @@ try
         ordinarySession.TryHandleMerchantPurchase(BuyOrdinary(stackDef.Id,uint.MaxValue),merchantSettings,scrollSettings,out var tooMany) &&
         tooMany.Single().Payload.Span.SequenceEqual(new byte[]{11,2}) && shopStore.Load(102)!.Money==afterStackBuy,
         "full inventory permits fitting merge only; unaffordable oversized request has no mutation");
+    // P1-16: original HP potion stack (MaxLot 50). The first fitting
+    // stack wins even in a full bag, never a partial pickup.
+    var pickupStackDef=itemCatalog.Find(3500)!;
+    var pickupPlanBag=new CharacterInventory(new[]{new CharacterItemCell(9,0,3500,49),
+        new CharacterItemCell(9,1,3500,47),new CharacterItemCell(9,2,3500,1)});
+    var pickupLot=new MapItemReward(3500,2);
+    Check(pickupPlanBag.PlanLootPickup(pickupLot,pickupStackDef,3,out var pickupMerged,out var pickupCell)==Outcome.Ok &&
+        pickupCell is {Slot:1,Lot:49} && pickupMerged!.Cells.Count==3 &&
+        pickupMerged.Cells.Single(c=>c.Slot==0).Lot==49 && pickupMerged.Cells.Single(c=>c.Slot==2).Lot==1 &&
+        pickupPlanBag.Cells.Single(c=>c.Slot==1).Lot==47,
+        "pickup selects first fitting stack in full bag without altering input or later stacks");
+    var pickupNoFit=new CharacterInventory(new[]{new CharacterItemCell(9,0,3500,49)});
+    Check(pickupNoFit.PlanLootPickup(pickupLot,pickupStackDef,1,out var pickupRejected,out _)==Outcome.Full &&
+        pickupRejected is null && pickupNoFit.Cells.Single().Lot==49 &&
+        pickupNoFit.PlanLootPickup(pickupLot,pickupStackDef,2,out var pickupNew,out var pickupNewCell)==Outcome.Ok &&
+        pickupNewCell is {Slot:1,Lot:2} && pickupNew!.Cells.Single(c=>c.Slot==0).Lot==49 &&
+        pickupNoFit.PlanLootPickup(new MapItemReward(3500,51),pickupStackDef,2,out _,out _)==Outcome.Invalid &&
+        pickupNoFit.PlanLootPickup(new MapItemReward(3501,2),pickupStackDef,2,out _,out _)==Outcome.Invalid,
+        "pickup never partially merges or exceeds original MaxLot; fallback creates one cell");
     // P1-14: use the real catalogue MaxLot and plain item layout, independent
     // of the shop transaction. Never manufacture a new total quantity.
     int nativeMax=stackDef.MaxLot!.Value;
@@ -2425,6 +2444,50 @@ try
     Check(lethalMageSession.Close()==Outcome.Ok && lethalMageStore.Load(94) is {Level:2,Experience:17} savedLoot &&
           savedLoot.Inventory!.Cells.Count(c=>c.ItemId==3500 && c.Box==9 && c.Slot==1 && c.Lot==2)==1,
           "real item lot and earned level persist after session close");
+    // Independent controlled combat/drop scenario: bag is full, an actual
+    // matching potion drop fits, and the persisted delta carries the new total.
+    var pickupMergeRoot=Path.Combine(root,"pickup-merge");
+    var pickupMergeWorld=SpellWorld(1,new MapItemReward(3500,2));
+    var pickupMergeStore=new JsonCombatCharacterStore(pickupMergeRoot);
+    var pickupMergeRoster=new AccountCharacterRoster(pickupMergeRoot,pickupMergeWorld,pickupMergeStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    if(pickupMergeRoster.Create(960,1,0,160,"MergeMage",1,new(10,0),42,mageAppearance,mageKit)!=Outcome.Ok)
+        throw new Exception("Missing pickup merge fixture");
+    var pickupMergeBefore=pickupMergeStore.Load(160)!;
+    pickupMergeStore.Save(pickupMergeBefore with {Inventory=new CharacterInventory(
+        pickupMergeBefore.Inventory!.Cells.Append(new CharacterItemCell(9,1,3500,47)).ToArray())});
+    var pickupMergeManager=new WorldSessions(transfers,pickupMergeRoster,1);
+    var pickupMergeSession=pickupMergeManager.Open(transfers.Issue(new WorldTransferIdentity(960,"mergemage",1)),"mergemage")!;
+    if(pickupMergeSession.Select(0,out var pickupMergeRoute)!=Outcome.Ok)
+        throw new Exception("Missing pickup merge route");
+    _=pickupMergeSession.PrepareZoneLoadAck();
+    if(!pickupMergeSession.MarkZoneLoadSent(pickupMergeRoute!.Value)||!pickupMergeSession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing pickup merge load");
+    _=pickupMergeSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
+    Check(pickupMergeSession.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out _) &&
+        pickupMergeSession.TickObjectSkill(3).Single().Opcode==0x2457 &&
+        pickupMergeSession.TickObjectSkill(4).Any(p=>p.Opcode==0x2452) &&
+        pickupMergeWorld.Health(1,1).Hp==0,"pickup merge fixture kills actual monster");
+    var pickupMergeDrop=pickupMergeSession.SyncItemSight(1000).Single(p=>p.Opcode==0x1C0B);
+    var pickupMergeReq=new FiestaLibReloaded.Networking.FiestaPacket(0x3009,pickupMergeDrop.Payload.Span.Slice(1,2).ToArray());
+    var pickupFullSettings=lootSettings with {BagCapacity=2};
+    Check(pickupMergeSession.TryHandlePickupCommand(pickupMergeReq,pickupFullSettings with {Attributes=_=>null},1000,out var pickupUnencodable) &&
+        pickupUnencodable.Single().Payload.Span.SequenceEqual(Convert.FromHexString("FFFF000000004303FFFF")) &&
+        pickupMergeStore.Load(160)!.Inventory!.Cells.Single(c=>c.Box==9&&c.Slot==1).Lot==47 &&
+        pickupMergeSession.SyncItemSight(1000).Count==0,
+        "unencodable merged delta refuses without persisting or consuming ground drop");
+    Check(pickupMergeSession.TryHandlePickupCommand(pickupMergeReq,pickupFullSettings,1000,out var pickupMergePackets) &&
+        pickupMergePackets.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1805,0x300A}) &&
+        pickupMergePackets[0].Payload.Span.SequenceEqual(Convert.FromHexString("01240124AC0D31")) &&
+        pickupMergePackets[2].Payload.Span.SequenceEqual(Convert.FromHexString("AC0D020000004103FFFF")) &&
+        pickupMergeStore.Load(160)!.Inventory!.Cells.Count(c=>c.Box==9)==2 &&
+        pickupMergeStore.Load(160)!.Inventory!.Cells.Single(c=>c.Box==9&&c.Slot==1).Lot==49,
+        "full bag pickup sends merged total but acknowledges actual ground lot and saves before reply");
+    Check(pickupMergeSession.TryHandlePickupCommand(pickupMergeReq,pickupFullSettings,1000,out var pickupMergeReplay) &&
+        pickupMergeReplay.Single().Payload.Span[6]==0x4B &&
+        pickupMergeSession.Close()==Outcome.Ok &&
+        pickupMergeStore.Load(160)!.Inventory!.Cells.Single(c=>c.Box==9&&c.Slot==1).Lot==49,
+        "merged pickup cannot be duplicated by replay and survives close");
     var repeatedSight=initialSession.BuildInitialSight(10000,_=>"RouN",npcCatalog,mobs);
     Check(typed[0].Payload.Span.SequenceEqual(repeatedSight[0].Payload.Span),
           "same map entity IDs retain their handles");

@@ -977,9 +977,10 @@ public sealed class CatalogCombatWorld
         if (bagCapacity is < 1 or > 1024) return Outcome.Invalid;
         return loaded[route.MapId].TryLootItem(dropId, route.Identity, range, item =>
         {
-            if (catalog.Find(item.ItemId) is null || !item.IsValid) return Outcome.Invalid;
-            var next = inventory.AddDrop(item, bagCapacity);
-            if (next is null) return Outcome.Full;
+            if (catalog.Find(item.ItemId) is not { } definition) return Outcome.Invalid;
+            var plan=inventory.PlanLootPickup(item,definition,bagCapacity,out var next,out _);
+            if(plan!=Outcome.Ok)return plan;
+            if(next is null)return Outcome.Invalid;
             save?.Invoke(CaptureSnapshot(route) with {Inventory=next});
             inventories[route.CharacterId] = next;
             return Outcome.Ok;

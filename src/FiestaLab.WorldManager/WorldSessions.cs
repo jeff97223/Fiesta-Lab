@@ -1263,18 +1263,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (!found.CanLoot(route.Identity)) return true;
             reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x343) });
             var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route);
-            if (settings.Catalog is not { } catalog || catalog.Find(item.ItemId) is null || inventory is null)
+            if (settings.Catalog is not { } catalog || catalog.Find(item.ItemId) is not { } definition || inventory is null)
                 return true;
-            var used = inventory.Cells.Where(c => c.Box == 9).Select(c => (int)c.Slot).ToHashSet();
-            int slot = Enumerable.Range(0, settings.BagCapacity).FirstOrDefault(i => !used.Contains(i), -1);
-            if (slot < 0)
+            var plan=inventory.PlanLootPickup(item,definition,settings.BagCapacity,out _,out var acquired);
+            if (plan==Outcome.Full)
             {
                 reply = Array.AsReadOnly(new[] { ZoneLootCodec.PickupAck(0x346) });
                 return true;
             }
-            var address = new ZoneItemAddress(9, (ushort)slot);
-            var delta = ZoneInventoryCodec.Cell(address, address,
-                new CharacterItemCell(9, (ushort)slot, item.ItemId, item.Lot), settings.Attributes);
+            if(plan!=Outcome.Ok || acquired is null)return true;
+            var address = new ZoneItemAddress(9, acquired.Slot);
+            var delta = ZoneInventoryCodec.Cell(address, address, acquired, settings.Attributes);
             if (delta is null) return true;
             // The serial domain rechecks current owner, life, range, line of sight,
             // catalog and capacity, then transfers the real lot exactly once.
