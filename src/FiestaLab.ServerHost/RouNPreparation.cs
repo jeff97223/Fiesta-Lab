@@ -162,7 +162,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var portals = new ZonePortalSettings(data.Npcs,data.Mobs,runtime.Settings.ResolveMapName,
             runtime.Settings.ResolveMapId,(a,b)=>a!=b && world.IsRegistered(a) && world.IsRegistered(b),Access,
             RevivePoint: id=>data.Fields.OrdinaryRevivePoint(id) is { } p && world.IsRegistered(p.MapId) ? p : null,
-            Merchants: NpcMerchantCatalog.Load(Path.Combine(root,"NPCItemList"),data.Npcs.Npcs,itemsCatalog));
+            Merchants: NpcMerchantCatalog.Load(Path.Combine(root,"NPCItemList"),data.Npcs.Npcs,itemsCatalog),
+            CanUseSoulStones:id=>data.Fields.Ordinary.Any(f=>f.RuntimeId==id && f.AllowsSoulStone));
         return new(runtime,town,nav,population) { ForestMapId=forest,Portals=portals,PlacementReports=reports };
     }
 }

@@ -156,6 +156,13 @@ public static class ZoneGameplayTransport
                             if (accepted)
                                 packetDiagnostic?.Invoke("ZoneGameplay: event=RewardInventoryPageSent; count=0");
                             break;
+                        case 0x5007:
+                        case 0x5009:
+                            int stoneNow=serverNowTenths();
+                            if(stoneNow<0 || stoneNow<lastTick)
+                                throw new InvalidOperationException("Invalid trusted gameplay clock.");
+                            accepted=session.TryHandleSoulStoneUse(packet,portalSettings,stoneNow,out reply);
+                            break;
                         case 0x5001:
                         case 0x5002:
                             accepted=session.TryHandleSoulStonePurchase(packet,out reply);
@@ -309,6 +316,8 @@ public static class ZoneGameplayTransport
                         if(inventorySettings is not null)
                             foreach(var response in session.TickSkillScroll(inventorySettings,now))
                                 await zone.WritePacketAsync(response,token);
+                        foreach(var response in session.TickSoulStoneUse(portalSettings,now))
+                            await zone.WritePacketAsync(response,token);
                         foreach(var response in session.TickObjectSkill(now))
                             await zone.WritePacketAsync(response,token);
                         _ = session.TickNormalAttack(sightRadius, now,

@@ -39,6 +39,11 @@ public static class ZoneSoulStoneCodec
         return true;
     }
 
+    public static FiestaPacket UseFailure()=>new(0x5006,Array.Empty<byte>());
+    public static FiestaPacket UseSuccess(bool hp)=>new(hp?(ushort)0x5008:(ushort)0x500A,Array.Empty<byte>());
+    public static FiestaPacket SomeoneUse(bool hp,ushort handle)=>
+        ZoneInventoryCodec.Ack(hp?(ushort)0x500B:(ushort)0x500C,handle);
+
     public static bool TryReadUse(FiestaPacket packet,out bool hp)
     {
         hp=packet.Opcode==0x5007;

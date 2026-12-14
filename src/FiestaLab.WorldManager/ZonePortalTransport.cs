@@ -15,7 +15,8 @@ public sealed record ZonePortalSettings(
     Func<int, PortalAccessProfile?> Access,
     CrossZoneSettings? CrossZone = null,
     Func<int,(int MapId,PursuitPoint Position)?>? RevivePoint = null,
-    NpcMerchantCatalog? Merchants = null);
+    NpcMerchantCatalog? Merchants = null,
+    Func<int,bool>? CanUseSoulStones = null);
 
 // The provider must independently authenticate and authorize the replacement peer for
 // the exact account/session and destination route. No address-only or checksum-only fallback.

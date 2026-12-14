@@ -282,3 +282,5 @@ P1-10c1 | full | 2026-12-13 | original soulstone parameters persistence and code
 P1-10c1-fix | full | 2026-12-13 | explicit non-null original starter fixture
 
 P1-10c2 | full | 2026-12-13 | native soulstone shop and atomic purchase
+
+P1-10c3 | full | 2026-12-13 | native soulstone use independent cooldowns and reservation

@@ -63,6 +63,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private sealed record PendingScroll(byte Slot,ushort ItemId,ushort? SkillId,long Due);
         private PendingScroll? pendingScroll;
         private long nextScrollUseTick;
+        private sealed record ReservedStone(CombatRoute Route,long Due);
+        private ReservedStone? reservedHpStone,reservedSpStone;
         private byte stance = 1;
         private byte attackSequence, damageIndex;
         private ushort targetHpOrder, skillSequence;
@@ -575,6 +577,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 owner.Roster.CaptureOwned(AccountId,WorldNumber,route)?.State.Hp!=0)
                 return Array.Empty<FiestaPacket>();
             deathMenuSent=true;
+            reservedHpStone=reservedSpStone=null;
             normalAttackActive=false;
             selectedTarget=null;
             stance=3;
@@ -750,6 +753,65 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             reply=new[]{ZoneMerchantCodec.Balance(money),ZoneSoulStoneCodec.PurchaseSuccess(hp,(ushort)(hp?stock.Hp:stock.Sp)),
                 ZoneInventoryCodec.Ack(0x3004,0x201)};
             return true;
+        }
+
+        // Native HP/SP cooldowns are independent. The last 20 of 70 ticks
+        // accept one reservation; early retries are silently ignored.
+        public bool TryHandleSoulStoneUse(FiestaPacket packet,ZonePortalSettings? settings,int now,
+            out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                !ZoneSoulStoneCodec.TryReadUse(packet,out bool hp)) return false;
+            if(settings?.CanUseSoulStones?.Invoke(route.MapId)!=true)
+            {reply=new[]{ZoneSoulStoneCodec.UseFailure()};return true;}
+            var result=owner.Roster.CheckOwnedSoulStoneUse(AccountId,WorldNumber,route,hp,now,out long due);
+            if(result==Outcome.Cooldown)
+            {
+                if(due-now<=SoulStoneCooldowns.ReservationWindow)
+                {
+                    if(hp) reservedHpStone=new(route,due);
+                    else reservedSpStone=new(route,due);
+                }
+                return true;
+            }
+            if(hp) reservedHpStone=null; else reservedSpStone=null;
+            reply=result==Outcome.Ok?CompleteSoulStoneUse(route,hp,now):new[]{ZoneSoulStoneCodec.UseFailure()};
+            return true;
+        }
+
+        public IReadOnlyList<FiestaPacket> TickSoulStoneUse(ZonePortalSettings? settings,int now)
+        {
+            var packets=new List<FiestaPacket>();
+            foreach(bool hp in new[]{true,false})
+            {
+                var reservation=hp?reservedHpStone:reservedSpStone;
+                if(reservation is null || now<reservation.Due) continue;
+                if(hp) reservedHpStone=null; else reservedSpStone=null;
+                if(!IsZoneLoaded || selected!=reservation.Route ||
+                    settings?.CanUseSoulStones?.Invoke(reservation.Route.MapId)!=true) continue;
+                // Recheck actual living state and missing resource on execution.
+                if(owner.Roster.CheckOwnedSoulStoneUse(AccountId,WorldNumber,reservation.Route,hp,now,out _)==Outcome.Ok)
+                    packets.AddRange(CompleteSoulStoneUse(reservation.Route,hp,now));
+            }
+            return packets.AsReadOnly();
+        }
+
+        private IReadOnlyList<FiestaPacket> CompleteSoulStoneUse(CombatRoute route,bool hp,int now)
+        {
+            if(owner.Roster.UseOwnedSoulStone(AccountId,WorldNumber,route,hp,now)!=Outcome.Ok)
+                return new[]{ZoneSoulStoneCodec.UseFailure()};
+            var after=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            if(after is not {Spirit:{ } spirit} state)
+                throw new InvalidOperationException("Soulstone recovery invariant broken");
+            FiestaPacket resource;
+            if(hp)
+            {
+                playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                resource=ZoneMobMotionCodec.Health(state.State.Hp,playerHpOrder);
+            }
+            else resource=ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current);
+            return new[]{ZoneSoulStoneCodec.SomeoneUse(hp,route.Identity.Handle),ZoneSoulStoneCodec.UseSuccess(hp),resource};
         }
 
         // Resolve prices and item identity from the server-owned catalogue.
@@ -1453,6 +1515,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private void ResetZoneLoad()
         {
             CloseMerchant();
+            reservedHpStone=reservedSpStone=null;
             pendingScroll=null;
             pendingSkillRequest=null;
             preparedLoad = null;

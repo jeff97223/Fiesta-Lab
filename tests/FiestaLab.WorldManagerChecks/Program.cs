@@ -1788,6 +1788,59 @@ try
         shopRoster.CaptureOwned(942,1,resumedStoneRoute) is {Money:1,SoulStones:{Hp:3,Sp:2}} &&
         shopRoster.Disconnect(942,1,resumedStoneRoute)==Outcome.Ok,
         "closed soulstone shop cannot buy; stock and wallet survive reconnect");
+    // Continue the bought-stone fixture with explicit injured HP/SP.
+    var beforeStoneUse=shopStore.Load(114)!;
+    shopStore.Save(beforeStoneUse with {Hp=1,Spirit=new CharacterSpirit(1,10)});
+    var stoneUser=shopManager.Open(transfers.Issue(new WorldTransferIdentity(942,"stonefighter",1)),"stonefighter")
+        ?? throw new Exception("Missing stone user");
+    var stoneUseReservation=stoneUser.PrepareZoneEntry(0) ?? throw new Exception("Missing stone use reservation");
+    if(stoneUser.RedeemZoneEntry(stoneUseReservation,1,out var stoneUseRoute)!=Outcome.Ok || stoneUseRoute is null)
+        throw new Exception("Missing stone use route");
+    _=stoneUser.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    if(!stoneUser.MarkZoneLoadSent(stoneUseRoute.Value) || !stoneUser.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing stone use load");
+    var stoneUseSettings=merchantSettings with {CanUseSoulStones=_=>true};
+    var useHpStone=new FiestaLibReloaded.Networking.FiestaPacket(0x5007,Array.Empty<byte>());
+    var useSpStone=new FiestaLibReloaded.Networking.FiestaPacket(0x5009,Array.Empty<byte>());
+    Check(stoneUser.TryHandleSoulStoneUse(useHpStone,merchantSettings,100,out var forbiddenStone) &&
+        forbiddenStone.Single().Opcode==0x5006 && shopStore.Load(114)!.Hp==1 &&
+        shopRoster.UseOwnedSoulStone(999,1,stoneUseRoute.Value,true,100)!=Outcome.Ok,
+        "missing field permission and foreign ownership refuse stone use");
+    Check(stoneUser.TryHandleSoulStoneUse(useHpStone,stoneUseSettings,100,out var usedHpStone) &&
+        usedHpStone.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x500B,0x5008,0x240E}) &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(usedHpStone[2].Payload.Span)==37 &&
+        shopStore.Load(114) is {Hp:37,SoulStones:{Hp:2,Sp:2},StoneCooldowns:{Hp:70,Sp:0}},
+        "HP stone restores actual original 36 HP and persists stock plus independent cooldown");
+    Check(stoneUser.TryHandleSoulStoneUse(useSpStone,stoneUseSettings,100,out var usedSpStone) &&
+        usedSpStone.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x500C,0x500A,0x240F}) &&
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(usedSpStone[2].Payload.Span)==9 &&
+        shopStore.Load(114) is {Spirit:{Current:9},SoulStones:{Hp:2,Sp:1},StoneCooldowns:{Hp:70,Sp:70}},
+        "SP stone restores original 8 SP despite active HP cooldown");
+    Check(stoneUser.TryHandleSoulStoneUse(useHpStone,stoneUseSettings,149,out var earlyStone) &&
+        earlyStone.Count==0 && stoneUser.TickSoulStoneUse(stoneUseSettings,149).Count==0 &&
+        shopStore.Load(114)!.Hp==37,
+        "retry before native reservation window does not consume stock");
+    Check(stoneUser.TryHandleSoulStoneUse(useHpStone,stoneUseSettings,150,out var reservedStone) &&
+        reservedStone.Count==0 &&
+        stoneUser.TryHandleSoulStoneUse(useHpStone,stoneUseSettings,160,out var repeatedReservation) &&
+        repeatedReservation.Count==0 && stoneUser.TickSoulStoneUse(stoneUseSettings,169).Count==0,
+        "reservation is idempotent inside the native last 20 ticks");
+    var dueStone=stoneUser.TickSoulStoneUse(stoneUseSettings,170);
+    Check(dueStone.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x500B,0x5008,0x240E}) &&
+        stoneUser.TickSoulStoneUse(stoneUseSettings,170).Count==0 &&
+        shopStore.Load(114) is {Hp:52,SoulStones:{Hp:1,Sp:1},StoneCooldowns:{Hp:70,Sp:0}},
+        "reserved HP stone executes once at 70 ticks and caps HP at maximum");
+    Check(stoneUser.TryHandleSoulStoneUse(useHpStone,stoneUseSettings,170,out var fullStoneHp) &&
+        fullStoneHp.Single().Opcode==0x5006 &&
+        stoneUser.TryHandleSoulStoneUse(useSpStone,stoneUseSettings,170,out var lastSpStone) &&
+        lastSpStone.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x500C,0x500A,0x240F}) &&
+        shopStore.Load(114) is {Spirit:{Current:10},SoulStones:{Hp:1,Sp:0}} &&
+        stoneUser.Close()==Outcome.Ok &&
+        shopRoster.Connect(942,1,0,127,out var stoneUseAgain)==Outcome.Ok && stoneUseAgain is { } stoneUseCurrent &&
+        shopRoster.CaptureOwned(942,1,stoneUseCurrent) is {SoulStones:{Hp:1,Sp:0}} &&
+        shopRoster.CheckOwnedSoulStoneUse(942,1,stoneUseCurrent,false,170,out _)!=Outcome.Ok &&
+        shopRoster.Disconnect(942,1,stoneUseCurrent)==Outcome.Ok,
+        "full resource refusal and last stone consumption survive reconnect without refill");
     // One connected session earns its scroll funding through combat and actual ground pickup.
     // The monster HP, eight-potion reward and nearby NPC placement are controlled fixtures;
     // item IDs, sale/buy prices, class stats and skill data remain original NA2016.
@@ -2877,7 +2930,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=413) throw new Exception("Unexpected check count");
+if(count!=420) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

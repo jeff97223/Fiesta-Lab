@@ -12,6 +12,16 @@ public readonly record struct CharacterSoulStones(int Hp,int Sp)
     public bool IsValid => Hp is >=0 and <=ushort.MaxValue && Sp is >=0 and <=ushort.MaxValue;
 }
 
+// Absolute deadlines in memory, remaining ticks in persisted snapshots.
+public readonly record struct SoulStoneCooldowns(long Hp,long Sp)
+{
+    public const int Duration=70;
+    public const int ReservationWindow=20;
+    public bool IsValidRemaining => Hp is >=0 and <=Duration && Sp is >=0 and <=Duration;
+    public long At(bool hp)=>hp?Hp:Sp;
+    public SoulStoneCooldowns RelativeTo(int now)=>new(Math.Max(0,Hp-now),Math.Max(0,Sp-now));
+}
+
 public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoint Position, MapPlayerState State)
 {
     public CharacterSpirit? Spirit { get; init; }
@@ -40,6 +50,7 @@ public sealed class CatalogCombatWorld
     private readonly Dictionary<int,long> money=new();
     private readonly Dictionary<int, CharacterSpirit> spirits = new();
     private readonly Dictionary<int, CharacterSoulStones> soulStones = new();
+    private readonly Dictionary<int,SoulStoneCooldowns> stoneDeadlines=new();
     private readonly Dictionary<int, byte> levels = new();
     private readonly Dictionary<int,CharacterFreeStats> freeStats = new();
     private readonly Dictionary<int, Dictionary<int,long>> skillCooldowns = new();
@@ -249,6 +260,47 @@ public sealed class CatalogCombatWorld
         return 0;
     }
 
+    internal Outcome CheckSoulStoneUse(CombatRoute route,bool hp,SoulStoneDefinition definition,int now,out long due)
+    {
+        due=0;
+        if(!Current(route)) return Outcome.Missing;
+        if(now<NowTenths || !definition.IsValid || definition.Recovery<=0 ||
+            !soulStones.TryGetValue(route.CharacterId,out var stock) ||
+            !spirits.TryGetValue(route.CharacterId,out var spirit)) return Outcome.Invalid;
+        var state=Capture(route).State;
+        if(!state.Eligible || state.Hp<=0 ||
+            (hp ? stock.Hp<=0 || state.Hp>=state.MaxHp : stock.Sp<=0 || spirit.Current>=spirit.Maximum))
+            return Outcome.Invalid;
+        due=stoneDeadlines.GetValueOrDefault(route.CharacterId).At(hp);
+        return now<due?Outcome.Cooldown:Outcome.Ok;
+    }
+
+    internal Outcome UseSoulStone(CombatRoute route,bool hp,SoulStoneDefinition definition,int now,
+        Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        var result=CheckSoulStoneUse(route,hp,definition,now,out _);
+        if(result!=Outcome.Ok) return result;
+        var state=Capture(route).State;
+        var stock=soulStones[route.CharacterId];
+        var spirit=spirits[route.CharacterId];
+        int newHp=hp?(int)Math.Min(state.MaxHp,(long)state.Hp+definition.Recovery):state.Hp;
+        var newSpirit=hp?spirit:spirit with {Current=(int)Math.Min(spirit.Maximum,(long)spirit.Current+definition.Recovery)};
+        var next=hp?stock with {Hp=stock.Hp-1}:stock with {Sp=stock.Sp-1};
+        var delays=stoneDeadlines.GetValueOrDefault(route.CharacterId);
+        long deadline=(long)now+SoulStoneCooldowns.Duration;
+        delays=hp?delays with {Hp=deadline}:delays with {Sp=deadline};
+        save(CaptureSnapshot(route) with {Hp=newHp,Spirit=newSpirit,SoulStones=next,
+            StoneCooldowns=delays.RelativeTo(now),SkillCooldowns=CaptureSkillCooldowns(route.CharacterId,now),
+            RemainingCooldown=Math.Max(0,state.NextAttack-now)});
+        loaded[route.MapId].Roster.RestoreLivingHealth(route.Identity,newHp);
+        spirits[route.CharacterId]=newSpirit;
+        soulStones[route.CharacterId]=next;
+        stoneDeadlines[route.CharacterId]=delays;
+        lastEvent=now;
+        return Outcome.Ok;
+    }
+
     // Trusted laboratory grant: durable inventory snapshot before publish.
     internal Outcome GrantLaboratoryItem(CombatRoute route, ushort itemId, int count, int capacity,
         Action<CombatCharacterSnapshot> save)
@@ -408,6 +460,7 @@ public sealed class CatalogCombatWorld
             Money=p.Money,
             Spirit = p.Spirit,
             SoulStones = p.SoulStones,
+            StoneCooldowns=stoneDeadlines.GetValueOrDefault(route.CharacterId).RelativeTo(NowTenths),
             Level = p.Level,
             FreeStats = p.FreeStats,
             SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
@@ -436,6 +489,8 @@ public sealed class CatalogCombatWorld
         if(snapshot.Money is long balance) money.Add(snapshot.CharacterId,balance);
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
         if(snapshot.SoulStones is { } stones) soulStones.Add(snapshot.CharacterId,stones);
+        if(snapshot.StoneCooldowns!=default)
+            stoneDeadlines.Add(snapshot.CharacterId,new(snapshot.StoneCooldowns.Hp+NowTenths,snapshot.StoneCooldowns.Sp+NowTenths));
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
         freeStats.Add(snapshot.CharacterId,snapshot.FreeStats);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
@@ -513,6 +568,7 @@ public sealed class CatalogCombatWorld
         learnedSkills.Remove(route.CharacterId);
         money.Remove(route.CharacterId);
         soulStones.Remove(route.CharacterId);
+        stoneDeadlines.Remove(route.CharacterId);
         spirits.Remove(route.CharacterId);
         levels.Remove(route.CharacterId);
         freeStats.Remove(route.CharacterId);
@@ -612,10 +668,11 @@ public sealed class CatalogCombatWorld
         if (result.Outcome == Outcome.Ok) lastEvent = nowTenths;
         return result;
     }
-    private Dictionary<int,long>? CaptureSkillCooldowns(int id)
+    private Dictionary<int,long>? CaptureSkillCooldowns(int id,int? at=null)
     {
         if (!skillCooldowns.TryGetValue(id,out var delays)) return null;
-        var remaining = delays.Where(k=>k.Value>NowTenths).ToDictionary(k=>k.Key,k=>k.Value-NowTenths);
+        int now=at??NowTenths;
+        var remaining = delays.Where(k=>k.Value>now).ToDictionary(k=>k.Key,k=>k.Value-now);
         return remaining.Count == 0 ? null : remaining;
     }
 

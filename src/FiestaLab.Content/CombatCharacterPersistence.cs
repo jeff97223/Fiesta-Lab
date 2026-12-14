@@ -23,6 +23,8 @@ public sealed record CombatCharacterSnapshot
     public CharacterSpirit? Spirit { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CharacterSoulStones? SoulStones { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public SoulStoneCooldowns StoneCooldowns { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public byte? Level { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -45,7 +47,8 @@ public sealed record CombatCharacterSnapshot
             throw new InvalidDataException("Invalid combat character snapshot");
         Inventory?.Validate();
         if(Money is <0) throw new InvalidDataException("Invalid persisted money");
-        if(SoulStones is {IsValid:false}) throw new InvalidDataException("Invalid persisted soulstone count");
+        if(SoulStones is {IsValid:false} || !StoneCooldowns.IsValidRemaining)
+            throw new InvalidDataException("Invalid persisted soulstone state");
         if(LearnedSkills is { } known && (known.Count>ushort.MaxValue || known.Contains(ushort.MaxValue) ||
             known.Distinct().Count()!=known.Count)) throw new InvalidDataException("Invalid persisted skill list");
         if (SkillCooldowns is { } delays && (delays.Count>512 || delays.Any(k=>k.Key<0 || k.Key>131071 || k.Value<=0 || k.Value>int.MaxValue)))

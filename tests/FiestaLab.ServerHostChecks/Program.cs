@@ -184,6 +184,11 @@ try
         ZoneSoulStoneCodec.PurchaseSuccess(true,15).Opcode==0x5003 &&
         ZoneSoulStoneCodec.PurchaseSuccess(false,7).Payload.Span.SequenceEqual(new byte[]{7,0}),
         "assembled host distinguishes soulstone merchant and native total-count acknowledgements");
+    Check(two.Portals?.CanUseSoulStones?.Invoke(two.MapId)==true &&
+        two.Portals.CanUseSoulStones?.Invoke(int.MaxValue)==false &&
+        ZoneSoulStoneCodec.UseSuccess(true).Opcode==0x5008 &&
+        ZoneSoulStoneCodec.SomeoneUse(false,8000).Payload.Span.SequenceEqual(new byte[]{0x40,0x1F}),
+        "assembled host uses original field stone permission and native use commands");
     var nativePotionTiming=rt.Roster.PotionUseTiming;
     Check(nativePotionTiming is not null && rt.Roster.ScrollUseTiming is { } nativeScrollTiming &&
         nativePotionTiming.Id!=nativeScrollTiming.Id && nativePotionTiming.CastTimeMs>=0 &&
@@ -691,7 +696,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 181) throw new InvalidOperationException("Unexpected check count");
+    if (count != 182) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
