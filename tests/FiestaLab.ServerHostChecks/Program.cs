@@ -1236,12 +1236,13 @@ try
             throw new InvalidDataException("Ring fixture map load failed");
         var ringBefore=rt.Roster.CaptureOwnedParameters(800,1,ringActive)!.Value;
         ringBaseHp=ringBefore.State.MaxHp;ringCurrentHp=ringBefore.State.Hp;
-        Check(ringSession.TryHandleInventoryCommand(new FiestaPacket(0x3010,new byte[]{ringSourceA,16}),armourSettings,out var ringRight)&&
+        bool rightAccepted=ringSession.TryHandleInventoryCommand(new FiestaPacket(0x3010,new byte[]{ringSourceA,16}),armourSettings,out var ringRight);
+        bool leftAccepted=ringSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{ringSourceB}),armourSettings,out var ringLeft);
+        Check(rightAccepted&&leftAccepted&&
             ringRight.Last().Opcode==0x3011&&BinaryPrimitives.ReadUInt16LittleEndian(ringRight.Last().Payload.Span)==0x281&&
             ringRight.Any(p=>p.Opcode==0x3002&&p.Payload.Length==43&&p.Payload.Span[2]==16)&&
             !ringRight.Any(p=>p.Opcode is 0x1C03 or 0x1C05)&&
-            ringSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{ringSourceB}),armourSettings,out var ringLeft)&&
-            BinaryPrimitives.ReadUInt16LittleEndian(ringLeft.Last().Payload.Span)==0x281&&
+            ringLeft.Last().Opcode==0x3011&&BinaryPrimitives.ReadUInt16LittleEndian(ringLeft.Last().Payload.Span)==0x281&&
             rt.Roster.CaptureOwnedInventory(800,1,ringActive)!.Cells.Count(c=>c.Box==8&&PlainEquipmentLayout.IsRingSlot(c.Slot))==2,
             "explicit right ring and automatic left ring produce private inventory cells");
         var ringAfter=rt.Roster.CaptureOwnedParameters(800,1,ringActive)!.Value;

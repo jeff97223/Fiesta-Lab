@@ -476,7 +476,7 @@ try
         new MapPlayerState(80,100,new MapPlayerProgress(0,0),true,0)){ClassStats=gradeNatural,Spirit=new CharacterSpirit(40,60)};
     var gradeDelta=ZoneMapLoadCodec.EncodeEquipmentParameterChange(default,gradeGear,gradeState)
         ??throw new InvalidDataException("Missing grade delta");
-    bool HasGradeValue(FiestaPacket packet,byte flag,int value)
+    bool HasGradeValue(FiestaLibReloaded.Networking.FiestaPacket packet,byte flag,int value)
     {
         for(int i=0;i<packet.Payload.Span[0];i++)
             if(packet.Payload.Span[1+5*i]==flag&&BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.Span[(2+5*i)..])==value)return true;

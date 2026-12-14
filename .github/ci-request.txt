@@ -368,3 +368,5 @@ P1-19b-bracelet | full | 2026-12-14 | plain bracelet class38 slot14 and native l
 P1-19b-host | full | 2026-12-14 | original bracelet integrated session and persistence checks
 
 P1-20a-grade | full | 2026-12-14 | fixed item grade primary, damage, resource and accuracy integration
+
+P1-20a-test-compile | full | 2026-12-14 | qualify packet type and ensure both ring test calls definitely assigned
