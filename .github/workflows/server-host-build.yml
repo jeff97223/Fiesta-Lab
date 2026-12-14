@@ -117,7 +117,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./out/server-host/FiestaLab.ServerHost.exe --check-play-data .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION-PLAY-DATA.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Select-String -Path out/server-host/VALIDATION-PLAY-DATA.txt -Pattern 'PASS play data: 4 maps, 9 directed gates, offline reconnect.' -SimpleMatch)) { throw "Incomplete packaged play-data coverage" }
+          if (-not (Select-String -Path out/server-host/VALIDATION-PLAY-DATA.txt -Pattern 'PASS play data: 4 maps, 10 directed gates, offline reconnect.' -SimpleMatch)) { throw "Incomplete packaged play-data coverage" }
           "Commit: $env:GITHUB_SHA" | Set-Content out/server-host/BUILD.txt
           @'
           Fiesta Lab — offline preparation diagnostics (not proof of live playability).
