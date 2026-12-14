@@ -33,7 +33,7 @@ public sealed class ZonePlayerSightProjection
         checked((int)BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(22))),
         checked((int)BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(26))));
 
-    public IReadOnlyList<FiestaPacket> Sync(CombatRoute current,IReadOnlyList<PlayerSightCandidate> candidates)
+    public IReadOnlyList<FiestaPacket> Sync(CombatRoute current,IReadOnlyList<PlayerSightCandidate> candidates,InventoryItemCatalog? catalog=null)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         if(current.Identity.Handle is 0 or ushort.MaxValue || current.Identity.Session<=0)
@@ -102,7 +102,7 @@ public sealed class ZonePlayerSightProjection
                         packets.Add(new FiestaPacket(0x1C04,body));
                     }
                     else packets.Add(ZoneMapLoadCodec.EncodeWornAppearance(handle,
-                        new CharacterItemCell(8,slot,currentItem,1)));
+                        new CharacterItemCell(8,slot,currentItem,1),catalog));
                 }
                 if(old.Curse==candidate.Curse) continue;
                 if(old.Curse is {} removed && (candidate.Curse is null || candidate.Curse.Value.StateIndex!=removed.StateIndex))

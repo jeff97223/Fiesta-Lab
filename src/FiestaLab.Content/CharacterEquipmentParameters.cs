@@ -10,6 +10,7 @@ public readonly record struct CharacterEquipmentParameters(
     int WcMin, int WcMax, int Ac, int Aim, int Evasion,
     int MaMin, int MaMax, int Mr, int MagicAim, int MagicEvasion)
 {
+    public int ShieldAc { get; init; }
     public static CharacterEquipmentParameters FromInventory(CharacterInventory inventory, InventoryItemCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(inventory);
@@ -22,13 +23,14 @@ public readonly record struct CharacterEquipmentParameters(
         int wcMax = equipped.Sum(i=>Math.Max(Math.Max(0,i.MinPhysical??0),i.MaxPhysical??0));
         int maMin = equipped.Sum(i=>Math.Max(0,i.MinMagic??0));
         int maMax = equipped.Sum(i=>Math.Max(Math.Max(0,i.MinMagic??0),i.MaxMagic??0));
-        return new(wcMin,wcMax,
+        return new CharacterEquipmentParameters(wcMin,wcMax,
             equipped.Sum(i => Math.Max(0, i.PhysicalArmour ?? 0)),
             equipped.Sum(i => Math.Max(0, i.Aim ?? 0)),
             equipped.Sum(i => Math.Max(0, i.Evasion ?? 0)),
             maMin,maMax,
             equipped.Sum(i => Math.Max(0, i.MagicArmour ?? 0)),
             equipped.Sum(i => Math.Max(0, i.MagicAim ?? 0)),
-            equipped.Sum(i => Math.Max(0, i.MagicEvasion ?? 0)));
+            equipped.Sum(i => Math.Max(0, i.MagicEvasion ?? 0)))
+            {ShieldAc=equipped.Sum(i=>Math.Max(0,i.ShieldAc??0))};
     }
 }

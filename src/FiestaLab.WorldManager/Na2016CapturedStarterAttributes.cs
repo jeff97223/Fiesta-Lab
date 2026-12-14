@@ -46,7 +46,7 @@ public static class Na2016PlainStarterAttributes
     {
         ArgumentNullException.ThrowIfNull(catalog);
         return catalog.Find(cell.ItemId) is { } item
-            ? (item.ItemClass is 6 or 8 && !PlainEquipmentLayout.CanWear(item)
+            ? (item.ItemClass is 6 or 7 or 8 && !PlainEquipmentLayout.CanWear(item)
                 ? null : ResolvePlain(cell, item.ItemClass, item.EquipCode)) : null;
     }
 
@@ -69,7 +69,7 @@ public static class Na2016PlainStarterAttributes
         // Zone.c ItemAttrCls_Armor::iac_fill2buffer returns 13+3*n.
         // Zone.h ShineItemAttr_Armor/Boot share the same packed fields.
         // Native plain creation sets the low option-header bit, no options.
-        if (itemClass is 6 or 8 && PlainEquipmentLayout.Supports(itemClass,equip) &&
+        if (itemClass is 6 or 7 or 8 && PlainEquipmentLayout.Supports(itemClass,equip) &&
             cell.Lot==1 && (cell.Box==9 || (cell.Box==8 && equip==cell.Slot)))
         {
             var bytes=new byte[13];

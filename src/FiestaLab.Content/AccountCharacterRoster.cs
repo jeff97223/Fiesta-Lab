@@ -44,6 +44,7 @@ public sealed class AccountCharacterRoster
     private readonly CharacterClassCatalog? classStats;
     private readonly CombatSkillCatalog? combatSkills;
     private readonly InventoryItemCatalog? parameterItems;
+    public InventoryItemCatalog? EquipmentCatalog=>parameterItems;
     private readonly CharacterFreeStatCatalog? freeStatCatalog;
     private readonly int experienceCeiling;
     private readonly string filename;
@@ -530,7 +531,7 @@ public sealed class AccountCharacterRoster
         if (inventory is null) return new(Outcome.Invalid,null);
         // Count actual weapon positions, not all worn armour cells. The old
         // worn.Length>1 rejected any dressed character's skill request.
-        var weapons=inventory.Cells.Where(c=>c.Box==8&&PlainEquipmentLayout.IsWeaponSlot(c.Slot)).ToArray();
+        var weapons=inventory.Cells.Where(c=>PlainEquipmentLayout.IsWeapon(c,parameterItems)).ToArray();
         if(weapons.Length>1)return new(Outcome.Invalid,null); // existing single-weapon layout invariant
         MagicWeaponPower? weapon=weapons.Length==0?new MagicWeaponPower(0,0):
             skill.IsPhysical?combatSkills.PhysicalWeapon(weapons[0].ItemId):combatSkills.Weapon(weapons[0].ItemId);

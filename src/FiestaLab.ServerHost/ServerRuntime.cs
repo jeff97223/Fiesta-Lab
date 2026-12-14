@@ -84,7 +84,7 @@ public sealed class ServerRuntime
             var band = roster.ResolveExperience(snapshot.Experience, snapshot.Level);
             var inventory = snapshot.Inventory ?? CharacterInventory.FromStarter(kit);
             var worn = inventory.Cells.Where(c => c.Box == 8).ToArray();
-            if (worn.Count(c=>PlainEquipmentLayout.IsWeaponSlot(c.Slot))>1 ||
+            if (worn.Count(c=>PlainEquipmentLayout.IsWeapon(c,data.InventoryItems))>1 ||
                 worn.Any(c=>!PlainEquipmentLayout.IsSlot(c.Slot)||c.Lot!=1)) return null;
             var equipment = Enumerable.Repeat(ushort.MaxValue, 20).ToArray();
             foreach (var cell in worn) equipment[PlainEquipmentLayout.AvatarIndex(cell.Slot)] = cell.ItemId;

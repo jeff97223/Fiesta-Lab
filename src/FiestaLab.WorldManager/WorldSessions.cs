@@ -428,7 +428,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             {
                 var inventory = owner.Roster.CaptureOwnedInventory(AccountId, WorldNumber, route)
                     ?? throw new InvalidDataException("Missing authoritative equipment");
-                var initialEquipment = ZoneMapLoadCodec.EncodeInitialEquipment(character, state.Value, inventory);
+                var initialEquipment = ZoneMapLoadCodec.EncodeInitialEquipment(character,state.Value,inventory,owner.Roster.EquipmentCatalog);
                 var initialRefresh = ZoneMapLoadCodec.EncodeInitialRefresh(character, state.Value);
                 var initialMovement = Array.AsReadOnly(new[] { ZoneMapLoadCodec.EncodeInitialMovementSpeed(character, state.Value) });
                 equipment = initialEquipment;
@@ -461,7 +461,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public IReadOnlyList<FiestaPacket> SyncPlayerSight(int radius)
         {
             if(!IsZoneLoaded || selected is not CombatRoute route) return Array.Empty<FiestaPacket>();
-            return playerSightProjection.Sync(route,CapturePlayerSight(radius));
+            return playerSightProjection.Sync(route,CapturePlayerSight(radius),owner.Roster.EquipmentCatalog);
         }
 
         internal IReadOnlyList<PlayerSightCandidate> CapturePlayerSight(int radius)
@@ -485,7 +485,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     continue;
                 // Plain P1 standing projection: facing is not yet persisted by
                 // the existing movement owner; do not infer a client direction.
-                result.Add(new(other,ZonePlayerSightCodec.EncodeRecord(character,state,inventory,peer.stance,0),
+                result.Add(new(other,ZonePlayerSightCodec.EncodeRecord(character,state,inventory,peer.stance,0,owner.Roster.EquipmentCatalog),
                     state.TbCurse,state.TbCurseRemainingTicks));
             }
             return result.AsReadOnly();
@@ -1499,7 +1499,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                         clearAppearance[2]=(byte)conflict.Worn.Slot;
                         packets.Add(new FiestaPacket(0x1C04,clearAppearance));
                     }
-                    packets.Add(ZoneMapLoadCodec.EncodeWornAppearance(Handle,moved));
+                    packets.Add(ZoneMapLoadCodec.EncodeWornAppearance(Handle,moved,settings.Catalog));
                 }
                 else
                 {

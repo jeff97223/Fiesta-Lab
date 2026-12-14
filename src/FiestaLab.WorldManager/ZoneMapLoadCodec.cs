@@ -82,13 +82,13 @@ public static class ZoneMapLoadCodec
 
     // Native plain weapon (1C05) and armour (1C03) appearances.
     public static IReadOnlyList<FiestaPacket> EncodeInitialEquipment(OwnedCharacter character,
-        CombatCharacterState state, CharacterInventory inventory)
+        CombatCharacterState state, CharacterInventory inventory,InventoryItemCatalog? catalog=null)
     {
         _ = EncodeAck(character, state);
         ArgumentNullException.ThrowIfNull(inventory);
         var worn = inventory.Cells.Where(c => c.Box == 8).ToArray();
         if (worn.Any(c => !PlainEquipmentLayout.IsSlot(c.Slot) || c.Lot != 1 || c.ItemId == ushort.MaxValue) ||
-            worn.Count(c=>PlainEquipmentLayout.IsWeaponSlot(c.Slot))>1)
+            worn.Count(c=>PlainEquipmentLayout.IsWeapon(c,catalog))>1)
             throw new InvalidDataException("Unsupported equipment appearance layout");
         ushort handle = state.Route.Identity.Handle;
         var packets = new List<FiestaPacket>(30);
@@ -101,15 +101,15 @@ public static class ZoneMapLoadCodec
             packets.Add(new FiestaPacket(0x1C04, body));
         }
         foreach (var cell in worn)
-            packets.Add(EncodeWornAppearance(handle,cell));
+            packets.Add(EncodeWornAppearance(handle,cell,catalog));
         return packets.AsReadOnly();
     }
 
-    public static FiestaPacket EncodeWornAppearance(ushort handle,CharacterItemCell cell)
+    public static FiestaPacket EncodeWornAppearance(ushort handle,CharacterItemCell cell,InventoryItemCatalog? catalog=null)
     {
         if(cell.Box!=8 || cell.Lot!=1 || !PlainEquipmentLayout.IsSlot(cell.Slot))
             throw new InvalidDataException("Invalid plain worn cell");
-        bool weapon=PlainEquipmentLayout.IsWeaponSlot(cell.Slot);
+        bool weapon=PlainEquipmentLayout.IsWeapon(cell,catalog);
         // Native armour: handle, item ID, upgrade, equipment slot.
         // Weapon adds title ID and title level.
         var body=new byte[weapon?9:6];

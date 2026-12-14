@@ -60,7 +60,7 @@ public static class ZoneStarterInventoryCodec
                 var attr = attributes(cell);
                 if (attr is null || attr.Length > 101 || cell.Slot > 1023 ||
                     (cell.Box == 8 && (!PlainEquipmentLayout.IsSlot(cell.Slot) ||
-                        attr.Length != PlainEquipmentLayout.AttributeLength(cell.Slot))))
+                        !PlainEquipmentLayout.ValidAttributeLength(cell.Slot,attr.Length))))
                     throw new InvalidDataException("Missing or invalid item attributes");
                 writer.Write((byte)(4 + attr.Length));
                 writer.Write((ushort)((box << 10) | cell.Slot));

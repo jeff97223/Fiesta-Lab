@@ -65,6 +65,7 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         if(item is null||item.Lot!=1||catalog.Find(item.ItemId) is not {} def||
             !PlainEquipmentLayout.CanWear(def)||!catalog.CanEquip(item.ItemId,classId,level))return null;
         var rules=catalog.EquipmentRules;
+        if(def.ItemClass==7&&rules is null)return null;
         ushort slot=(ushort)def.EquipCode;
         if(rules is not null)
         {
@@ -83,7 +84,13 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
                 continue;
             }
             if(rules.Conflicts(item.ItemId,slot,worn) is not bool conflict)return null;
-            if(!conflict)continue;
+            if(!conflict)
+            {
+                // Dual wield itself is not in this plain slice. Native
+                // sword+shield is valid; two weapons remain unsupported.
+                if(def.ItemClass==5&&PlainEquipmentLayout.IsWeapon(worn,catalog))return null;
+                continue;
+            }
             if(!PlainEquipmentLayout.IsSlot(worn.Slot))return null;
             int free=Enumerable.Range(0,capacity).FirstOrDefault(i=>!occupied.Contains(i),-1);
             if(free<0)return null;

@@ -59,9 +59,9 @@ public sealed class EmuZoneDamage : IAttackDamage
     }
 
     // Native NormalPY::roe_ShieldBlock: (Item.Plus.ShieldAC +
-    // Upgrade.Plus.ShieldAC) * PassiveSkill.Rate.ShieldAC / 1000,
+    // Upgrade.Plus.ShieldAC) * AbnormalState.Rate.ShieldAC / 1000,
     // with the free CON bonus only if that product is positive.
-    // The current plain slice has no upgrade/passive block layer.
+    // The current plain slice has neutral upgrade/abnormal block layers.
     public static double PlainShieldBlockPermille(int shieldAc,int freeConBlock)
     {
         if(shieldAc<0||freeConBlock<0)throw new ArgumentOutOfRangeException(nameof(shieldAc));

@@ -50,7 +50,7 @@ public static class ZoneInventoryCodec
             if (item.Box != location.Box || item.Slot != location.Slot || item.ItemId == ushort.MaxValue ||
                 item.Lot <= 0) return null;
             var bytes = attributes(new InitialItemCell(item.Box, item.Slot, item.ItemId, item.Lot));
-            if (bytes is null || bytes.Length > 101 || (location.Box == 8 && bytes.Length != PlainEquipmentLayout.AttributeLength(location.Slot))) return null;
+            if (bytes is null || bytes.Length > 101 || (location.Box == 8 && !PlainEquipmentLayout.ValidAttributeLength(location.Slot,bytes.Length))) return null;
             attr = bytes;
         }
         int idOffset = location.Box == 8 ? 3 : 4;

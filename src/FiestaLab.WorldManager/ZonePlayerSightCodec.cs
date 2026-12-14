@@ -17,7 +17,7 @@ public static class ZonePlayerSightCodec
     public const int BatchSize=28;
 
     public static byte[] EncodeRecord(OwnedCharacter character,CombatCharacterState state,
-        CharacterInventory inventory,byte mode,byte direction)
+        CharacterInventory inventory,byte mode,byte direction,InventoryItemCatalog? catalog=null)
     {
         ArgumentNullException.ThrowIfNull(character);
         ArgumentNullException.ThrowIfNull(inventory);
@@ -29,7 +29,7 @@ public static class ZonePlayerSightCodec
         var worn=inventory.Cells.Where(c=>c.Box==8).ToArray();
         if(worn.Any(c=>!PlainEquipmentLayout.IsSlot(c.Slot) || c.Lot!=1 || c.ItemId==ushort.MaxValue) ||
             worn.Select(c=>c.Slot).Distinct().Count()!=worn.Length ||
-            worn.Count(c=>PlainEquipmentLayout.IsWeaponSlot(c.Slot))>1)
+            worn.Count(c=>PlainEquipmentLayout.IsWeapon(c,catalog))>1)
             throw new InvalidDataException("Unsupported visible equipment");
         var body=new byte[ElementSize];
         BinaryPrimitives.WriteUInt16LittleEndian(body,state.Route.Identity.Handle);
