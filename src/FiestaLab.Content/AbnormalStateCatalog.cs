@@ -29,6 +29,7 @@ public sealed class AbnormalStateCatalog
     }
 
     public AbnormalStateDefinition? Find(string name)=>states.GetValueOrDefault(name);
+    public AbnormalStateDefinition? FindById(int id)=>states.Values.SingleOrDefault(s=>s.Id==id);
     public IReadOnlyList<AbnormalSubStateDefinition> FindSubStates(string name,uint strength)
         =>subStates.GetValueOrDefault((name.ToUpperInvariant(),strength))??Array.Empty<AbnormalSubStateDefinition>();
 

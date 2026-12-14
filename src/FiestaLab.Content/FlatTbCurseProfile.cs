@@ -7,6 +7,7 @@ public sealed class FlatTbCurseProfile
 {
     public int StateId { get; }
     public int StateIndex { get; }
+    public int SaveType { get; }
     public uint Strength { get; }
     public int TriggerPermille { get; }
     public uint KeepTimeMs { get; }
@@ -17,6 +18,7 @@ public sealed class FlatTbCurseProfile
     {
         StateId=profile.State.Id;
         StateIndex=profile.State.StateIndex;
+        SaveType=profile.State.SaveType;
         Strength=profile.SubState.Strength;
         TriggerPermille=rate;
         KeepTimeMs=profile.SubState.KeepTimeMs;
@@ -36,7 +38,19 @@ public sealed class FlatTbCurseProfile
             weapon.Issues!=WeaponIssue.None || weapon.StatusStrength is <1 or >39 ||
             weapon.StatusRate is <1 or >1000 || string.IsNullOrWhiteSpace(weapon.StatusName) ||
             weapon.StatusName=="-") return null;
-        var profile=catalog.Resolve(weapon.StatusName,(uint)weapon.StatusStrength);
+        return Interpret(catalog.Resolve(weapon.StatusName,(uint)weapon.StatusStrength),weapon.StatusRate);
+    }
+
+    // Restored state uses the original public ID/strength, not an attacker
+    // or a new random roll. A restored profile cannot trigger a new attack.
+    internal static FlatTbCurseProfile? ResolveSaved(AbnormalStateCatalog catalog,int id,uint strength)
+    {
+        if(strength is <1 or >39 || catalog.FindById(id) is not {} state) return null;
+        return Interpret(catalog.Resolve(state.Name,strength),0);
+    }
+
+    private static FlatTbCurseProfile? Interpret(AbnormalStateProfile? profile,int rate)
+    {
         if(profile is null || profile.State.StateIndex is <0 or >=0x318 ||
             profile.State.Duplicate!=0 || profile.State.KeepTimeRatio!=0 ||
             profile.State.KeepTimePower!=0 || profile.SubState.Type!=53 ||
@@ -46,7 +60,7 @@ public sealed class FlatTbCurseProfile
         var actions=profile.SubState.Actions.Where(a=>a!=default).ToArray();
         if(actions.Length!=1 || actions[0].Index!=90 ||
             actions[0].Argument is 0 or >int.MaxValue) return null;
-        return new(profile,weapon.StatusRate,actions[0].Argument);
+        return new(profile,rate,actions[0].Argument);
     }
 
     // Zone.c 40109–40111: the supplied draw is in [0,1000).

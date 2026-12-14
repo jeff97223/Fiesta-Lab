@@ -1,7 +1,10 @@
 namespace FiestaLab.Content;
 
 public readonly record struct ActiveTbCurse(int StateId,int StateIndex,uint Strength,int TbDelta,
-    long StartedAt,long ExpiresAt);
+    long StartedAt,long ExpiresAt,int SaveType);
+// Native save records contain public ID, strength, elapsed and remaining time.
+// Local DTO uses ticks, never a process-specific absolute deadline or a saved stat delta.
+public readonly record struct SavedTbCurse(int StateId,uint Strength,long ElapsedTicks,long RemainingTicks);
 public enum TbCurseApplyKind { NoProc, Applied, Renewed, WeakerIgnored, UnsupportedConflict }
 public readonly record struct TbCurseTransition(TbCurseApplyKind Kind,ActiveTbCurse? Expired,
     ActiveTbCurse? Active);
@@ -30,6 +33,45 @@ public sealed class FlatTbCurseState
         return state;
     }
 
+    // Side-effect-free capture: only a live state allowed by the original save
+    // policy is serializable. Missing policy data must not silently erase it.
+    public SavedTbCurse? Capture(long now,AbnormalStateSavePolicies policies,AbnormalStateSaveReason reason)
+    {
+        ValidateTick(now);
+        ArgumentNullException.ThrowIfNull(policies);
+        if(Active is not {} state || now>=state.ExpiresAt) return null;
+        var policy=policies.Find(state.SaveType) ??
+            throw new InvalidDataException("Unknown abnormal state save policy");
+        return policy.Keeps(reason)
+            ? new SavedTbCurse(state.StateId,state.Strength,now-state.StartedAt,state.ExpiresAt-now)
+            : null;
+    }
+
+    // The local world clock may restart at zero. Preserve elapsed and
+    // remaining simulation time; no wall-clock or re-roll during restore.
+    public static FlatTbCurseState Restore(SavedTbCurse? saved,long now,
+        AbnormalStateCatalog catalog,AbnormalStateSavePolicies policies,AbnormalStateSaveReason reason)
+    {
+        if(now<0) throw new ArgumentOutOfRangeException(nameof(now));
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(policies);
+        var result=new FlatTbCurseState{tick=now};
+        if(saved is not {} data) return result;
+        // Upper bound follows the uint millisecond source duration, rounded to seconds.
+        const long maxDuration=42_949_680;
+        if(data.ElapsedTicks<0 || data.RemainingTicks<=0 ||
+            data.ElapsedTicks>maxDuration || data.RemainingTicks>maxDuration-data.ElapsedTicks)
+            throw new InvalidDataException("Invalid saved curse duration");
+        var profile=FlatTbCurseProfile.ResolveSaved(catalog,data.StateId,data.Strength) ??
+            throw new InvalidDataException("Unknown or unsupported saved curse");
+        var policy=policies.Find(profile.SaveType) ??
+            throw new InvalidDataException("Unknown abnormal state save policy");
+        if(!policy.Keeps(reason)) return result;
+        result.Active=new ActiveTbCurse(profile.StateId,profile.StateIndex,profile.Strength,
+            profile.TbDelta,now-data.ElapsedTicks,checked(now+data.RemainingTicks),profile.SaveType);
+        return result;
+    }
+
     // Caller owns the RNG and attack eligibility. Report expiry even if an
     // impact at that same tick immediately reapplies the effect.
     public TbCurseTransition TryApply(FlatTbCurseProfile profile,int roll,long now)
@@ -52,7 +94,7 @@ public sealed class FlatTbCurseState
                 return new(TbCurseApplyKind.WeakerIgnored,expired,Active);
         }
         Active=new ActiveTbCurse(profile.StateId,profile.StateIndex,profile.Strength,
-            profile.TbDelta,now,end);
+            profile.TbDelta,now,end,profile.SaveType);
         return new(renewal ? TbCurseApplyKind.Renewed : TbCurseApplyKind.Applied,expired,Active);
     }
 }

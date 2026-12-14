@@ -13,6 +13,7 @@ public sealed class GameDataCatalog
     public CombatSkillCatalog? CombatSkills { get; }
     public InventoryItemCatalog? InventoryItems { get; }
     public AbnormalStateCatalog? AbnormalStates { get; }
+    public AbnormalStateSavePolicies? AbnormalStatePolicies { get; }
     public MobCatalog Mobs { get; }
     public MobWeaponCatalog Weapons { get; }
     public NpcPortalCatalog Npcs { get; }
@@ -23,7 +24,7 @@ public sealed class GameDataCatalog
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
         NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
         CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems, CharacterFreeStatCatalog? freeStats,
-        AbnormalStateCatalog? abnormalStates)
+        AbnormalStateCatalog? abnormalStates,AbnormalStateSavePolicies? abnormalStatePolicies)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -38,6 +39,7 @@ public sealed class GameDataCatalog
         CombatSkills = combatSkills;
         InventoryItems = inventoryItems;
         AbnormalStates = abnormalStates;
+        AbnormalStatePolicies = abnormalStatePolicies;
 
         // Report missing links rather than replacing original data with guessed values.
         var statuses = new List<StarterDataStatus>();
@@ -91,8 +93,10 @@ public sealed class GameDataCatalog
         bool hasMainState=File.Exists(At("AbState.shn")),hasSubState=File.Exists(At("SubAbState.shn"));
         if(hasMainState!=hasSubState) throw new InvalidDataException("Incomplete abnormal state tables");
         var abnormalStates=hasMainState ? await AbnormalStateCatalog.LoadAsync(root) : null;
+        var abnormalStatePolicies=File.Exists(At("AbStateSaveTypeInfo.shn"))
+            ? await AbnormalStateSavePolicies.LoadAsync(root) : null;
         return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,
-            File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates);
+            File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates,abnormalStatePolicies);
     }
 }
 

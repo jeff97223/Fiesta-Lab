@@ -292,6 +292,41 @@ try
     Check(curseOverflow && curseState.Active==atBoundary.Active &&
         curseState.Advance(6121) is null,
         "curse deadline overflow leaves state and clock unchanged");
+    var savePolicies=rt.Data.AbnormalStatePolicies ?? throw new Exception("Missing original state save policies");
+    Check(savePolicies.Count==4 &&
+        savePolicies.Find(0)==new AbnormalStateSavePolicy(false,false,false) &&
+        savePolicies.Find(1)==new AbnormalStateSavePolicy(true,false,true) &&
+        savePolicies.Find(2)==new AbnormalStateSavePolicy(true,true,true) &&
+        savePolicies.Find(3)==new AbnormalStateSavePolicy(true,true,false) && savePolicies.Find(4) is null,
+        "original state save policy table preserves the four distinct link death logoff rules");
+    var savedState=new FlatTbCurseState();
+    _=savedState.TryApply(tbCurse,0,100);
+    var savedCurse=savedState.Capture(200,savePolicies,AbnormalStateSaveReason.Logoff);
+    Check(savedCurse==new SavedTbCurse(3507,1,100,2910) &&
+        savedState.Capture(200,savePolicies,AbnormalStateSaveReason.Link)==savedCurse &&
+        savedState.Capture(200,savePolicies,AbnormalStateSaveReason.Death) is null,
+        "book curse is retained on link and logoff but not death");
+    Check(savedState.Capture(3110,savePolicies,AbnormalStateSaveReason.Logoff) is null &&
+        savedState.Active is {StartedAt:100,ExpiresAt:3110},
+        "expired curse is omitted from side-effect-free save");
+    var json=System.Text.Json.JsonSerializer.Serialize(savedCurse);
+    var loadedCurse=System.Text.Json.JsonSerializer.Deserialize<SavedTbCurse?>(json);
+    var restoredCurse=FlatTbCurseState.Restore(loadedCurse,0,states,savePolicies,AbnormalStateSaveReason.Logoff);
+    Check(restoredCurse.Active is {StartedAt:-100,ExpiresAt:2910,TbDelta:-33,StateIndex:125} &&
+        restoredCurse.Capture(0,savePolicies,AbnormalStateSaveReason.Logoff)==savedCurse,
+        "isolated JSON roundtrip reconstructs deadline and catalogue delta after clock restart");
+    Check(restoredCurse.Advance(2909) is null && restoredCurse.Advance(2910) is not null &&
+        restoredCurse.TbDelta==0 &&
+        FlatTbCurseState.Restore(savedCurse,0,states,savePolicies,AbnormalStateSaveReason.Death).Active is null &&
+        FlatTbCurseState.Restore(null,0,states,savePolicies,AbnormalStateSaveReason.Logoff).Active is null,
+        "restored curse expires at remaining duration and absent or death states are clean");
+    bool invalidSavedCurse=false;
+    try{_ = FlatTbCurseState.Restore(new SavedTbCurse(3507,1,0,0),0,states,savePolicies,AbnormalStateSaveReason.Logoff);}
+    catch(InvalidDataException){invalidSavedCurse=true;}
+    bool unknownSavedCurse=false;
+    try{_ = FlatTbCurseState.Restore(new SavedTbCurse(int.MaxValue,1,0,10),0,states,savePolicies,AbnormalStateSaveReason.Logoff);}
+    catch(InvalidDataException){unknownSavedCurse=true;}
+    Check(invalidSavedCurse && unknownSavedCurse,"invalid and unknown persisted curse records are rejected");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -921,7 +956,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 219) throw new InvalidOperationException("Unexpected check count");
+    if (count != 225) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
