@@ -512,6 +512,9 @@ try
     Check(bookProcDraws==3 && bookImpactTestWorld.Capture(bookImpactRoute).TbCurse is
         {StartedAt:57,ExpiresAt:3067,TbDelta:-33},
         "successful later impact renews the same nonstacking state");
+    Check(rt.Data.InventoryItems?.EquipmentRules is {ProfileCount:34} equipRules&&
+        equipRules.Profile(250)==21&&equipRules.Flag(22,10)==2&&equipRules.Flag(19,10)==1,
+        "assembled host loads original server equipment matrix and item join");
     var nativeEffects=rt.Data.InventoryItems?.UseEffects ??
         throw new InvalidOperationException("Missing native item use effects in assembled host");
     Check(nativeEffects.Count==240 && nativeEffects.DirectRecoveryCount==51 &&
@@ -1164,7 +1167,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 282) throw new InvalidOperationException("Unexpected check count");
+    if (count != 283) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

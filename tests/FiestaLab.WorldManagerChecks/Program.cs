@@ -308,6 +308,32 @@ try
           defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
     var starterCatalog=await CharacterStarterCatalog.LoadAsync(defaults,args[1]);
     var itemCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    var nativeEquip=itemCatalog.EquipmentRules??throw new Exception("Missing native equipment matrix");
+    Check(nativeEquip.ProfileCount==34&&nativeEquip.Flag(18,15)==1&&nativeEquip.Flag(18,16)==1&&
+        nativeEquip.Flag(19,10)==1&&nativeEquip.Flag(21,12)==1&&nativeEquip.Flag(22,12)==1&&
+        nativeEquip.Flag(22,10)==2&&nativeEquip.Flag(23,10)==1&&nativeEquip.Flag(23,12)==2,
+        "original equipment matrix preserves ring, shield and bilateral hand rules");
+    Check(nativeEquip.Profile(250)==21&&nativeEquip.SelectSlot(250,new CharacterInventory(Array.Empty<CharacterItemCell>()))==12,
+        "original short sword joins server definition by ID and index and selects right hand");
+    var leftWeapon=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .FirstOrDefault(d=>d is {ItemClass:5,EquipCode:10}&&PlainEquipmentLayout.CanWear(d)&&
+            nativeEquip.Profile(d.Id)==23&&Enumerable.Range(1,32).Any(c=>itemCatalog.CanEquip(d.Id,c,Math.Max(1,d.RequiredLevel))))
+        ??throw new InvalidDataException("Missing original left-hand weapon fixture");
+    int leftClass=Enumerable.Range(1,32).First(c=>itemCatalog.CanEquip(leftWeapon.Id,c,Math.Max(1,leftWeapon.RequiredLevel)));
+    var hands=new CharacterInventory(new[]{new CharacterItemCell(8,12,250,1),new CharacterItemCell(9,0,leftWeapon.Id,1)});
+    var handPlan=hands.PlanEquip(0,itemCatalog,leftClass,Math.Max(1,leftWeapon.RequiredLevel),2,out var handSlot,out var handConflicts);
+    Check(handPlan is not null&&handSlot==10&&handConflicts.Count==1&&handConflicts[0].Worn.ItemId==250&&
+        handConflicts[0].Bag.Slot==1&&handPlan.Cells.Any(c=>c.Box==8&&c.Slot==10&&c.ItemId==leftWeapon.Id)&&
+        handPlan.Cells.Any(c=>c.Box==9&&c.Slot==1&&c.ItemId==250)&&hands.Cells[0].Box==8,
+        "native left-hand weapon automatically displaces incompatible right-hand weapon into first free bag cell");
+    Check(hands.PlanEquip(0,itemCatalog,leftClass,Math.Max(1,leftWeapon.RequiredLevel),1,out _,out _)==null&&
+        hands.Cells[0].Box==8&&hands.Cells[1].Box==9,
+        "no bag space rejects native conflict displacement without mutation");
+    var reverseHands=new CharacterInventory(new[]{new CharacterItemCell(8,10,leftWeapon.Id,1),new CharacterItemCell(9,0,250,1)});
+    var reversePlan=reverseHands.PlanEquip(0,itemCatalog,1,1,2,out var reverseSlot,out var reverseConflicts);
+    Check(reversePlan is not null&&reverseSlot==12&&reverseConflicts.Count==1&&reverseConflicts[0].Worn.ItemId==leftWeapon.Id&&
+        reversePlan.Cells.Any(c=>c.Box==9&&c.Slot==1&&c.ItemId==leftWeapon.Id),
+        "existing left-hand item's exclusion also displaces it when new right-hand profile has no explicit exclusion");
     var effects=itemCatalog.UseEffects ?? throw new Exception("Missing original ItemUseEffect table");
     Check(effects.Count==240 && effects.DirectRecoveryCount==51 &&
         effects.Find("BestLowHpPotion")?.DirectRecovery==new ItemDirectRecovery(250,0) &&
@@ -3253,7 +3279,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=460) throw new Exception("Unexpected check count");
+if(count!=465) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

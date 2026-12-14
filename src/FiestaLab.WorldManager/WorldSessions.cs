@@ -1405,16 +1405,19 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (inventory is null || state is null) return false;
             CharacterItemCell? At(ZoneItemAddress address) => inventory.Cells.SingleOrDefault(
                 c => c.Box == address.Box && c.Slot == address.Slot);
+            CharacterInventory? equipPlan=null;
+            IReadOnlyList<EquipmentDisplacement> conflicts=Array.Empty<EquipmentDisplacement>();
             switch (packet.Opcode)
             {
                 case 0x300F:
                     if (body.Length != 1) return false;
                     ack = 0x3011; success = 0x281; failure = 0x285;
                     from = new(9, body[0]);
-                    var item = At(from);
-                    var definition = item is null ? null : settings.Catalog?.Find(item.ItemId);
-                    to = new(8, (ushort)(definition is not null && PlainEquipmentLayout.CanWear(definition)
-                        ? definition.EquipCode : 0));
+                    ushort destinationSlot=0;
+                    if(settings.Catalog is {} planCatalog&&SelectedCharacter()?.Appearance is {} equipAppearance)
+                        equipPlan=inventory.PlanEquip(from.Slot,planCatalog,equipAppearance.Class,
+                            state.Value.ExperienceBand?.Level??(byte)1,settings.BagCapacity,out destinationSlot,out conflicts);
+                    to=new(8,destinationSlot);
                     break;
                 case 0x3012:
                     if (body.Length != 2) return false;
@@ -1441,6 +1444,16 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var first = ZoneInventoryCodec.Cell(to, from, displaced, settings.Attributes);
             var second = ZoneInventoryCodec.Cell(from, to, moved, settings.Attributes);
             if (first is null || second is null) return true;
+            var conflictPackets=new List<FiestaPacket>();
+            foreach(var conflict in conflicts)
+            {
+                var oldAddress=new ZoneItemAddress(8,conflict.Worn.Slot);
+                var bagAddress=new ZoneItemAddress(9,conflict.Bag.Slot);
+                var clear=ZoneInventoryCodec.Cell(bagAddress,oldAddress,null,settings.Attributes);
+                var fill=ZoneInventoryCodec.Cell(oldAddress,bagAddress,conflict.Bag,settings.Attributes);
+                if(clear is null||fill is null)return true;
+                conflictPackets.Add(clear);conflictPackets.Add(fill);
+            }
             // Preflight the same catalogue projection as initial map load.
             // Both the inventory exchange and the stat delta must be valid
             // before publishing the durable equipment transaction.
@@ -1448,8 +1461,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(packet.Opcode is 0x300F or 0x3012)
             {
                 if(settings.Catalog is not { } equipmentCatalog)return true;
-                var proposed=new CharacterInventory(inventory.Cells.Select(c=>c==source?moved:
+                var proposed=packet.Opcode==0x300F?equipPlan:
+                    new CharacterInventory(inventory.Cells.Select(c=>c==source?moved:
                     c==destination?displaced!:c).ToArray());
+                if(proposed is null)return true;
                 var beforeGear=CharacterEquipmentParameters.FromInventory(inventory,equipmentCatalog);
                 var afterGear=CharacterEquipmentParameters.FromInventory(proposed,equipmentCatalog);
                 var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route);
@@ -1459,12 +1474,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             {
                 0x300F when settings.Catalog is { } catalog =>
                     owner.Roster.EquipOwnedWeapon(AccountId, WorldNumber, route, from.Slot, catalog,
-                        state.Value.ExperienceBand?.Level ?? (byte)1),
+                        state.Value.ExperienceBand?.Level ?? (byte)1,settings.BagCapacity),
                 0x3012 => owner.Roster.UnequipOwnedWeapon(AccountId, WorldNumber, route, from.Slot, to.Slot),
                 _ => Outcome.Invalid
             };
             if (outcome != Outcome.Ok) return true;
-            var packets = new List<FiestaPacket> { first, second };
+            var packets = new List<FiestaPacket>(conflictPackets){first,second};
             if (packet.Opcode is 0x300F or 0x3012)
             {
                 if (normalAttackActive)
@@ -1476,6 +1491,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ushort slot = packet.Opcode == 0x300F ? to.Slot : from.Slot;
                 if (packet.Opcode == 0x300F)
                 {
+                    foreach(var conflict in conflicts)
+                    {
+                        var clearAppearance=new byte[3];
+                        BinaryPrimitives.WriteUInt16LittleEndian(clearAppearance,Handle);
+                        clearAppearance[2]=(byte)conflict.Worn.Slot;
+                        packets.Add(new FiestaPacket(0x1C04,clearAppearance));
+                    }
                     packets.Add(ZoneMapLoadCodec.EncodeWornAppearance(Handle,moved));
                 }
                 else

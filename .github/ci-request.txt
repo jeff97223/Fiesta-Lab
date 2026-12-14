@@ -352,3 +352,5 @@ P1-16-loot-pickup-merge | full | 2026-12-14 | native pickup merge and full-bag p
 P1-16-counts | full | 2026-12-14 | verified 457 World and 281 Host assertions; retain exact count guards
 
 P1-17a-peer-equipment | full | 2026-12-14 | visible equipment deltas on map actor, exact wire and two-peer regression
+
+P1-17b-native-equip | full | 2026-12-14 | verified original ISET matrix; shared equip plan, bilateral conflicts and bag preflight

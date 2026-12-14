@@ -40,6 +40,7 @@ public sealed class InventoryItemCatalog
     private IReadOnlyDictionary<int,bool>? npcSalePermissions;
     private IReadOnlyDictionary<int,bool>? dropPermissions;
     public ItemUseEffectCatalog? UseEffects { get; private set; }
+    public NativeEquipmentRules? EquipmentRules { get; private set; }
     public int Count => items.Count;
     public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
     public int ClassCount => classes.Count;
@@ -136,6 +137,9 @@ public sealed class InventoryItemCatalog
             catalog.npcSalePermissions=ReadNpcSalePermissions(authority);
             catalog.dropPermissions=ReadDropPermissions(authority);
         }
+        if(File.Exists(Path.Combine(directory,"ItemServerEquipTypeInfo.shn")))
+            catalog.EquipmentRules=NativeEquipmentRules.FromTables(catalog,
+                await Read("ItemInfoServer"),await Read("ItemServerEquipTypeInfo"));
         if(File.Exists(Path.Combine(directory,"ItemUseEffect.shn")))
             catalog.UseEffects=ItemUseEffectCatalog.FromTable(await Read("ItemUseEffect"));
         return catalog;

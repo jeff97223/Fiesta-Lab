@@ -5,6 +5,7 @@ namespace FiestaLab.Content;
 // Persistent item identity by occupied cell, independent of packet attribute layouts.
 // Box/slot values follow the existing starter projection. Lots are not synthetic loot tokens.
 public sealed record CharacterItemCell(byte Box, ushort Slot, ushort ItemId, int Lot);
+public sealed record EquipmentDisplacement(CharacterItemCell Worn,CharacterItemCell Bag);
 
 // Only item attributes that the current persistent plain model and Zone codecs
 // actually represent. Special currencies/charged items are not inferred.
@@ -52,23 +53,53 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         return new CharacterInventory(cells).Copy();
     }
 
-    // Existing weapon API also handles the reviewed plain armour slots.
-    // No implicit hand swap, shield compatibility or unmodelled binding state.
-    internal CharacterInventory? EquipWeapon(ushort source, InventoryItemCatalog catalog, int classId, int level)
+    // One immutable plan shared by wire preflight and durable world mutation.
+    // Native automatic conflict removal needs free bag cells BEFORE equipping;
+    // the incoming cell is occupied and reserved, not available to the iterator.
+    public CharacterInventory? PlanEquip(ushort source,InventoryItemCatalog catalog,int classId,int level,
+        int capacity,out ushort destination,out IReadOnlyList<EquipmentDisplacement> displaced)
     {
-        var item = Cells.SingleOrDefault(c => c.Box == 9 && c.Slot == source);
-        if (item is null || item.Lot != 1 || catalog.Find(item.ItemId) is not { } def ||
-            !PlainEquipmentLayout.CanWear(def) || !catalog.CanEquip(item.ItemId, classId, level))
-            return null;
-        ushort slot = (ushort)def.EquipCode;
-        // A P1 swap is supported in the same position; cross-position weapon rules are not inferred.
-        if (PlainEquipmentLayout.IsWeaponSlot(slot) &&
-            Cells.Any(c => c.Box == 8 && PlainEquipmentLayout.IsWeaponSlot(c.Slot) && c.Slot != slot)) return null;
-        var old = Cells.SingleOrDefault(c => c.Box == 8 && c.Slot == slot);
-        return new CharacterInventory(Cells.Select(c => c == item
-            ? c with { Box = 8, Slot = slot }
-            : c == old ? c with { Box = 9, Slot = source } : c).ToArray()).Copy();
+        destination=0;displaced=Array.Empty<EquipmentDisplacement>();
+        if(capacity is <1 or >1024||source>=capacity)return null;
+        var item=Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==source);
+        if(item is null||item.Lot!=1||catalog.Find(item.ItemId) is not {} def||
+            !PlainEquipmentLayout.CanWear(def)||!catalog.CanEquip(item.ItemId,classId,level))return null;
+        var rules=catalog.EquipmentRules;
+        ushort slot=(ushort)def.EquipCode;
+        if(rules is not null)
+        {
+            // Present wire attributes still support only the reviewed plain
+            // layout. Do not silently substitute other slots or classes.
+            if(rules.SelectSlot(item.ItemId,this) is not ushort selected||selected!=slot)return null;
+        }
+        var conflicts=new List<EquipmentDisplacement>();
+        var occupied=Cells.Where(c=>c.Box==9).Select(c=>(int)c.Slot).ToHashSet();
+        foreach(var worn in Cells.Where(c=>c.Box==8&&c.Slot!=slot).OrderBy(c=>c.Slot))
+        {
+            if(rules is null)
+            {
+                // Older isolated fixture data has no server equip matrix.
+                if(PlainEquipmentLayout.IsWeaponSlot(slot)&&PlainEquipmentLayout.IsWeaponSlot(worn.Slot))return null;
+                continue;
+            }
+            if(rules.Conflicts(item.ItemId,slot,worn) is not bool conflict)return null;
+            if(!conflict)continue;
+            if(!PlainEquipmentLayout.IsSlot(worn.Slot))return null;
+            int free=Enumerable.Range(0,capacity).FirstOrDefault(i=>!occupied.Contains(i),-1);
+            if(free<0)return null;
+            occupied.Add(free);
+            conflicts.Add(new(worn,worn with {Box=9,Slot=(ushort)free}));
+        }
+        var old=Cells.SingleOrDefault(c=>c.Box==8&&c.Slot==slot);
+        var moved=conflicts.ToDictionary(c=>c.Worn,c=>c.Bag);
+        var next=new CharacterInventory(Cells.Select(c=>c==item?c with {Box=8,Slot=slot}:
+            c==old?c with {Box=9,Slot=source}:moved.GetValueOrDefault(c,c)).ToArray()).Copy();
+        destination=slot;displaced=conflicts.AsReadOnly();
+        return next;
     }
+
+    internal CharacterInventory? EquipWeapon(ushort source,InventoryItemCatalog catalog,int classId,int level,int capacity=48)
+        =>PlanEquip(source,catalog,classId,level,capacity,out _,out _);
 
     internal CharacterInventory? UnequipWeapon(ushort source, ushort destination)
     {

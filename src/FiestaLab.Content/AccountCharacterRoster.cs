@@ -299,13 +299,13 @@ public sealed class AccountCharacterRoster
     // The level is resolved by trusted server gameplay code, not an incoming packet.
     // Current class comes from the owned roster; class evolution is not implemented yet.
     public Outcome EquipOwnedWeapon(long accountId, byte worldNumber, CombatRoute route,
-        ushort source, InventoryItemCatalog catalog, int level)
+        ushort source, InventoryItemCatalog catalog, int level,int capacity=48)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
         var entry = entries.Single(c => c.CharacterId == route.CharacterId);
         if (entry.Appearance is not { } appearance) return Outcome.Invalid;
-        return world.ChangeEquipment(route, inventory => inventory.EquipWeapon(source, catalog, appearance.Class, level),store.Save);
+        return world.ChangeEquipment(route, inventory => inventory.EquipWeapon(source, catalog, appearance.Class, level,capacity),store.Save);
     }
 
     public Outcome UnequipOwnedWeapon(long accountId, byte worldNumber, CombatRoute route,
