@@ -200,7 +200,7 @@ public sealed class CatalogCombatWorld
 
     // The trusted merchant layer must establish the NPC, current menu and offer first.
     // Debit and new item are committed together; no arbitrary grant or client price.
-    internal Outcome PurchaseMerchantScroll(CombatRoute route,ushort itemId,long price,int capacity,
+    internal Outcome PurchaseMerchantItem(CombatRoute route,InventoryItemDefinition item,uint lot,int capacity,
         Action<CombatCharacterSnapshot> save,out CharacterItemCell? acquired)
     {
         OutsideTick();
@@ -208,12 +208,12 @@ public sealed class CatalogCombatWorld
         if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
             !money.TryGetValue(route.CharacterId,out long balance)) return Outcome.Missing;
         var state=Capture(route).State;
-        if(!state.Eligible || state.Hp==0 || price<=0 || price>balance ||
-            itemId==ushort.MaxValue || capacity is <1 or >1024) return Outcome.Invalid;
-        var next=inventory.AddDrop(new MapItemReward(itemId,1),capacity);
-        if(next is null) return Outcome.Full;
-        var added=next.Cells.Single(c=>!inventory.Cells.Any(old=>old.Box==c.Box && old.Slot==c.Slot));
-        long remaining=balance-price;
+        if(!state.Eligible || state.Hp==0 || !PlainMerchantItem.CanBuy(item,lot) ||
+            lot>(ulong)(balance/item.BuyPrice.GetValueOrDefault())) return Outcome.Invalid;
+        var result=inventory.PlanMerchantPurchase(item,lot,capacity,out var next,out var added,out long cost);
+        if(result!=Outcome.Ok) return result;
+        if(next is null || added is null || cost>balance) return Outcome.Invalid;
+        long remaining=balance-cost;
         save(CaptureSnapshot(route) with {Inventory=next,Money=remaining});
         money[route.CharacterId]=remaining;
         inventories[route.CharacterId]=next;

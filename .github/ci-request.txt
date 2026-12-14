@@ -274,3 +274,5 @@ P1-09b | full | 2026-12-13 | native potion timing and atomic direct recovery dom
 P1-09c | full | 2026-12-13 | item-use direct recovery transport and durable cooldown
 
 P1-10a | full | 2026-12-13 | native ordinary merchant table menus
+
+P1-10b | full | 2026-12-13 | ordinary merchant atomic purchase sale and native lot merge

@@ -730,31 +730,31 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 CloseMerchant();
                 reply=Refuse(0x204);return true;
             }
-            if(!NpcMerchantCatalog.IsSkillMerchant(menu.Npc) || settings.Merchants?.Offers(menu.Npc.MobName,itemId)!=true ||
+            if(!NpcMerchantCatalog.IsOrdinaryTradeMerchant(menu.Npc) || settings.Merchants?.Offers(menu.Npc.MobName,itemId)!=true ||
                 inventorySettings.Catalog is not { } catalog ||
-                catalog.Find(itemId) is not {ItemClass:11,ItemType:1,MaxLot:1,BuyPrice:>0,BuyDemandLevel:>=0} item ||
-                lot!=1 || inventorySettings.BagCapacity is <1 or >1024)
+                catalog.Find(itemId) is not { } item || !PlainMerchantItem.CanBuy(item,lot) ||
+                inventorySettings.BagCapacity is <1 or >1024)
             {
                 reply=Refuse(0x203);return true;
             }
-            if(state.Value.ClassStats is not { } stats || stats.Level<item.BuyDemandLevel.Value)
+            if(state.Value.ClassStats is not { } stats || stats.Level<item.BuyDemandLevel.GetValueOrDefault())
             {reply=Refuse(0x211);return true;}
-            if(state.Value.Money is not long balance || balance<item.BuyPrice.Value)
+            // Native affordability is checked on the requested lot before MaxLot cap.
+            if(state.Value.Money is not long balance || lot>(ulong)(balance/item.BuyPrice.GetValueOrDefault()))
             {reply=Refuse(0x20B);return true;}
             var inventory=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route);
             if(inventory is null){reply=Refuse(0x203);return true;}
-            var used=inventory.Cells.Where(c=>c.Box==9).Select(c=>(int)c.Slot).ToHashSet();
-            int slot=Enumerable.Range(0,inventorySettings.BagCapacity).FirstOrDefault(i=>!used.Contains(i),-1);
-            if(slot<0){reply=Refuse(0x20A);return true;}
-            var cell=new CharacterItemCell(9,(ushort)slot,itemId,1);
-            var address=new ZoneItemAddress(9,(ushort)slot);
+            var planned=inventory.PlanMerchantPurchase(item,lot,inventorySettings.BagCapacity,out _,out var cell,out long cost);
+            if(planned!=Outcome.Ok || cell is null)
+            {reply=Refuse(planned==Outcome.Full?(ushort)0x20A:(ushort)0x203);return true;}
+            var address=new ZoneItemAddress(9,cell.Slot);
             var delta=ZoneInventoryCodec.Cell(address,address,cell,inventorySettings.Attributes);
             if(delta is null){reply=Refuse(0x203);return true;}
-            var result=owner.Roster.PurchaseOwnedMerchantScroll(AccountId,WorldNumber,route,itemId,
+            var result=owner.Roster.PurchaseOwnedMerchantItem(AccountId,WorldNumber,route,itemId,lot,
                 catalog,inventorySettings.BagCapacity,out var acquired);
             if(result!=Outcome.Ok){reply=Refuse(result==Outcome.Full?(ushort)0x20A:(ushort)0x203);return true;}
             if(acquired!=cell) throw new InvalidOperationException("Merchant cell allocation invariant broken");
-            reply=new[]{delta,ZoneMerchantCodec.Balance(balance-item.BuyPrice.Value),ZoneInventoryCodec.Ack(0x3004,0x201)};
+            reply=new[]{delta,ZoneMerchantCodec.Balance(balance-cost),ZoneInventoryCodec.Ack(0x3004,0x201)};
             return true;
         }
 
@@ -772,7 +772,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(openMerchant is not { } menu || menu.Route!=route || state is null ||
                 state.Value.State.Hp==0 || !state.Value.State.Eligible ||
                 !WithinMerchantRange(state.Value.Position,menu.Origin) ||
-                !NpcMerchantCatalog.IsSkillMerchant(menu.Npc) || settings.Merchants?.Find(menu.Npc.MobName) is null)
+                !NpcMerchantCatalog.IsOrdinaryTradeMerchant(menu.Npc) || settings.Merchants?.Find(menu.Npc.MobName) is null)
             {CloseMerchant();reply=Refuse(0x382);return true;}
             if(slot>=inventorySettings.BagCapacity){reply=Refuse(0x384);return true;}
             var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
@@ -780,8 +780,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 catalog.Find(cell.ItemId) is not { } item)
             {reply=Refuse(0x383);return true;}
             if(!catalog.CanNpcSell(cell.ItemId)){reply=Refuse(0x38F);return true;}
-            if(item.ItemClass is not (0 or 14) || item.SellPrice is not >0 ||
-                item.MaxLot is not >0 || lot==0 || cell.Lot<=0 || cell.Lot>item.MaxLot.Value)
+            if(item.SellPrice is not >0 || lot==0 || !PlainMerchantItem.CanSell(item,cell.Lot))
             {reply=Refuse(0x385);return true;}
             int quantity=(int)Math.Min((uint)cell.Lot,lot);
             long proceeds=checked(quantity*item.SellPrice.Value);

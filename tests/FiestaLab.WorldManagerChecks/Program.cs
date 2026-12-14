@@ -1529,9 +1529,13 @@ try
         "#delimiter\\t\\x20".Replace("\\t","\t"),
         "#Table ShineNPC","#ColumnName MobName Map Coord-X Coord-Y Direct NPCMenu Role RoleArg0",
         "#Table LinkTable","#ColumnName argument MapServer MapClient Coord-X Coord-Y Direct Party",
-        "#recordin ShineNPC RouSkillRubi RouN 10 0 0 1 Merchant Skill","#End"}));
+        "#recordin ShineNPC RouSkillRubi RouN 10 0 0 1 Merchant Skill",
+        "#recordin ShineNPC RouSmithJames RouN 20 0 0 1 Merchant Weapon",
+        "#recordin ShineNPC RouItemMctPey RouN 30 0 0 1 Merchant Item","#End"}));
     var shopNpcs=NpcPortalCatalog.FromTables(npcMapTable,Fiesta.Emu.Zone.Data.ShineTable.ParseFile(shopFixture));
-    var shopMobs=MobCatalog.FromTables(Make("MobInfo",ic,Info(100,"RouSkillRubi",100,1)),Make("MobInfoServer",sc,Server(100,"RouSkillRubi",0,0)));
+    var shopMobs=MobCatalog.FromTables(
+        Make("MobInfo",ic,Info(100,"RouSkillRubi",100,1),Info(101,"RouSmithJames",100,1),Info(102,"RouItemMctPey",100,1)),
+        Make("MobInfoServer",sc,Server(100,"RouSkillRubi",0,0),Server(101,"RouSmithJames",0,0),Server(102,"RouItemMctPey",0,0)));
     var shopWorld=SpellWorld();
     var shopRoot=Path.Combine(root,"wire-merchant");
     var shopStore=new JsonCombatCharacterStore(shopRoot);
@@ -1615,6 +1619,81 @@ try
         replaySale.Single().Opcode==0x3005 && shopStore.Load(102)!.Money==7,
         "repeated sale of empty cell cannot duplicate money");
     Check(shopSession.Close()==Outcome.Ok && shopStore.Load(102)!.Money==7,"merchant scenario saves on disconnect");
+    // Separate purchase fixture: explicit starting funds, real item/price/lot
+    // definitions, and the same ordinary merchant session/packet path.
+    var stackDef=itemOffers.Where(o=>o.ItemId.HasValue)
+        .Select(o=>itemCatalog.Find(o.ItemId!.Value)).OfType<InventoryItemDefinition>()
+        .First(i=>PlainMerchantItem.IsStack(i) && i.MaxLot>=3 && i.BuyPrice is >0 &&
+            i.BuyDemandLevel is >=0 and <=3);
+    var swordDef=itemCatalog.Find(250) ?? throw new Exception("Missing original ShortSword");
+    long fixtureMoney=checked(swordDef.BuyPrice!.Value*2+stackDef.BuyPrice!.Value*(stackDef.MaxLot!.Value+10L)+100);
+    var ordinarySaved=shopStore.Load(102)!;
+    shopStore.Save(ordinarySaved with {Money=fixtureMoney,
+        Inventory=new CharacterInventory(ordinarySaved.Inventory!.Cells.Append(new CharacterItemCell(9,20,stackDef.Id,1)).ToArray())});
+    var ordinarySession=shopManager.Open(transfers.Issue(new WorldTransferIdentity(939,"shoparcher",1)),"shoparcher")
+        ?? throw new Exception("Missing ordinary shop session");
+    var ordinaryReservation=ordinarySession.PrepareZoneEntry(0) ?? throw new Exception("Missing ordinary shop reservation");
+    if(ordinarySession.RedeemZoneEntry(ordinaryReservation,1,out var ordinaryRoute)!=Outcome.Ok || ordinaryRoute is null)
+        throw new Exception("Missing ordinary shop route");
+    _=ordinarySession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,scrollSettings.Attributes);
+    if(!ordinarySession.MarkZoneLoadSent(ordinaryRoute.Value) || !ordinarySession.CompleteZoneLoad(mapComplete))
+        throw new Exception("Missing ordinary shop load");
+    _=ordinarySession.BuildInitialSight(10000,_=>"RouN",shopNpcs,shopMobs);
+    var clickSmith=new FiestaLibReloaded.Networking.FiestaPacket(0x200A,new byte[]{0xBD,0x42});
+    var clickItems=new FiestaLibReloaded.Networking.FiestaPacket(0x200A,new byte[]{0xBE,0x42});
+    FiestaLibReloaded.Networking.FiestaPacket BuyOrdinary(ushort id,uint lot)
+    {
+        var b=new byte[6];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(b,id);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(2),lot);
+        return new(0x3003,b);
+    }
+    Check(ordinarySession.TryOpenMerchant(clickSmith,merchantSettings,out var smithOpen) &&
+        smithOpen.Single().Opcode==0x3C09 &&
+        ordinarySession.TryHandleMerchantPurchase(BuyOrdinary(6200,1),merchantSettings,scrollSettings,out var notOffered) &&
+        notOffered.Single().Payload.Span.SequenceEqual(new byte[]{3,2}) && shopStore.Load(102)!.Money==fixtureMoney,
+        "ordinary smith opens native menu and rejects an item not in its own list");
+    Check(ordinarySession.TryHandleMerchantPurchase(BuyOrdinary(250,1),merchantSettings,scrollSettings,out var purchasedSword) &&
+        purchasedSword.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3004}) &&
+        shopStore.Load(102)!.Money==fixtureMoney-swordDef.BuyPrice.Value &&
+        shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.Box==9&&c.ItemId==250&&c.Lot==1),
+        "smith sells original plain weapon at BuyPrice without requiring its equip class");
+    var boughtSwordCell=shopStore.Load(102)!.Inventory!.Cells.Single(c=>c.Box==9&&c.ItemId==250);
+    var sellSword=new FiestaLibReloaded.Networking.FiestaPacket(0x3006,new byte[]{(byte)boughtSwordCell.Slot,1,0,0,0});
+    long afterSwordSale=fixtureMoney-swordDef.BuyPrice.Value+swordDef.SellPrice!.Value;
+    Check(ordinarySession.TryHandleMerchantSale(sellSword,merchantSettings,scrollSettings,out var soldSword) &&
+        soldSword.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3005}) &&
+        shopStore.Load(102)!.Money==afterSwordSale &&
+        !shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.Box==9&&c.ItemId==250),
+        "plain purchased weapon is sellable at native price under original NoSell authority");
+    Check(ordinarySession.TryOpenMerchant(clickItems,merchantSettings,out var itemsOpen) &&
+        itemsOpen.Single().Opcode==0x3C0B &&
+        ordinarySession.TryHandleMerchantPurchase(BuyOrdinary(stackDef.Id,2),merchantSettings,scrollSettings,out var mergedPurchase) &&
+        mergedPurchase.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3004}) &&
+        mergedPurchase[0].Payload.Span[^1]==3 &&
+        shopStore.Load(102)!.Inventory!.Cells.Single(c=>c.Box==9&&c.Slot==20).Lot==3 &&
+        shopStore.Load(102)!.Money==afterSwordSale-2*stackDef.BuyPrice.Value,
+        "ordinary stack purchase merges the full amount into an existing fitting lot");
+    uint requested=(uint)stackDef.MaxLot.Value+1;
+    long afterStackBuy=afterSwordSale-(2L+stackDef.MaxLot.Value)*stackDef.BuyPrice.Value;
+    Check(ordinarySession.TryHandleMerchantPurchase(BuyOrdinary(stackDef.Id,requested),merchantSettings,scrollSettings,out var cappedPurchase) &&
+        cappedPurchase.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x1033,0x3004}) &&
+        shopStore.Load(102)!.Inventory!.Cells.Any(c=>c.Box==9&&c.Slot!=20&&c.ItemId==stackDef.Id&&c.Lot==stackDef.MaxLot.Value) &&
+        shopStore.Load(102)!.Inventory!.Cells.Single(c=>c.Box==9&&c.Slot==20).Lot==3 &&
+        shopStore.Load(102)!.Money==afterStackBuy,
+        "oversized affordable stack purchase caps at MaxLot and creates new cell without splitting");
+    var fullInventory=new CharacterInventory(new[]{new CharacterItemCell(9,0,stackDef.Id,1)});
+    Check(fullInventory.PlanMerchantPurchase(stackDef,2,1,out _,out var fitted,out _)==Outcome.Ok && fitted is {Slot:0,Lot:3} &&
+        fullInventory.PlanMerchantPurchase(stackDef,(uint)stackDef.MaxLot.Value,1,out _,out _,out _)==Outcome.Full &&
+        ordinarySession.TryHandleMerchantPurchase(BuyOrdinary(stackDef.Id,uint.MaxValue),merchantSettings,scrollSettings,out var tooMany) &&
+        tooMany.Single().Payload.Span.SequenceEqual(new byte[]{11,2}) && shopStore.Load(102)!.Money==afterStackBuy,
+        "full inventory permits fitting merge only; unaffordable oversized request has no mutation");
+    Check(ordinarySession.Close()==Outcome.Ok && shopRoster.Connect(939,1,0,124,out var ordinaryAgain)==Outcome.Ok &&
+        ordinaryAgain is { } ordinaryCurrent && shopRoster.CaptureOwned(939,1,ordinaryCurrent)!.Value.Money==afterStackBuy &&
+        shopRoster.CaptureOwnedInventory(939,1,ordinaryCurrent)!.Cells.Any(c=>c.Box==9&&c.ItemId==stackDef.Id&&c.Lot==stackDef.MaxLot.Value) &&
+        shopRoster.Disconnect(939,1,ordinaryCurrent)==Outcome.Ok,
+        "ordinary merchant purchases and sales survive reconnect");
+    Console.WriteLine($"Original item vendor stack {stackDef.IndexName}: id={stackDef.Id}, price={stackDef.BuyPrice}, maxlot={stackDef.MaxLot}");
     // One connected session earns its scroll funding through combat and actual ground pickup.
     // The monster HP, eight-potion reward and nearby NPC placement are controlled fixtures;
     // item IDs, sale/buy prices, class stats and skill data remain original NA2016.
@@ -2704,7 +2783,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=394) throw new Exception("Unexpected check count");
+if(count!=401) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -335,12 +335,21 @@ public sealed class AccountCharacterRoster
         ushort offeredItemId,InventoryItemCatalog catalog,int capacity,out CharacterItemCell? acquired)
     {
         acquired=null;
+        if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
+        if(catalog.Find(offeredItemId) is not {ItemClass:11,ItemType:1,MaxLot:1}) return Outcome.Invalid;
+        return PurchaseOwnedMerchantItem(accountId,worldNumber,route,offeredItemId,1,catalog,capacity,out acquired);
+    }
+
+    public Outcome PurchaseOwnedMerchantItem(long accountId,byte worldNumber,CombatRoute route,
+        ushort offeredItemId,uint lot,InventoryItemCatalog catalog,int capacity,out CharacterItemCell? acquired)
+    {
+        acquired=null;
         var state=CaptureOwned(accountId,worldNumber,route);
         if(state is null) return Outcome.Missing;
-        if(catalog.Find(offeredItemId) is not {ItemClass:11,ItemType:1,MaxLot:1,BuyPrice:>0,BuyDemandLevel:>=0} item ||
-            state.Value.ClassStats is not { } stats || stats.Level<item.BuyDemandLevel.Value)
+        if(catalog.Find(offeredItemId) is not { } item || !PlainMerchantItem.CanBuy(item,lot) ||
+            state.Value.ClassStats is not { } stats || stats.Level<item.BuyDemandLevel.GetValueOrDefault())
             return Outcome.Invalid;
-        return world.PurchaseMerchantScroll(route,item.Id,item.BuyPrice.Value,capacity,store.Save,out acquired);
+        return world.PurchaseMerchantItem(route,item,lot,capacity,store.Save,out acquired);
     }
 
     // Initial sale path for the plain stack families already projected by P1.
@@ -351,8 +360,8 @@ public sealed class AccountCharacterRoster
         if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
         var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
         if(cell is null || requestedLot==0 ||
-            catalog.Find(cell.ItemId) is not {ItemClass:0 or 14,MaxLot:>0,SellPrice:>0} item ||
-            !catalog.CanNpcSell(cell.ItemId) || cell.Lot<=0 || cell.Lot>item.MaxLot.Value)
+            catalog.Find(cell.ItemId) is not {SellPrice:>0} item ||
+            !catalog.CanNpcSell(cell.ItemId) || !PlainMerchantItem.CanSell(item,cell.Lot))
             return Outcome.Invalid;
         // Native stack sale caps an oversized request at the available lot.
         int quantity=(int)Math.Min((uint)cell.Lot,requestedLot);

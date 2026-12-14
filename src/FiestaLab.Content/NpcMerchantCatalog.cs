@@ -33,6 +33,11 @@ public sealed class NpcMerchantCatalog
         };
     }
 
+    public static bool IsOrdinaryTradeMerchant(NpcPlacement npc) =>
+        TableMenuOpcode(npc) is 0x3C09 or 0x3C0A ||
+        npc.Role.Equals("Merchant",StringComparison.OrdinalIgnoreCase) &&
+        npc.Argument.Equals("Item",StringComparison.OrdinalIgnoreCase);
+
     // All filenames come from trusted installed NPC placements, never a packet.
     public static NpcMerchantCatalog Load(string directory,IEnumerable<NpcPlacement> placements,
         InventoryItemCatalog items)

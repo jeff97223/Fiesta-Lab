@@ -187,6 +187,12 @@ try
     Check(tableMerchants.Length==54 && two.Portals?.Merchants is { } ordinaryMerchants &&
         tableMerchants.All(name=>ordinaryMerchants.Find(name) is not null),
         "assembled host loads all 54 original ordinary table merchants");
+    var originalSmith=rt.Data.Npcs.Npcs.Single(n=>n.Map=="RouN"&&n.MobName=="RouSmithJames");
+    var originalItemVendor=rt.Data.Npcs.Npcs.Single(n=>n.Map=="RouN"&&n.MobName=="RouItemMctPey");
+    Check(NpcMerchantCatalog.IsOrdinaryTradeMerchant(originalSmith) && NpcMerchantCatalog.IsOrdinaryTradeMerchant(originalItemVendor) &&
+        rt.Data.InventoryItems?.Find(250) is { } originalSword && PlainMerchantItem.CanBuy(originalSword,1) &&
+        rt.Data.InventoryItems.CanNpcSell(originalSword.Id) && two.Portals?.Merchants?.Offers(originalSmith.MobName,originalSword.Id)==true,
+        "assembled ordinary trade authority uses original smith offer, plain attributes and prices");
     var hednisTab=two.Portals?.Merchants?.Find("HednisSkillGrunt")?.Where(o=>o.Tab==8).ToArray();
     Check(hednisTab is {Length:34} &&
         hednisTab[0] is {Position:0,IndexName:"BenTear03"} &&
@@ -674,7 +680,7 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 178) throw new InvalidOperationException("Unexpected check count");
+    if (count != 179) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -6,6 +6,23 @@ namespace FiestaLab.Content;
 // Box/slot values follow the existing starter projection. Lots are not synthetic loot tokens.
 public sealed record CharacterItemCell(byte Box, ushort Slot, ushort ItemId, int Lot);
 
+// Only item attributes that the current persistent plain model and Zone codecs
+// actually represent. Special currencies/charged items are not inferred.
+public static class PlainMerchantItem
+{
+    public static bool IsStack(InventoryItemDefinition item) =>
+        item.ItemClass is 0 or 14 && item.MaxLot is >0 and <=byte.MaxValue;
+    public static bool IsSingle(InventoryItemDefinition item) =>
+        item.ItemClass==11 && item.ItemType==1 && item.MaxLot==1 ||
+        PlainEquipmentLayout.CanWear(item);
+    public static bool CanBuy(InventoryItemDefinition item,uint lot) =>
+        item.BuyPrice is >0 && item.BuyDemandLevel is >=0 && lot>0 &&
+        (IsStack(item) || IsSingle(item) && lot==1);
+    public static bool CanSell(InventoryItemDefinition item,int lot) =>
+        lot>0 && (IsStack(item) && lot<=item.MaxLot.GetValueOrDefault() ||
+            IsSingle(item) && lot==1);
+}
+
 public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
 {
     internal void Validate()
@@ -79,7 +96,38 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
             Cells.Select(c=>c==item ? c with {Lot=c.Lot-quantity} : c).ToArray()).Copy();
     }
 
-    // No stack merges until stack limits are read from the reference data.
+    // Zone.c 236891–236963: cap a stack purchase to MaxLot, search the
+    // first identical unlocked stack that fits the whole amount, else empty cell.
+    // The local plain model has no individual attributes for byte-lot items.
+    public Outcome PlanMerchantPurchase(InventoryItemDefinition item,uint requestedLot,int capacity,
+        out CharacterInventory? next,out CharacterItemCell? acquired,out long cost)
+    {
+        next=null;acquired=null;cost=0;
+        if(capacity is <1 or >1024 || !PlainMerchantItem.CanBuy(item,requestedLot)) return Outcome.Invalid;
+        bool stack=PlainMerchantItem.IsStack(item);
+        int quantity=stack?(int)Math.Min(requestedLot,(uint)item.MaxLot.GetValueOrDefault()):1;
+        if(item.BuyPrice.GetValueOrDefault()>long.MaxValue/quantity) return Outcome.Invalid;
+        cost=item.BuyPrice.GetValueOrDefault()*quantity;
+        if(stack)
+        {
+            var existing=Cells.Where(c=>c.Box==9 && c.Slot<capacity && c.ItemId==item.Id &&
+                    c.Lot>0 && c.Lot<=item.MaxLot.GetValueOrDefault()-quantity)
+                .OrderBy(c=>c.Slot).FirstOrDefault();
+            if(existing is not null)
+            {
+                var merged=existing with {Lot=existing.Lot+quantity};
+                next=new CharacterInventory(Cells.Select(c=>c==existing?merged:c).ToArray()).Copy();
+                acquired=merged;
+                return Outcome.Ok;
+            }
+        }
+        next=AddDrop(new MapItemReward(item.Id,quantity),capacity);
+        if(next is null) return Outcome.Full;
+        acquired=next.Cells.Single(c=>!Cells.Any(old=>old.Box==c.Box && old.Slot==c.Slot));
+        return Outcome.Ok;
+    }
+
+    // Ordinary loot remains a separate path; purchase merging is not a loot-policy change.
     internal CharacterInventory? AddDrop(MapItemReward item, int bagCapacity)
     {
         if (!item.IsValid || bagCapacity is < 1 or > 1024) return null;
