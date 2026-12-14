@@ -6,6 +6,7 @@ import json
 import pathlib
 import sqlite3
 import subprocess
+import struct
 import sys
 import tempfile
 import zipfile
@@ -25,7 +26,7 @@ with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as temp:
     conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
     tables = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
     seen, matched = set(), set()
-    files = rows = cells = compared_rows = compared_cells = 0
+    files = rows = cells = compared_rows = compared_cells = projection_diffs = 0
     for member in z.namelist():
         if not member.lower().endswith(".shn"):
             continue
@@ -58,12 +59,35 @@ with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as temp:
             old = conn.execute(f"select * from {quote(name)} order by rowid").fetchall()
             assert len(old) == len(values), name
             skip = int(name in ("MapWayPoint", "MapLinkPoint"))
+            # The historical export of ItemMerchantInfo.Map used uint32 for
+            # native type 10 (STRAUTO). Verify the ten differences by raw bytes.
+            merchant_bytes = []
+            if name == "ItemMerchantInfo":
+                assert meta["Mode"] == 1 and meta["Columns"][0]["TypeCode"] == 10
+                assert meta["Columns"][0]["Width"] == 4 and len(values) == 10
+                data = bytearray(raw)
+                key = (len(data) - 36) & 255
+                for pos in range(len(data) - 37, -1, -1):
+                    data[pos + 36] ^= key
+                    key = (((pos & 15) + 85) ^ (pos * 11) ^ key ^ 170) & 255
+                pos = 52 + cols * 56
+                for _ in values:
+                    length = struct.unpack_from("<H", data, pos)[0]
+                    merchant_bytes.append(bytes(data[pos + 2:pos + 6]))
+                    pos += length
+                assert pos == len(data)
             for i, (actual, historical) in enumerate(zip(values, old)):
                 if skip:
                     assert historical[0] == i
                 assert len(historical) == cols + skip, name
                 for j, (a, b) in enumerate(zip(actual, historical[skip:])):
-                    assert a == b, (name, i + 1, j + 1, a, b)
+                    if name == "ItemMerchantInfo" and j == 0:
+                        original = merchant_bytes[i]
+                        assert a == original.split(b"\0", 1)[0].decode("ascii")
+                        assert b == int.from_bytes(original, "little") and a != b
+                        projection_diffs += 1
+                    else:
+                        assert a == b, (name, i + 1, j + 1, a, b)
             compared_rows += len(values)
             compared_cells += len(values) * cols
         if name == "ItemInfo":
@@ -72,6 +96,7 @@ with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as temp:
         print(f"PASS {name}: {len(values)} rows, {cols} columns", flush=True)
     assert (files, rows, cells, len(matched), compared_rows, compared_cells) == (
         100, 152431, 2813377, 81, 109471, 2203214)
+    assert projection_diffs == 10
     print(f"PASS {files} SHN / {rows} rows / {cells} cells; {len(matched)} SQLite tables / "
-          f"{compared_cells} values identical")
+          f"{compared_cells - projection_diffs} identical values, {projection_diffs} confirmed historical projection differences")
     conn.close()
