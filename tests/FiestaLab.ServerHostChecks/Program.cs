@@ -158,6 +158,9 @@ try
         rt.Data.Mobs.Get("EldItemMctNina").Resistance==default(MobResistanceProfile)&&
         rt.Data.Mobs.Get("DT_EntranceGate").Resistance==default(MobResistanceProfile),
         "boss resistances and the two native zero profile forms are preserved");
+    Check(rt.Data.CombatSkills?.Find(6020)?.Slow is {StateIndex:78,ReductionPermille:150,DurationTenths:100}&&
+        rt.Data.CombatSkills.Find(6027)?.Slow?.ReductionPermille==360,
+        "assembled host loads original IceBolt effect ranks alongside mob resistance catalogue");
     var nativeFly=rt.Data.Mobs.Get("Ec_PhinoFlie");
     var nativeBigFly=rt.Data.Mobs.Get("BigPhinoFlie");
     var nativeBook=rt.Data.Mobs.Get("Ec_ArchMageBook");
@@ -1384,7 +1387,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 301) throw new InvalidOperationException("Unexpected check count");
+    if (count != 302) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

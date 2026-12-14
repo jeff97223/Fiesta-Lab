@@ -16,6 +16,7 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public bool IsMovingSkill { get; init; }
     public bool IsPhysical { get; init; }
     public string PrerequisiteName { get; init; } = "-";
+    public MobSlowSkillEffect? Slow { get; init; }
 }
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
@@ -52,7 +53,8 @@ public sealed class CombatSkillCatalog
     public MagicWeaponPower? Weapon(ushort id) => weapons.TryGetValue(id, out var value) ? value : null;
     public MagicWeaponPower? PhysicalWeapon(ushort id) => physicalWeapons.TryGetValue(id,out var value) ? value : null;
 
-    public static async Task<CombatSkillCatalog> LoadAsync(string directory, CharacterCreationCatalog defaults)
+    public static async Task<CombatSkillCatalog> LoadAsync(string directory, CharacterCreationCatalog defaults,
+        AbnormalStateCatalog? abnormalStates=null)
     {
         var parser = new ShnDataProvider(new ShnCrypto(), NullLogger<ShnDataProvider>.Instance);
         async Task<TableEntry> Read(string name)
@@ -70,11 +72,11 @@ public sealed class CombatSkillCatalog
         var view = await Read("View/ActiveSkillView");
         var matrix = await Read("UseClassTypeInfo");
         var items = await Read("ItemInfo");
-        return FromTables(defaults,active,server,view,matrix,items);
+        return FromTables(defaults,active,server,view,matrix,items,abnormalStates);
     }
 
     public static CombatSkillCatalog FromTables(CharacterCreationCatalog defaults,TableEntry active,
-        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items)
+        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null)
     {
         var wanted = defaults.Skills.Select(s => (int)s.SkillId).ToHashSet();
         static int N(Dictionary<string, object?> row, string name) => MobCatalog.Number(row, name);
@@ -95,9 +97,13 @@ public sealed class CombatSkillCatalog
         // ownership/class/level gates below the catalogue are unchanged.
         var archerGroups=allows.Where(pair=>pair.Value.Contains(11) && pair.Value.Count<columns.Length)
             .Select(pair=>pair.Key).ToHashSet();
+        // Explicitly reviewed IceBolt family, not a blanket grant of later skills.
+        // Ownership and level still belong to the existing learning/cast path.
+        bool IceBolt(int id,Dictionary<string,object?> row)=>abnormalStates is not null &&
+            id is >=6020 and <=6027 && S(row,"InxName")==$"IceBolt{id-6019:00}";
         var definitions = new Dictionary<ushort, InstantMagicSkill>();
-        foreach (int id in wanted.Concat(activeRows.Where(pair=>archerGroups.Contains(N(pair.Value,"UseClass")))
-                     .Select(pair=>pair.Key)).Distinct())
+        foreach (int id in wanted.Concat(activeRows.Where(pair=>archerGroups.Contains(N(pair.Value,"UseClass"))||
+                     IceBolt(pair.Key,pair.Value)).Select(pair=>pair.Key)).Distinct())
         {
             if (!activeRows.TryGetValue(id, out var a) || !serverRows.TryGetValue(id, out var s) ||
                 !viewRows.TryGetValue(id, out var v)) continue;
@@ -105,8 +111,21 @@ public sealed class CombatSkillCatalog
             string name = S(a, "InxName");
             if (name != S(s, "InxName") || name != S(v, "InxName")) continue;
             bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0 && archerGroups.Contains(N(a,"UseClass"));
-            bool magical=wanted.Contains(id) && N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
+            bool iceBolt=IceBolt(id,a);
+            bool magical=(wanted.Contains(id)||iceBolt) && N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
             if(!physical && !magical) continue;
+            var stateSlots=new[]{"A","B","C","D"}.Where(k=>S(a,"StaName"+k)!="-"&&S(a,"StaName"+k)!="").ToArray();
+            MobSlowSkillEffect? slow=null;
+            if(stateSlots.Length!=0)
+            {
+                if(!iceBolt||!magical||stateSlots.Length!=1||abnormalStates is null)continue;
+                string slot=stateSlots[0];
+                int strength=N(a,"StaStrength"+slot);
+                if(strength<1)continue;
+                slow=MobSlowSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
+                if(slow is null)continue;
+            }
+            else if(iceBolt)continue; // do not turn a malformed IceBolt into damage-only
             // Do not turn heals, buffs, item skills or field/area casts into a single-target strike.
             if (N(a,"First") != 0 || N(a,"Last") != 0 ||
                 N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
@@ -116,7 +135,6 @@ public sealed class CombatSkillCatalog
                 N(a,"DemandSoul") != 0 || N(a,"HitID") != 0 ||
                 (magical && (N(a,"MinWC") != 0 || N(a,"MaxWC") != 0 || N(a,"MinWCRate") != 0 || N(a,"MaxWCRate") != 0)) ||
                 (physical && (N(a,"MinMA") != 0 || N(a,"MaxMA") != 0 || N(a,"MinMARate") != 0 || N(a,"MaxMARate") != 0)) ||
-                new[]{"A","B","C","D"}.Any(k => S(a,"StaName"+k) != "-" && S(a,"StaName"+k) != "") ||
                 new[]{"A","B","C","D","E"}.Any(k => N(a,"SpecialIndex"+k) != 0)) continue;
             string power=physical?"WC":"MA";
             int demand = N(v,"uiDemandLv"), min = N(a,"Min"+power), max = N(a,"Max"+power);
@@ -127,7 +145,7 @@ public sealed class CombatSkillCatalog
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
-                    PrerequisiteName=S(a,"DemandSk") };
+                    PrerequisiteName=S(a,"DemandSk"),Slow=slow };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
                 skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)

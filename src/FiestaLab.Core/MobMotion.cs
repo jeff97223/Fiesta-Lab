@@ -38,6 +38,8 @@ public sealed class MobMotion
     private TargetIdentity? routeTarget;
     private IReadOnlyList<PursuitPoint>? route;
     private int waypoint, retry;
+    private int speedRemainder, previousSpeedRate=1000;
+    private PursuitAction previousSpeedAction;
     private const int RetrySteps = 5;
     public MobMotion(MobStepBudget budget)
     {
@@ -51,19 +53,28 @@ public sealed class MobMotion
             throw new ArgumentException("Invalid world coordinate");
     }
     public MobMotionResult Step(int mapId, PursuitPoint from, PursuitDecision decision,
-        int attackRange, IMobNavigation navigation)
+        int attackRange, IMobNavigation navigation, int speedRatePermille=1000)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         Validate(from);
         if (mapId <= 0 || attackRange is < 0 or > Limit) throw new ArgumentException("Invalid motion frame");
-        int speed = decision.Action switch
+        if(speedRatePermille is <0 or >1000)throw new ArgumentOutOfRangeException(nameof(speedRatePermille));
+        int baseSpeed = decision.Action switch
         {
             PursuitAction.WalkToward => budget.Walk,
             PursuitAction.RunToward => budget.Run,
             PursuitAction.ReturnHome => budget.Return,
             _ => 0
         };
-        if (speed == 0) { route = null; retry = 0; return new(from, false); }
+        if (baseSpeed == 0) { route = null; retry = 0; speedRemainder=0; return new(from, false); }
+        // Keep fractional units on consecutive steps at the same rate/action.
+        // No accumulated movement during idle or after a rate change.
+        if(previousSpeedRate!=speedRatePermille||previousSpeedAction!=decision.Action) speedRemainder=0;
+        previousSpeedRate=speedRatePermille;previousSpeedAction=decision.Action;
+        int scaled=baseSpeed*speedRatePermille+speedRemainder;
+        int speed=scaled/1000;
+        speedRemainder=scaled%1000;
+        if(speed==0)return new(from,false);
         var dest = decision.Destination ?? throw new ArgumentException("Movement requires a destination");
         Validate(dest);
         int stop = decision.Action == PursuitAction.ReturnHome ? 0 : attackRange;
@@ -137,6 +148,8 @@ public sealed class MobMotion
 }
 
 public readonly record struct MobActorTick(PursuitDecision Decision, PursuitPoint Position, bool Blocked);
+// Runtime state belongs to this spawn generation, never to its shared definition.
+public readonly record struct ActiveMobSlow(int StateIndex,uint Strength,int ReductionPermille,long StartedAt,long ExpiresAt);
 
 // First integrated, single-owner actor slice. Each call is one simulation tick.
 // No clock-to-speed conversion, player damage or WorldDirectory wiring here.
@@ -149,6 +162,7 @@ public sealed class MobActor
     private readonly MobMotion motion;
     private readonly int attackRange;
     private int lastTick = -1;
+    private ActiveMobSlow? slow;
     public int MapId => mapId;
     public int AttackRange => attackRange;
     public PursuitPoint Position { get; private set; }
@@ -167,6 +181,20 @@ public sealed class MobActor
         motion = new(budget);
         Position = spawn;
     }
+    public ActiveMobSlow? SlowAt(int nowTenths)=>slow is {} state&&nowTenths<state.ExpiresAt ? state : null;
+
+    // Trusted effect resolver only: resistance/proc and actor liveness are
+    // checked by the map before this mutation. Same-index strength policy.
+    public bool TryApplySlow(int stateIndex,uint strength,int reductionPermille,int durationTenths,int nowTenths)
+    {
+        if(stateIndex is <0 or >=0x318||strength is <1 or >39||reductionPermille is <1 or >1000||
+            durationTenths<=0||nowTenths<0||nowTenths<lastTick)throw new ArgumentException("Invalid mob slow");
+        if(SlowAt(nowTenths) is {} previous &&
+            (previous.StateIndex!=stateIndex||previous.Strength>strength))return false;
+        slow=new(stateIndex,strength,reductionPermille,nowTenths,(long)nowTenths+durationTenths);
+        return true;
+    }
+
     // Trusted host only: caller validates the incoming hit and attacker.
     public void ObserveDamage(TargetIdentity who, int damage, int ratePermille, int nowTenths)
     {
@@ -184,7 +212,9 @@ public sealed class MobActor
         var target = aggro.Think(index, selector, Position.X, Position.Y, facing, alive, targeting, nowTenths);
         var candidate = target.Target is TargetIdentity id ? index.Find(id) : null;
         var decision = pursuit.Decide(Position, candidate, attackRange, alive);
-        var step = motion.Step(mapId, Position, decision, attackRange, navigation);
+        if(!alive||slow is {} expired&&nowTenths>=expired.ExpiresAt)slow=null;
+        var step = motion.Step(mapId, Position, decision, attackRange, navigation,
+            1000-(slow?.ReductionPermille??0));
         Position = step.Position;
         lastTick = nowTenths;
         return new(decision, Position, step.Blocked);

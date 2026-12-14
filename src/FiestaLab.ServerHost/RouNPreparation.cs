@@ -104,6 +104,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var magicRandom = combatSeed is int seed ? new Random(seed) : Random.Shared;
         // Independent status draws preserve existing hit/damage and loot sequences.
         var curseRandom=combatSeed is int curseSeed ? new Random(unchecked(curseSeed^0x5a17c9e3)) : Random.Shared;
+        var skillStatusRandom=combatSeed is int statusSeed ? new Random(unchecked(statusSeed^0x31a62c7d)) : Random.Shared;
         int Draw(Random rng,int limit){if(ReferenceEquals(rng,Random.Shared))return rng.Next(limit);lock(rng)return rng.Next(limit);}
         CatalogCombatWorld? combatWorld=null;
         AccountCharacterRoster? roster = null;
@@ -185,7 +186,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 curseImpact:enableCurse?(victim,profile,roll,now)=>
                     (combatWorld ?? throw new InvalidOperationException("Missing authoritative combat world"))
                         .ApplyMobTbCurse(victim,profile,roll,now):null,
-                curseRoll:enableCurse?()=>Draw(curseRandom,1000):null);
+                curseRoll:enableCurse?()=>Draw(curseRandom,1000):null,
+                mobSkillStatusRoll:data.Mobs.ResistanceProfiles is not null && data.AbnormalStates is not null
+                    ?()=>Draw(skillStatusRandom,1000):null);
         },portalPlan,selected,(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)

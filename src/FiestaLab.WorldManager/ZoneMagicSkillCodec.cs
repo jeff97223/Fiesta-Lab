@@ -54,7 +54,7 @@ public static class ZoneMagicSkillCodec
         return new FiestaPacket(0x240F, body);
     }
 
-    // One target, no critical, shield, heal, enchant, resist or equipment effects.
+    // One target; native enchant/resist bits are projected separately from damage.
     // Domain hit already resolved. Sequence and HP order belong to the server.
     public static FiestaPacket EncodeDamage(ushort caster, ZoneObjectSkillRequest request,
         ushort sequence, ushort hpOrder, PlayerHitResult hit) =>
@@ -83,7 +83,13 @@ public static class ZoneMagicSkillCodec
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(7), request.TargetHandle);
         }
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(offset), request.TargetHandle);
-        body[offset + 2] = hit.Missed ? (byte)4 : (byte)1;
+        body[offset + 2] = (byte)((hit.Missed ? 4 : 1) | (hit.SkillStatus switch
+        {
+            SkillStatusOutcome.None=>0,
+            SkillStatusOutcome.Applied=>0x20,
+            SkillStatusOutcome.Resisted=>0x40,
+            _=>throw new InvalidDataException("Unknown skill effect result")
+        }));
         body[offset + 3] = hit.Killed ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset + 4), (uint)hit.AppliedDamage);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset + 8), (uint)hit.Health.Hp);

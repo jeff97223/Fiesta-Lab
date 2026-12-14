@@ -98,6 +98,16 @@ public static class ZoneSightCodec
             }
             packets.Add(new FiestaPacket(0x1C09, body));
         }
+        // A newly visible mob's active state follows its brief object record.
+        // The first entries correspond to mobs in their original input order.
+        for(int i=0;i<mobs.Count;i++)
+            if(mobs[i].Slow is {} slow)
+            {
+                ushort handle=entries[i].Handle;
+                packets.Add(ZoneAbnormalStateCodec.Set(handle,slow.StateIndex));
+                packets.Add(ZoneAbnormalStateCodec.Brief(handle,slow.StateIndex,
+                    ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].SlowRemainingTicks),slow.Strength));
+            }
         return packets.AsReadOnly();
     }
 }

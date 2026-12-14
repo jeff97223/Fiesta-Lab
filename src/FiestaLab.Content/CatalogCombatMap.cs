@@ -16,6 +16,8 @@ public readonly record struct VisibleMob(int RuntimeId, int DefinitionId, Pursui
 {
     public int Level { get; init; }
     public MapMobHealth Health { get; init; }
+    public ActiveMobSlow? Slow {get;init;}
+    public long SlowRemainingTicks {get;init;}
 }
 public sealed record MobSpawnFailure(int Id,string GroupIndex,string MobName,int Attempts);
 public sealed record NavigablePopulationResult(int Spawned,IReadOnlyList<MobSpawnFailure> Failures);
@@ -40,6 +42,7 @@ public sealed class CatalogCombatMap
     private readonly AbnormalStateCatalog? curseCatalog;
     private readonly Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact;
     private readonly Func<int>? curseRoll;
+    private readonly Func<int>? mobSkillStatusRoll;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
@@ -64,7 +67,8 @@ public sealed class CatalogCombatMap
         Func<ushort, MapDropLifetime>? itemLifetime = null,
         Func<TargetIdentity,MagicalDefenseProfile>? playerMagicDefense=null,
         AbnormalStateCatalog? curseCatalog=null,
-        Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact=null,Func<int>? curseRoll=null)
+        Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact=null,Func<int>? curseRoll=null,
+        Func<int>? mobSkillStatusRoll=null)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -77,6 +81,7 @@ public sealed class CatalogCombatMap
         if((curseCatalog is null)!=(curseImpact is null) || (curseCatalog is null)!=(curseRoll is null))
             throw new ArgumentException("Curse impact requires catalogue, sink and RNG together");
         this.curseCatalog=curseCatalog;this.curseImpact=curseImpact;this.curseRoll=curseRoll;
+        this.mobSkillStatusRoll=mobSkillStatusRoll;
         ArgumentNullException.ThrowIfNull(playerRules);
         this.playerAttack=playerAttack ?? throw new ArgumentNullException(nameof(playerAttack));
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
@@ -258,7 +263,7 @@ public sealed class CatalogCombatMap
     public MapMobHealth Health(int id) => map.Health(id);
 
     // Read-only projection for a trusted Zone host. No new spawns or AI updates.
-    internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(TargetIdentity viewer, int radius)
+    internal IReadOnlyList<VisibleMob> CaptureVisibleMobs(TargetIdentity viewer, int radius,int nowTenths)
     {
         if (radius is <= 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(radius));
         var player = Roster.Find(viewer);
@@ -273,8 +278,10 @@ public sealed class CatalogCombatMap
             var position = slot.Actor.Position;
             long dx = (long)position.X - p.X, dy = (long)position.Y - p.Y;
             if (Math.Abs(dx) >= radius || Math.Abs(dy) >= radius || dx * dx + dy * dy >= limit) continue;
+            var slow=slot.Actor.SlowAt(nowTenths);
             result.Add(new VisibleMob(id, slot.Definition.Id, position)
-                { Level = slot.Definition.Level, Health = health });
+                { Level = slot.Definition.Level, Health = health, Slow=slow,
+                  SlowRemainingTicks=slow is {} state ? state.ExpiresAt-nowTenths : 0 });
         }
         return result.AsReadOnly();
     }
@@ -322,9 +329,13 @@ public sealed class CatalogCombatMap
 
     internal object? SkillTargetToken(int id) => instances.TryGetValue(id,out var slot) ? slot.Actor : null;
 
-    internal Outcome CheckMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill) =>
-        map.CheckPlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
+    internal Outcome CheckMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill)
+    {
+        if(skill.Slow is not null && instances.TryGetValue(id,out var slot) &&
+            (slot.Definition.Resistance is null||mobSkillStatusRoll is null)) return Outcome.Invalid;
+        return map.CheckPlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
             (int)Math.Max(1L,(skill.SwingTimeMs+99L)/100),skill.AggroRate));
+    }
 
     internal Outcome ReserveMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill) =>
         map.ReservePlayerSkill(attacker,id,nowTenths,new PlayerAttackRules(skill.Range,
@@ -352,7 +363,23 @@ public sealed class CatalogCombatMap
                 stats.Dexterity,profile.Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0,
                 freeMagicDamage:profile.FreeMagicDamage,freeAim:profile.FreeAim,aimRateDelta:profile.AimRateDelta);
         }
-        return RegisterKill(id,nowTenths,map.ResolvePlayerSkillImpact(attacker,id,nowTenths,skill.AggroRate,Resolve));
+        if(skill.Slow is not null &&
+            (!instances.TryGetValue(id,out var slowTarget)||slowTarget.Definition.Resistance is null||mobSkillStatusRoll is null))
+            return new(Outcome.Invalid,null);
+        var result=RegisterKill(id,nowTenths,map.ResolvePlayerSkillImpact(attacker,id,nowTenths,skill.AggroRate,Resolve));
+        // smo_SkillBlast: the ordinary state proc is separate from the
+        // damage/miss result. Do not retain a state on a killed incarnation.
+        if(skill.Slow is {} effect && result.Hit is {Killed:false} hit &&
+            mobSkillStatusRoll is {} draw && effect.ShouldProc(draw()))
+        {
+            var target=instances[id];
+            var resistance=target.Definition.Resistance!.Value.ForSubDispelIndex(effect.SubDispelIndex);
+            var outcome=NativeAbnormalResistance.Resists(resistance,draw()) ? SkillStatusOutcome.Resisted :
+                target.Actor.TryApplySlow(effect.StateIndex,effect.Strength,effect.ReductionPermille,effect.DurationTenths,nowTenths)
+                    ? SkillStatusOutcome.Applied : SkillStatusOutcome.None;
+            result=result with {Hit=hit with {SkillStatus=outcome}};
+        }
+        return result;
     }
 
     private PlayerAttackAttempt RegisterKill(int id,int nowTenths,PlayerAttackAttempt result)

@@ -84,8 +84,6 @@ public sealed class GameDataCatalog
         var experience = File.Exists(xpPath) ? CharacterExperienceCatalog.Load(xpPath) : null;
         var classStats = Directory.EnumerateFiles(At("World"), "Param*Server.txt").Any()
             ? await CharacterClassCatalog.LoadAsync(root) : null;
-        var combatSkills = File.Exists(At("ActiveSkillInfoServer.shn")) && File.Exists(At("UseClassTypeInfo.shn")) &&
-            File.Exists(At("View/ActiveSkillView.shn")) ? await CombatSkillCatalog.LoadAsync(root,defaults) : null;
         var inventoryItems = File.Exists(At("ClassName.shn")) && File.Exists(At("UseClassTypeInfo.shn"))
             ? await InventoryItemCatalog.LoadAsync(root) : null;
         // Older isolated fixture sets may omit both tables; a partial pair is
@@ -93,6 +91,9 @@ public sealed class GameDataCatalog
         bool hasMainState=File.Exists(At("AbState.shn")),hasSubState=File.Exists(At("SubAbState.shn"));
         if(hasMainState!=hasSubState) throw new InvalidDataException("Incomplete abnormal state tables");
         var abnormalStates=hasMainState ? await AbnormalStateCatalog.LoadAsync(root) : null;
+        var combatSkills = File.Exists(At("ActiveSkillInfoServer.shn")) && File.Exists(At("UseClassTypeInfo.shn")) &&
+            File.Exists(At("View/ActiveSkillView.shn")) ? await CombatSkillCatalog.LoadAsync(root,defaults,
+                mobs.ResistanceProfiles is null ? null : abnormalStates) : null;
         var abnormalStatePolicies=File.Exists(At("AbStateSaveTypeInfo.shn"))
             ? await AbnormalStateSavePolicies.LoadAsync(root) : null;
         return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,

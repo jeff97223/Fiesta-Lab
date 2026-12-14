@@ -312,7 +312,7 @@ public sealed class CatalogCombatWorld
     {
         OutsideTick();
         if (!Current(route)) throw new KeyNotFoundException("Stale or absent character route");
-        return loaded[route.MapId].CaptureVisibleMobs(route.Identity, radius);
+        return loaded[route.MapId].CaptureVisibleMobs(route.Identity, radius,NowTenths);
     }
 
     internal IReadOnlyList<MapLootDrop> CaptureVisibleItemDrops(CombatRoute route, int radius)

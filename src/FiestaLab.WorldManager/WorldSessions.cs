@@ -585,6 +585,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             {
                 if (!advertisedMobs.TryGetValue(mob.RuntimeId,out var old) || respawned.Contains(mob.RuntimeId) ||
                     handles.Mob(mob.RuntimeId) is not ushort handle) continue;
+                if(old.Slow!=mob.Slow)
+                {
+                    if(old.Slow is {} oldSlow && (mob.Slow is null||mob.Slow.Value.StateIndex!=oldSlow.StateIndex))
+                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,oldSlow.StateIndex));
+                    if(mob.Slow is {} slow)
+                    {
+                        packets.Add(ZoneAbnormalStateCodec.Set(handle,slow.StateIndex));
+                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,slow.StateIndex,
+                            ZoneAbnormalStateCodec.RemainingMilliseconds(mob.SlowRemainingTicks),slow.Strength));
+                    }
+                }
                 if (old.Position != mob.Position)
                 {
                     bool running = motion is not null && motion.TryGetValue(mob.RuntimeId,out var entry) &&

@@ -1079,7 +1079,8 @@ try
     Check(editedRoster.Disconnect(910,1,editedRoute!.Value)==Outcome.Ok,"edited-curve session saves normally");
 
     // Real NA2016 starter skill and equipped staff, exercised on a small owned fixture map.
-    var combatSkillCatalog=await CombatSkillCatalog.LoadAsync(fixtureDirectory,defaults);
+    var iceStates=await AbnormalStateCatalog.LoadAsync(fixtureDirectory);
+    var combatSkillCatalog=await CombatSkillCatalog.LoadAsync(fixtureDirectory,defaults,iceStates);
     var missile=combatSkillCatalog.Find(6000);
     Check(missile is {IndexName:"MagicMissile01",CastTimeMs:0,Sp:3,Range:400,CooldownMs:1800,GroupCooldownMs:1800,
           Minimum:5,Maximum:7,HitRate:1000,AggroRate:375,SwingTimeMs:833,HitTimeMs:333} &&
@@ -1110,6 +1111,74 @@ try
         });
         w.Register(1);w.Register(2);return w;
     }
+    // Real IceBolt data and an isolated owned mage, with two distinct
+    // deterministic status draws at each valid authoritative impact.
+    var iceSkill=combatSkillCatalog.Find(6020);
+    Check(iceSkill is {IndexName:"IceBolt01",DemandLevel:3,Sp:7,Range:450,CooldownMs:15000,
+        Slow:{StateId:300,StateIndex:78,SubDispelIndex:2,Strength:1,TriggerPermille:1000,
+            KeepTimeMs:10000,DurationTenths:100,ReductionPermille:150}} &&
+        combatSkillCatalog.Find(6027)?.Slow?.ReductionPermille==360&&
+        combatSkillCatalog.Find(6260) is null&&!combatSkillCatalog.CanUse(iceSkill,16,2),
+        "original IceBolt ranks retain exact slow and class/level gates without enabling IceBlast");
+    var iceInfo=Info(0,"SpellFixture",1000);iceInfo["Level"]=1u;
+    var iceServer=Server(0,"SpellFixture",2,2,17);iceServer["Men"]=2u;iceServer["MR"]=2u;
+    iceServer["ResIndex"]="FixtureResistance";
+    var iceMobs=MobCatalog.FromTables(Make("MobInfo",ic,iceInfo),
+        Table("MobInfoServer",[Text(),..sc.Select(Num),Num("Men"),Num("MR"),Col("ResIndex",9,32)],iceServer),resistanceProfiles);
+    var iceWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),iceMobs);
+    var iceDraws=new Queue<int>(new[]{0,3,0,2});
+    var iceWorld=new CatalogCombatWorld(id=>{
+        var m=new CatalogCombatMap(id,64,iceMobs,iceWeapons,new ToggleNavigation(),(_,_,_)=>true,
+            _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
+            (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),500,
+            mobSkillStatusRoll:()=>iceDraws.Dequeue());
+        m.Spawn(1,"SpellFixture",new(0,0));return m;
+    });
+    iceWorld.Register(1);
+    var iceRoot=Path.Combine(root,"icebolt-owned");
+    var iceStore=new JsonCombatCharacterStore(iceRoot);
+    var iceRoster=new AccountCharacterRoster(iceRoot,iceWorld,iceStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var iceStats=classCatalog.Find(16,3)??throw new InvalidDataException("Missing level-three mage");
+    if(iceRoster.Create(977,1,0,297,"IceMage",1,new(200,0),iceStats.MaxHp,basicAppearance with {Class=16},mageKit)!=Outcome.Ok)
+        throw new InvalidDataException("Missing IceBolt test character");
+    var iceSaved=iceStore.Load(297)!;
+    iceStore.Save(iceSaved with {Level=3,Experience=xpBands.At(3).PreviousExperience,
+        Hp=iceStats.MaxHp,MaxHp=iceStats.MaxHp,Spirit=new CharacterSpirit(iceStats.MaxSp,iceStats.MaxSp),
+        LearnedSkills=mageKit.SkillIds.Append((ushort)6020).Distinct().Order().ToArray()});
+    if(iceRoster.Connect(977,1,0,297,out var iceEntry)!=Outcome.Ok||iceEntry is null)
+        throw new InvalidDataException("Missing IceBolt route");
+    var iceRoute=iceEntry.Value;
+    int iceSp=iceRoster.CaptureOwned(977,1,iceRoute)!.Value.Spirit!.Value.Current;
+    Check(iceRoster.CastOwnedSkill(977,1,iceRoute,6020,1,0) is {Outcome:Outcome.Ok,Hit:null}&&
+        iceRoster.CompleteOwnedSkill(977,1,iceRoute,2)==null&&iceDraws.Count==4,
+        "IceBolt uses the original preparation delay, without early status RNG");
+    var iceImpact=iceRoster.CompleteOwnedSkill(977,1,iceRoute,3);
+    var iceVisible=iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single();
+    Check(iceImpact is {Outcome:Outcome.Ok,SkillLaunched:true,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Applied}}&&
+        iceVisible.Slow is {ReductionPermille:150,StartedAt:3,ExpiresAt:103}&&
+        iceDraws.Count==2&&iceRoster.CaptureOwned(977,1,iceRoute)!.Value.Spirit!.Value.Current==iceSp-7,
+        "IceBolt applies original slow and consumes SP once after separate proc/resist draws");
+    var icePackets=ZoneSightCodec.EncodeMobs(new[]{iceVisible},iceRoute.Identity.Handle,_=>(ushort)801);
+    var iceDamage=ZoneMagicSkillCodec.EncodeDamageNa2016(iceRoute.Identity.Handle,new(6020,801),1,1,iceImpact!.Value.Hit!.Value);
+    Check(icePackets.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C09,0x2427,0x1C18})&&
+        icePackets[2].Payload.Span[2]==78&&iceDamage.Payload.Span[7]==0x21,
+        "newly visible slowed mob gets native state packets and skill enchant flag");
+    iceWorld.Tick(4);iceWorld.Tick(5);
+    Check(iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single().Position.X==17,
+        "15 percent slow scales run steps with fractional carry, not integer permanent rounding");
+    iceWorld.Tick(102);
+    var beforeIceExpiry=iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single();
+    iceWorld.Tick(103);
+    var afterIceExpiry=iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single();
+    Check(beforeIceExpiry.SlowRemainingTicks==1&&afterIceExpiry.Slow is null&&
+        afterIceExpiry.Position.X-beforeIceExpiry.Position.X==10,"IceBolt expiry restores full movement rate");
+    var iceAgain=iceRoster.CastOwnedSkill(977,1,iceRoute,6020,1,153);
+    var iceResisted=iceRoster.CompleteOwnedSkill(977,1,iceRoute,156);
+    Check(iceAgain.Outcome==Outcome.Ok&&iceResisted is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Resisted}}&&
+        iceDraws.Count==0&&iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single().Slow is null&&
+        ZoneMagicSkillCodec.EncodeDamageNa2016(iceRoute.Identity.Handle,new(6020,801),2,2,iceResisted!.Value.Hit!.Value).Payload.Span[7]==0x41,
+        "resistance cancels only the slow, retains damage and emits native resist bit");
     // P1-15a: original Mage equipment, distinct from the existing bare starter
     // scenario. A real catalogue armoured character must still cast the skill.
     var mageArmour=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
@@ -3471,7 +3540,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=489) throw new Exception("Unexpected check count");
+if(count!=496) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
