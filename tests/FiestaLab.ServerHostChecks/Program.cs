@@ -4,6 +4,8 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Fiesta.Collab.Shn.Crypto;
+using Fiesta.Collab.Shn;
+using Microsoft.Extensions.Logging.Abstractions;
 using FiestaLab.Core;
 using FiestaLab.Content;
 using FiestaLab.EmuZone;
@@ -426,6 +428,53 @@ try
     var slowSnapshot=curseWorld.Capture(curseRoute);
     Check(slowSnapshot.AbnormalStates!.Single(s=>s.Profile.StateId==playerSlow.StateId).ExpiresAt-slowSnapshot.StateClock==109,
         "native default duration reaches authoritative player state snapshot");
+
+    // Editable in-memory copies of the original SHN rows. Exercise each native
+    // actor independently of the particular skill or state name.
+    var healParser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
+    var healMain=(await healParser.ReadAsync(Path.Combine(dataDirectory,"AbState.shn"))).Single();
+    foreach(var kind in new[]{29,41,66})
+    {
+        var healSub=(await healParser.ReadAsync(Path.Combine(dataDirectory,"SubAbState.shn"))).Single();
+        var row=healSub.Rows.Single(r=>Equals(r["InxName"],playerSlow.SubState.Name)&&
+            Convert.ToUInt32(r["Strength"])==playerSlow.Strength);
+        row["Type"]=kind;row["KeepTime"]=2500u;
+        foreach(string slot in new[]{"A","B","C","D"}){row["ActionIndex"+slot]=0;row["ActionArg"+slot]=0u;}
+        row["ActionIndexA"]=26;row["ActionArgA"]=1000u;
+        row["ActionIndexB"]=30;row["ActionArgB"]=30u;
+        if(kind==29){row["ActionIndexC"]=82;row["ActionArgC"]=30u;row["ActionIndexD"]=47;row["ActionArgD"]=250u;}
+        if(kind==66){row["ActionIndexC"]=82;row["ActionArgC"]=10u;}
+        var healCatalog=AbnormalStateCatalog.FromTables(healMain,healSub);
+        var heal=AbnormalEffectProfile.Resolve(healCatalog,playerSlow.Definition.Name,playerSlow.Strength,1000,true)
+            ??throw new InvalidDataException("Missing supported recovery actor "+kind);
+        var healWorld=new CatalogCombatWorld(CurseTestMap);
+        healWorld.ConfigureTbCurses(healCatalog,savePolicies);healWorld.Register(901);
+        var healStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"periodic-heal-"+kind));
+        var healSessions=new CombatCharacterSessions(healWorld,healStore);
+        if(healSessions.Create(1,901,new(5,0),100)!=Outcome.Ok)throw new InvalidDataException("Recovery fixture create");
+        healStore.Save(healStore.Load(1)! with {Hp=80,Spirit=new CharacterSpirit(80,100)});
+        if(healSessions.Connect(1,1)!=Outcome.Ok)throw new InvalidDataException("Recovery fixture connect");
+        var healRoute=healWorld.RouteOf(1)!.Value;
+        healWorld.Tick(0);
+        if(!healWorld.TryApplyPlayerState(healRoute,heal,healRoute.Identity,0))
+            throw new InvalidDataException("Recovery fixture state refused");
+        var pulse=healWorld.Tick(1).Single().PlayerPeriodicHits.Single();
+        var healed=healWorld.Capture(healRoute);
+        var secondPulse=healWorld.Tick(11).Single().PlayerPeriodicHits;
+        var expired=healWorld.Tick(25).Single().PlayerPeriodicHits;
+        Check(AbnormalEffectProfile.Resolve(healCatalog,playerSlow.Definition.Name,playerSlow.Strength,1000) is null&&
+            pulse.AppliedDamage==0&&pulse.RecoveredHp==(kind==41?0:20)&&pulse.RecoveredSp==(kind==29?0:20)&&
+            healed.State.Hp==(kind==41?80:100)&&healed.Spirit?.Current==(kind==29?80:100)&&
+            secondPulse.Count==0&&expired.Count==0&&healWorld.Capture(healRoute).AbnormalStates!.Count==0&&
+            healSessions.Disconnect(healRoute)==Outcome.Ok&&healStore.Load(1)?.Hp==healed.State.Hp&&
+            healStore.Load(1)?.Spirit==healed.Spirit,
+            "native periodic recovery actor "+kind+" caps HP/SP, expires, persists and refuses mob-target interpretation");
+    }
+    var healPacket=ZoneAbnormalStateCodec.PeriodicHeal(1,55,100,2);
+    Check(healPacket.Opcode==0x243C&&healPacket.Payload.Length==13&&
+        BinaryPrimitives.ReadUInt32LittleEndian(healPacket.Payload.Span[2..])==100&&
+        BinaryPrimitives.ReadUInt16LittleEndian(healPacket.Payload.Span[6..])==0,
+        "native periodic HP recovery uses 243C with zero damage");
 
     curseWorld.Tick(10);
     Check(curseWorld.Transfer(curseRoute,902,1,new(5,0))==Outcome.Ok &&
@@ -1424,7 +1473,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 311) throw new InvalidOperationException("Unexpected check count");
+    if (count != 315) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

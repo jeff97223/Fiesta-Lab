@@ -633,13 +633,26 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                             if(parameters.FreeRemaining is byte remain)packets.Add(new FiestaPacket(0x105B,new[]{remain}));
                         }
                     }
-                    if(visibleDot)packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(dotHandle,dot.StateIndex,
-                        dot.AppliedDamage,dot.Health.Hp,dot.HpOrder));
+                    if(visibleDot)
+                    {
+                        packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(dotHandle,dot.StateIndex,
+                            dot.AppliedDamage,dot.Health.Hp,dot.HpOrder));
+                        // Client 243C ignores zero remaining HP. Native so_mob_SendReallyKill
+                        // sends 244A (defender, attacker); 0xFFFF is the unowned attacker.
+                        if(!dot.Health.Alive)packets.Add(ZoneNormalAttackCodec.EncodeDeath(
+                            dot.Caster.Handle==0?ushort.MaxValue:dot.Caster.Handle,dotHandle));
+                    }
                 }
                 foreach(var dot in frame.PlayerPeriodicHits.Where(h=>h.Target==route.Identity))
                 {
-                    playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
-                    packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(Handle,dot.StateIndex,dot.AppliedDamage,dot.Hp,playerHpOrder));
+                    if(dot.AppliedDamage>0||dot.RecoveredHp>0)
+                    {
+                        playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                        packets.Add(dot.AppliedDamage>0
+                            ?ZoneAbnormalStateCodec.PeriodicDamage(Handle,dot.StateIndex,dot.AppliedDamage,dot.Hp,playerHpOrder)
+                            :ZoneAbnormalStateCodec.PeriodicHeal(Handle,dot.StateIndex,dot.Hp,playerHpOrder));
+                    }
+                    if(dot.RecoveredSp>0)packets.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)dot.Sp));
                 }
                 // Reconstruct per-impact HP from final authoritative HP plus the remaining
                 // applied damage in this ordered frame. Never apply damage a second time.

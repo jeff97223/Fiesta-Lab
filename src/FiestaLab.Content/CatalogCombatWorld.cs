@@ -193,8 +193,22 @@ public sealed class CatalogCombatWorld
             var roster=loaded[mapId].Roster;
             foreach(var pulse in engine.Advance(now))
             {
+                var state=roster.Capture(route.Identity);
+                if(state.Hp==0||!state.Eligible)continue;
                 int applied=roster.ApplyNonlethalPeriodicDamage(route.Identity,pulse.Damage);
                 if(applied>0)hits.Add(new(route.Identity,pulse.StateIndex,applied,roster.Hp(route.Identity)));
+                int currentHp=roster.Hp(route.Identity);
+                int healed=Math.Min(state.MaxHp-currentHp,pulse.ResolveHpRecovery(state.MaxHp));
+                if(healed>0)roster.RestoreLivingHealth(route.Identity,currentHp+healed);
+                int restoredSp=0,currentSp=0;
+                if(pulse.HealSp>0&&spirits.TryGetValue(route.CharacterId,out var spirit))
+                {
+                    restoredSp=Math.Min(spirit.Maximum-spirit.Current,pulse.HealSp);
+                    currentSp=spirit.Current+restoredSp;
+                    if(restoredSp>0)spirits[route.CharacterId]=spirit with {Current=currentSp};
+                }
+                if(healed>0||restoredSp>0)hits.Add(new(route.Identity,pulse.StateIndex,0,currentHp+healed)
+                    {RecoveredHp=healed,RecoveredSp=restoredSp,Sp=currentSp});
             }
             if(engine.At(now).Count==0)playerStates.Remove(route.CharacterId);
         }

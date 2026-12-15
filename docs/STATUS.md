@@ -52,7 +52,8 @@
 - P1-24b en validation : durée native par défaut calculée après promotion de force Duplicate, au lieu de pré-calculer sur la ligne entrante dans ApplyMobState. Seuil 60001 ms et snapshot joueur testés (551 World/308 Host attendus) ; CI et Windows à vérifier. La formule complète KeepTimePower/empowerment des autres voies reste ouverte.
 
 - P1-25a validé : 0ae8a8ee, CI 49443849615 et Windows 49443849877 success (553 World, 310 Host, deux clients TCP contrôlés). Artefact 16834408142 (38047596 octets, SHA256 7ca2df15086023c5f267617b4c5ce3acf97e8cb12382079c1f2dc5048d4f6ee3). 541D/541E solde zéro local, 2024/2025 saut visible ; test vrai client restant. Couverture 418/2791. P1-24b assertion corrigée.
-- P1-25b : action 67 pour monstres, HP0, récompenses du lanceur vivant présent, progression, respawn, projection ; validation CI à vérifier. Pas de récompense à une incarnation remplacée. Buffs, soins, Self/Ally et AoE restent ouverts.
+- P1-25b validé : 118232fa, CI 49444656188 et Windows 49444656175 success (553 World, 311 Host, 30 MapCombat). Artefact 16833514550 (38049867 octets, SHA256 78f5455aad1f8d2f243c4c246b286bc500c06e10e4b2c0399dac55e386dd4079). Action 67, récompenses du lanceur vivant présent et respawn ; couverture 418/2791. Test TCP létal complet restant.
+- P1-25c.1 en validation : projection de mort DOT 244A en plus de 243C HP0 ; acteurs périodiques joueur Types 29/41/66, action 30, réduction 82, taux 47 pour HP, plafond et non-résurrection, projection propriétaire 243C/240F, tests sur copies en mémoire des SHN. Pas encore de producteurs Self/Ally, projection publique du soin joueur, bonus de set, statistiques complètes ni AoE. CI/Windows à vérifier ; lot P1-25 non clôturé.
 
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.

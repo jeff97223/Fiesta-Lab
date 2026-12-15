@@ -17,6 +17,11 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
     public int IntervalTenths=>Argument(26)/100;
     public int DamagePerTick=>Argument(27);
     public int LethalDamagePerTick=>Argument(67);
+    // Native HP/SP recovery actors (Zone.c 7754–7935); action 30 is
+    // interpreted by Type, not as damage or a stat modifier.
+    public int HealHpPerTick=>SubState.Type is 29 or 66?Argument(30)-Argument(82):0;
+    public int HealHpRate=>SubState.Type==29&&HealHpPerTick==0?Argument(47):0;
+    public int HealSpPerTick=>SubState.Type is 41 or 66?Argument(30):0;
     public static int Duration(uint ms)=>(int)(ms<=60000?(long)ms/100:ms/1000L*10);
     // Zone.c aeo_Set: the zero explicit-duration branch adds 999 ms before
     // choosing tenths (<= 60000 ms) or whole seconds. Use the promoted row.
@@ -52,6 +57,9 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
                 26=>a.Argument is >=100 and <=int.MaxValue,
                 27=>a.Argument is >=1 and <=ushort.MaxValue,
                 67=>!playerTarget&&a.Argument is >=1 and <=ushort.MaxValue,
+                30=>playerTarget&&(p.SubState.Type is 29 or 41 or 66)&&a.Argument<=int.MaxValue,
+                47=>playerTarget&&p.SubState.Type==29&&a.Argument<=1000,
+                82=>playerTarget&&(p.SubState.Type is 29 or 66)&&a.Argument<=int.MaxValue,
                 73 or 86=>a.Argument<=int.MaxValue,
                 90=>playerTarget&&a.Argument<=int.MaxValue,
                 88=>a.Argument<=1000,
@@ -61,7 +69,18 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
         }
         bool dot=actions.Any(a=>a.Index is 27 or 67);
         if(actions.Where(a=>a.Index is 27 or 67).Sum(a=>(long)a.Argument)>ushort.MaxValue)return null;
-        if(dot!=actions.Any(a=>a.Index==26))return null;
+        bool heal=p.SubState.Type is 29 or 41 or 66;
+        if(heal)
+        {
+            // Do not admit mixed actors whose other effects have not been implemented.
+            if(!playerTarget||actions.Any(a=>a.Index is not (26 or 30 or 47 or 82)))return null;
+            long amount=actions.Where(a=>a.Index==30).Sum(a=>(long)a.Argument);
+            long minus=actions.Where(a=>a.Index==82).Sum(a=>(long)a.Argument);
+            long rate=actions.Where(a=>a.Index==47).Sum(a=>(long)a.Argument);
+            if(minus>amount||(amount==0&&rate==0)||p.SubState.Type==66&&amount==0||
+                p.SubState.Type==29&&amount==minus&&rate==0)return null;
+        }
+        if((dot||heal)!=actions.Any(a=>a.Index==26))return null;
         // The native Poison actor handles these periodic state types.
         if(dot&&p.SubState.Type is not (22 or 27 or 33 or 34 or 83 or 84))return null;
         return new(p.State,p.SubState,proc,catalog){PlayerTarget=playerTarget};
@@ -78,6 +97,10 @@ public readonly record struct ActiveAbnormalState(AbnormalEffectProfile Profile,
 public readonly record struct AbnormalPulse(int StateIndex,TargetIdentity Caster,int Damage)
 {
     public int LethalDamage {get;init;}
+    public int HealHp {get;init;}
+    public int HealHpRate {get;init;}
+    public int HealSp {get;init;}
+    public int ResolveHpRecovery(int maxHp)=>HealHp>0?HealHp:(int)((long)maxHp*HealHpRate/1000);
 }
 public readonly record struct SavedAbnormalState(int StateId,uint Strength,long ElapsedTicks,long RemainingTicks,long NextPulseTicks)
 {
@@ -195,9 +218,13 @@ public sealed class AbnormalStateEngine
         foreach(var (index,e) in active.OrderBy(p=>p.Key).ToArray())
         {
             if(now>=e.State.ExpiresAt){active.Remove(index);continue;}
-            if((e.State.Profile.DamagePerTick==0&&e.State.Profile.LethalDamagePerTick==0)||now<=e.NextAction)continue;
-            active[index]=e with {NextAction=e.NextAction+e.State.Profile.IntervalTenths};
-            pulses.Add(new(index,e.State.Caster,e.State.Profile.DamagePerTick){LethalDamage=e.State.Profile.LethalDamagePerTick});
+            var profile=e.State.Profile;
+            if((profile.DamagePerTick==0&&profile.LethalDamagePerTick==0&&profile.HealHpPerTick==0&&
+                profile.HealHpRate==0&&profile.HealSpPerTick==0)||now<=e.NextAction)continue;
+            active[index]=e with {NextAction=e.NextAction+profile.IntervalTenths};
+            pulses.Add(new(index,e.State.Caster,profile.DamagePerTick)
+                {LethalDamage=profile.LethalDamagePerTick,HealHp=profile.HealHpPerTick,
+                 HealHpRate=profile.HealHpRate,HealSp=profile.HealSpPerTick});
         }
         return pulses;
     }

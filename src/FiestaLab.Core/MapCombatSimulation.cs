@@ -51,7 +51,12 @@ public readonly record struct MobPeriodicHit(int MobId,int StateIndex,int Applie
     public long? DropId {get;init;}
     public bool LevelUp {get;init;}
 }
-public readonly record struct PlayerPeriodicHit(TargetIdentity Target,int StateIndex,int AppliedDamage,int Hp);
+public readonly record struct PlayerPeriodicHit(TargetIdentity Target,int StateIndex,int AppliedDamage,int Hp)
+{
+    public int RecoveredHp {get;init;}
+    public int RecoveredSp {get;init;}
+    public int Sp {get;init;}
+}
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
     IReadOnlyList<MapMobTick> Mobs)
 {

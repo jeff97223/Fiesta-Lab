@@ -418,3 +418,5 @@ P1-24b | full | 2026-12-14 | native default state duration after strength promot
 P1-25a | full | 2026-12-14 | native friend point query and jump broadcast, TCP peers, prior snapshot compile fix
 
 P1-25b generic lethal DOT action 67, reward and projection
+
+P1-25c.1 | full | native periodic player recovery and lethal DOT death projection

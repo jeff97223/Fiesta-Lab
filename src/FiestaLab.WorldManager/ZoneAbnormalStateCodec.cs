@@ -41,9 +41,19 @@ public static class ZoneAbnormalStateCodec
     // PROTO_NC_BAT_DOTDAMAGE_CMD body. State is an enum index, not public ID.
     public static FiestaPacket PeriodicDamage(ushort handle,int stateIndex,int damage,int remainingHp,ushort hpOrder)
     {
+        if(damage is <1 or >ushort.MaxValue)throw new ArgumentException("Invalid periodic damage");
+        return PeriodicResource(handle,stateIndex,damage,remainingHp,hpOrder);
+    }
+    // Zone.c 13757–13770 uses the identical 243C body, with damage=0.
+    public static FiestaPacket PeriodicHeal(ushort handle,int stateIndex,int remainingHp,ushort hpOrder)
+    {
+        if(remainingHp<=0)throw new ArgumentException("Recovery cannot revive");
+        return PeriodicResource(handle,stateIndex,0,remainingHp,hpOrder);
+    }
+    private static FiestaPacket PeriodicResource(ushort handle,int stateIndex,int damage,int remainingHp,ushort hpOrder)
+    {
         ValidateIndex(stateIndex);
-        if(handle==0||damage is <1 or >ushort.MaxValue||remainingHp<0)
-            throw new ArgumentException("Invalid periodic damage");
+        if(handle==0||remainingHp<0)throw new ArgumentException("Invalid periodic resource");
         var body=new byte[13];
         BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),(uint)remainingHp);
