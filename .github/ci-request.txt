@@ -444,3 +444,5 @@ P1-25d.4b fix CS0136, native max SP floor and resource-only owner refresh
 P1-25e.1 native living support targets and heal skill records
 
 P1-25e.1b support validation
+
+P1-25e.1c native cleric fixture and host revalidation

@@ -260,5 +260,7 @@ jobs:
           test "$(git hash-object .upstream/na2016-fixture/World/ParamMageServer.txt)" = "4eb8b7d5b9f9c0125566dbf1c5abdfef8fdb4caa"
           curl --fail --location --max-time 30 --max-filesize 1048576 --output .upstream/na2016-fixture/World/ParamArcherServer.txt https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/World/ParamArcherServer.txt
           test "$(git hash-object .upstream/na2016-fixture/World/ParamArcherServer.txt)" = "d5078d85d7bd7b4b60422a4ebd44172c4e03bd5a"
+          curl --fail --location --max-time 30 --max-filesize 1048576 --output .upstream/na2016-fixture/World/ParamClericServer.txt https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/World/ParamClericServer.txt
+          test "$(git hash-object .upstream/na2016-fixture/World/ParamClericServer.txt)" = "e8a17606ac720329f1fcb9a1f1a8efc7c210e0f5"
       - name: World session integration checks
         run: dotnet run --project tests/FiestaLab.WorldManagerChecks/FiestaLab.WorldManagerChecks.csproj -c Release -- .upstream/na2016-fixture/DefaultCharacterData.txt .upstream/na2016-fixture/ItemInfo.shn

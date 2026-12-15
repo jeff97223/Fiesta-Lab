@@ -12,6 +12,11 @@ on:
       - 'tests/FiestaLab.ZoneAdmissionPluginFixture/**'
       - 'src/FiestaLab.WorldManager/ZoneAdmission.cs'
       - 'src/FiestaLab.Content/GameDataCatalog.cs'
+      - 'src/FiestaLab.Content/CombatSkillCatalog.cs'
+      - 'src/FiestaLab.Content/CatalogCombatWorld.cs'
+      - 'src/FiestaLab.Content/CatalogCombatMap.cs'
+      - 'src/FiestaLab.WorldManager/WorldSessions.cs'
+      - 'src/FiestaLab.WorldManager/ZoneMagicSkillCodec.cs'
       - 'src/FiestaLab.WorldManager/ZoneSightCodec.cs'
 permissions:
   contents: read
