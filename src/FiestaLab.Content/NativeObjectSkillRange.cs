@@ -24,6 +24,8 @@ public static class NativeObjectSkillRange
 // Caller must supply a known body size already in world units; no guessed fallback.
 public static class NativeFieldSkillRange
 {
+    // NA2016 Zone.exe 0x559910: mov eax,50; ret (matching PDB ShinePlayer).
+    public const int PlayerBodySize=50;
     public static int? Resolve(int rawRange,int? casterBodySize)
     {
         if(rawRange is <0 or >1_000_000||casterBodySize is null or <0)return null;

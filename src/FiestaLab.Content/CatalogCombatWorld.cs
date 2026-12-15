@@ -72,7 +72,7 @@ public sealed class CatalogCombatWorld
     private readonly ConcurrentIndex<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly ConcurrentIndex<int, int> lastMove = new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
-        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false,CombatRoute? SupportTarget=null,int SightRadius=0,Func<IEnumerable<CombatRoute>>? AreaPeers=null,PursuitPoint? FieldCenter=null,int? CasterBodySize=null);
+        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false,CombatRoute? SupportTarget=null,int SightRadius=0,Func<IEnumerable<CombatRoute>>? AreaPeers=null,PursuitPoint? FieldCenter=null,int? CasterBodySize=null,Func<int,bool>? FieldTargets=null);
     private readonly ConcurrentIndex<int,PendingMagic> pendingMagic = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly ConcurrentIndex<int, PortalPrompt> prompts = new();
@@ -1192,7 +1192,7 @@ public sealed class CatalogCombatWorld
 
     internal PlayerAttackAttempt CastMagic(CombatRoute route,int mobId,int nowTenths,InstantMagicSkill skill,
         CharacterClassStats stats,MagicWeaponPower weapon,bool moving=false,CombatRoute? supportTarget=null,int sightRadius=0,Func<IEnumerable<CombatRoute>>? areaPeers=null,
-        PursuitPoint? fieldCenter=null,int? casterBodySize=null)
+        PursuitPoint? fieldCenter=null,int? casterBodySize=null,Func<int,bool>? fieldTargets=null)
     {
         OutsideTick();
         if (!Current(route) || !spirits.TryGetValue(route.CharacterId,out var spirit)) return new(Outcome.Missing,null);
@@ -1230,7 +1230,7 @@ public sealed class CatalogCombatWorld
         if(target is null)return new(Outcome.Missing,null);
         // Zone.c 305850: three-tick shift for ordinary non-moving object skill.
         long delay=(skill.CastTimeMs>0 ? Math.Max(1,skill.CastTimeMs/100) : 0)+(skill.IsMovingSkill?0:3);
-        var cast=new PendingMagic(route,mobId,target,skill,stats,weapon,(long)nowTenths+delay,SupportTarget:supportTarget,SightRadius:sightRadius,AreaPeers:skill.IsFriendlyArea?areaPeers:null,FieldCenter:fieldCenter,CasterBodySize:casterBodySize);
+        var cast=new PendingMagic(route,mobId,target,skill,stats,weapon,(long)nowTenths+delay,SupportTarget:supportTarget,SightRadius:sightRadius,AreaPeers:skill.IsFriendlyArea?areaPeers:null,FieldCenter:fieldCenter,CasterBodySize:casterBodySize,FieldTargets:fieldTargets);
         if(delay==0) return LaunchMagic(cast,nowTenths);
         pendingMagic.Add(route.CharacterId,cast);
         lastEvent=nowTenths;
@@ -1276,7 +1276,7 @@ public sealed class CatalogCombatWorld
             var map=loaded[route.MapId];
             // sbe_BlastLocate 310957–310967: pay once on first impact even
             // when the live scanner returns zero eligible targets.
-            var targets=map.SelectFieldMagicTargets(route.Identity,fieldCenter,nowTenths,cast.Skill);
+            var targets=map.SelectFieldMagicTargets(route.Identity,fieldCenter,nowTenths,cast.Skill,cast.FieldTargets);
             if(targets is null)return new(Outcome.Missing,null);
             spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
             lastEvent=nowTenths;

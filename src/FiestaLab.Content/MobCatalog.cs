@@ -43,6 +43,7 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
 {
     // Raw optional source columns; old synthetic fixtures may omit them. No speed conversion yet.
     public int? AbsoluteSize { get; init; }
+    public int? PlayerSide { get; init; }
     public int? MobKillIndex { get; init; }
     // Null represents missing source data, never implicit permission.
     public MobKillPermission? KillPermission { get; init; }
@@ -172,7 +173,7 @@ public sealed class MobCatalog
                 throw new InvalidDataException("Missing MobKillInx: "+name);
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
                 { ResistanceIndex = resIndex, Resistance = resistance, TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
-                  MobKillIndex=killIndex,KillPermission=killIndex is int k?killPermissions?.Resolve(k):null,
+                  PlayerSide=OptionalSpeed(row,"IsPlayerSide"),MobKillIndex=killIndex,KillPermission=killIndex is int k?killPermissions?.Resolve(k):null,
                   AbsoluteSize = OptionalSpeed(row, "AbsoluteSize"),
                   WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
                   TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), Strength = OptionalSpeed(sr, "Str"), Dexterity = OptionalSpeed(sr, "Dex"), Intelligence = OptionalSpeed(sr, "Int"), Evasion = OptionalSpeed(sr, "TB"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))

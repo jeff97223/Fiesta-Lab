@@ -54,6 +54,15 @@ public static class ZoneMagicSkillCodec
         return new FiestaPacket(0x2451,body);
     }
 
+    public static FiestaPacket ProjectPeerFieldStart(FiestaPacket packet,ushort caster)
+    {
+        if(packet.Opcode!=0x2450||packet.Payload.Length!=12)throw new InvalidDataException("Invalid field start");
+        var body=new byte[14];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,caster);
+        packet.Payload.Span.CopyTo(body.AsSpan(2));
+        return new FiestaPacket(0x2451,body);
+    }
+
     private static void WriteFieldStart(Span<byte> body,ZoneFieldSkillRequest request,ushort sequence)
     {
         BinaryPrimitives.WriteUInt16LittleEndian(body,request.SkillId);

@@ -175,11 +175,14 @@ public static partial class ZoneGameplayTransport
                 accepted = session.TryHandleTargetRequest(packet, sightRadius, out reply);
                 break;
             case 0x2440:
+            case 0x2441:
                 // Use the same trusted monotonic clock as normal attacks.
                 int castNow = serverNowTenths();
                 if (castNow < 0 || castNow < lastTick)
                     throw new InvalidOperationException("Invalid trusted gameplay clock.");
-                accepted = session.TryHandleObjectSkillCommand(packet, sightRadius, castNow, out reply,movement.IsMoving);
+                accepted = packet.Opcode==0x2441
+                    ?session.TryHandleFieldSkillCommand(packet,sightRadius,castNow,out reply,movement.IsMoving)
+                    :session.TryHandleObjectSkillCommand(packet,sightRadius,castNow,out reply,movement.IsMoving);
                 break;
             case 0x2437:
                 accepted=session.TryHandleSkillAbort(packet,out reply);

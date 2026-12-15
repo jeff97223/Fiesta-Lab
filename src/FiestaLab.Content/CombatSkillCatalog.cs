@@ -26,6 +26,7 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
         FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party&&AreaRadius>0&&TargetNumber>1;
     public bool IsFriendlyArea=>FirstTarget==SkillTargetKind.Me&&LastTarget==SkillTargetKind.Friend&&
         AreaRadius>0&&TargetNumber>1;
+    public bool IsFieldArea=>FirstTarget==SkillTargetKind.Spot&&LastTarget==SkillTargetKind.Enemy&&AreaRadius>0&&TargetNumber>1;
     public int HealAmount {get;init;}
     public bool IsSupport=>FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party or SkillTargetKind.Friend;
     // Without a party registry the native ungrouped Party scanner selects only self.
@@ -120,11 +121,13 @@ public sealed class CombatSkillCatalog
         var view = await Read("View/ActiveSkillView");
         var matrix = await Read("UseClassTypeInfo");
         var items = await Read("ItemInfo");
-        return FromTables(defaults,active,server,view,matrix,items,abnormalStates);
+        var area=File.Exists(Path.Combine(directory,"AreaSkill.shn"))?await Read("AreaSkill"):null;
+        var toggle=File.Exists(Path.Combine(directory,"ToggleSkill.shn"))?await Read("ToggleSkill"):null;
+        return FromTables(defaults,active,server,view,matrix,items,abnormalStates,area,toggle);
     }
 
     public static CombatSkillCatalog FromTables(CharacterCreationCatalog defaults,TableEntry active,
-        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null)
+        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null,TableEntry? areaSkills=null,TableEntry? toggleSkills=null)
     {
         ArgumentNullException.ThrowIfNull(defaults);
         static int N(Dictionary<string, object?> row, string name) => MobCatalog.Number(row, name);
@@ -134,6 +137,9 @@ public sealed class CombatSkillCatalog
         static Dictionary<int, Dictionary<string, object?>> Unique(TableEntry t) =>
             t.Rows.GroupBy(r => N(r,"ID")).Where(g => g.Count() == 1)
                 .ToDictionary(g => g.Key, g => g.Single());
+        // Native auxiliary tables are exclusions by data relationship, not a skill whitelist.
+        var areaNames=areaSkills?.Rows.Select(r=>S(r,"AS_SkillInx")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var toggleNames=toggleSkills?.Rows.Select(r=>S(r,"TS_SkillInx")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var activeRows = Unique(active);
         var serverRows = Unique(server);
         var viewRows = Unique(view);
@@ -179,6 +185,9 @@ public sealed class CombatSkillCatalog
             int first=N(a,"First"),last=N(a,"Last"),effectType=N(a,"EffectType");
             int area=N(a,"Area"),targets=N(a,"TargetNumber");
             bool circle=area>=2&&targets is >1 and <=255&&N(a,"SkillDegree")==360;
+            bool fieldArea=circle&&first==4&&last==0&&(physical||magical)&&
+                areaNames is not null&&toggleNames is not null&&!areaNames.Contains(name)&&!toggleNames.Contains(name)&&
+                a.ContainsKey("CannotInside")&&N(a,"CannotInside")==0;
             bool friendlyArea=circle&&first==1&&last==3&&effectType is 0 or 1 or 11;
             // A friendly area may carry the magic or physical effect type.
             // Require strictly beneficial states and no offensive power below.
@@ -215,8 +224,8 @@ public sealed class CombatSkillCatalog
             // Zone.c 310760–310876 selects by Last. The ungrouped Party scanner
             // (303798–303842) accepts only the caster, even with other players nearby.
             bool partyArea=circle&&support&&first is 1 or 2&&last==2;
-            if ((!support&&(first!=0||last!=0)) ||
-                (!friendlyArea&&!partyArea&&(area!=0||targets!=1)) ||
+            if ((!support&&!fieldArea&&(first!=0||last!=0)) ||
+                (!friendlyArea&&!partyArea&&!fieldArea&&(area!=0||targets!=1)) ||
                 N(a,"Range") < 0 || N(a,"DemandType") is <0 or >14 ||
                 (a.ContainsKey("SkillTargetState")&&N(a,"SkillTargetState")!=0) ||
                 N(a,"HP") != 0 || N(a,"HPRate") != 0 || N(a,"LP") != 0 || N(a,"SPRate") != 0 ||

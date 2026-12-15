@@ -62,6 +62,10 @@ public sealed class EmuZoneBlockNavigation : IMobNavigation
         if(mapId!=MapId || !InBounds(from) || !InBounds(to))return false;
         return HasAttackBitmap ? Segment(from,to,true) : null;
     }
+    // Zone.c 129263: absent optional .shab means no attack block on a loaded map.
+    public bool NativeAttackLine(int mapId,PursuitPoint from,PursuitPoint to)=>
+        mapId==MapId&&InBounds(from)&&InBounds(to)&&(!HasAttackBitmap||Segment(from,to,true));
+
     private bool Blocked(int x,int y,bool attack)
     {
         if((uint)x>=(uint)WidthTiles || (uint)y>=(uint)HeightTiles)return true;

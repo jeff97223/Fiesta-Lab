@@ -35,7 +35,12 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             data.Fields, data.Mobs, data.Weapons,EnableNormalMagic,
             data.AbnormalStates,data.AbnormalStatePolicies);
         var population = source.LoadPlan(town);
-        var nav = EmuZoneBlockNavigation.Load(town, Path.Combine(root, "BlockInfo", "RouN.shbd"));
+        EmuZoneBlockNavigation LoadGrid(int id,string name)
+        {
+            string attack=Path.Combine(root,"BlockInfo",name+".shab");
+            return EmuZoneBlockNavigation.Load(id,Path.Combine(root,"BlockInfo",name+".shbd"),File.Exists(attack)?attack:null);
+        }
+        var nav = LoadGrid(town,"RouN");
         byte[]? Attributes(InitialItemCell cell) => data.InventoryItems is { } items
             ? Na2016PlainStarterAttributes.Resolve(items, cell)
             : Na2016PlainStarterAttributes.Resolve(data.Characters, cell);
@@ -73,7 +78,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var drops = await MonsterDropCatalog.LoadAsync(root, itemsCatalog);
         var grids = new Dictionary<int, EmuZoneBlockNavigation> {
             [town] = nav,
-            [forest] = EmuZoneBlockNavigation.Load(forest, Path.Combine(root, "BlockInfo", "RouCos01.shbd"))
+            [forest] = LoadGrid(forest,"RouCos01")
         };
         var portalPlan = data.Fields.PlanPortals(data.Npcs, 100, 30);
         var selected=new HashSet<int>{town,forest};
@@ -168,7 +173,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             if(!grids.TryGetValue(field.RuntimeId,out var grid))
             {
                 // Additional grids and their population are allocated only on first map entry.
-                grid=EmuZoneBlockNavigation.Load(field.RuntimeId,Path.Combine(root,"BlockInfo",field.ClientMap+".shbd"));
+                grid=LoadGrid(field.RuntimeId,field.ClientMap);
                 grids.Add(field.RuntimeId,grid);
             }
             // Reuse the existing bounded A* and fair per-map scheduler (M019-M021).
@@ -191,7 +196,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 curseRoll:enableCurse?()=>Draw(curseRandom,1000):null,
                 mobSkillStatusRoll:data.Mobs.ResistanceProfiles is not null && data.AbnormalStates is not null
                     ?()=>Draw(skillStatusRandom,1000):null,
-                allowSupportSkills:field.CanSkill!=0,allowFriendlyPeers:field.AllowsFriendlySkills);
+                allowSupportSkills:field.CanSkill!=0,allowFriendlyPeers:field.AllowsFriendlySkills,
+                allowFieldSkills:field.CanSkill!=0,fieldAttackLine:(from,to)=>grid.NativeAttackLine(field.RuntimeId,from,to));
         },portalPlan,selected,(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)

@@ -150,3 +150,8 @@ print("Reviewed native bracelet level-zero profiles verified")
 # Fixed grade options, server-only; not per-instance random options.
 fetch("cd6c1dfbae976ce9512a887af4c6f87a5f221bc6 247796 GradeItemOption.shn")
 print("Reviewed native grade item options verified")
+
+# Server-only relations for circular field skill admission and PvE targeting.
+fetch("339623407a413cd3fd6af98a9df9ca6f8f2745d7 6956 AreaSkill.shn")
+fetch("27b7237d83d5226f6cb8db5a4e8a67ce47dfd793 460 ToggleSkill.shn")
+fetch("474652e25d5cee43405bbc280cd5689c9ca164c3 303 MobKillAble.shn")

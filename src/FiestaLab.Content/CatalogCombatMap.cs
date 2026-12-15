@@ -104,9 +104,11 @@ public sealed class CatalogCombatMap
         AbnormalStateCatalog? curseCatalog=null,
         Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact=null,Func<int>? curseRoll=null,
         Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact=null,
-        Func<int>? mobSkillStatusRoll=null,bool allowSupportSkills=true,bool allowFriendlyPeers=false)
+        Func<int>? mobSkillStatusRoll=null,bool allowSupportSkills=true,bool allowFriendlyPeers=false,bool allowFieldSkills=true,
+        Func<PursuitPoint,PursuitPoint,bool?>? fieldAttackLine=null)
     {
         AllowSupportSkills=allowSupportSkills;AllowFriendlyPeers=allowFriendlyPeers;
+        this.allowFieldSkills=allowFieldSkills;this.fieldAttackLine=fieldAttackLine;
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
@@ -412,12 +414,15 @@ public sealed class CatalogCombatMap
 
     // Field casts require the actual attack bitmap and an externally established
     // caster body size. Do not silently substitute movement visibility or mob size.
+    private readonly bool allowFieldSkills;
+    private readonly Func<PursuitPoint,PursuitPoint,bool?>? fieldAttackLine;
     private bool? FieldAttackLine(PursuitPoint from,PursuitPoint to)=>
-        navigation is EmuZoneBlockNavigation blocks?blocks.AttackLine(MapId,from,to):null;
+        fieldAttackLine is not null?fieldAttackLine(from,to):
+        navigation is EmuZoneBlockNavigation blocks?blocks.NativeAttackLine(MapId,from,to):null;
 
     internal Outcome CheckFieldMagic(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill,int? casterBodySize)
     {
-        if(skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy||
+        if(!allowFieldSkills||skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy||
             skill.AreaRadius<=0||skill.TargetNumber is <1 or >255||
             NativeFieldSkillRange.Resolve(skill.Range,casterBodySize) is not int range)return Outcome.Invalid;
         return map.CheckPlayerFieldSkill(attacker,center,now,range,FieldAttackLine);
@@ -432,11 +437,12 @@ public sealed class CatalogCombatMap
             Math.Max(1,skill.SwingTimeMs/100),FieldAttackLine);
     }
 
-    internal IReadOnlyList<int>? SelectFieldMagicTargets(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill)
+    internal IReadOnlyList<int>? SelectFieldMagicTargets(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill,Func<int,bool>? visibleTarget=null)
     {
-        if(skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy)return null;
+        if(!allowFieldSkills||skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy)return null;
         return map.SelectPlayerFieldTargets(attacker,center,now,skill.AreaRadius,skill.TargetNumber,id=>
             instances.TryGetValue(id,out var slot)&&slot.Definition.Fightable&&slot.Definition.KillPermission is {User:true}&&
+            slot.Definition.PlayerSide is 0 or 3&&visibleTarget?.Invoke(id)!=false&&
             (skill.IsPhysical||slot.Definition.MentalPower.HasValue&&slot.Definition.MagicResistance.HasValue)&&
             (skill.Effects.Count==0||slot.Definition.Resistance.HasValue&&mobSkillStatusRoll is not null));
     }

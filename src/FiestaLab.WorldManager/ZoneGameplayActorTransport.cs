@@ -57,7 +57,8 @@ public static partial class ZoneGameplayTransport
         {
             if(session.CurrentRoute is not {} route)return;
             var shared=replies.Where(p=>p.Opcode is 0x2447 or 0x2448 or 0x244A or 0x243D or
-                0x2457 or 0x2452 or 0x2451 or 0x2438 or 0x2025).ToArray();
+                0x2450 or 0x2457 or 0x2452 or 0x2451 or 0x2438 or 0x2025)
+                .Select(p=>p.Opcode==0x2450?ZoneMagicSkillCodec.ProjectPeerFieldStart(p,route.Identity.Handle):p).ToArray();
             if(shared.Length!=0)actors.PublishCombat(route,shared);
         }
         void OnTick(int now,MapCombatTick frame)

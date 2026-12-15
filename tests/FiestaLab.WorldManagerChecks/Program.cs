@@ -1187,10 +1187,11 @@ try
                     Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
             else
             {
+                weakInfo["IsPlayerSide"]=0u;
                 var fieldServer=new Dictionary<string,object?>(spellServer){["MobKillInx"]=0};
                 var killRows=Make("MobKillAble",["MobKillInx","Cheat","Mob","User"],
                     new Dictionary<string,object?>{["InxName"]="fixture",["MobKillInx"]=0,["Cheat"]=0,["Mob"]=0,["User"]=1});
-                localMobs=MobCatalog.FromTables(Make("MobInfo",ic,weakInfo),
+                localMobs=MobCatalog.FromTables(Make("MobInfo",[..ic,"IsPlayerSide"],weakInfo),
                     Make("MobInfoServer",[..sc,"Men","MR","MobKillInx"],fieldServer),
                     killPermissions:MobKillPermissionCatalog.FromTable(killRows));
             }
