@@ -461,3 +461,5 @@ P1-25e.4b.3a | full | MobKillAble ordinal native player permission | 40 SHN / 57
 P1-25e.4b.3b.1 | full | observer projection of native field multi-target packets | 576 World expected
 
 P1-25e.4b.3b.2 native field session integration
+
+P1-25e.4b.3b.2 three observer TCP validation

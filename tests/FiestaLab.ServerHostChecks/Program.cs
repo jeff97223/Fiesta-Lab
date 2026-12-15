@@ -1603,17 +1603,19 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     await MultiPlayerScenario(candidate,startPoint,healing:true);
+    await MultiPlayerScenario(candidate,startPoint,fieldFixture:(definitions[candidate.DefinitionId].Name,rewardCandidates[candidate.DefinitionId][0]));
     await MultiPlayerScenario(candidate,startPoint,(definitions[candidate.DefinitionId].Name,
         rewardCandidates[candidate.DefinitionId][0],genericSkills.Find(4120)!.Effects.Single()));
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 338) throw new InvalidOperationException("Unexpected check count");
+    if (count != 348) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
 async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint,
-    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null,bool healing=false)
+    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null,bool healing=false,
+    (string MobName,MapItemReward Reward)? fieldFixture=null)
 {
     using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
     var ct=deadline.Token;
@@ -1621,7 +1623,8 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     using var loginA=BoundPeer();using var loginB=BoundPeer();
     using var worldA=BoundPeer();using var worldB=BoundPeer();
     using var zoneA=BoundPeer();using var zoneB=BoundPeer();
-    string persistence=Path.Combine(temporary.FullName,healing?"multi-heal":lethalFixture.HasValue?"multi-dot":"multi-map");
+    using var loginC=BoundPeer();using var worldC=BoundPeer();using var zoneC=BoundPeer();
+    string persistence=Path.Combine(temporary.FullName,fieldFixture.HasValue?"multi-field":healing?"multi-heal":lethalFixture.HasValue?"multi-dot":"multi-map");
     var preparation=await RouNPreparation.LoadAsync(dataDirectory,persistence,
         listeners.WorldPort,listeners.ZonePort,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var runtime=preparation.Runtime;
@@ -1681,20 +1684,72 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             new LoginWorld(1,"FiestaLab",6),listeners.WorldPort,_=>listeners.ZonePort,
             preparation.Runtime.Settings.Attributes,10000);
     }
+    if(fieldFixture is {} field)
+    {
+        // Private copy of real SHN tables, deterministic damage/geometry for a
+        // three-client transport test, not a production skill definition.
+        sourceDirectory=Path.Combine(temporary.FullName,"field-shn");
+        Directory.CreateDirectory(sourceDirectory);
+        foreach(string source in Directory.EnumerateFiles(dataDirectory,"*",SearchOption.AllDirectories))
+        {
+            string dest=Path.Combine(sourceDirectory,Path.GetRelativePath(dataDirectory,source));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);File.Copy(source,dest);
+        }
+        var parser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
+        string skillPath=Path.Combine(sourceDirectory,"ActiveSkill.shn");
+        var skills=await parser.ReadAsync(skillPath);
+        var missile=skills.Single().Rows.Single(row=>Convert.ToInt32(row["ID"])==6000);
+        missile["First"]=4;missile["Last"]=0;missile["Area"]=400;missile["TargetNumber"]=2;
+        missile["SkillDegree"]=360;missile["CannotInside"]=0;missile["MinMA"]=10000;missile["MaxMA"]=10000;
+        missile["MinMARate"]=0;missile["MaxMARate"]=0;
+        await parser.WriteAsync(skillPath,skills);
+        string mobPath=Path.Combine(sourceDirectory,"MobInfo.shn");
+        var mobs=await parser.ReadAsync(mobPath);
+        var mobRow=mobs.Single().Rows.Single(row=>Convert.ToInt32(row["ID"])==originalTarget.DefinitionId);
+        mobRow["MaxHP"]=1;mobRow["IsPlayerSide"]=0;
+        await parser.WriteAsync(mobPath,mobs);
+        var data=await GameDataCatalog.LoadAsync(sourceDirectory);
+        Check(data.CombatSkills!.Find(6000) is {IsFieldArea:true,AreaRadius:200,TargetNumber:2}&&
+            data.Mobs.Get(field.MobName).KillPermission is {User:true},"field fixture passes production SHN gates");
+        startPoint=new(1000,1000);
+        var world=new CatalogCombatWorld(id=>
+        {
+            var combatMap=new CatalogCombatMap(id,64,data.Mobs,data.Weapons,new MagicCheckNavigation(),(_,_,_)=>true,
+                _=>new PlayerAttackRules(1000,5,1000),_=>new PhysicalAttackProfile(1,10,1,1){Aim=1000},
+                _=>new PhysicalDefenseProfile(1,100,100),
+                (mob,weapon)=>new MobRuntimeRules(mob.Strength??0,weapon.Range,new(3,10,5),new(2,5),1,
+                    RespawnDelayTenths:300){ItemDrop=field.Reward},0,magicRoll:()=>0,mobSkillStatusRoll:()=>999,
+                playerMagicDefense:_=>new MagicalDefenseProfile(1,100,100),fieldAttackLine:(_,_)=>true);
+            if(id==map)
+            {
+                combatMap.Spawn(1,field.MobName,new(850,1000));
+                combatMap.Spawn(2,field.MobName,new(1150,1000));
+                combatMap.Spawn(3,field.MobName,new(1500,1000));
+            }
+            return combatMap;
+        });
+        world.Register(preparation.MapId);world.Register(map);
+        runtime=ServerRuntime.Compose(data,ZoneDataIntegrity.Load(sourceDirectory),world,persistence,
+            new LoginWorld(1,"FiestaLab",6),listeners.WorldPort,_=>listeners.ZonePort,
+            preparation.Runtime.Settings.Attributes,10000);
+    }
     var policy=runtime.Data.CreationPolicy;
     var kit=runtime.Data.Characters.Find(16)??throw new InvalidDataException("Missing Mage kit");
     var start=runtime.Data.Characters.Defaults.Find(16)??throw new InvalidDataException("Missing Mage start");
     var appearance=new CharacterAppearance(0,16,1,policy.FreeHair[0],policy.FreeColors[0],policy.FreeFaces[0]);
-    const long ownerA=1101,ownerB=1102;
+    const long ownerA=1101,ownerB=1102,ownerC=1103;
     const string accountA="peerone",accountB="peertwo",nameA="MultiAlpha",nameB="MultiBeta";
     const string passwordA="fixture-one",passwordB="fixture-two",version="fixture-version";
-    int idA=runtime.Roster.AllocateCharacterId(),idB=runtime.Roster.AllocateCharacterId();
+    const string accountC="peerthree",nameC="MultiGamma",passwordC="fixture-three";
+    int idA=runtime.Roster.AllocateCharacterId(),idB=runtime.Roster.AllocateCharacterId(),idC=runtime.Roster.AllocateCharacterId();
     byte classB=healing?(byte)6:(byte)16;
     var kitB=runtime.Data.Characters.Find(classB)??throw new InvalidDataException("Missing peer kit");
     var startB=runtime.Data.Characters.Defaults.Find(classB)??throw new InvalidDataException("Missing peer defaults");
     if(runtime.Roster.Create(ownerA,1,0,idA,nameA,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok||
         runtime.Roster.Create(ownerB,1,0,idB,nameB,map,startPoint,startB.Hp,appearance with {Class=classB},kitB,2)!=Outcome.Ok)
         throw new InvalidDataException("Could not provision two legitimate fixture accounts");
+    if(fieldFixture.HasValue&&runtime.Roster.Create(ownerC,1,0,idC,nameC,map,new(1150,1000),start.Hp,appearance,kit,2)!=Outcome.Ok)
+        throw new InvalidDataException("Third field observer provisioning failed");
     // Use real class-compatible armour and the required original level. This
     // reproduces the dressed character on the production actor TCP path.
     var gearCatalog=runtime.Data.InventoryItems??throw new InvalidDataException("Missing item catalogue");
@@ -1726,11 +1781,13 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     }
     var accounts=new LoginAccountGate(new[]{
         new RegisteredTestAccount(ownerA,new LocalTestAccount(accountA,Encoding.ASCII.GetBytes(passwordA))),
-        new RegisteredTestAccount(ownerB,new LocalTestAccount(accountB,Encoding.ASCII.GetBytes(passwordB)))});
+        new RegisteredTestAccount(ownerB,new LocalTestAccount(accountB,Encoding.ASCII.GetBytes(passwordB))),
+        new RegisteredTestAccount(ownerC,new LocalTestAccount(accountC,Encoding.ASCII.GetBytes(passwordC)))});
     var login=new LoginSession(new LoginVersionGate(version),accounts);
     var identities=new Dictionary<IPEndPoint,ZoneAdmissionContext>{
         [(IPEndPoint)zoneA.Client.LocalEndPoint!]=new(ownerA,1,idA,map),
         [(IPEndPoint)zoneB.Client.LocalEndPoint!]=new(ownerB,1,idB,map)};
+    if(fieldFixture.HasValue)identities.Add((IPEndPoint)zoneC.Client.LocalEndPoint!,new(ownerC,1,idC,map));
     var failures=new System.Collections.Concurrent.ConcurrentQueue<Exception>();
     var actorDiagnostics=new System.Collections.Concurrent.ConcurrentQueue<string>();
     await using var actors=new MapActorRuntime(runtime.World);
@@ -1758,7 +1815,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         socket=>new FiestaConnection(socket.GetStream()),socket=>new FiestaConnection(socket.GetStream()),
         async(w,z,session,route,token)=>
         {
-            _=await ZoneGameplayTransport.RunActorAsync(w,z,session,actors,10000,500,token,
+            _=await ZoneGameplayTransport.RunActorAsync(w,z,session,actors,fieldFixture.HasValue&&session.AccountId==ownerC?200:10000,500,token,
                 preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems),
                 laboratoryAccountId:ownerA,packetDiagnostic:actorDiagnostics.Enqueue);
         },actors,ct,failure:failures.Enqueue);
@@ -1872,8 +1929,46 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         using var zb=zones[0];using var za=zones[1];
         await Task.WhenAll(Until(za,p=>{InspectMobs(p);return HasPeer(p,handleB);}),
             Until(zb,p=>HasPeer(p,handleA)));
-        Check(runtime.World.PlayerCount==2&&target!=0,
+        Check(runtime.World.PlayerCount==2&&(fieldFixture.HasValue||target!=0),
             "two simultaneous TCP clients on forest see each other through native 1C07");
+        if(fieldFixture.HasValue)
+        {
+            var ticketC=await Login(loginC,accountC,passwordC);
+            var third=await EnterWorld(worldC,accountC,idC,ticketC);
+            using var wc=third.Wire;using var zc=await EnterZone(zoneC,third.Handle,nameC);
+            await Until(zc,p=>HasPeer(p,handleA));
+            await Until(za,p=>HasPeer(p,third.Handle));
+            Check(runtime.World.PlayerCount==3,"field test has caster and two independently admitted TCP observers");
+            var fieldSkill=runtime.Data.CombatSkills!.Find(6000)!;
+            var before=await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value),ct);
+            byte[] requestField=new byte[10];
+            BinaryPrimitives.WriteUInt16LittleEndian(requestField,fieldSkill.Id);
+            BinaryPrimitives.WriteUInt32LittleEndian(requestField.AsSpan(2),1000);
+            BinaryPrimitives.WriteUInt32LittleEndian(requestField.AsSpan(6),1000);
+            await Send(za,0x2441,requestField);
+            var starts=await Task.WhenAll(Until(za,p=>p.Opcode==0x2450||p.Opcode==0x2434),
+                Until(zb,p=>p.Opcode==0x2451),Until(zc,p=>p.Opcode==0x2451));
+            Check(starts[0].Opcode==0x2450&&starts[1].Payload.Span[2..].SequenceEqual(starts[0].Payload.Span)&&
+                starts[2].Payload.Span.SequenceEqual(starts[1].Payload.Span),"field start broadcasts common XY and sequence");
+            bool FieldImpact(FiestaPacket packet)=>packet.Opcode==0x2452&&
+                BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[2..])==handleA;
+            var impacts=await Task.WhenAll(Until(za,FieldImpact),Until(zb,FieldImpact),Until(zc,FieldImpact));
+            var body=impacts[0].Payload.ToArray();
+            Check(body[4]==2&&impacts[1].Payload.Span.SequenceEqual(body),"two field mobs hit and full observer receives same results");
+            Check(impacts[2].Payload.Span[4]==1&&impacts[2].Payload.Span[5..].SequenceEqual(body.AsSpan(19,14)),
+                "partial observer receives only the second announced mob, preserving HP order");
+            var deadA=await Until(za,p=>p.Opcode==0x244A);
+            var deadB=await Until(za,p=>p.Opcode==0x244A);
+            Check(!deadA.Payload.Span.SequenceEqual(deadB.Payload.Span),"distinct mob deaths published once per killed target");
+            Check(await actors.InvokeAsync(map,()=>
+            {
+                var after=runtime.World.Capture(runtime.World.RouteOf(idA)!.Value);
+                return runtime.World.Health(map,1).Hp==0&&runtime.World.Health(map,2).Hp==0&&runtime.World.Health(map,3).Hp==1&&
+                    after.Spirit!.Value.Current==before.Spirit!.Value.Current-fieldSkill.Sp&&
+                    after.State.Progress.Experience>before.State.Progress.Experience;
+            },ct)&&failures.IsEmpty,"field impact spends SP once, awards XP and leaves outside target unharmed");
+            return;
+        }
         if(heal is not null)
         {
             var initialHeal=await actors.InvokeAsync(map,()=>(A:runtime.World.Capture(runtime.World.RouteOf(idA)!.Value),
