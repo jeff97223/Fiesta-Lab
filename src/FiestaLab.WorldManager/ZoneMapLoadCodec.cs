@@ -44,7 +44,7 @@ public static class ZoneMapLoadCodec
             // reserved position not populated by this native player function.
             int[] values = [stats.Strength, stats.Constitution, stats.Dexterity,
                 stats.Intelligence, 0, stats.MentalPower];
-            var effective=(state.EquipmentParameters??default).EffectiveClass(stats);
+            var effective=(state.EquipmentParameters??default).EffectiveClass(stats,state.ParameterLayers);
             int[] totals=[effective.Strength,effective.Constitution,effective.Dexterity,
                 effective.Intelligence,0,effective.MentalPower];
             for(int i=0;i<values.Length;i++)
@@ -146,6 +146,7 @@ public static class ZoneMapLoadCodec
         var block = map.Payload.Span.Slice(2, ParameterSize);
         byte[] flags = { 0x10,0x11,0x24,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,
                          0x00,0x01,0x02,0x03,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F };
+        var displayed=state.EquipmentParameters is {} gear?ProjectDisplayed(state,gear):null;
         var parameters = new byte[1 + 5 * flags.Length];
         parameters[0] = (byte)flags.Length;
         for (int i = 0; i < flags.Length; i++)
@@ -161,10 +162,25 @@ public static class ZoneMapLoadCodec
                 <= 0x0F => 20 + 8 * flag, // Total, after the 4-byte PureCharParam
                 _ => -1 // free-stat derived fields 12..1B remain inactive until P1-03
             };
-            uint value = source < 0 ? (uint)state.FreeEffects.AtFlag(flag) : BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(source, 4));
+            uint value = displayed is not null&&flag is >=6 and <=13?(uint)displayed[flag-6]:
+                source < 0 ? (uint)state.FreeEffects.AtFlag(flag) : BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(source, 4));
             BinaryPrimitives.WriteUInt32LittleEndian(parameters.AsSpan(offset + 1, 4), value);
         }
         return new FiestaPacket(0x1035, parameters);
+    }
+
+    // MAPLOGIN carries the compatibility cluster. BASEPARAMCHANGE
+    // uses the engagement-derived fields populated by NotifyParameterChange.
+    public static int[] ProjectDisplayed(CombatCharacterState state,CharacterEquipmentParameters gear)
+    {
+        if(state.ClassStats is not {} natural)
+            return [gear.WcMin,gear.WcMax,gear.Ac,gear.TotalAim,ProjectEvasion(state,gear),gear.MaMin,gear.MaMax,gear.Mr];
+        var stats=gear.EffectiveClass(natural);var free=state.FreeEffects;
+        return EmuZoneDamage.ProjectDisplayedParameters(stats.Level,stats.Strength,stats.Constitution,stats.Dexterity,
+            stats.Intelligence,stats.MentalPower,gear.WcMin,gear.WcMax,gear.Ac,gear.Aim,gear.Evasion,
+            gear.MaMin,gear.MaMax,gear.Mr,free.Wc,free.Ac,free.Aim,free.Evasion,free.Ma,free.Mr,
+            gear.Grade.HitRateDelta,gear.Grade.BlockRateDelta,state.ParameterLayers.ToCombatLayers(),
+            state.AbnormalStates is {Count:>0}?0:state.TbCurse?.TbDelta??0);
     }
 
     // Zone.c 210395–210402 and 333978–333979: displayed TB is the
@@ -207,7 +223,7 @@ public static class ZoneMapLoadCodec
         {
             if(current.ClassStats is {} natural)
             {
-                var old=before.EffectiveClass(natural);var next=after.EffectiveClass(natural);
+                var old=before.EffectiveClass(natural,current.ParameterLayers);var next=after.EffectiveClass(natural,current.ParameterLayers);
                 Add(0,old.Strength,next.Strength);Add(1,old.Constitution,next.Constitution);
                 Add(2,old.Dexterity,next.Dexterity);Add(3,old.Intelligence,next.Intelligence);
                 Add(5,old.MentalPower,next.MentalPower);
@@ -221,7 +237,8 @@ public static class ZoneMapLoadCodec
             after.MaMin,after.MaMax,after.Mr,after.MagicAim,after.MagicEvasion];
         if(state is {} frame)
         {
-            oldValues[4]=ProjectEvasion(frame,before);newValues[4]=ProjectEvasion(frame,after);
+            ProjectDisplayed(frame,before).CopyTo(oldValues,0);
+            ProjectDisplayed(frame,after).CopyTo(newValues,0);
         }
         for(int i=0;i<newValues.Length;i++)Add((byte)(6+i),oldValues[i],newValues[i]);
         if(changes.Count==0)return null;

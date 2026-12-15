@@ -23,6 +23,32 @@ public readonly record struct CharacterEquipmentParameters(
         Intelligence=Math.Max(1,checked(natural.Intelligence+Grade.Int)),
         MentalPower=Math.Max(1,checked(natural.MentalPower+Grade.Men))
     };
+    // Pure/Total primary cluster; the existing grade primary values are
+    // Item.Plus contributions, hence they precede the abnormal rate.
+    public CharacterClassStats EffectiveClass(CharacterClassStats natural,AbnormalParameterLayers abnormal)
+    {
+        var equipped=EffectiveClass(natural);
+        return equipped with
+        {
+            Strength=abnormal.Strength.ApplyCluster(equipped.Strength,minimum:1),
+            Constitution=abnormal.Constitution.ApplyCluster(equipped.Constitution,minimum:1),
+            Dexterity=abnormal.Dexterity.ApplyCluster(equipped.Dexterity,minimum:1),
+            Intelligence=abnormal.Intelligence.ApplyCluster(equipped.Intelligence,minimum:1),
+            MentalPower=abnormal.MentalPower.ApplyCluster(equipped.MentalPower,minimum:1)
+        };
+    }
+
+    // Ordinary starting-class MaxHP/MaxSP formula: five per effective
+    // CON/MEN above the original level row (Zone.c sp_MaxHP/sp_MaxSP).
+    // Fixed grade HP/SP and free-stat contributions are independent.
+    // No refill or mutation here; the owner will apply and clamp these maxima.
+    public (int Hp,int Sp) ResourceMaximums(CharacterClassStats natural,FreeStatEffects free,AbnormalParameterLayers abnormal=default)
+    {
+        var total=EffectiveClass(natural,abnormal);
+        return (Math.Max(1,checked(natural.MaxHp+free.Hp+Grade.Hp+5*(total.Constitution-natural.Constitution))),
+            Math.Max(0,checked(natural.MaxSp+free.Sp+Grade.Sp+5*(total.MentalPower-natural.MentalPower))));
+    }
+
     public int TotalAim=>checked((int)((long)Aim*(1000+Grade.HitRateDelta)/1000));
     public static CharacterEquipmentParameters FromInventory(CharacterInventory inventory, InventoryItemCatalog catalog)
     {

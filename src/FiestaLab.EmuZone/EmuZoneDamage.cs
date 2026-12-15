@@ -199,6 +199,32 @@ public sealed class EmuZoneDamage : IAttackDamage
     }
     // Exposes the same accessor used by both normal attack schools.
     // The free DEX contribution is deliberately added after roe_TB's floor.
+    // Zone.c 210355–210402: display the same engagement accessors as combat,
+    // with the native free-stat additions. MA subtracts the Item.Plus bound
+    // because roe_Min/MaxMA includes the item twice.
+    public static int[] ProjectDisplayedParameters(int level,int strength,int constitution,int dexterity,
+        int intelligence,int mentalPower,int wcMin,int wcMax,int ac,int aim,int evasion,
+        int maMin,int maMax,int mr,int freeWc,int freeAc,int freeAim,int freeEvasion,int freeMa,int freeMr,
+        int aimRateDelta,int evasionRateDelta,CombatAbnormalLayers abnormal=default,int legacyTb=0)
+    {
+        var c=Combatant.FromBaseStats(level,[new(Stat.Str,strength),new(Stat.Con,constitution),
+            new(Stat.Dex,dexterity),new(Stat.Int,intelligence),new(Stat.Men,mentalPower)]);
+        var item=c.Parameters.Plus(StatModifier.Item);
+        item[Stat.WCmin]=wcMin;item[Stat.WCmax]=wcMax;item[Stat.AC]=ac;
+        item[Stat.TH]=aim;item[Stat.TB]=evasion;item[Stat.MAmin]=maMin;item[Stat.MAmax]=maMax;item[Stat.MR]=mr;
+        var rate=c.Parameters.Rate(StatModifier.ItemPowerRate);
+        rate[Stat.TH]=checked(1000+aimRateDelta);rate[Stat.TB]=checked(1000+evasionRateDelta);
+        abnormal.Apply(c.Parameters,legacyTb);
+        int Display(double value,int adjustment=0)=>checked((int)Math.Max(0,Math.Truncate(value)+adjustment));
+        return [Display(DamageCalculator.MinWeaponDamage(c),freeWc),
+            Display(DamageCalculator.MaxWeaponDamage(c),freeWc),
+            Display(DamageCalculator.ArmourClass(c),freeAc),Display(DamageCalculator.ToHitRating(c),freeAim),
+            Display(DamageCalculator.ToBlockRating(c),freeEvasion),
+            Display(DamageCalculator.MinMagicAttack(c),freeMa-maMin),
+            Display(DamageCalculator.MaxMagicAttack(c),freeMa-maMax),
+            Display(DamageCalculator.MagicResistance(c),freeMr)];
+    }
+
     public static double EffectiveEvasion(int level,int dexterity,int evasion,int freeEvasion,int abnormalTbDelta,int rate=1000,
         CombatAbnormalLayers abnormal=default)
     {

@@ -512,6 +512,15 @@ try
             30,100,30,100,attackerAbnormal:combatLayers)>
         EmuZoneDamage.ResolveMagicSkill(20,30,100,100,20,30,50,10,10,1000,1000,1000,0,500,30,100,30,100),
         "native abnormal layers reach magical attack and defence and both skill accessors");
+    var displayNatural=new CharacterClassStats(20,30,30,30,30,0,30,500,300,0);
+    var displayGear=new CharacterEquipmentParameters(100,120,50,100,100,80,90,40,0,0);
+    var displayNeutral=new CombatCharacterState(new CombatRoute(9,901,new TargetIdentity(9,1)),new PursuitPoint(0,0),default)
+        {ClassStats=displayNatural,EquipmentParameters=displayGear};
+    Check(ZoneMapLoadCodec.ProjectDisplayed(displayNeutral,displayGear).SequenceEqual(new[]{130,150,80,130,130,110,120,70})&&
+        displayGear.ResourceMaximums(displayNatural,default)==(500,300)&&
+        displayGear.ResourceMaximums(displayNatural,default,statLayers)==(580,380)&&
+        displayGear.EffectiveClass(displayNatural,statLayers).Constitution==46,
+        "native display uses engagement values and ordinary resource maxima count abnormal CON MEN only once");
     var layerEngine=new AbnormalStateEngine();
     var layerFixture=playerSlow with {Definition=playerSlow.Definition with {Duplicate=0},
         SubState=playerSlow.SubState with {Actions=new AbnormalStateAction[]{new(39,200),new(119,7),default,default}}};
@@ -1311,6 +1320,7 @@ try
     var armourSettings=new ZoneInventorySettings(rt.Settings.Attributes,armourCatalog);
     var gearBefore=rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value;
     int acBefore=gearBefore.Ac;
+    int displayedAcBefore=ZoneMapLoadCodec.ProjectDisplayed(rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value,gearBefore)[2];
     int Param(FiestaPacket packet,byte flag)
     {
         if(packet.Opcode!=0x1035||packet.Payload.Length!=1+5*packet.Payload.Span[0])
@@ -1322,7 +1332,7 @@ try
     }
     Check(armourSession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new[]{(byte)bag.Slot}),armourSettings,out var equipArmour)&&
         equipArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3001,0x3002,0x1C03,0x1035,0x3011})&&
-        Param(equipArmour[3],8)==acBefore+armourAc&&
+        Param(equipArmour[3],8)==displayedAcBefore+armourAc&&
         equipArmour[1].Payload.Length==18&&equipArmour[1].Payload.Span[^1]==1&&
         equipArmour[2].Payload.Length==6&&equipArmour[2].Payload.Span[5]==armourSlot&&
         rt.Roster.CaptureOwnedParameters(800,1,ar)!.Value.EquipmentParameters!.Value.Ac==acBefore+armourAc,
@@ -1340,7 +1350,7 @@ try
     Check(BinaryPrimitives.ReadInt32LittleEndian(reloadAck.Payload.Span.Slice(86,4))==acBefore+armourAc&&
         armourReload.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{armourSlot,(byte)bag.Slot}),armourSettings,out var removeArmour)&&
         removeArmour.Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x3002,0x3001,0x1C04,0x1035,0x3013})&&
-        Param(removeArmour[3],8)==acBefore&&
+        Param(removeArmour[3],8)==displayedAcBefore&&
         removeArmour[1].Payload.Length==19&&
         rt.Roster.CaptureOwnedParameters(800,1,reload)!.Value.EquipmentParameters!.Value.Ac==acBefore&&
         armourReload.Close()==Outcome.Ok&&
@@ -1526,7 +1536,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 327) throw new InvalidOperationException("Unexpected check count");
+    if (count != 328) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -2670,13 +2680,15 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
         var refreshValues=Enumerable.Range(0,refreshBody[0]).ToDictionary(i=>refreshBody[1+5*i],
             i=>BinaryPrimitives.ReadUInt32LittleEndian(refreshBody.AsSpan(2+5*i)));
         Check(refreshBody.Length==141 && refreshValues.Count==28 && !refreshValues.ContainsKey(4) &&
-            new byte[]{0,1,2,3,5,6,7,8,9,10,11,12,13,14,15}.All(flag=>
+            new byte[]{0,1,2,3,5,14,15}.All(flag=>
                 refreshValues[flag]==(uint)WireInt(22+8*flag)) &&
+            Enumerable.Range(6,8).All(flag=>refreshValues[(byte)flag]==(uint)ZoneMapLoadCodec.ProjectDisplayed(
+                parameterState,parameterState.EquipmentParameters!.Value)[flag-6]) &&
             refreshValues[0x10]==(uint)parameterState.State.MaxHp &&
             refreshValues[0x11]==(uint)parameterState.Spirit!.Value.Maximum &&
             BinaryPrimitives.ReadUInt32LittleEndian(postLoad.Single(p=>p.Opcode==0x240F).Payload.Span)==
                 BinaryPrimitives.ReadUInt32LittleEndian(initial[0].Payload.Span.Slice(46,4)),
-            "TCP final refresh preserves original class and equipment totals and separates current SP from maximum");
+            "TCP final refresh preserves original primary totals and projects engagement accessors separately from current SP");
         // Verify the exact original NPC catalogue projection (monsters are separate).
         var expectedNpcs = runtime.Data.Npcs.Npcs.Count(n => n.Map.Equals("RouN", StringComparison.OrdinalIgnoreCase) &&
             (!n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase) ||

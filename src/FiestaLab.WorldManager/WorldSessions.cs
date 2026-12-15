@@ -451,10 +451,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(initial || packets.Count==0) return packets;
             var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)
                 ?? throw new InvalidDataException("Missing authoritative curse parameters");
-            if(parameters.EquipmentParameters is not {} gear || parameters.ClassStats is null)
+            if(parameters.EquipmentParameters is null || parameters.ClassStats is null)
                 throw new InvalidDataException("Missing equipment or class data for curse projection");
-            return packets.Append(ZoneMapLoadCodec.EncodeEvasionRefresh(
-                ZoneMapLoadCodec.ProjectEvasion(parameters,gear))).ToArray();
+            var character=ListCharacters().Single(c=>c.CharacterId==route.CharacterId);
+            return packets.Append(ZoneMapLoadCodec.EncodeParameterRefresh(character,parameters)).ToArray();
         }
 
         // Serial owner only. Only completed, same-world/map sessions within the
