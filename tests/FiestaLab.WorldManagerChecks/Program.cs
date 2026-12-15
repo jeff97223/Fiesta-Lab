@@ -1613,6 +1613,30 @@ try
         fieldWorld.CompleteMagic(fieldRoute,23) is {Outcome:Outcome.Ok,Hit:null,FieldHits:{Count:0}}&&
         fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp-2*fieldSkill.Sp,
         "empty field is a successful impact and pays SP exactly once");
+    // Multitarget peer results must not assume the first target is visible,
+    // or that every target is a player. Preserve raw HP order, including wrap.
+    var fieldBatch=ZoneMagicSkillCodec.EncodeDamageNa2016(8000,0xbeef,new[]{
+        new ZoneSkillDamageTarget(11,7,new PlayerHitResult(3,new MapMobHealth(97,100),false)),
+        new ZoneSkillDamageTarget(12,0,new PlayerHitResult(4,new MapMobHealth(96,100),false)),
+        new ZoneSkillDamageTarget(13,9,new PlayerHitResult(5,new MapMobHealth(95,100),false))});
+    var peerFieldBatch=ZoneMagicSkillCodec.ProjectPeerDamageNa2016(fieldBatch,8000,h=>h!=11);
+    Check(peerFieldBatch is {} peerField&&peerField.Payload.Length==33&&peerField.Payload.Span[4]==2&&
+        peerField.Payload.Span[5..].SequenceEqual(fieldBatch.Payload.Span[19..]),
+        "observer retains later known monster records and original HP order when first is unknown");
+    Check(ZoneMagicSkillCodec.ProjectPeerDamageNa2016(fieldBatch,8000,_=>false) is null&&
+        ZoneMagicSkillCodec.ProjectPeerDamageNa2016(emptyField,8000,_=>false) is {} peerEmpty&&
+        peerEmpty.Payload.Span.SequenceEqual(emptyField.Payload.Span),
+        "only a genuine native empty result is forwarded without known targets");
+    var malformedField=fieldBatch.Payload.ToArray();malformedField[4]=2;
+    var duplicateField=fieldBatch.Payload.ToArray();
+    BinaryPrimitives.WriteUInt16LittleEndian(duplicateField.AsSpan(19),11);
+    Check(ZoneMagicSkillCodec.ProjectPeerDamageNa2016(new FiestaPacket(0x2452,malformedField),8000,_=>true) is null&&
+        ZoneMagicSkillCodec.ProjectPeerDamageNa2016(new FiestaPacket(0x2452,duplicateField),8000,_=>true) is null&&
+        ZoneMagicSkillCodec.ProjectPeerDamageNa2016(fieldBatch,8001,_=>true) is null,
+        "observer rejects inconsistent count, duplicate handle and wrong source");
+    Check(ZoneMagicSkillCodec.ProjectPeerDamageNa2016(fieldBatch,8000,_=>true) is {} unfilteredField&&
+        unfilteredField.Payload.Span.SequenceEqual(fieldBatch.Payload.Span),
+        "fully visible multicible result stays byte identical");
     var skillAck=ZoneMagicSkillCodec.EncodeCastSuccess();
     var skillFailure=ZoneMagicSkillCodec.EncodeCastFailure(0xFC6);
     Check(skillAck.Opcode==0x2435 && skillAck.Payload.IsEmpty &&
@@ -4356,7 +4380,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 572) throw new Exception("Unexpected check count");
+if (count != 576) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

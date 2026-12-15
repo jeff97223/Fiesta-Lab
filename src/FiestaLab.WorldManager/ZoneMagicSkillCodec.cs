@@ -133,6 +133,35 @@ public static class ZoneMagicSkillCodec
         return new FiestaPacket(0x2452,body);
     }
 
+    // Observer-specific projection of the native 5+14*N result. Validate
+    // the whole envelope and source before reading records. Unknown targets
+    // are not advertised by a combat packet; preserve original order and HP
+    // order for visible targets. Explicit empty native results remain valid.
+    public static FiestaPacket? ProjectPeerDamageNa2016(FiestaPacket packet,ushort caster,Func<ushort,bool> knownTarget)
+    {
+        var b=packet.Payload.Span;
+        if(packet.Opcode!=0x2452||b.Length<5||b.Length!=5+14*b[4]||
+            BinaryPrimitives.ReadUInt16LittleEndian(b[2..])!=caster)return null;
+        if(b[4]==0)return packet;
+        var seen=new HashSet<ushort>();
+        var filtered=new byte[b.Length];
+        b[..5].CopyTo(filtered);
+        int count=0;
+        for(int i=0;i<b[4];i++)
+        {
+            var record=b.Slice(5+14*i,14);
+            ushort handle=BinaryPrimitives.ReadUInt16LittleEndian(record);
+            if(!seen.Add(handle))return null;
+            if(knownTarget(handle))record.CopyTo(filtered.AsSpan(5+14*count++,14));
+        }
+        // Do not turn a nonempty object result with no known recipients into
+        // a fabricated empty field result.
+        if(count==0)return null;
+        if(count==b[4])return packet;
+        filtered[4]=(byte)count;
+        return new FiestaPacket(0x2452,filtered[..(5+14*count)]);
+    }
+
     private static FiestaPacket EncodeDamageVariant(ushort caster, ZoneObjectSkillRequest request,
         ushort sequence, ushort hpOrder, PlayerHitResult hit, bool extendedHeader)
     {

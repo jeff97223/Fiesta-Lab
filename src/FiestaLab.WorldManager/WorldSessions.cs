@@ -57,19 +57,25 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         internal bool CanObservePeer(CombatRoute route,int radius)=>IsZoneLoaded &&
             selected is {} viewer && viewer.MapId==route.MapId && playerSightProjection.HasPeer(route) &&
             CapturePlayerSight(radius).Any(p=>p.Route==route);
+        private bool KnowsCombatHandle(CombatRoute source,ushort handle)
+        {
+            if(selected is not {} route||route.MapId!=source.MapId)return false;
+            return handle==source.Identity.Handle||handle==route.Identity.Handle||
+                owner.active.Values.Any(p=>p.WorldNumber==WorldNumber&&p.selected is {} peer&&peer.MapId==route.MapId&&
+                    peer.Identity.Handle==handle&&p.IsZoneLoaded&&playerSightProjection.HasPeer(peer))||
+                (owner.HandlesFor(route.MapId).ResolveMob(handle) is int id&&advertisedMobs.ContainsKey(id));
+        }
         internal bool CanObserveCombatPacket(CombatRoute source,FiestaPacket packet)
         {
             if(selected is not {} route||route.MapId!=source.MapId)return false;
             var body=packet.Payload.Span;
-            bool Known(ushort handle)=>handle==source.Identity.Handle||handle==route.Identity.Handle||
-                owner.active.Values.Any(p=>p.selected is {} peer&&peer.MapId==route.MapId&&
-                    peer.Identity.Handle==handle&&p.IsZoneLoaded&&playerSightProjection.HasPeer(peer))||
-                (owner.HandlesFor(route.MapId).ResolveMob(handle) is int id&&advertisedMobs.ContainsKey(id));
+            bool Known(ushort handle)=>KnowsCombatHandle(source,handle);
             return packet.Opcode switch
             {
                 0x2447 or 0x2448 or 0x244A=>body.Length>=4&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body))&&
                     Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..])),
-                0x2452=>body.Length>=7&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]))&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[5..])),
+                0x2452=>ZoneMagicSkillCodec.ProjectPeerDamageNa2016(packet,source.Identity.Handle,Known) is not null,
+                0x2451=>body.Length==14&&BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
                 0x2457=>body.Length>=4&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..])),
                 0x243D or 0x2438=>body.Length>=2&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
                 0x2025=>body.Length==2&&BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
@@ -79,39 +85,23 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         internal IReadOnlyList<FiestaPacket> ProjectPeerCombat(CombatRoute source,IReadOnlyList<FiestaPacket> packets)
         {
             var result=new List<FiestaPacket>();
+            if(selected is not {} route||route.MapId!=source.MapId)return result.AsReadOnly();
             foreach(var packet in packets)
             {
-                if(!CanObserveCombatPacket(source,packet))continue;
-                var b=packet.Payload.Span;
-                if(packet.Opcode==0x2452&&b.Length>19)
+                if(packet.Opcode==0x2452)
                 {
-                    if(b.Length!=5+14*b[4])continue;
-                    // Friendly circles start with the caster. An observer may not
-                    // have been introduced to every other recipient.
-                    var filtered=new byte[b.Length];
-                    b[..5].CopyTo(filtered);
-                    int count=0;
-                    for(int i=0;i<b[4];i++)
-                    {
-                        var record=b.Slice(5+14*i,14);
-                        ushort handle=BinaryPrimitives.ReadUInt16LittleEndian(record);
-                        if(handle!=Handle&&handle!=source.Identity.Handle&&
-                            !owner.active.Values.Any(p=>p.WorldNumber==WorldNumber&&p.IsZoneLoaded&&
-                                p.selected is {} peer&&peer.MapId==source.MapId&&peer.Identity.Handle==handle&&
-                                playerSightProjection.HasPeer(peer)))continue;
-                        record.CopyTo(filtered.AsSpan(5+14*count++));
-                    }
-                    if(count==0)continue;
-                    filtered[4]=(byte)count;
-                    result.Add(new FiestaPacket(0x2452,filtered[..(5+14*count)]));
+                    var projected=ZoneMagicSkillCodec.ProjectPeerDamageNa2016(packet,source.Identity.Handle,h=>KnowsCombatHandle(source,h));
+                    if(projected is not {} damage)continue;
+                    result.Add(damage);
+                    // Only the healed player gets the private HP confirmation.
+                    var body=damage.Payload.Span;
+                    if(body.Length==19&&body[4]==1&&
+                        BinaryPrimitives.ReadUInt16LittleEndian(body[5..])==Handle&&(body[7]&0x10)!=0)
+                        result.Add(ZoneMobMotionCodec.Health(checked((int)BinaryPrimitives.ReadUInt32LittleEndian(body[13..])),
+                            BinaryPrimitives.ReadUInt16LittleEndian(body[17..])));
                     continue;
                 }
-                result.Add(packet);
-                // Only the healed player gets the private HP confirmation.
-                if(packet.Opcode==0x2452&&b.Length==19&&b[4]==1&&
-                    BinaryPrimitives.ReadUInt16LittleEndian(b[5..])==Handle&&(b[7]&0x10)!=0)
-                    result.Add(ZoneMobMotionCodec.Health(checked((int)BinaryPrimitives.ReadUInt32LittleEndian(b[13..])),
-                        BinaryPrimitives.ReadUInt16LittleEndian(b[17..])));
+                if(CanObserveCombatPacket(source,packet))result.Add(packet);
             }
             return result.AsReadOnly();
         }
