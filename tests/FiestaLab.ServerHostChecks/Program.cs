@@ -1602,17 +1602,18 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
+    await MultiPlayerScenario(candidate,startPoint,healing:true);
     await MultiPlayerScenario(candidate,startPoint,(definitions[candidate.DefinitionId].Name,
         rewardCandidates[candidate.DefinitionId][0],genericSkills.Find(4120)!.Effects.Single()));
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 333) throw new InvalidOperationException("Unexpected check count");
+    if (count != 338) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
 async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint,
-    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null)
+    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null,bool healing=false)
 {
     using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
     var ct=deadline.Token;
@@ -1620,7 +1621,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     using var loginA=BoundPeer();using var loginB=BoundPeer();
     using var worldA=BoundPeer();using var worldB=BoundPeer();
     using var zoneA=BoundPeer();using var zoneB=BoundPeer();
-    string persistence=Path.Combine(temporary.FullName,lethalFixture.HasValue?"multi-dot":"multi-map");
+    string persistence=Path.Combine(temporary.FullName,healing?"multi-heal":lethalFixture.HasValue?"multi-dot":"multi-map");
     var preparation=await RouNPreparation.LoadAsync(dataDirectory,persistence,
         listeners.WorldPort,listeners.ZonePort,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var runtime=preparation.Runtime;
@@ -1688,8 +1689,11 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     const string accountA="peerone",accountB="peertwo",nameA="MultiAlpha",nameB="MultiBeta";
     const string passwordA="fixture-one",passwordB="fixture-two",version="fixture-version";
     int idA=runtime.Roster.AllocateCharacterId(),idB=runtime.Roster.AllocateCharacterId();
+    byte classB=healing?(byte)6:(byte)16;
+    var kitB=runtime.Data.Characters.Find(classB)??throw new InvalidDataException("Missing peer kit");
+    var startB=runtime.Data.Characters.Defaults.Find(classB)??throw new InvalidDataException("Missing peer defaults");
     if(runtime.Roster.Create(ownerA,1,0,idA,nameA,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok||
-        runtime.Roster.Create(ownerB,1,0,idB,nameB,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok)
+        runtime.Roster.Create(ownerB,1,0,idB,nameB,map,startPoint,startB.Hp,appearance with {Class=classB},kitB,2)!=Outcome.Ok)
         throw new InvalidDataException("Could not provision two legitimate fixture accounts");
     // Use real class-compatible armour and the required original level. This
     // reproduces the dressed character on the production actor TCP path.
@@ -1705,9 +1709,21 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     var gearStore=new JsonCombatCharacterStore(persistence);
     var gearSaved=gearStore.Load(idA)!;
     gearStore.Save(gearSaved with {Level=gearLevel,Experience=runtime.Data.Experience!.At(gearLevel).PreviousExperience,
-        Hp=gearStats.MaxHp,MaxHp=gearStats.MaxHp,Spirit=new CharacterSpirit(gearStats.MaxSp,gearStats.MaxSp),
+        Hp=healing?1:gearStats.MaxHp,MaxHp=gearStats.MaxHp,Spirit=new CharacterSpirit(gearStats.MaxSp,gearStats.MaxSp),
         Inventory=new CharacterInventory(gearSaved.Inventory!.Cells.Append(
             new CharacterItemCell(8,(ushort)mageArmour.EquipCode,mageArmour.Id,1)).ToArray())});
+    var skillsB=runtime.Data.CombatSkills!;
+    var heal=healing?skillsB.Definitions.First(s=>s.IsSupport&&s.HealAmount>0&&s.Effects.Count==0&&
+        s.AllowsSupportTarget(false)&&s.DemandLevel<=125&&skillsB.CanUse(s,6,s.DemandLevel)&&
+        skillsB.CanUseWeapon(s,kitB.WeaponId)):null;
+    if(heal is not null)
+    {
+        // Test-only acquisition. Use the actual rank, cost, class and equipment.
+        byte levelB=checked((byte)heal.DemandLevel);
+        var statsB=runtime.Data.ClassStats!.Find(6,levelB)!;
+        gearStore.Save(gearStore.Load(idB)! with {Level=levelB,Experience=runtime.Data.Experience!.At(levelB).PreviousExperience,
+            LearnedSkills=new[]{heal.Id},Hp=statsB.MaxHp,MaxHp=statsB.MaxHp,Spirit=new CharacterSpirit(statsB.MaxSp,statsB.MaxSp)});
+    }
     var accounts=new LoginAccountGate(new[]{
         new RegisteredTestAccount(ownerA,new LocalTestAccount(accountA,Encoding.ASCII.GetBytes(passwordA))),
         new RegisteredTestAccount(ownerB,new LocalTestAccount(accountB,Encoding.ASCII.GetBytes(passwordB)))});
@@ -1858,6 +1874,37 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             Until(zb,p=>HasPeer(p,handleA)));
         Check(runtime.World.PlayerCount==2&&target!=0,
             "two simultaneous TCP clients on forest see each other through native 1C07");
+        if(heal is not null)
+        {
+            var initialHeal=await actors.InvokeAsync(map,()=>(A:runtime.World.Capture(runtime.World.RouteOf(idA)!.Value),
+                B:runtime.World.Capture(runtime.World.RouteOf(idB)!.Value)),ct);
+            int hpA=initialHeal.A.State.Hp,spB=initialHeal.B.Spirit!.Value.Current;
+            byte[] requestHeal=new byte[4];
+            BinaryPrimitives.WriteUInt16LittleEndian(requestHeal,heal.Id);
+            BinaryPrimitives.WriteUInt16LittleEndian(requestHeal.AsSpan(2),handleA);
+            await Send(zb,0x2440,requestHeal);
+            bool HealImpact(FiestaPacket packet)
+            {
+                if(packet.Opcode==0x2434)throw new InvalidDataException("Peer heal refused "+Convert.ToHexString(packet.Payload.Span));
+                return packet.Opcode==0x2452&&packet.Payload.Length==19&&
+                    BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[2..])==handleB&&
+                    BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[5..])==handleA;
+            }
+            var frames=await Task.WhenAll(Until(za,HealImpact),Until(zb,HealImpact));
+            var bodyHeal=frames[0].Payload.ToArray();
+            int amount=checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bodyHeal.AsSpan(9)));
+            int finalHp=checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bodyHeal.AsSpan(13)));
+            Check(frames[1].Payload.Span.SequenceEqual(bodyHeal)&&(bodyHeal[7]&0x10)!=0&&
+                amount>0&&amount<=heal.HealAmount&&finalHp==hpA+amount,
+                "TCP peer heal broadcasts identical actual recovery and resulting HP to both players");
+            var privateHp=await Expect(za,0x240E);
+            Check(privateHp.Payload.Length==6&&privateHp.Payload.Span[..4].SequenceEqual(bodyHeal.AsSpan(13,4))&&
+                privateHp.Payload.Span[4..].SequenceEqual(bodyHeal.AsSpan(17,2))&&
+                await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).State.Hp==finalHp&&
+                    runtime.World.Capture(runtime.World.RouteOf(idB)!.Value).Spirit!.Value.Current==spB-heal.Sp,ct)&&failures.IsEmpty,
+                "TCP recipient gets matching private HP and order, caster pays SP once");
+            return;
+        }
         if(lethalFixture is {} lethal)
         {
             var dotSkill=runtime.Data.CombatSkills!.Find(6000)!;
