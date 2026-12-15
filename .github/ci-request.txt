@@ -428,3 +428,5 @@ P1-25c.3 correct DOT loot source handle and preserve TCP lifecycle packets
 P1-25d.1 native abnormal parameter aggregate and NA2016 skill batch codec
 
 P1-25d.1b import FiestaPacket in WorldManagerChecks
+
+P1-25d.1c prevent duplicate map-frame DOT death broadcasts

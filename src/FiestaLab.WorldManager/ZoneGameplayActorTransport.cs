@@ -67,7 +67,12 @@ public static partial class ZoneGameplayTransport
                 if(token.IsCancellationRequested||session.CurrentMapId!=frame.MapId||!session.IsZoneLoaded)return;
                 var replies=new List<FiestaPacket>();
                 var incoming=session.SyncMobSight(sightRadius,frame);
-                replies.AddRange(incoming);Broadcast(incoming);
+                replies.AddRange(incoming);
+                // Map-frame periodic deaths are already projected independently
+                // for every viewer with the mob in sight. Rebroadcasting 244A
+                // races the next subscriber's sight update and duplicates death.
+                // Victim-owned mob strikes still require their peer broadcast.
+                Broadcast(incoming.Where(p=>p.Opcode!=0x244A).ToArray());
                 if(portalSettings?.RevivePoint is not null)replies.AddRange(session.SyncDeathMenu());
                 replies.AddRange(movement.Tick());
                 if(inventorySettings is not null)replies.AddRange(session.TickSkillScroll(inventorySettings,now));
