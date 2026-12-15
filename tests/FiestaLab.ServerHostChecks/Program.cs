@@ -166,6 +166,7 @@ try
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
     Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    // Native SHN array positions (including unnamed continuation columns).
     Check(genericSkills.Find(20)?.Empowerment.KeepTime.SequenceEqual(new[]{5000,6000,7000,8000,10000})==true&&
         genericSkills.Find(40)?.Empowerment.Damage.SequenceEqual(new[]{3,4,5,6,8})==true&&
         genericSkills.Find(6020)?.Empowerment.Cooldown.SequenceEqual(new[]{750,1500,2250,3000,4500})==true,

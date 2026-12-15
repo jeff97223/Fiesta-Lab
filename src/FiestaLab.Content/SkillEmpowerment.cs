@@ -6,7 +6,7 @@ public readonly record struct SkillEmpowerment(ushort Packed)
 {
     public int At(int axis)=>(Packed>>(axis*4))&15;
     public int Total=>At(0)+At(1)+At(2)+At(3);
-    public bool IsValid=>Enumerable.Range(0,4).All(i=>At(i)<=5);
+    public bool IsValid=>At(0)<=5&&At(1)<=5&&At(2)<=5&&At(3)<=5;
     public static SkillEmpowerment From(int damage,int sp,int keep,int cool)
     {
         if(new[]{damage,sp,keep,cool}.Any(v=>v is <0 or >5))
