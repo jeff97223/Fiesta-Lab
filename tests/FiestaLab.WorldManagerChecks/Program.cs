@@ -2986,6 +2986,12 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(enteredStance[0].Payload.Span)==wireMageSession.Handle &&
           enteredStance[0].Payload.Span[2]==2,
           "normal to combat stance uses authoritative handle");
+    Check(wireMageSession.TryHandleJumpCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2024,Array.Empty<byte>()),out var jumpReply)&&
+          jumpReply.Count==1&&jumpReply[0].Opcode==0x2025&&jumpReply[0].Payload.Length==2&&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(jumpReply[0].Payload.Span)==wireMageSession.Handle,
+          "native empty jump broadcasts authoritative handle");
+    Check(!wireMageSession.TryHandleJumpCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2024,new byte[1]),out var malformedJump)&&
+          malformedJump.Count==0,"malformed jump body is rejected");
     Check(wireMageSession.TryHandleStanceCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[]{3}),out var invalidStance) &&
           invalidStance.Count==0 &&
           !wireMageSession.TryHandleStanceCommand(new FiestaLibReloaded.Networking.FiestaPacket(0x2008,new byte[2]),out var malformedStance) &&
@@ -4068,7 +4074,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=551) throw new Exception("Unexpected check count");
+if(count!=553) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

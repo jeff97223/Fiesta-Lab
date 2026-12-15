@@ -423,8 +423,9 @@ try
         curseWorld.Capture(curseRoute).AbnormalStates!.Count==2&&
         curseWorld.PlayerStateArgument(curseRoute.Identity,88)==playerSlow.Argument(88),
         "player curse and native slow coexist in the same generic registry");
-    Check(curseWorld.Capture(curseRoute).AbnormalStates!.Single(s=>s.StateId==playerSlow.StateId).RemainingTicks==109,
-        "native default duration reaches authoritative player state and persisted snapshot");
+    var slowSnapshot=curseWorld.Capture(curseRoute);
+    Check(slowSnapshot.AbnormalStates!.Single(s=>s.Profile.StateId==playerSlow.StateId).ExpiresAt-slowSnapshot.StateClock==109,
+        "native default duration reaches authoritative player state snapshot");
 
     curseWorld.Tick(10);
     Check(curseWorld.Transfer(curseRoute,902,1,new(5,0))==Outcome.Ok &&
@@ -1421,7 +1422,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 308) throw new InvalidOperationException("Unexpected check count");
+    if (count != 310) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1615,6 +1616,15 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             Until(zb,p=>HasPeer(p,handleA)));
         Check(runtime.World.PlayerCount==2&&target!=0,
             "two simultaneous TCP clients on forest see each other through native 1C07");
+        await Send(wa,0x541D,Array.Empty<byte>());
+        var friendPoints=await Expect(wa,0x541E);
+        Check(friendPoints.Payload.Span.SequenceEqual(new byte[2]),"native World friend point query returns zero local balance without disconnect");
+        await Send(za,0x2024,Array.Empty<byte>());
+        var ownJump=await Until(za,p=>p.Opcode==0x2025);
+        var peerJump=await Until(zb,p=>p.Opcode==0x2025);
+        Check(ownJump.Payload.Length==2&&peerJump.Payload.Span.SequenceEqual(ownJump.Payload.Span)&&
+            BinaryPrimitives.ReadUInt16LittleEndian(peerJump.Payload.Span)==handleA&&runtime.World.PlayerCount==2,
+            "native jump reaches current owner and visible TCP peer without ending gameplay");
         Check(await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedInventory(ownerA,1,
             runtime.World.RouteOf(idA)!.Value)!.Cells.Count(c=>c.Box==8)==2,ct),
             "actor TCP Mage enters forest wearing original staff and class-eligible armour");

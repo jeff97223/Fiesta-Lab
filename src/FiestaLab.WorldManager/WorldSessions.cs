@@ -70,6 +70,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 0x2452=>body.Length>=7&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]))&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[5..])),
                 0x2457=>body.Length>=4&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..])),
                 0x243D or 0x2438=>body.Length>=2&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
+                0x2025=>body.Length==2&&BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
                 _=>false
             };
         }
@@ -1696,6 +1697,22 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         // NA2016 ACT: the client requests a stance, never a death/mount/rest state.
         // Keep existing P1 attack eligibility unchanged until real-client validation.
+        public bool TryHandleJumpCommand(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded||selected is not CombatRoute route||packet.Opcode!=0x2024||!packet.Payload.IsEmpty)
+                return false;
+            // Zone.c sp_NC_ACT_JUMP_CMD allows mode bits 0x46. P1 implements
+            // normal/combat stance only; invalid/dead modes are silent refusals.
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            if(stance is not (1 or 2)||state is null||state.Value.State.Hp<=0||!state.Value.State.Eligible)
+                return true;
+            var body=new byte[2];
+            BinaryPrimitives.WriteUInt16LittleEndian(body,Handle);
+            reply=new[]{new FiestaPacket(0x2025,body)};
+            return true;
+        }
+
         public bool TryHandleStanceCommand(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
         {
             reply = Array.Empty<FiestaPacket>();

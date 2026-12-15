@@ -72,6 +72,19 @@ public static class WorldCharacterOptions
         return response is not null;
     }
 
+    // Only structurally verified secondary preferences may be consumed without
+    // persistence. Unknown gameplay commands and malformed bodies still fail.
+    internal static void DiagnoseGameplay(FiestaPacket packet,Action<string>? diagnostic)
+    {
+        if(IsLegacyWrite(packet))
+        {
+            diagnostic?.Invoke($"WorldGameplay: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
+            diagnostic?.Invoke($"WorldGameplay: event=UnsupportedWorldPacketIgnored; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; reason=LegacyPreferenceNotPersisted");
+        }
+        else if(packet.Opcode==0x541D)
+            diagnostic?.Invoke("WorldGameplay: event=FriendPointAck; count=0");
+    }
+
     internal static FiestaPacket? Reply(OwnedCharacter character, FiestaPacket request)
     {
         if (!request.Payload.IsEmpty) return null;
@@ -81,6 +94,9 @@ public static class WorldCharacterOptions
             0x7004 => EncodeDefaultOption(0x7005),
             0x700C => EncodeDefaultOption(0x700D),
             0x7C06 => EncodePrisonInfo(character),
+            // NC_FRIEND_POINT_REQ: the friend-point economy is not implemented.
+            // New local characters have no earned balance; no award or spend path.
+            0x541D => new FiestaPacket(0x541E,new byte[2]),
             _ => null
         };
     }

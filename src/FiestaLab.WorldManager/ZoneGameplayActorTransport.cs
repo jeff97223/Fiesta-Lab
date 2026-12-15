@@ -57,7 +57,7 @@ public static partial class ZoneGameplayTransport
         {
             if(session.CurrentRoute is not {} route)return;
             var shared=replies.Where(p=>p.Opcode is 0x2447 or 0x2448 or 0x244A or 0x243D or
-                0x2457 or 0x2452 or 0x2438).ToArray();
+                0x2457 or 0x2452 or 0x2438 or 0x2025).ToArray();
             if(shared.Length!=0)actors.PublishCombat(route,shared);
         }
         void OnTick(int now,MapCombatTick frame)
@@ -131,6 +131,7 @@ public static partial class ZoneGameplayTransport
                             if(character is null||!WorldCharacterOptions.TryReply(character,session.KqRefresh,packet,out reply))
                                 return new WorldStep(new(GameplayTransportEnd.UnsupportedWorldPacket,packet.Opcode),null);
                         }
+                        WorldCharacterOptions.DiagnoseGameplay(packet,packetDiagnostic);
                         return new WorldStep(null,reply);
                     },token);
                     if(step.End is not null)return step.End;

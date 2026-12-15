@@ -51,6 +51,8 @@
 
 - P1-24b en validation : durée native par défaut calculée après promotion de force Duplicate, au lieu de pré-calculer sur la ligne entrante dans ApplyMobState. Seuil 60001 ms et snapshot joueur testés (551 World/308 Host attendus) ; CI et Windows à vérifier. La formule complète KeepTimePower/empowerment des autres voies reste ouverte.
 
+- P1-25a en validation : correctifs demandés après test réel RouN (541D FriendPoint et 2024 Jump), ACK 541E zéro local, 2025 diffusé aux pairs visibles, diagnostic des préférences non persistées. 553 World/310 Host attendus. Correction de l'assertion P1-24b (CI 49439844748 success, Windows 49439844697 échec CS1061). Soins/buffs/AoE/DOT létal restent à traiter.
+
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.
 2. Valider le routage/admission avec les fournisseurs autorisés et deux vrais clients ; traiter les divergences observées.

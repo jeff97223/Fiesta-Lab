@@ -164,6 +164,9 @@ public static partial class ZoneGameplayTransport
                 if (inventorySettings is null) return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                 accepted = session.TryHandleInventoryCommand(packet, inventorySettings, out reply);
                 break;
+            case 0x2024:
+                accepted=session.TryHandleJumpCommand(packet,out reply);
+                break;
             case 0x2008:
                 accepted = session.TryHandleStanceCommand(packet, out reply);
                 break;
@@ -262,8 +265,7 @@ public static partial class ZoneGameplayTransport
                         if (character is null || !WorldCharacterOptions.TryReply(character, session.KqRefresh, packet, out response))
                             return new(GameplayTransportEnd.UnsupportedWorldPacket, packet.Opcode);
                     }
-                    if (WorldCharacterOptions.IsLegacyWrite(packet))
-                        packetDiagnostic?.Invoke($"WorldGameplay: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
+                    WorldCharacterOptions.DiagnoseGameplay(packet,packetDiagnostic);
                     if (response is not null)
                         await world.WritePacketAsync(response, token);
                     worldRead = world.ReadPacketAsync(token).AsTask();

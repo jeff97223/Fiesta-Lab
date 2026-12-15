@@ -414,3 +414,5 @@ P1-24 | full | generic player state registry, persistence, native projection and
 P1-24 | full | player registry integration fixture parameter and legacy profile fallback
 
 P1-24b | full | 2026-12-14 | native default state duration after strength promotion; boundary and player snapshot checks
+
+P1-25a | full | 2026-12-14 | native friend point query and jump broadcast, TCP peers, prior snapshot compile fix
