@@ -1207,7 +1207,7 @@ try
     Check(fireRoster.CastOwnedSkill(986,1,fireRoute,6040,1,fireTick).Outcome==Outcome.Cooldown&&
         fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Spirit!.Value.Current==fireSp-7,
         "FireBolt native cooldown refuses duplicate cast without another SP payment");
-    ushort allocation=fireRoster.AllocateOwnedEmpowerment(986,1,fireRoute,6040,SkillEmpowerment.From(1,0,0,0),default,out _);
+    ushort allocation=fireRoster.AllocateOwnedEmpowerment(986,1,fireRoute,6040,SkillEmpowerment.From(1,0,0,0),default,itemCatalog,out _);
     Check(allocation==0x881&&fireStore.Load(306)!.Empowerments![6040]==1&&
         fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Empowerments![6040]==1,
         "empowerment allocation commits the learned rank and its durable snapshot");

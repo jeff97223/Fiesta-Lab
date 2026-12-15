@@ -417,6 +417,7 @@ try
     Check(curseWorld.TryApplyTbCurse(curseRoute,tbCurse,0)?.Kind==TbCurseApplyKind.Applied &&
         curseWorld.Capture(curseRoute).TbCurse is {TbDelta:-33,ExpiresAt:3010},
         "world owns authoritative timed curse by current character route");
+    // Native slow must coexist with legacy curse in one registry.
     var playerSlow=genericSkills.Find(6020)!.Effects.Single();
     Check(curseWorld.TryApplyPlayerState(curseRoute,playerSlow,default,0)&&
         curseWorld.Capture(curseRoute).AbnormalStates!.Count==2&&

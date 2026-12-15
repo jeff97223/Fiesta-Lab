@@ -410,3 +410,5 @@ P1-24 | full | 2026-12-14 | native empowerment arrays, allocation and independen
 P1-24 | full | 2026-12-14 | fix value-type validation compile error CS1673
 
 P1-24 | full | generic player state registry, persistence, native projection and nonlethal pulse
+
+P1-24 | full | player registry integration fixture parameter and legacy profile fallback
