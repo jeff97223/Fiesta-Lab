@@ -452,3 +452,5 @@ P1-25e.3 party area support
 P1-25e.3b friendly area state projection
 
 P1-25e.4a | full | field skill wire primitives, empty impact and native range | 566 World
+
+P1-25e.4b.1 | full | map-owned field admission, reservation and live targets | 35 MapCombat / 566 World

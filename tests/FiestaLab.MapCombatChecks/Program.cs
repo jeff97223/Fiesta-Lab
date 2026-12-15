@@ -115,8 +115,42 @@ lethalMap.AddMob(2,Actor(5),new(0,5),new ConstantDamage(0),maxHp:1,
     reward:new MapMobReward(30,false){Item=new MapItemReward(1,1)});
 Check(lethalMap.ApplyPeriodicDamage(2,a,55,0,1,2) is {Health:{Hp:0},ExperienceAwarded:0,DropId:null}&&
     lethalMap.Roster.Progress(b).Experience==0,"stale lethal DOT cannot reward replacement incarnation");
+// Field launch is one map-owned reservation; the impact selects current live mobs.
+var field=Map(6);
+field.Roster.Add(a,100,100,1000);
+MobActor FieldActor(int x,int y)=>new(6,new(x,y),new(0,100,500,20000),
+    new(1500,30,0,1),new(3,10,5),10,1);
+foreach(var (id,x,y) in new[]{(10,210,200),(2,200,210),(3,200,200),(4,250,200),
+    (5,251,200),(6,202,200),(7,203,200)})
+    field.AddMob(id,FieldActor(x,y),new(0,5),new ConstantDamage(0),maxHp:100);
+field.ApplyPlayerHit(6,a,100,1000,0);
+bool? OpenField(PursuitPoint from,PursuitPoint to)=>true;
+var center=new PursuitPoint(200,200);
+Check(field.CheckPlayerFieldSkill(a,center,0,141,OpenField)==Outcome.OutOfRange&&
+    field.CheckPlayerFieldSkill(a,center,0,142,(_,_)=>null)==Outcome.Invalid&&
+    field.CheckPlayerFieldSkill(a,center,0,142,(_,_)=>false)==Outcome.Blocked&&
+    field.CheckPlayerFieldSkill(b,center,0,142,OpenField)==Outcome.Missing&&
+    field.CheckPlayerFieldSkill(a,new(-1,200),0,142,OpenField)==Outcome.Invalid,
+    "field admission rejects range, unknown/blocked attack line, stale caster and invalid XY");
+Check(field.ReservePlayerFieldSkill(a,center,0,142,3,OpenField)==Outcome.Ok&&
+    field.ReservePlayerFieldSkill(a,center,1,142,3,OpenField)==Outcome.Cooldown&&
+    field.Health(3).Hp==100,"field launch reserves one swing without HP change");
+Check(field.SelectPlayerFieldTargets(a,center,1,50,3,id=>id!=7)!.SequenceEqual(new[]{3,2,10})&&
+    field.SelectPlayerFieldTargets(a,center,1,50,255,id=>id!=7)!.SequenceEqual(new[]{3,2,10,4})&&
+    field.SelectPlayerFieldTargets(a,center,1,50,0,_=>true)==null,
+    "field selection filters dead and ineligible mobs, includes radius boundary, sorts and caps");
+field.RemoveMob(3);
+field.AddMob(8,FieldActor(200,200),new(0,5),new ConstantDamage(0),maxHp:100);
+var fieldTargets=field.SelectPlayerFieldTargets(a,center,2,50,2,id=>id!=7)!;
+var fieldImpacts=fieldTargets.Select(id=>field.ResolvePlayerSkillImpact(a,id,2,1000,()=>12)).ToArray();
+Check(fieldTargets.SequenceEqual(new[]{8,2})&&fieldImpacts.All(x=>x.Hit is {AppliedDamage:12,HpOrder:1})&&
+    field.Health(10).Hp==100,"impact sees newly present targets and reuses independent HP orders without per-target swing");
+Check(field.SelectPlayerFieldTargets(a,new(900,900),2,5,10,_=>true) is {Count:0}&&
+    field.SelectPlayerFieldTargets(b,center,2,50,10,_=>true)==null&&
+    field.CheckPlayerFieldSkill(a,center,3,142,OpenField)==Outcome.Ok,
+    "valid empty field is distinct from missing caster; swing deadline unchanged by multiple impacts");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 30) throw new Exception("Unexpected check count");
+if (count != 35) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {

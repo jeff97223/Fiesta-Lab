@@ -410,6 +410,37 @@ public sealed class CatalogCombatMap
         AllowSupportSkills&&AllowFriendlyPeers&&map.CheckPlayerSupport(caster,peer,now,radius,false)==Outcome.Ok;
     internal int RollSupportState()=>mobSkillStatusRoll?.Invoke()??throw new InvalidOperationException("Missing state roll provider");
 
+    // Field casts require the actual attack bitmap and an externally established
+    // caster body size. Do not silently substitute movement visibility or mob size.
+    private bool? FieldAttackLine(PursuitPoint from,PursuitPoint to)=>
+        navigation is EmuZoneBlockNavigation blocks?blocks.AttackLine(MapId,from,to):null;
+
+    internal Outcome CheckFieldMagic(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill,int? casterBodySize)
+    {
+        if(skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy||
+            skill.AreaRadius<=0||skill.TargetNumber is <1 or >255||
+            NativeFieldSkillRange.Resolve(skill.Range,casterBodySize) is not int range)return Outcome.Invalid;
+        return map.CheckPlayerFieldSkill(attacker,center,now,range,FieldAttackLine);
+    }
+
+    internal Outcome ReserveFieldMagic(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill,int? casterBodySize)
+    {
+        var result=CheckFieldMagic(attacker,center,now,skill,casterBodySize);
+        if(result!=Outcome.Ok)return result;
+        return map.ReservePlayerFieldSkill(attacker,center,now,
+            NativeFieldSkillRange.Resolve(skill.Range,casterBodySize)!.Value,
+            Math.Max(1,skill.SwingTimeMs/100),FieldAttackLine);
+    }
+
+    internal IReadOnlyList<int>? SelectFieldMagicTargets(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill)
+    {
+        if(skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy)return null;
+        return map.SelectPlayerFieldTargets(attacker,center,now,skill.AreaRadius,skill.TargetNumber,id=>
+            instances.TryGetValue(id,out var slot)&&slot.Definition.Fightable&&
+            (skill.IsPhysical||slot.Definition.MentalPower.HasValue&&slot.Definition.MagicResistance.HasValue)&&
+            (skill.Effects.Count==0||slot.Definition.Resistance.HasValue&&mobSkillStatusRoll is not null));
+    }
+
     internal object? SkillTargetToken(int id) => instances.TryGetValue(id,out var slot) ? slot.Actor : null;
 
     internal Outcome CheckMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill)

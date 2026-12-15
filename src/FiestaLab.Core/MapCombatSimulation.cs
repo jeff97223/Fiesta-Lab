@@ -266,6 +266,61 @@ public sealed class MapCombatSimulation
         return healed;
     }
 
+    // Field casts reserve one swing, independently of the number of targets.
+    // The map owner supplies the reviewed attack-collision query, never client input.
+    // Unknown collision data is not an open line.
+    public Outcome CheckPlayerFieldSkill(TargetIdentity attacker,PursuitPoint center,int now,
+        int range,Func<PursuitPoint,PursuitPoint,bool?> attackLine)
+    {
+        OutsideTick();
+        if(now<0||now<lastTick||now<lastEvent||range is <0 or >1_000_000||
+            center.X is <0 or >1_000_000||center.Y is <0 or >1_000_000)return Outcome.Invalid;
+        if(Roster.Find(attacker) is not {} p||!p.Alive||!p.Eligible)return Outcome.Missing;
+        long dx=(long)p.X-center.X,dy=(long)p.Y-center.Y;
+        if(dx*dx+dy*dy>(long)range*range)return Outcome.OutOfRange;
+        if(now<Roster.NextAttack(attacker))return Outcome.Cooldown;
+        return attackLine(new(p.X,p.Y),center) switch
+        {
+            true=>Outcome.Ok,
+            false=>Outcome.Blocked,
+            null=>Outcome.Invalid
+        };
+    }
+
+    public Outcome ReservePlayerFieldSkill(TargetIdentity attacker,PursuitPoint center,int now,
+        int range,int swing,Func<PursuitPoint,PursuitPoint,bool?> attackLine)
+    {
+        if(swing<=0)return Outcome.Invalid;
+        var result=CheckPlayerFieldSkill(attacker,center,now,range,attackLine);
+        if(result!=Outcome.Ok)return result;
+        Roster.SetNextAttack(attacker,(long)now+swing);
+        lastEvent=now;
+        return Outcome.Ok;
+    }
+
+    // Zone.c sbe_BlastLocate: select live enemies around reserved XY at impact,
+    // not around the caster, then sort and cap. Stable ID tie-break is local.
+    // No target snapshot is retained across ticks; a valid empty area is distinct
+    // from an absent caster. Eligibility is a trusted gameplay capability filter.
+    public IReadOnlyList<int>? SelectPlayerFieldTargets(TargetIdentity attacker,PursuitPoint center,
+        int now,int radius,int limit,Func<int,bool> eligible)
+    {
+        OutsideTick();
+        if(now<0||now<lastTick||now<lastEvent||radius is <=0 or >1_000_000||
+            limit is <1 or >255||center.X is <0 or >1_000_000||center.Y is <0 or >1_000_000||
+            Roster.Find(attacker) is not {} p||!p.Alive||!p.Eligible)return null;
+        long radiusSquared=(long)radius*radius;
+        long Distance(PursuitPoint point)
+        {
+            long dx=(long)point.X-center.X,dy=(long)point.Y-center.Y;
+            return dx*dx+dy*dy;
+        }
+        return mobs.Where(k=>k.Value.Health.Alive)
+            .Select(k=>(Id:k.Key,DistanceSquared:Distance(k.Value.Actor.Position)))
+            .Where(k=>k.DistanceSquared<=radiusSquared&&eligible(k.Id))
+            .OrderBy(k=>k.DistanceSquared).ThenBy(k=>k.Id).Take(limit).Select(k=>k.Id).ToArray();
+    }
+
     public Outcome CheckPlayerSkill(TargetIdentity attacker, int mobId, int nowTenths,
         PlayerAttackRules rules)
     {
