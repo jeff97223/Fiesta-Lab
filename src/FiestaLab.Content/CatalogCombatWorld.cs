@@ -1271,20 +1271,20 @@ public sealed class CatalogCombatWorld
         var route=cast.Route;
         if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<cast.Skill.Sp)
             return new(Outcome.Invalid,null);
-        if(cast.FieldCenter is {} center)
+        if(cast.FieldCenter is {} fieldCenter)
         {
             var map=loaded[route.MapId];
             // sbe_BlastLocate 310957–310967: pay once on first impact even
             // when the live scanner returns zero eligible targets.
-            var targets=map.SelectFieldMagicTargets(route.Identity,center,nowTenths,cast.Skill);
+            var targets=map.SelectFieldMagicTargets(route.Identity,fieldCenter,nowTenths,cast.Skill);
             if(targets is null)return new(Outcome.Missing,null);
             spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
             lastEvent=nowTenths;
             var hits=new List<FieldSkillHit>(targets.Count);
             foreach(int id in targets)
             {
-                var result=map.CastMagic(route.Identity,id,nowTenths,cast.Skill,cast.Stats,cast.Weapon);
-                if(result.Outcome!=Outcome.Ok||result.Hit is not {} hit)
+                var fieldResult=map.CastMagic(route.Identity,id,nowTenths,cast.Skill,cast.Stats,cast.Weapon);
+                if(fieldResult.Outcome!=Outcome.Ok||fieldResult.Hit is not {} hit)
                     throw new InvalidOperationException("Validated field target failed impact");
                 hits.Add(new(id,hit));
             }

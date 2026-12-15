@@ -456,3 +456,4 @@ P1-25e.4a | full | field skill wire primitives, empty impact and native range | 
 P1-25e.4b.1 | full | map-owned field admission, reservation and live targets | 35 MapCombat / 566 World
 
 P1-25e.4b.2 | full | internal field lifecycle and single SP debit | 35 MapCombat / 572 World
+P1-25e.4b.2 fix | full | CS0136 local variable names | 572 World expected
