@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FiestaLab.Content;
 
-// Executable P1 capabilities: single-enemy strikes and single living friendly targets.
+// Executable P1 capabilities: single-enemy strikes and living friendly targets, including ungrouped party areas.
 // Unsupported effects are not reinterpreted as damage. All numeric gameplay values come from files.
 public enum SkillTargetKind { Enemy=0, Me=1, Party=2, Friend=3, Spot=4 }
 
@@ -19,6 +19,11 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public bool IsPhysical { get; init; }
     public SkillTargetKind FirstTarget {get;init;}
     public SkillTargetKind LastTarget {get;init;}
+    public int Area {get;init;}
+    public int TargetNumber {get;init;}=1;
+    public int AreaRadius=>Area>>1;
+    public bool IsPartyArea=>IsSupport&&LastTarget==SkillTargetKind.Party&&
+        FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party&&AreaRadius>0&&TargetNumber>1;
     public int HealAmount {get;init;}
     public bool IsSupport=>FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party or SkillTargetKind.Friend;
     // Without a party registry the native ungrouped Party scanner selects only self.
@@ -199,8 +204,12 @@ public sealed class CombatSkillCatalog
             if(unsupported)continue;
             // A supported heal or buff is not a zero-damage offensive strike.
             if (support&&heal==0&&effects.Count==0)continue;
+            // Zone.c 310760–310876 selects by Last. The ungrouped Party scanner
+            // (303798–303842) accepts only the caster, even with other players nearby.
+            int area=N(a,"Area"),targets=N(a,"TargetNumber");
+            bool partyArea=support&&first is 1 or 2&&last==2&&area>=2&&targets is >1 and <=255;
             if ((!support&&(first!=0||last!=0)) ||
-                N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
+                (!partyArea&&(area!=0||targets!=1)) ||
                 N(a,"Range") < 0 || N(a,"DemandType") is <0 or >14 ||
                 (a.ContainsKey("SkillTargetState")&&N(a,"SkillTargetState")!=0) ||
                 N(a,"HP") != 0 || N(a,"HPRate") != 0 || N(a,"LP") != 0 || N(a,"SPRate") != 0 ||
@@ -218,7 +227,7 @@ public sealed class CombatSkillCatalog
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 support?0:N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
-                    FirstTarget=(SkillTargetKind)first,LastTarget=(SkillTargetKind)last,HealAmount=heal,
+                    Area=area,TargetNumber=targets,FirstTarget=(SkillTargetKind)first,LastTarget=(SkillTargetKind)last,HealAmount=heal,
                     PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),
                     WeaponDemand=N(a,"DemandType"),Empowerment=Empower(a) };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||

@@ -1552,6 +1552,50 @@ try
     var castParser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
     async Task<TableEntry> CastTable(string name) =>
         (await castParser.ReadAsync(Path.Combine(fixtureDirectory,name+".shn"))).Single();
+    // The pinned SHN uses advanced classes. Verify the real matrix separately,
+    // then change only UseClass in memory for the available base cleric fixture.
+    var partyRanks=combatSkillCatalog.Definitions.Where(s=>s.IsPartyArea).ToArray();
+    var partyHeal=partyRanks.OrderBy(s=>s.DemandLevel).First(s=>s.HealAmount>0&&s.Effects.Count==0);
+    Check(partyRanks.Any(s=>s.FirstTarget==SkillTargetKind.Me)&&partyRanks.Any(s=>s.FirstTarget==SkillTargetKind.Party)&&
+        partyRanks.All(s=>s.AreaRadius==350&&s.TargetNumber==5&&s.AllowsSupportTarget(true)&&!s.AllowsSupportTarget(false))&&
+        !combatSkillCatalog.CanUse(partyHeal,6,partyHeal.DemandLevel)&&combatSkillCatalog.CanUse(partyHeal,8,partyHeal.DemandLevel),
+        "original party areas preserve both centers, native radius, target cap and class matrix");
+    var partyActive=await CastTable("ActiveSkill");
+    partyActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==partyHeal.Id)["UseClass"]=directHeal.UseClass;
+    var partyCatalog=CombatSkillCatalog.FromTables(defaults,partyActive,await CastTable("ActiveSkillInfoServer"),
+        await CastTable("View/ActiveSkillView"),await CastTable("UseClassTypeInfo"),await CastTable("ItemInfo"),iceStates);
+    var areaWorld=new CatalogCombatWorld(id=>new CatalogCombatMap(id,64,mobs,weapons,new ToggleNavigation(),(_,_,_)=>true,
+        _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(1,1,1,2),_=>new PhysicalDefenseProfile(1,2,2),
+        (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),0,mobSkillStatusRoll:()=>0,allowFriendlyPeers:true));
+    areaWorld.Register(1);
+    areaWorld.ConfigureTbCurses(iceStates,await AbnormalStateSavePolicies.LoadAsync(fixtureDirectory));
+    var partyRoot=Path.Combine(root,"party-area");
+    var partyStore=new JsonCombatCharacterStore(partyRoot);
+    var partyRoster=new AccountCharacterRoster(partyRoot,areaWorld,partyStore,xpBands,classStats:classCatalog,
+        combatSkills:partyCatalog,parameterItems:itemCatalog);
+    if(partyRoster.Create(9033,1,0,9033,"AreaCleric",1,new(10,0),supportStats.MaxHp,basicAppearance with {Class=6},clericKit)!=Outcome.Ok||
+        partyRoster.Create(9034,1,0,9034,"AreaPeer",1,new(10,0),supportTargetStats.MaxHp,basicAppearance,fighterKit)!=Outcome.Ok)
+        throw new InvalidDataException("Party area fixture setup failed");
+    byte areaLevel=checked((byte)partyHeal.DemandLevel);
+    var areaStats=classCatalog.Find(6,areaLevel)!;
+    partyStore.Save(partyStore.Load(9033)! with {Level=areaLevel,Experience=xpBands.At(areaLevel).PreviousExperience,
+        LearnedSkills=new[]{partyHeal.Id},Hp=1,MaxHp=areaStats.MaxHp,Spirit=new CharacterSpirit(areaStats.MaxSp,areaStats.MaxSp)});
+    partyStore.Save(partyStore.Load(9034)! with {Hp=1});
+    if(partyRoster.Connect(9033,1,0,9033,out var areaEntry)!=Outcome.Ok||
+        partyRoster.Connect(9034,1,0,9034,out var areaOther)!=Outcome.Ok)throw new InvalidDataException("Party area routes");
+    var areaCaster=areaEntry!.Value;var areaPeer=areaOther!.Value;
+    int areaSp=areaWorld.Capture(areaCaster).Spirit!.Value.Current;
+    Check(partyRoster.CastOwnedSkill(9033,1,areaCaster,partyHeal.Id,0,1000,supportTarget:areaPeer,sightRadius:1000).Outcome==Outcome.Invalid&&
+        areaWorld.Capture(areaCaster).Spirit!.Value.Current==areaSp,"ungrouped party cast rejects unrelated peer before charging SP");
+    var areaCast=partyRoster.CastOwnedSkill(9033,1,areaCaster,partyHeal.Id,0,1000,supportTarget:areaCaster,sightRadius:1000);
+    for(int tick=1001;tick<=1600&&areaCast.Outcome==Outcome.Ok&&areaCast.Hit is null;tick++)
+        if(partyRoster.CompleteOwnedSkill(9033,1,areaCaster,tick) is {} nextArea)areaCast=nextArea;
+    Check(areaCast.Hit is {IsHealing:true} areaHit&&areaHit.SupportTarget==areaCaster.Identity&&areaHit.RecoveredHp>0&&
+        areaWorld.Capture(areaCaster).State.Hp==1+areaHit.RecoveredHp&&areaWorld.Capture(areaPeer).State.Hp==1&&
+        areaWorld.Capture(areaCaster).Spirit!.Value.Current==areaSp-partyHeal.Sp&&
+        partyRoster.Disconnect(9033,1,areaCaster)==Outcome.Ok&&partyRoster.Disconnect(9034,1,areaPeer)==Outcome.Ok,
+        "ungrouped party area heals only the caster and pays once despite a wounded overlapping peer");
+
     var timedActive=await CastTable("ActiveSkill");
     timedActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==6000)["CastTime"]=1000u;
     var timedCatalog=CombatSkillCatalog.FromTables(defaults,timedActive,await CastTable("ActiveSkillInfoServer"),
@@ -4156,7 +4200,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 558) throw new Exception("Unexpected check count");
+if (count != 561) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
