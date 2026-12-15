@@ -1681,7 +1681,7 @@ try
     var severStore=new JsonCombatCharacterStore(severRoot);
     var severRoster=new AccountCharacterRoster(severRoot,severWorld,severStore,xpBands,
         classStats:classCatalog,combatSkills:combatSkillCatalog);
-    var severStats=classCatalog.Find(1,severSkill.DemandLevel)??throw new InvalidDataException("Missing Bone Slicer level");
+    var severStats=classCatalog.Find(1,checked((byte)severSkill.DemandLevel))??throw new InvalidDataException("Missing Bone Slicer level");
     if(severRoster.Create(989,1,0,309,"SeverFighter",1,new(10,0),severStats.MaxHp,basicAppearance,armourKit)!=Outcome.Ok)
         throw new InvalidDataException("Missing Bone Slicer character");
     var severScroll=itemCatalog.FindByIndex(severSkill.IndexName)??throw new InvalidDataException("Missing Bone Slicer scroll");

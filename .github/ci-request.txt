@@ -400,3 +400,5 @@ P1-22d | full | 2026-12-14 | dynamic mob strike timing and committed deadlines
 P1-23 | full | 2026-12-14 | generic SHN skill and abnormal effect capabilities, native lot widths
 
 P1-23 | full | 2026-12-14 | generic status projection assertion correction
+
+P1-23 | full | 2026-12-14 | shared player curse registry, actual Bone Slicer timing and native stack checks

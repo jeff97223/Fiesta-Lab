@@ -166,6 +166,16 @@ try
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
     Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    var hostLotCatalog=rt.Data.InventoryItems??throw new InvalidDataException("Missing native item catalogue");
+    var hostLotRows=Enumerable.Range(0,ushort.MaxValue).Select(i=>hostLotCatalog.Find((ushort)i))
+        .OfType<InventoryItemDefinition>().Where(d=>PlainMerchantItem.IsStack(d)&&d.ItemClass is not (0 or 14)&&d.MaxLot>=3)
+        .GroupBy(d=>d.ItemClass).Select(g=>g.First()).ToArray();
+    Check(hostLotRows.Length>0&&hostLotRows.All(d=>{
+        var attributes=rt.Settings.Attributes(new InitialItemCell(9,0,d.Id,3));
+        return attributes is not null&&attributes.Length==PlainMerchantItem.QuantityWidth(d.ItemClass)&&attributes[0]==3&&attributes.Skip(1).All(b=>b==0);
+    }),"host original additional lot classes use native quantity encoders");
+    Console.WriteLine("Host additional stack classes: "+string.Join(",",hostLotRows.Select(d=>d.ItemClass)));
+
     Check(genericSkills.SourceCount==2791&&genericSkills.Find(20)?.Effects.Single().Argument(21)==300&&
         genericSkills.Find(21)?.Effects.Single().Argument(21)==350&&genericSkills.Find(40)?.Effects.Single().Argument(73)==8&&
         genericSkills.Find(42) is not null&&genericSkills.Find(6043) is not null&&genericSkills.Find(4060) is not null,
@@ -1396,7 +1406,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 304) throw new InvalidOperationException("Unexpected check count");
+    if (count != 305) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
