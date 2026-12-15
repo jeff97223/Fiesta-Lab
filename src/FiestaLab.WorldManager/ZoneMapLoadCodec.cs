@@ -178,9 +178,8 @@ public static class ZoneMapLoadCodec
             return gear.Evasion;
         }
         return checked((int)EmuZoneDamage.EffectiveEvasion(stats.Level,gear.EffectiveClass(stats).Dexterity,gear.Evasion,
-            state.FreeEffects.Evasion,state.AbnormalStates is {Count:>0}
-                ? (int)Math.Clamp(state.ParameterLayers.Tb.Flat,int.MinValue,int.MaxValue) : state.TbCurse?.TbDelta??0,
-            1000+gear.Grade.BlockRateDelta));
+            state.FreeEffects.Evasion,state.AbnormalStates is {Count:>0}?0:state.TbCurse?.TbDelta??0,
+            1000+gear.Grade.BlockRateDelta,state.ParameterLayers.ToCombatLayers()));
     }
 
     public static FiestaPacket EncodeEvasionRefresh(int value)

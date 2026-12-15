@@ -416,7 +416,7 @@ public sealed class CatalogCombatMap
             var profile=playerAttack(attacker);
             if(skill.IsPhysical)
                 return EmuZoneDamage.ResolvePhysicalSkill(new PhysicalAttackProfile(stats.Level,stats.Strength,weapon.Minimum,weapon.Maximum)
-                    {Dexterity=stats.Dexterity,Aim=profile.Aim,FreeDamage=profile.FreeDamage,FreeAim=profile.FreeAim,AimRateDelta=profile.AimRateDelta},EffectiveDefense(id,nowTenths),
+                    {Dexterity=stats.Dexterity,Aim=profile.Aim,FreeDamage=profile.FreeDamage,FreeAim=profile.FreeAim,AimRateDelta=profile.AimRateDelta,Abnormal=profile.Abnormal},EffectiveDefense(id,nowTenths),
                     skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,skill.HitRate,
                     physicalRoll?.Invoke() ?? roll,physicalRoll?.Invoke() ?? roll);
             if(slot.Definition.MentalPower is not int men || slot.Definition.MagicResistance is not int mr) return null;
@@ -425,7 +425,8 @@ public sealed class CatalogCombatMap
                 slot.Definition.Level,men,mr,skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,
                 skill.HitRate,magicRoll?.Invoke() ?? roll,magicRoll?.Invoke(),
                 stats.Dexterity,profile.Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0,
-                freeMagicDamage:profile.FreeMagicDamage,freeAim:profile.FreeAim,aimRateDelta:profile.AimRateDelta);
+                freeMagicDamage:profile.FreeMagicDamage,freeAim:profile.FreeAim,aimRateDelta:profile.AimRateDelta,
+                attackerAbnormal:profile.Abnormal);
         }
         if(skill.Effects.Count>0 &&
             (!instances.TryGetValue(id,out var slowTarget)||slowTarget.Definition.Resistance is null||mobSkillStatusRoll is null))

@@ -486,6 +486,32 @@ try
         statLayers.Th==new AbnormalParameterModifier(14,190)&&
         statLayers.Tb==new AbnormalParameterModifier(9,200),
         "native abnormal parameter layers add rates from 1000 and flats after rates for all eleven fields");
+    var neutralAttack=new PhysicalAttackProfile(20,30,100,100){Dexterity=30,Aim=100};
+    var neutralDefense=new PhysicalDefenseProfile(20,30,50){Dexterity=30,Evasion=100};
+    var combatLayers=statLayers.ToCombatLayers();
+    var buffAttack=neutralAttack with {Abnormal=combatLayers};
+    var buffDefense=neutralDefense with {Abnormal=combatLayers};
+    var neutralMagicAttack=new MagicalAttackProfile(20,30,100,100){Dexterity=30,Aim=100};
+    var neutralMagicDefense=new MagicalDefenseProfile(20,30,50){Dexterity=30,Evasion=100};
+    Check(EmuZoneDamage.ResolvePhysical(buffAttack,neutralDefense,500)>
+            EmuZoneDamage.ResolvePhysical(neutralAttack,neutralDefense,500)&&
+        EmuZoneDamage.ResolvePhysical(neutralAttack,buffDefense,500)<
+            EmuZoneDamage.ResolvePhysical(neutralAttack,neutralDefense,500)&&
+        EmuZoneDamage.NormalAccuracyPermille(buffAttack,neutralDefense)>
+            EmuZoneDamage.NormalAccuracyPermille(neutralAttack,neutralDefense)&&
+        EmuZoneDamage.NormalAccuracyPermille(neutralAttack,buffDefense)<
+            EmuZoneDamage.NormalAccuracyPermille(neutralAttack,neutralDefense),
+        "native abnormal layers change physical damage, defence and accuracy in engagement accessors");
+    Check(EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack with {Abnormal=combatLayers},neutralMagicDefense,0,500)>
+        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,neutralMagicDefense,0,500)&&
+        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,neutralMagicDefense with {Abnormal=combatLayers},0,500)<
+        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,neutralMagicDefense,0,500)&&
+        EmuZoneDamage.ResolvePhysicalSkill(buffAttack,neutralDefense,10,10,1000,1000,1000,0,500)>
+        EmuZoneDamage.ResolvePhysicalSkill(neutralAttack,neutralDefense,10,10,1000,1000,1000,0,500)&&
+        EmuZoneDamage.ResolveMagicSkill(20,30,100,100,20,30,50,10,10,1000,1000,1000,0,500,
+            30,100,30,100,attackerAbnormal:combatLayers)>
+        EmuZoneDamage.ResolveMagicSkill(20,30,100,100,20,30,50,10,10,1000,1000,1000,0,500,30,100,30,100),
+        "native abnormal layers reach magical attack and defence and both skill accessors");
     var layerEngine=new AbnormalStateEngine();
     var layerFixture=playerSlow with {Definition=playerSlow.Definition with {Duplicate=0},
         SubState=playerSlow.SubState with {Actions=new AbnormalStateAction[]{new(39,200),new(119,7),default,default}}};
@@ -1500,7 +1526,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 325) throw new InvalidOperationException("Unexpected check count");
+    if (count != 327) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

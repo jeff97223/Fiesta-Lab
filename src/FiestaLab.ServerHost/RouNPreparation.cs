@@ -127,30 +127,31 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new(loadout.Stats.Level,loadout.Stats.Strength,gear.WcMin,gear.WcMax)
                 { Dexterity=loadout.Stats.Dexterity, Aim=gear.Aim,
                     FreeDamage=loadout.FreeEffects.Wc, FreeMagicDamage=loadout.FreeEffects.Ma, FreeAim=loadout.FreeEffects.Aim,
-                    AimRateDelta=gear.Grade.HitRateDelta };
+                    AimRateDelta=gear.Grade.HitRateDelta,
+                    Abnormal=combatWorld?.PlayerParameterLayers(id).ToCombatLayers()??default };
         }
         PhysicalDefenseProfile Defense(TargetIdentity id)
         {
             var loadout = Loadout(id);
             var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
-            return new(loadout.Stats.Level,loadout.Stats.Constitution,(int)Math.Clamp((long)gear.Ac+(combatWorld?.PlayerParameterLayers(id).Ac.Flat??0),0,int.MaxValue))
+            return new(loadout.Stats.Level,loadout.Stats.Constitution,gear.Ac)
                 { Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                     FreeArmour=loadout.FreeEffects.Ac,FreeEvasion=loadout.FreeEffects.Evasion,
                     ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
                     EvasionRateDelta=gear.Grade.BlockRateDelta,
-                    AbnormalTbDelta=roster?.CombatTbDelta(id)??0 };
+                    Abnormal=combatWorld?.PlayerParameterLayers(id).ToCombatLayers()??default };
         }
         MagicalDefenseProfile MagicDefense(TargetIdentity id)
         {
             var loadout=Loadout(id);
             var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
-            return new(loadout.Stats.Level,loadout.Stats.MentalPower,(int)Math.Clamp((long)gear.Mr+(combatWorld?.PlayerParameterLayers(id).Mr.Flat??0),0,int.MaxValue))
+            return new(loadout.Stats.Level,loadout.Stats.MentalPower,gear.Mr)
             {
                 Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                 FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion,
                 ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
                     EvasionRateDelta=gear.Grade.BlockRateDelta,
-                AbnormalTbDelta=roster?.CombatTbDelta(id)??0
+                Abnormal=combatWorld?.PlayerParameterLayers(id).ToCombatLayers()??default
             };
         }
         IReadOnlyList<MapItemReward> RollRewards(MobDefinition mob,string? breederGroup,TargetIdentity attacker)

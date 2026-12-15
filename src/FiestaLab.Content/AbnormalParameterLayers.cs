@@ -1,3 +1,5 @@
+using FiestaLab.EmuZone;
+
 namespace FiestaLab.Content;
 
 // NA2016 Parameter::Container::c_MakeTotal (Zone.c 164743) keeps
@@ -26,6 +28,13 @@ public readonly record struct AbnormalParameterLayers(
     AbnormalParameterModifier Mr,AbnormalParameterModifier Th,
     AbnormalParameterModifier Tb)
 {
+    public CombatAbnormalLayers ToCombatLayers()
+    {
+        static CombatAbnormalModifier M(AbnormalParameterModifier m)=>new(checked((int)m.Flat),checked((int)m.RateDelta));
+        return new(M(Strength),M(Constitution),M(Dexterity),M(Intelligence),M(MentalPower),
+            M(Wc),M(Ac),M(Ma),M(Mr),M(Th),M(Tb));
+    }
+
     public static AbnormalParameterLayers FromStates(IEnumerable<ActiveAbnormalState>? states)
         =>states is null?default:FromActions(states.SelectMany(s=>s.Profile.SubState.Actions));
 
