@@ -230,7 +230,7 @@ public sealed class CatalogCombatWorld
         roster.SetMaximumHealth(route.Identity,Math.Max(1,checked(state.MaxHp-old.Hp+next.Hp)));
         if(spirits.TryGetValue(id,out var spirit))
         {
-            int maximum=Math.Max(0,checked(spirit.Maximum-old.Sp+next.Sp));
+            int maximum=Math.Max(1,checked(spirit.Maximum-old.Sp+next.Sp));
             spirits[id]=new(Math.Min(spirit.Current,maximum),maximum);
         }
         PublishResourceBonus(id,next);
@@ -574,8 +574,7 @@ public sealed class CatalogCombatWorld
             var spirit=snapshot.Spirit;
             if(spirit is {} sp)
             {
-                int spMax=checked(sp.Maximum+next.GradeSp-old.GradeSp+bonus.Sp-snapshot.ResourceBonus.Sp);
-                if(spMax<0)throw new InvalidDataException("Invalid equipment maximum SP");
+                int spMax=Math.Max(1,checked(sp.Maximum+next.GradeSp-old.GradeSp+bonus.Sp-snapshot.ResourceBonus.Sp));
                 spirit=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
             }
             snapshot=snapshot with {MaxHp=hpMax,Hp=Math.Min(snapshot.Hp,hpMax),Spirit=spirit,ResourceBonus=bonus};
@@ -830,7 +829,7 @@ public sealed class CatalogCombatWorld
         }
         var bonus=CalculateResourceBonus(natural,gear,effects,state.ParameterLayers,true);
         int hpMax=checked(natural.MaxHp+effects.Hp+gear.GradeHp+bonus.Hp),
-            spMax=checked(natural.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp);
+            spMax=Math.Max(1,checked(natural.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp));
         var nextSp=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
         save(CaptureSnapshot(route) with {FreeStats=next,Inventory=inventory,MaxHp=hpMax,
             Hp=Math.Min(state.State.Hp,hpMax),Spirit=nextSp,ResourceBonus=bonus});
@@ -857,7 +856,7 @@ public sealed class CatalogCombatWorld
             PublishResourceBonus(route.CharacterId,bonus);
             if (spirits.TryGetValue(route.CharacterId, out var spirit))
             {
-                int maximum=checked(stats.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp);
+                int maximum=Math.Max(1,checked(stats.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp));
                 spirits[route.CharacterId] = new(Math.Min(spirit.Current, maximum), maximum);
             }
         }
@@ -907,13 +906,13 @@ public sealed class CatalogCombatWorld
         if(snapshot.ResourceBonus!=restoredBonus)
         {
             int maximum=Math.Max(1,checked(snapshot.MaxHp-snapshot.ResourceBonus.Hp+restoredBonus.Hp));
-            var spirit=snapshot.Spirit;
-            if(spirit is {} sp)
+            var reconciledSpirit=snapshot.Spirit;
+            if(reconciledSpirit is {} sp)
             {
-                int spMax=Math.Max(0,checked(sp.Maximum-snapshot.ResourceBonus.Sp+restoredBonus.Sp));
-                spirit=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
+                int spMax=Math.Max(1,checked(sp.Maximum-snapshot.ResourceBonus.Sp+restoredBonus.Sp));
+                reconciledSpirit=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
             }
-            snapshot=snapshot with {Hp=Math.Min(snapshot.Hp,maximum),MaxHp=maximum,Spirit=spirit,ResourceBonus=restoredBonus};
+            snapshot=snapshot with {Hp=Math.Min(snapshot.Hp,maximum),MaxHp=maximum,Spirit=reconciledSpirit,ResourceBonus=restoredBonus};
         }
         var identity = new TargetIdentity(handle, Interlocked.Increment(ref generation));
         var map = Prepare(snapshot.MapId, out bool exists);

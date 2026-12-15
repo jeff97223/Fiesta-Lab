@@ -519,7 +519,8 @@ try
     Check(ZoneMapLoadCodec.ProjectDisplayed(displayNeutral,displayGear).SequenceEqual(new[]{130,150,80,130,130,110,120,70})&&
         displayGear.ResourceMaximums(displayNatural,default)==(500,300)&&
         displayGear.ResourceMaximums(displayNatural,default,statLayers)==(580,380)&&
-        displayGear.EffectiveClass(displayNatural,statLayers).Constitution==46,
+        displayGear.EffectiveClass(displayNatural,statLayers).Constitution==46&&
+        default(CharacterEquipmentParameters).ResourceMaximums(displayNatural with {MaxHp=0,MaxSp=0},default)==(1,1),
         "native display uses engagement values and ordinary resource maxima count abnormal CON MEN only once");
     // Edit copies of original state tables, never the source data. The
     // native default actor applies 39/119 via ParameterEnchant, not a

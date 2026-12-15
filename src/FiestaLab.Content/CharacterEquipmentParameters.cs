@@ -46,7 +46,7 @@ public readonly record struct CharacterEquipmentParameters(
     {
         var total=EffectiveClass(natural,abnormal);
         return (Math.Max(1,checked(natural.MaxHp+free.Hp+Grade.Hp+5*(total.Constitution-natural.Constitution))),
-            Math.Max(0,checked(natural.MaxSp+free.Sp+Grade.Sp+5*(total.MentalPower-natural.MentalPower))));
+            Math.Max(1,checked(natural.MaxSp+free.Sp+Grade.Sp+5*(total.MentalPower-natural.MentalPower))));
     }
 
     public int TotalAim=>checked((int)((long)Aim*(1000+Grade.HitRateDelta)/1000));

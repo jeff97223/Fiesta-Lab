@@ -692,7 +692,7 @@ public sealed class AccountCharacterRoster
             if(gear.GradeHp==0&&gear.GradeSp==0)return snapshot;
             var free=freeStatCatalog?.Effects(snapshot.FreeStats)??default;
             int hpMax=checked(natural.MaxHp+free.Hp+gear.GradeHp),
-                spMax=checked(natural.MaxSp+free.Sp+gear.GradeSp);
+                spMax=Math.Max(1,checked(natural.MaxSp+free.Sp+gear.GradeSp));
             return snapshot with {MaxHp=hpMax,Hp=Math.Min(snapshot.Hp,hpMax),
                 Spirit=new CharacterSpirit(Math.Min(spirit.Current,spMax),spMax)};
         }

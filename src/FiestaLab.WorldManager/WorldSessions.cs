@@ -452,7 +452,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var packets=state.AbnormalStates is {} states?curseProjection.SyncStates(route,states,state.StateClock,initial):curseProjection.Sync(route,state.TbCurse,state.TbCurseRemainingTicks,initial);
             bool resourceChanged=state.ResourceBonus!=projectedResourceBonus;
             projectedResourceBonus=state.ResourceBonus;
-            if(initial || packets.Count==0) return packets;
+            // A resource delta may occur without a wire-visible state change.
+            if(initial || (packets.Count==0&&!resourceChanged)) return packets;
             var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)
                 ?? throw new InvalidDataException("Missing authoritative curse parameters");
             if(parameters.EquipmentParameters is null || parameters.ClassStats is null)
