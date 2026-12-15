@@ -406,6 +406,8 @@ public sealed class CatalogCombatMap
             Math.Max(1,skill.SwingTimeMs/100)):result;
     }
     internal int HealLivingPlayer(TargetIdentity target,int amount)=>map.HealLivingPlayer(target,amount);
+    internal bool InFriendlyCircle(TargetIdentity caster,TargetIdentity peer,int now,int radius)=>
+        AllowSupportSkills&&AllowFriendlyPeers&&map.CheckPlayerSupport(caster,peer,now,radius,false)==Outcome.Ok;
     internal int RollSupportState()=>mobSkillStatusRoll?.Invoke()??throw new InvalidOperationException("Missing state roll provider");
 
     internal object? SkillTargetToken(int id) => instances.TryGetValue(id,out var slot) ? slot.Actor : null;

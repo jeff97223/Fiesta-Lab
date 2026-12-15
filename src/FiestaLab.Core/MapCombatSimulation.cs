@@ -36,6 +36,7 @@ public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Own
 public enum SkillStatusOutcome { None=0, Applied=1, Resisted=2 }
 public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth Health, bool Killed)
 {
+    public IReadOnlyList<PlayerHitResult>? AdditionalSupportHits {get;init;}
     public TargetIdentity? SupportTarget {get;init;}
     public bool IsHealing {get;init;}
     public int RecoveredHp {get;init;}

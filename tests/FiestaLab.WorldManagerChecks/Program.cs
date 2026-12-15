@@ -3199,6 +3199,69 @@ try
     var playerSightWorld=SpellWorld(movementEnabled:true);
     var playerSightRoster=new AccountCharacterRoster(playerSightRoot,playerSightWorld,
         new JsonCombatCharacterStore(playerSightRoot),xpBands,classStats:classCatalog,combatSkills:combatSkillCatalog);
+    // Exercise a self-centered friendly state area through the session dispatcher.
+    // Only the class and weapon requirements are adapted for the starter test kit.
+    var circleSkill=combatSkillCatalog.Definitions.First(s=>s.IsFriendlyArea&&
+        s.Effects.Any(e=>e.SubState.Type==29&&e.Argument(30)>0));
+    var circleActive=await CastTable("ActiveSkill");
+    var circleRow=circleActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==circleSkill.Id);
+    circleRow["UseClass"]=directHeal.UseClass;
+    circleRow["DemandType"]=6;
+    var circleCatalog=CombatSkillCatalog.FromTables(defaults,circleActive,await CastTable("ActiveSkillInfoServer"),
+        await CastTable("View/ActiveSkillView"),await CastTable("UseClassTypeInfo"),await CastTable("ItemInfo"),iceStates);
+    var circleWorld=new CatalogCombatWorld(id=>new CatalogCombatMap(id,64,mobs,weapons,new ToggleNavigation(),(_,_,_)=>true,
+        _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(1,1,1,2),_=>new PhysicalDefenseProfile(1,2,2),
+        (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),0,mobSkillStatusRoll:()=>0,allowFriendlyPeers:true));
+    circleWorld.Register(1);
+    circleWorld.ConfigureTbCurses(iceStates,await AbnormalStateSavePolicies.LoadAsync(fixtureDirectory));
+    var circleRoot=Path.Combine(root,"friendly-circle");
+    var circleStore=new JsonCombatCharacterStore(circleRoot);
+    var circleRoster=new AccountCharacterRoster(circleRoot,circleWorld,circleStore,xpBands,classStats:classCatalog,
+        combatSkills:circleCatalog,parameterItems:itemCatalog);
+    var circleSessions=new WorldSessions(transfers,circleRoster,1);
+    var circlePlayers=new List<(WorldSessions.Session Session,CombatRoute Route)>();
+    int[] offsets={0,76,75,1,2,3};
+    byte circleLevel=checked((byte)circleSkill.DemandLevel);
+    var circleStats=classCatalog.Find(6,circleLevel)!;
+    for(int i=0;i<offsets.Length;i++)
+    {
+        int id=9100+i;
+        string name="Circle"+(char)('A'+i);
+        if(circleRoster.Create(id,1,0,id,name,1,new(10+offsets[i],0),supportStats.MaxHp,basicAppearance with {Class=6},clericKit)!=Outcome.Ok)
+            throw new InvalidDataException("Friendly area character");
+        circleStore.Save(circleStore.Load(id)! with {Level=circleLevel,Experience=xpBands.At(circleLevel).PreviousExperience,
+            Hp=1,MaxHp=circleStats.MaxHp,Spirit=new CharacterSpirit(circleStats.MaxSp,circleStats.MaxSp),LearnedSkills=new[]{circleSkill.Id}});
+        var sessionCircle=circleSessions.Open(transfers.Issue(new WorldTransferIdentity(id,name,1)),name)!;
+        if(sessionCircle.Select(0,out var circleEntry)!=Outcome.Ok||circleEntry is null)throw new InvalidDataException("Friendly area route");
+        _=sessionCircle.PrepareZoneLoadAck();
+        if(!sessionCircle.MarkZoneLoadSent(circleEntry.Value)||!sessionCircle.CompleteZoneLoad(mapComplete))
+            throw new InvalidDataException("Friendly area map");
+        circlePlayers.Add((sessionCircle,circleEntry.Value));
+    }
+    foreach(var p in circlePlayers)_=p.Session.SyncPlayerSight(1000);
+    var centerPlayer=circlePlayers[0];
+    byte[] circleBody=new byte[4];
+    BinaryPrimitives.WriteUInt16LittleEndian(circleBody,circleSkill.Id);
+    BinaryPrimitives.WriteUInt16LittleEndian(circleBody.AsSpan(2),centerPlayer.Route.Identity.Handle);
+    int circleSp=circleWorld.Capture(centerPlayer.Route).Spirit!.Value.Current;
+    if(!centerPlayer.Session.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,circleBody),1000,0,out var circlePackets))
+        throw new InvalidDataException("Friendly area command");
+    int circleTick=0;
+    while(circleTick<100&&!circlePackets.Any(p=>p.Opcode==0x2452))
+    {
+        circleWorld.Tick(++circleTick);
+        circlePackets=centerPlayer.Session.TickObjectSkill(circleTick);
+    }
+    var circleWire=circlePackets.Single(p=>p.Opcode==0x2452).Payload.ToArray();
+    Check(circleWire.Length==75&&circleWire[4]==5&&new[]{0,3,4,5,2}.Select(i=>circlePlayers[i].Route.Identity.Handle)
+        .SequenceEqual(Enumerable.Range(0,5).Select(i=>BinaryPrimitives.ReadUInt16LittleEndian(circleWire.AsSpan(5+14*i))))&&
+        circleWorld.Capture(centerPlayer.Route).Spirit!.Value.Current==circleSp-circleSkill.Sp,
+        "friendly circle resolves at impact, includes radius 75, excludes 76, pays once and emits ordered 2452");
+    for(int i=1;i<=10;i++)circleWorld.Tick(circleTick+i);
+    Check(circlePlayers.Select(p=>circleWorld.Capture(p.Route).State.Hp).Select(hp=>hp>1)
+        .SequenceEqual(new[]{true,false,true,true,true,true}),
+        "original periodic friendly state heals only the five recipients on the next pulse");
+
     var playerSightManager=new WorldSessions(transfers,playerSightRoster,1);
     WorldSessions.Session SightPeer(long account,int id,string name,int map,PursuitPoint pos,out CombatRoute route)
     {
@@ -4200,7 +4263,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 561) throw new Exception("Unexpected check count");
+if (count != 563) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

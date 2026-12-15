@@ -542,7 +542,7 @@ public sealed class AccountCharacterRoster
     public bool IsSupportSkill(ushort skillId)=>combatSkills?.Find(skillId)?.IsSupport==true;
 
     public PlayerAttackAttempt CastOwnedSkill(long accountId,byte worldNumber,CombatRoute route,
-        ushort skillId,int mobId,int nowTenths,bool moving=false,CombatRoute? supportTarget=null,int sightRadius=0)
+        ushort skillId,int mobId,int nowTenths,bool moving=false,CombatRoute? supportTarget=null,int sightRadius=0,Func<IEnumerable<CombatRoute>>? areaPeers=null)
     {
         var before = CaptureOwned(accountId,worldNumber,route);
         if (before is null) return new(Outcome.Missing,null);
@@ -577,7 +577,7 @@ public sealed class AccountCharacterRoster
         skill=skill.Empowerment.Apply(skill,combatSkills.TotalEmpowerment(skill.Id,before.Value.Empowerments));
         if(skill.IsSupport!=supportTarget.HasValue||supportTarget is {} target&&
             !entries.Any(c=>c.CharacterId==target.CharacterId&&c.WorldNumber==worldNumber))return new(Outcome.Invalid,null);
-        var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving,supportTarget,sightRadius);
+        var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving,supportTarget,sightRadius,areaPeers);
         AdvanceAfterReward(route,before.Value,result);
         return result;
     }

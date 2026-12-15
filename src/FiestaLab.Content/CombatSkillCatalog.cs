@@ -24,6 +24,8 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public int AreaRadius=>Area>>1;
     public bool IsPartyArea=>IsSupport&&LastTarget==SkillTargetKind.Party&&
         FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party&&AreaRadius>0&&TargetNumber>1;
+    public bool IsFriendlyArea=>FirstTarget==SkillTargetKind.Me&&LastTarget==SkillTargetKind.Friend&&
+        AreaRadius>0&&TargetNumber>1;
     public int HealAmount {get;init;}
     public bool IsSupport=>FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party or SkillTargetKind.Friend;
     // Without a party registry the native ungrouped Party scanner selects only self.
@@ -175,7 +177,13 @@ public sealed class CombatSkillCatalog
             bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0;
             bool magical=N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
             int first=N(a,"First"),last=N(a,"Last"),effectType=N(a,"EffectType");
-            bool support=first is >=1 and <=3&&last is >=1 and <=3&&effectType is 5 or 11;
+            int area=N(a,"Area"),targets=N(a,"TargetNumber");
+            bool circle=area>=2&&targets is >1 and <=255&&N(a,"SkillDegree")==360;
+            bool friendlyArea=circle&&first==1&&last==3&&effectType is 0 or 1 or 11;
+            // A friendly area may carry the magic or physical effect type.
+            // Require strictly beneficial states and no offensive power below.
+            if(friendlyArea)physical=magical=false;
+            bool support=friendlyArea||first is >=1 and <=3&&last is >=1 and <=3&&effectType is 5 or 11;
             if(!physical&&!magical&&!support)continue;
             if(support&&(physical||magical))continue;
             int heal=0;
@@ -206,10 +214,9 @@ public sealed class CombatSkillCatalog
             if (support&&heal==0&&effects.Count==0)continue;
             // Zone.c 310760–310876 selects by Last. The ungrouped Party scanner
             // (303798–303842) accepts only the caster, even with other players nearby.
-            int area=N(a,"Area"),targets=N(a,"TargetNumber");
-            bool partyArea=support&&first is 1 or 2&&last==2&&area>=2&&targets is >1 and <=255;
+            bool partyArea=circle&&support&&first is 1 or 2&&last==2;
             if ((!support&&(first!=0||last!=0)) ||
-                (!partyArea&&(area!=0||targets!=1)) ||
+                (!friendlyArea&&!partyArea&&(area!=0||targets!=1)) ||
                 N(a,"Range") < 0 || N(a,"DemandType") is <0 or >14 ||
                 (a.ContainsKey("SkillTargetState")&&N(a,"SkillTargetState")!=0) ||
                 N(a,"HP") != 0 || N(a,"HPRate") != 0 || N(a,"LP") != 0 || N(a,"SPRate") != 0 ||

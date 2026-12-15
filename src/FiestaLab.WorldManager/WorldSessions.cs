@@ -82,8 +82,31 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             foreach(var packet in packets)
             {
                 if(!CanObserveCombatPacket(source,packet))continue;
-                result.Add(packet);
                 var b=packet.Payload.Span;
+                if(packet.Opcode==0x2452&&b.Length>19)
+                {
+                    if(b.Length!=5+14*b[4])continue;
+                    // Friendly circles start with the caster. An observer may not
+                    // have been introduced to every other recipient.
+                    var filtered=new byte[b.Length];
+                    b[..5].CopyTo(filtered);
+                    int count=0;
+                    for(int i=0;i<b[4];i++)
+                    {
+                        var record=b.Slice(5+14*i,14);
+                        ushort handle=BinaryPrimitives.ReadUInt16LittleEndian(record);
+                        if(handle!=Handle&&handle!=source.Identity.Handle&&
+                            !owner.active.Values.Any(p=>p.WorldNumber==WorldNumber&&p.IsZoneLoaded&&
+                                p.selected is {} peer&&peer.MapId==source.MapId&&peer.Identity.Handle==handle&&
+                                playerSightProjection.HasPeer(peer)))continue;
+                        record.CopyTo(filtered.AsSpan(5+14*count++));
+                    }
+                    if(count==0)continue;
+                    filtered[4]=(byte)count;
+                    result.Add(new FiestaPacket(0x2452,filtered[..(5+14*count)]));
+                    continue;
+                }
+                result.Add(packet);
                 // Only the healed player gets the private HP confirmation.
                 if(packet.Opcode==0x2452&&b.Length==19&&b[4]==1&&
                     BinaryPrimitives.ReadUInt16LittleEndian(b[5..])==Handle&&(b[7]&0x10)!=0)
@@ -1825,7 +1848,15 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             else {reply=new[]{ZoneMagicSkillCodec.EncodeCastFailure(0xFCB)};return true;}
             var before = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             var result = owner.Roster.CastOwnedSkill(AccountId, WorldNumber, route,
-                request.SkillId, mobId, nowTenths,moving,supportTarget,radius);
+                request.SkillId, mobId, nowTenths,moving,supportTarget,radius,VisibleRecipients);
+            IEnumerable<CombatRoute> VisibleRecipients()
+            {
+                var visible=CapturePlayerSight(radius).Select(p=>p.Route).ToHashSet();
+                foreach(var peer in owner.active.Values)
+                    if(peer!=this&&peer.WorldNumber==WorldNumber&&peer.IsZoneLoaded&&peer.selected is {} other&&
+                        other.MapId==route.MapId&&visible.Contains(other)&&playerSightProjection.HasPeer(other)&&
+                        peer.CanObservePeer(route,radius))yield return other;
+            }
             if(result.Outcome==Outcome.Ok && result.Hit is null)
             {
                 pendingSkillRequest=request;
@@ -1914,16 +1945,24 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             // Allocate player HP order from the recipient session, not
             // from the caster or each observer. Public and owner share it.
-            if(hit.SupportTarget is {} target)
+            if(hit.SupportTarget.HasValue)
             {
-                var recipient=owner.active.Values.SingleOrDefault(p=>p.IsZoneLoaded&&p.WorldNumber==WorldNumber&&
-                    p.selected is {} active&&active.MapId==route.MapId&&active.Identity==target)
-                    ??throw new InvalidOperationException("Missing support recipient session");
-                recipient.playerHpOrder=recipient.playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(recipient.playerHpOrder+1);
-                hit=hit with {HpOrder=recipient.playerHpOrder};
-                packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle,request,skillSequence,hit.HpOrder,hit));
-                if(ReferenceEquals(recipient,this)&&hit.IsHealing)
-                    packets.Add(ZoneMobMotionCodec.Health(hit.Health.Hp,hit.HpOrder));
+                var records=new List<ZoneSkillDamageTarget>();
+                FiestaPacket? ownHp=null;
+                void Record(PlayerHitResult item)
+                {
+                    var target=item.SupportTarget??throw new InvalidOperationException("Missing support target");
+                    var recipient=owner.active.Values.Single(p=>p.IsZoneLoaded&&p.WorldNumber==WorldNumber&&
+                        p.selected is {} active&&active.MapId==route.MapId&&active.Identity==target);
+                    recipient.playerHpOrder=recipient.playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(recipient.playerHpOrder+1);
+                    records.Add(new(target.Handle,recipient.playerHpOrder,item with {HpOrder=recipient.playerHpOrder}));
+                    if(ReferenceEquals(recipient,this)&&item.IsHealing)
+                        ownHp=ZoneMobMotionCodec.Health(item.Health.Hp,recipient.playerHpOrder);
+                }
+                Record(hit);
+                if(hit.AdditionalSupportHits is {} extra)foreach(var other in extra)Record(other);
+                packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle,skillSequence,records));
+                if(ownHp is {} confirmation)packets.Add(confirmation);
             }
             else
                 packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,skillSequence, hit.HpOrder, hit));
