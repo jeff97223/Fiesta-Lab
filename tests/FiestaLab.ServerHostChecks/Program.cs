@@ -1470,14 +1470,17 @@ try
         !WorldCharacterOptions.IsLegacyWrite(new FiestaPacket(0x7037,new byte[1])),
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
+    await MultiPlayerScenario(candidate,startPoint,(definitions[candidate.DefinitionId].Name,
+        rewardCandidates[candidate.DefinitionId][0],genericSkills.Find(4120)!.Effects.Single()));
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 315) throw new InvalidOperationException("Unexpected check count");
+    if (count != 323) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
-async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint)
+async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint,
+    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null)
 {
     using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
     var ct=deadline.Token;
@@ -1485,10 +1488,66 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     using var loginA=BoundPeer();using var loginB=BoundPeer();
     using var worldA=BoundPeer();using var worldB=BoundPeer();
     using var zoneA=BoundPeer();using var zoneB=BoundPeer();
-    var preparation=await RouNPreparation.LoadAsync(dataDirectory,Path.Combine(temporary.FullName,"multi-map"),
+    string persistence=Path.Combine(temporary.FullName,lethalFixture.HasValue?"multi-dot":"multi-map");
+    var preparation=await RouNPreparation.LoadAsync(dataDirectory,persistence,
         listeners.WorldPort,listeners.ZonePort,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var runtime=preparation.Runtime;
     int map=preparation.ForestMapId??throw new InvalidDataException("Missing forest");
+    string sourceDirectory=dataDirectory;
+    if(lethalFixture is {} fixture)
+    {
+        // Private test copy: the actual reader loads the changed SHN rows.
+        // No production skill ID/rank filters or guaranteed drop tables.
+        sourceDirectory=Path.Combine(temporary.FullName,"lethal-dot-shn");
+        Directory.CreateDirectory(sourceDirectory);
+        foreach(string source in Directory.EnumerateFiles(dataDirectory,"*",SearchOption.AllDirectories))
+        {
+            string dest=Path.Combine(sourceDirectory,Path.GetRelativePath(dataDirectory,source));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(source,dest);
+        }
+        var parser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
+        string subPath=Path.Combine(sourceDirectory,"SubAbState.shn");
+        var subs=await parser.ReadAsync(subPath);
+        var sub=subs.Single().Rows.Single(row=>Equals(row["InxName"],fixture.State.SubState.Name)&&
+            Convert.ToUInt32(row["Strength"])==fixture.State.Strength);
+        sub["KeepTime"]=10000u;
+        foreach(string slot in new[]{"A","B","C","D"}){sub["ActionIndex"+slot]=0;sub["ActionArg"+slot]=0u;}
+        sub["ActionIndexA"]=26;sub["ActionArgA"]=1000u;
+        sub["ActionIndexB"]=67;sub["ActionArgB"]=400u;
+        await parser.WriteAsync(subPath,subs);
+        string skillPath=Path.Combine(sourceDirectory,"ActiveSkill.shn");
+        var skills=await parser.ReadAsync(skillPath);
+        var missile=skills.Single().Rows.Single(row=>Convert.ToInt32(row["ID"])==6000);
+        missile["StaNameA"]=fixture.State.Definition.Name;
+        missile["StaStrengthA"]=fixture.State.Strength;missile["StaSucRateA"]=1000;
+        missile["MinMA"]=1;missile["MaxMA"]=1;missile["MinMARate"]=0;missile["MaxMARate"]=0;
+        await parser.WriteAsync(skillPath,skills);
+        string mobPath=Path.Combine(sourceDirectory,"MobInfo.shn");
+        var mobs=await parser.ReadAsync(mobPath);
+        mobs.Single().Rows.Single(row=>Convert.ToInt32(row["ID"])==originalTarget.DefinitionId)["MaxHP"]=1000;
+        await parser.WriteAsync(mobPath,mobs);
+        var data=await GameDataCatalog.LoadAsync(sourceDirectory);
+        var definition=data.Mobs.Get(fixture.MobName);
+        var loadedSkill=data.CombatSkills!.Find(6000);
+        Check(loadedSkill?.Effects.Single().LethalDamagePerTick==400&&definition.MaxHp==1000,
+            "TCP fixture reloads edited original SHN through production catalogues");
+        var world=new CatalogCombatWorld(id=>
+        {
+            var combatMap=new CatalogCombatMap(id,64,data.Mobs,data.Weapons,new MagicCheckNavigation(),(_,_,_)=>true,
+                _=>new PlayerAttackRules(1000,5,1000),_=>new PhysicalAttackProfile(1,10,1,1){Aim=1000},
+                _=>new PhysicalDefenseProfile(1,100,100),
+                (mob,weapon)=>new MobRuntimeRules(mob.Strength??0,weapon.Range,new(3,10,5),new(2,5),1,
+                    RespawnDelayTenths:30){ItemDrop=fixture.Reward},0,magicRoll:()=>0,mobSkillStatusRoll:()=>999,
+                playerMagicDefense:_=>new MagicalDefenseProfile(1,100,100));
+            if(id==map)combatMap.Spawn(originalTarget.RuntimeId,fixture.MobName,originalTarget.Position);
+            return combatMap;
+        });
+        world.Register(preparation.MapId);world.Register(map);
+        runtime=ServerRuntime.Compose(data,ZoneDataIntegrity.Load(sourceDirectory),world,persistence,
+            new LoginWorld(1,"FiestaLab",6),listeners.WorldPort,_=>listeners.ZonePort,
+            preparation.Runtime.Settings.Attributes,10000);
+    }
     var policy=runtime.Data.CreationPolicy;
     var kit=runtime.Data.Characters.Find(16)??throw new InvalidDataException("Missing Mage kit");
     var start=runtime.Data.Characters.Defaults.Find(16)??throw new InvalidDataException("Missing Mage start");
@@ -1511,7 +1570,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     byte gearLevel=(byte)Math.Max(1,mageArmour.RequiredLevel);
     var gearStats=runtime.Data.ClassStats!.Find(16,gearLevel)
         ??throw new InvalidDataException("Missing original class stats");
-    var gearStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"multi-map"));
+    var gearStore=new JsonCombatCharacterStore(persistence);
     var gearSaved=gearStore.Load(idA)!;
     gearStore.Save(gearSaved with {Level=gearLevel,Experience=runtime.Data.Experience!.At(gearLevel).PreviousExperience,
         Hp=gearStats.MaxHp,MaxHp=gearStats.MaxHp,Spirit=new CharacterSpirit(gearStats.MaxSp,gearStats.MaxSp),
@@ -1613,7 +1672,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     int checksumOffset=0;
     foreach(string file in ZoneDataIntegrity.RequiredFiles)
     {
-        byte[] raw=File.ReadAllBytes(Path.Combine(dataDirectory,file));
+        byte[] raw=File.ReadAllBytes(Path.Combine(sourceDirectory,file));
         byte[] body=raw[36..];new ShnCrypto().Crypt(body,0,body.Length);body.CopyTo(raw,36);
         Encoding.ASCII.GetBytes(Convert.ToHexString(MD5.HashData(raw)).ToLowerInvariant()).CopyTo(checksums,checksumOffset);
         checksumOffset+=32;
@@ -1667,6 +1726,84 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             Until(zb,p=>HasPeer(p,handleA)));
         Check(runtime.World.PlayerCount==2&&target!=0,
             "two simultaneous TCP clients on forest see each other through native 1C07");
+        if(lethalFixture is {} lethal)
+        {
+            var dotSkill=runtime.Data.CombatSkills!.Find(6000)!;
+            var before=await actors.InvokeAsync(map,()=>(A:runtime.World.Capture(runtime.World.RouteOf(idA)!.Value),
+                B:runtime.World.Capture(runtime.World.RouteOf(idB)!.Value)),ct);
+            byte[] dotCast=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(dotCast,dotSkill.Id);
+            BinaryPrimitives.WriteUInt16LittleEndian(dotCast.AsSpan(2),target);
+            await Send(za,0x2440,dotCast);
+            bool Impact(FiestaPacket packet)=>packet.Opcode==0x2452&&packet.Payload.Length==19&&
+                BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[2..])==handleA&&
+                BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[5..])==target;
+            var impact=await Task.WhenAll(Until(za,Impact),Until(zb,Impact));
+            Check(impact[0].Payload.Span.SequenceEqual(impact[1].Payload.Span),
+                "lethal DOT dotSkill impact reaches both TCP viewers");
+            async Task<(FiestaPacket Death,List<byte[]> Pulses,List<uint> Experience)> ObserveDeath(FiestaConnection peer)
+            {
+                List<byte[]> pulses=new();List<uint> xp=new();
+                var death=await Until(peer,p=>
+                {
+                    if(p.Opcode==0x243C&&p.Payload.Length==13&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==target)
+                        pulses.Add(p.Payload.ToArray());
+                    if(p.Opcode==0x240B&&p.Payload.Length==6&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..])==target)
+                        xp.Add(BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span));
+                    return p.Opcode==0x244A&&p.Payload.Length==4&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==target;
+                });
+                return (death,pulses,xp);
+            }
+            var deaths=await Task.WhenAll(ObserveDeath(za),ObserveDeath(zb));
+            uint expectedXp=(uint)runtime.Data.Mobs.Get(lethal.MobName).Experience;
+            Check(deaths[0].Pulses.Count>=2&&deaths[0].Pulses.Count==deaths[1].Pulses.Count&&
+                deaths[0].Pulses.Zip(deaths[1].Pulses).All(p=>p.First.SequenceEqual(p.Second))&&
+                deaths[0].Pulses.All(p=>BinaryPrimitives.ReadUInt16LittleEndian(p.AsSpan(8))==lethal.State.StateIndex)&&
+                BinaryPrimitives.ReadUInt32LittleEndian(deaths[0].Pulses[^1].AsSpan(2))==0&&
+                deaths[0].Death.Payload.Span.SequenceEqual(deaths[1].Death.Payload.Span)&&
+                BinaryPrimitives.ReadUInt16LittleEndian(deaths[0].Death.Payload.Span[2..])==handleA&&
+                deaths[0].Experience.SequenceEqual(new[]{expectedXp})&&deaths[1].Experience.Count==0,
+                "same lethal pulses and native death for both peers; XP emitted only to caster");
+            ushort DropHandle(FiestaPacket packet)
+            {
+                if(packet.Opcode!=0x1C0B||packet.Payload.IsEmpty)return 0;
+                for(int i=0;i<packet.Payload.Span[0];i++)
+                {
+                    var item=packet.Payload.Span.Slice(1+i*ZoneLootCodec.ElementSize,ZoneLootCodec.ElementSize);
+                    if(BinaryPrimitives.ReadUInt16LittleEndian(item[2..])==lethal.Reward.ItemId&&
+                        BinaryPrimitives.ReadUInt16LittleEndian(item[12..])==handleA)
+                        return BinaryPrimitives.ReadUInt16LittleEndian(item);
+                }
+                return 0;
+            }
+            var dotDrops=await Task.WhenAll(Until(za,p=>DropHandle(p)!=0),Until(zb,p=>DropHandle(p)!=0));
+            Check(DropHandle(dotDrops[0])==DropHandle(dotDrops[1])&&
+                await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedVisibleItemDrops(ownerA,1,
+                    runtime.World.RouteOf(idA)!.Value,10000)!.Count(d=>d.MobId==originalTarget.RuntimeId&&
+                        d.Owner==runtime.World.RouteOf(idA)!.Value.Identity&&d.Item==lethal.Reward)==1,ct),
+                "one deterministic fixture reward from DOT death is projected to both TCP peers");
+            bool Respawn(FiestaPacket packet)
+            {
+                if(packet.Opcode!=0x1C09||packet.Payload.IsEmpty)return false;
+                for(int i=0;i<packet.Payload.Span[0];i++)
+                {
+                    var record=packet.Payload.Span.Slice(1+i*ZoneSightCodec.ElementSize,ZoneSightCodec.ElementSize);
+                    if(BinaryPrimitives.ReadUInt16LittleEndian(record[3..])==originalTarget.DefinitionId)return true;
+                }
+                return false;
+            }
+            await Task.WhenAll(Until(za,Respawn),Until(zb,Respawn));
+            Check(await actors.InvokeAsync(map,()=>
+            {
+                var a=runtime.World.Capture(runtime.World.RouteOf(idA)!.Value);
+                var b=runtime.World.Capture(runtime.World.RouteOf(idB)!.Value);
+                return runtime.World.Health(map,originalTarget.RuntimeId).Hp==1000&&
+                    a.State.Progress.Experience==before.A.State.Progress.Experience+expectedXp&&
+                    b.State.Progress.Experience==before.B.State.Progress.Experience&&
+                    a.Spirit!.Value.Current==before.A.Spirit!.Value.Current-dotSkill.Sp;
+            },ct)&&failures.IsEmpty,
+                "respawn reaches both peers; caster XP/SP committed once and observer unchanged");
+            return;
+        }
         await Send(wa,0x541D,Array.Empty<byte>());
         var friendPoints=await Expect(wa,0x541E);
         Check(friendPoints.Payload.Span.SequenceEqual(new byte[2]),"native World friend point query returns zero local balance without disconnect");
