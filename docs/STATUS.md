@@ -104,3 +104,4 @@ Player snapshots retain native public state ID, strength, elapsed/remaining tick
 ### P1-25e.4b.3b.2 — intégration field en validation
 - PDB/PE NA2016 concordants: ShinePlayer +0x6cc = 0x559910 (50), +0x72c = IsEnemy, +0x980 = ICanDamageTo. Admission des cercles simples pilotée par SHN, exclusion des relations AreaSkill/ToggleSkill et HitID/special non supportés.
 - Raccordement 2441, 2450/2451, blast et batch 2452, récompenses individuelles, collision d'attaque optionnelle native. Validation CI et scénario TCP à compléter; P1-25 non clos.
+- Commits 71bf363b / 98d0c26f : cycle réseau et scénario TCP à trois sessions présents. CI 49667118172 verte ; Windows 49667118189 échec CS0136 dans le test Host (impacts). Renommage en fieldImpacts, nouvelle validation complète requise ; pas de clôture ni d'artefact déclaré.

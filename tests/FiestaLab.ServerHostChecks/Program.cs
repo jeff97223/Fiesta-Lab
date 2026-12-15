@@ -1952,10 +1952,10 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
                 starts[2].Payload.Span.SequenceEqual(starts[1].Payload.Span),"field start broadcasts common XY and sequence");
             bool FieldImpact(FiestaPacket packet)=>packet.Opcode==0x2452&&
                 BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[2..])==handleA;
-            var impacts=await Task.WhenAll(Until(za,FieldImpact),Until(zb,FieldImpact),Until(zc,FieldImpact));
-            var body=impacts[0].Payload.ToArray();
-            Check(body[4]==2&&impacts[1].Payload.Span.SequenceEqual(body),"two field mobs hit and full observer receives same results");
-            Check(impacts[2].Payload.Span[4]==1&&impacts[2].Payload.Span[5..].SequenceEqual(body.AsSpan(19,14)),
+            var fieldImpacts=await Task.WhenAll(Until(za,FieldImpact),Until(zb,FieldImpact),Until(zc,FieldImpact));
+            var body=fieldImpacts[0].Payload.ToArray();
+            Check(body[4]==2&&fieldImpacts[1].Payload.Span.SequenceEqual(body),"two field mobs hit and full observer receives same results");
+            Check(fieldImpacts[2].Payload.Span[4]==1&&fieldImpacts[2].Payload.Span[5..].SequenceEqual(body.AsSpan(19,14)),
                 "partial observer receives only the second announced mob, preserving HP order");
             var deadA=await Until(za,p=>p.Opcode==0x244A);
             var deadB=await Until(za,p=>p.Opcode==0x244A);
