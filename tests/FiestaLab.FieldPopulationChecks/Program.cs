@@ -201,6 +201,13 @@ if(args.Length==2 && args[0]=="--roumen")
     var starter=await CharacterStarterCatalog.LoadAsync(defaults,Path.Combine(shine,"ItemInfo.shn"));
     var kit=starter.Find(1) ?? throw new InvalidDataException("Missing fighter starter kit");
     var rm=await MobCatalog.LoadAsync(shine);
+    if(File.Exists(Path.Combine(shine,"MobKillAble.shn")))
+    {
+        var slime=rm.Get("Slime");
+        if(slime.MobKillIndex is null||slime.KillPermission is not {User:true})
+            throw new InvalidDataException("Original Slime lacks player kill permission");
+        Console.WriteLine("Original MobKillAble resolved ordinary Slime user permission");
+    }
     var rw=await MobWeaponCatalog.LoadAsync(shine,rm);
     var npc=await NpcPortalCatalog.LoadAsync(Path.Combine(shine,"MapInfo.shn"),Path.Combine(shine,"World","NPC.txt"));
     var fc=FieldCatalog.Load(Path.Combine(shine,"World","Field.txt"),npc.Maps);

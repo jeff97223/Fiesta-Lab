@@ -436,7 +436,7 @@ public sealed class CatalogCombatMap
     {
         if(skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy)return null;
         return map.SelectPlayerFieldTargets(attacker,center,now,skill.AreaRadius,skill.TargetNumber,id=>
-            instances.TryGetValue(id,out var slot)&&slot.Definition.Fightable&&
+            instances.TryGetValue(id,out var slot)&&slot.Definition.Fightable&&slot.Definition.KillPermission is {User:true}&&
             (skill.IsPhysical||slot.Definition.MentalPower.HasValue&&slot.Definition.MagicResistance.HasValue)&&
             (skill.Effects.Count==0||slot.Definition.Resistance.HasValue&&mobSkillStatusRoll is not null));
     }

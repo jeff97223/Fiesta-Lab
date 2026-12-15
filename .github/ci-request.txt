@@ -457,3 +457,4 @@ P1-25e.4b.1 | full | map-owned field admission, reservation and live targets | 3
 
 P1-25e.4b.2 | full | internal field lifecycle and single SP debit | 35 MapCombat / 572 World
 P1-25e.4b.2 fix | full | CS0136 local variable names | 572 World expected
+P1-25e.4b.3a | full | MobKillAble ordinal native player permission | 40 SHN / 572 World expected

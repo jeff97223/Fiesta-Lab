@@ -9,11 +9,43 @@ namespace FiestaLab.Content;
 
 // Original adapter to IkaronClaude's pinned Apache-2.0 libraries.
 // Only these selected NA2016-style column names are supported; no inference or silent defaults.
+public readonly record struct MobKillPermission(bool Cheat,bool Mob,bool User);
+
+// Zone.c mdb_CanIKill uses the ordinal record index, not a name lookup.
+// An absent/out-of-range row is the native all-zero default permission.
+public sealed class MobKillPermissionCatalog
+{
+    private readonly MobKillPermission[] rows;
+    private MobKillPermissionCatalog(MobKillPermission[] rows)=>this.rows=rows;
+    public int Count=>rows.Length;
+    public MobKillPermission Resolve(int index)=>index>=0&&index<=2&&index<rows.Length?rows[index]:default;
+    public static MobKillPermissionCatalog FromTable(TableEntry table)
+    {
+        if(table.Schema.TableName!="MobKillAble"||table.Schema.SourceFormat!="shn"||table.Rows.Count>3)
+            throw new InvalidDataException("Invalid MobKillAble table");
+        var rows=table.Rows.Select((r,index)=>
+        {
+            if(MobCatalog.Number(r,"MobKillInx")!=index)
+                throw new InvalidDataException("MobKillAble record order mismatch");
+            bool Flag(string name)
+            {
+                int n=MobCatalog.Number(r,name);
+                if(n is <0 or >255)throw new InvalidDataException("Invalid MobKillAble flag "+name);
+                return n!=0;
+            }
+            return new MobKillPermission(Flag("Cheat"),Flag("Mob"),Flag("User"));
+        }).ToArray();
+        return new(rows);
+    }
+}
 public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     int Constitution, int Armour, int Experience, bool Fightable)
 {
     // Raw optional source columns; old synthetic fixtures may omit them. No speed conversion yet.
     public int? AbsoluteSize { get; init; }
+    public int? MobKillIndex { get; init; }
+    // Null represents missing source data, never implicit permission.
+    public MobKillPermission? KillPermission { get; init; }
     public int? WalkSpeed { get; init; }
     public int? RunSpeed { get; init; }
     public int? TurnSpeed { get; init; }
@@ -61,7 +93,9 @@ public sealed class MobCatalog
         // Legacy fixture sets may omit this table. Keep that absence explicit.
         var resistances = File.Exists(Path.Combine(folder, "MobResist.shn"))
             ? MobResistanceCatalog.FromTable(await Read("MobResist.shn")) : null;
-        return FromTables(infoTable, serverTable, resistances);
+        var killPermissions = File.Exists(Path.Combine(folder,"MobKillAble.shn"))
+            ?MobKillPermissionCatalog.FromTable(await Read("MobKillAble.shn")):null;
+        return FromTables(infoTable, serverTable, resistances,killPermissions);
     }
     internal static int Number(Dictionary<string, object?> row, string key)
     {
@@ -85,7 +119,8 @@ public sealed class MobCatalog
     private static string Name(Dictionary<string, object?> row) =>
         row.TryGetValue("InxName", out var v) && v is string s && !string.IsNullOrWhiteSpace(s)
             ? s : throw new InvalidDataException("Missing InxName");
-    public static MobCatalog FromTables(TableEntry info, TableEntry server, MobResistanceCatalog? resistances = null)
+    public static MobCatalog FromTables(TableEntry info, TableEntry server, MobResistanceCatalog? resistances = null,
+        MobKillPermissionCatalog? killPermissions=null)
     {
         if (info.Schema.TableName != "MobInfo" || server.Schema.TableName != "MobInfoServer" ||
             info.Schema.SourceFormat != "shn" || server.Schema.SourceFormat != "shn")
@@ -132,8 +167,12 @@ public sealed class MobCatalog
                 throw new InvalidDataException("Missing mob ResIndex: " + name);
             MobResistanceProfile? resistance = resIndex is null ? null :
                 resIndex.StartsWith("-", StringComparison.Ordinal) ? new MobResistanceProfile() : resistances?.Resolve(resIndex);
+            int? killIndex=sr.ContainsKey("MobKillInx")?Number(sr,"MobKillInx"):null;
+            if(killPermissions is not null&&killIndex is null)
+                throw new InvalidDataException("Missing MobKillInx: "+name);
             if (!names.TryAdd(name, new MobDefinition(id, name, level, hp, con, ac, xp, fightable)
                 { ResistanceIndex = resIndex, Resistance = resistance, TypeCode = type, DetectCode = detect, Targeting = new(detect, range, cut, timeout), Pursuit = new(follow, walk, reset, back),
+                  MobKillIndex=killIndex,KillPermission=killIndex is int k?killPermissions?.Resolve(k):null,
                   AbsoluteSize = OptionalSpeed(row, "AbsoluteSize"),
                   WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
                   TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), Strength = OptionalSpeed(sr, "Str"), Dexterity = OptionalSpeed(sr, "Dex"), Intelligence = OptionalSpeed(sr, "Int"), Evasion = OptionalSpeed(sr, "TB"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))

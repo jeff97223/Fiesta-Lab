@@ -1182,8 +1182,18 @@ try
         {
             var weakInfo=Info(0,"SpellFixture",(uint)hp);weakInfo["Level"]=1u;
             if(absoluteSize is uint size)weakInfo["AbsoluteSize"]=size;
-            localMobs=MobCatalog.FromTables(Make("MobInfo",absoluteSize.HasValue?[..ic,"AbsoluteSize"]:ic,weakInfo),
-                Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
+            if(fieldNavigation is null)
+                localMobs=MobCatalog.FromTables(Make("MobInfo",absoluteSize.HasValue?[..ic,"AbsoluteSize"]:ic,weakInfo),
+                    Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
+            else
+            {
+                var fieldServer=new Dictionary<string,object?>(spellServer){["MobKillInx"]=0};
+                var killRows=Make("MobKillAble",["MobKillInx","Cheat","Mob","User"],
+                    new Dictionary<string,object?>{["InxName"]="fixture",["MobKillInx"]=0,["Cheat"]=0,["Mob"]=0,["User"]=1});
+                localMobs=MobCatalog.FromTables(Make("MobInfo",ic,weakInfo),
+                    Make("MobInfoServer",[..sc,"Men","MR","MobKillInx"],fieldServer),
+                    killPermissions:MobKillPermissionCatalog.FromTable(killRows));
+            }
         }
         var w=new CatalogCombatWorld(id=>{
             var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,fieldNavigation??nav,(_,_,_)=>true,

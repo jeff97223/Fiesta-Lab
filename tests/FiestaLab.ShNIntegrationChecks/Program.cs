@@ -48,6 +48,32 @@ try
     Check(catalog.Get("FixtureWeak").Experience == 17 && catalog.Get("FixtureWeak").MaxHp == 1000, "HP and XP columns retained");
     Check(!catalog.Get("FixtureNpc").Fightable, "NPC excluded from combat");
     Check(Reject<KeyNotFoundException>(() => catalog.Get("Unknown")), "missing definition rejected");
+    Check(catalog.Get("FixtureWeak").KillPermission is null,"missing permission source stays unknown");
+    Dictionary<string,object?> KillRow(int index,int cheat,int mob,int user)=>new()
+        {["InxName"]="fixture",["MobKillInx"]=index,["Cheat"]=cheat,["Mob"]=mob,["User"]=user};
+    var permissionTable=Make("MobKillAble",["MobKillInx","Cheat","Mob","User"],
+        KillRow(0,1,1,2),KillRow(1,1,0,0),KillRow(2,0,1,0));
+    var permissions=MobKillPermissionCatalog.FromTable(permissionTable);
+    Check(permissions.Resolve(0)==new MobKillPermission(true,true,true)&&
+        permissions.Resolve(1)==new MobKillPermission(true,false,false)&&
+        permissions.Resolve(2)==new MobKillPermission(false,true,false),
+        "native ordinal permissions preserve independent identities and nonzero flags");
+    Check(permissions.Resolve(-1)==default&&permissions.Resolve(3)==default&&
+        MobKillPermissionCatalog.FromTable(Make("MobKillAble",["MobKillInx","Cheat","Mob","User"],
+            KillRow(0,1,1,1))).Resolve(2)==default,"invalid and absent rows deny all");
+    Check(Reject<InvalidDataException>(()=>MobKillPermissionCatalog.FromTable(Make("MobKillAble",["MobKillInx","Cheat","Mob","User"],
+        KillRow(1,1,1,1),KillRow(0,1,1,1))))&&
+        Reject<InvalidDataException>(()=>MobKillPermissionCatalog.FromTable(Make("MobKillAble",["MobKillInx","Cheat","Mob","User"],
+        KillRow(0,1,1,256)))),"misordered rows and out-of-byte flags rejected");
+    var px=new Dictionary<string,object?>(x){["MobKillInx"]=0};
+    var py=new Dictionary<string,object?>(y){["MobKillInx"]=1};
+    var joined=MobCatalog.FromTables(Make("MobInfo",ic,a,b),Make("MobInfoServer",[..sc,"MobKillInx"],py,px),
+        killPermissions:permissions);
+    Check(joined.Get("FixtureWeak") is {MobKillIndex:0,KillPermission:{User:true}}&&
+        joined.Get("FixtureStrong") is {Fightable:true,MobKillIndex:1,KillPermission:{User:false}},
+        "definition join distinguishes fightable from user kill permission");
+    Check(Reject<InvalidDataException>(()=>MobCatalog.FromTables(Make("MobInfo",ic,a),Make("MobInfoServer",sc,x),
+        killPermissions:permissions)),"present permissions require native server index");
     var host = new CatalogWorld(catalog, _ => new PhysicalAttackProfile(60, 300, 400, 400), 500);
     var w = host.World;
     w.Register(1); w.Register(2); w.Join(1, 1, new(0, 0)); w.Join(2, 2, new(0, 0));
@@ -102,4 +128,4 @@ try
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine($"{count} SHN mob integration checks passed");
-if (count != 34) throw new Exception("Unexpected check count");
+if (count != 40) throw new Exception("Unexpected check count");

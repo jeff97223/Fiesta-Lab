@@ -122,6 +122,7 @@ jobs:
           MobInfo.shn 690a7c19c424b839bcca0510c18d301fcf06a7b7
           MobInfoServer.shn 52eb36866a909c6996f7a8083706e62b77004a22
           MobResist.shn 1bda1ea52512843eaad38aeadc0712849934c958
+          MobKillAble.shn 474652e25d5cee43405bbc280cd5689c9ca164c3
           MobWeapon.shn 9e58638e9a7c77a3490ce6479f3c70c5b169406f
           MapInfo.shn 2d1c7f3216b853bdf2a0d85e920c104ce803555c
           World/NPC.txt 14bd2afd93551de5ee5c53f0cedf43b4a54b52f2
