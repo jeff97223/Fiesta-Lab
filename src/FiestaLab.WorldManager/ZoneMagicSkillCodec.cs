@@ -5,6 +5,8 @@ using FiestaLibReloaded.Networking;
 namespace FiestaLab.WorldManager;
 
 public readonly record struct ZoneObjectSkillRequest(ushort SkillId, ushort TargetHandle);
+public readonly record struct ZoneFieldSkillRequest(ushort SkillId,uint X,uint Y);
+public readonly record struct ZoneSkillDamageTarget(ushort Handle,ushort HpOrder,PlayerHitResult Hit);
 
 // Candidate layouts: NA2016 five-byte header (FiestaLib and pinata-re),
 // later nine-byte header (inspected Fiesta2 H/C exports). Keep them distinct.
@@ -18,6 +20,19 @@ public static class ZoneMagicSkillCodec
         var body = packet.Payload.Span;
         request = new(BinaryPrimitives.ReadUInt16LittleEndian(body),
             BinaryPrimitives.ReadUInt16LittleEndian(body[2..]));
+        return true;
+    }
+
+    // Zone.h PROTO_NC_BAT_SKILLBASH_FLD_CAST_REQ: u16 skill, u32 X, u32 Y.
+    // Decode only; no field cast is authorized by this codec.
+    public static bool TryReadFieldRequest(FiestaPacket packet,out ZoneFieldSkillRequest request)
+    {
+        request=default;
+        if(packet.Opcode!=0x2441||packet.Payload.Length!=10)return false;
+        var body=packet.Payload.Span;
+        request=new(BinaryPrimitives.ReadUInt16LittleEndian(body),
+            BinaryPrimitives.ReadUInt32LittleEndian(body[2..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(body[6..]));
         return true;
     }
 
@@ -62,28 +77,52 @@ public static class ZoneMagicSkillCodec
 
     public static FiestaPacket EncodeDamageNa2016(ushort caster, ZoneObjectSkillRequest request,
         ushort sequence, ushort hpOrder, PlayerHitResult hit) =>
-        EncodeDamageVariant(caster, request, sequence, hpOrder, hit, false);
+        EncodeDamageNa2016(caster,sequence,new[]{new ZoneSkillDamageTarget(request.TargetHandle,hpOrder,hit)});
+
+    // Native sds_Finish (Zone.c 42987-43094): five-byte header, byte count,
+    // contiguous fourteen-byte results. A single target is the same layout.
+    public static FiestaPacket EncodeDamageNa2016(ushort caster,ushort sequence,IReadOnlyList<ZoneSkillDamageTarget> targets)
+    {
+        if(targets.Count is <1 or >255||targets.Select(t=>t.Handle).Distinct().Count()!=targets.Count)
+            throw new InvalidDataException("Invalid skill target batch");
+        var body=new byte[5+14*targets.Count];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,sequence);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),caster);
+        body[4]=(byte)targets.Count;
+        for(int i=0;i<targets.Count;i++)
+        {
+            var t=targets[i];
+            WriteDamageRecord(body.AsSpan(5+14*i,14),t.Handle,t.HpOrder,t.Hit);
+        }
+        return new FiestaPacket(0x2452,body);
+    }
 
     private static FiestaPacket EncodeDamageVariant(ushort caster, ZoneObjectSkillRequest request,
         ushort sequence, ushort hpOrder, PlayerHitResult hit, bool extendedHeader)
+    {
+        int offset=extendedHeader?9:5;
+        var body=new byte[offset+14];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,sequence);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),caster);
+        body[4]=1;
+        if(extendedHeader)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(5),request.SkillId);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(7),request.TargetHandle);
+        }
+        WriteDamageRecord(body.AsSpan(offset,14),request.TargetHandle,hpOrder,hit);
+        return new FiestaPacket(0x2452,body);
+    }
+
+    private static void WriteDamageRecord(Span<byte> body,ushort handle,ushort hpOrder,PlayerHitResult hit)
     {
         if (hit.AppliedDamage < 0 || hit.Health.MaxHp <= 0 ||
             hit.Health.Hp < 0 || hit.Health.Hp > hit.Health.MaxHp ||
             hit.Killed != !hit.Health.Alive ||
             (hit.Missed && (hit.AppliedDamage != 0 || hit.Killed)))
             throw new InvalidDataException("Invalid skill result");
-        int offset = extendedHeader ? 9 : 5;
-        var body = new byte[offset + 14];
-        BinaryPrimitives.WriteUInt16LittleEndian(body, sequence);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2), caster);
-        body[4] = 1;
-        if (extendedHeader)
-        {
-            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(5), request.SkillId);
-            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(7), request.TargetHandle);
-        }
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(offset), request.TargetHandle);
-        body[offset + 2] = (byte)((hit.Missed ? 4 : 1) | (hit.SkillStatus switch
+        BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+        body[2] = (byte)((hit.Missed ? 4 : 1) | (hit.SkillStatus switch
         {
             SkillStatusOutcome.None=>0,
             SkillStatusOutcome.Applied=>0x20,
@@ -91,11 +130,10 @@ public static class ZoneMagicSkillCodec
             (SkillStatusOutcome.Applied|SkillStatusOutcome.Resisted)=>0x60,
             _=>throw new InvalidDataException("Unknown skill effect result")
         }));
-        body[offset + 3] = hit.Killed ? (byte)1 : (byte)0;
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset + 4), (uint)hit.AppliedDamage);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset + 8), (uint)hit.Health.Hp);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(offset + 12), hpOrder);
-        return new FiestaPacket(0x2452, body);
+        body[3] = hit.Killed ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteUInt32LittleEndian(body[4..], (uint)hit.AppliedDamage);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[8..], (uint)hit.Health.Hp);
+        BinaryPrimitives.WriteUInt16LittleEndian(body[12..], hpOrder);
     }
 
     public static FiestaPacket EncodeBlast(ushort caster, ushort skillId, ushort sequence)

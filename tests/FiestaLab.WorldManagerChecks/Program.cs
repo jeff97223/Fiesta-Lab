@@ -1438,6 +1438,23 @@ try
     Check(skillMiss2016.Payload.Span[7]==4 && skillMiss2016.Payload.Span[8]==0 &&
           skillKill2016.Payload.Span[7]==1 && skillKill2016.Payload.Span[8]==1,
           "NA2016 miss and death flags retain their target-relative offsets");
+    var multiDamage=ZoneMagicSkillCodec.EncodeDamageNa2016(8000,7,new ZoneSkillDamageTarget[]{
+        new(skillWire.TargetHandle,1,resolvedSpell),
+        new(900,3,new PlayerHitResult(20,new MapMobHealth(0,200),true))});
+    Check(multiDamage.Opcode==0x2452&&multiDamage.Payload.Length==33&&multiDamage.Payload.Span[4]==2&&
+        multiDamage.Payload.Span.Slice(5,14).SequenceEqual(skillDamage2016.Payload.Span[5..])&&
+        BinaryPrimitives.ReadUInt16LittleEndian(multiDamage.Payload.Span[19..])==900&&
+        multiDamage.Payload.Span[22]==1&&BinaryPrimitives.ReadUInt16LittleEndian(multiDamage.Payload.Span[31..])==3,
+        "native multi-target 2452 shares header and preserves per-target flags and HP order");
+    bool duplicateTargetsRejected=false;
+    try{_ = ZoneMagicSkillCodec.EncodeDamageNa2016(8000,7,new ZoneSkillDamageTarget[]{
+        new(900,1,resolvedSpell),new(900,2,resolvedSpell)});}
+    catch(InvalidDataException){duplicateTargetsRejected=true;}
+    Check(duplicateTargetsRejected&&ZoneMagicSkillCodec.TryReadFieldRequest(new FiestaPacket(0x2441,
+        new byte[]{0x70,0x17,0x34,0x12,0,0,0x78,0x56,0,0}),out var fieldRequest)&&
+        fieldRequest==new ZoneFieldSkillRequest(6000,0x1234,0x5678)&&
+        !ZoneMagicSkillCodec.TryReadFieldRequest(new FiestaPacket(0x2441,new byte[9]),out _),
+        "native field cast decoder reads exact XY and rejects truncated requests; duplicate damage targets rejected");
     var skillAck=ZoneMagicSkillCodec.EncodeCastSuccess();
     var skillFailure=ZoneMagicSkillCodec.EncodeCastFailure(0xFC6);
     Check(skillAck.Opcode==0x2435 && skillAck.Payload.IsEmpty &&
@@ -4074,7 +4091,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=553) throw new Exception("Unexpected check count");
+if(count!=555) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

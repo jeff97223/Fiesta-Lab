@@ -35,6 +35,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public FreeStatEffects FreeEffects { get; init; }
     public IReadOnlyList<ActiveAbnormalState>? AbnormalStates {get;init;}
     public long StateClock {get;init;}
+    public AbnormalParameterLayers ParameterLayers=>AbnormalParameterLayers.FromStates(AbnormalStates);
     public ActiveTbCurse? TbCurse { get; init; }
     public long TbCurseRemainingTicks { get; init; }
     public byte? FreeRemaining { get; init; }
@@ -184,6 +185,13 @@ public sealed class CatalogCombatWorld
             if(route.Identity==identity&&playerStates.TryGetValue(route.CharacterId,out var engine))return engine.Sum(action,NowTenths);
         return 0;
     }
+    public AbnormalParameterLayers PlayerParameterLayers(TargetIdentity identity)
+    {
+        foreach(var route in routes.Values)
+            if(route.Identity==identity&&playerStates.TryGetValue(route.CharacterId,out var engine))
+                return engine.ParameterLayersAt(NowTenths);
+        return default;
+    }
     private IReadOnlyList<PlayerPeriodicHit> AdvancePlayerStates(int mapId,int now)
     {
         var hits=new List<PlayerPeriodicHit>();
@@ -240,7 +248,7 @@ public sealed class CatalogCombatWorld
         foreach(var route in routes.Values)
             if(route.Identity==identity)
                 return loaded[route.MapId].Roster.Hp(identity)>0
-                    ? -PlayerStateArgument(identity,90) : 0;
+                    ? (int)Math.Clamp(PlayerParameterLayers(identity).Tb.Flat,int.MinValue,int.MaxValue) : 0;
         return 0;
     }
 

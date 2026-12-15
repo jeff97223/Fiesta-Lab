@@ -470,6 +470,31 @@ try
             healStore.Load(1)?.Spirit==healed.Spirit,
             "native periodic recovery actor "+kind+" caps HP/SP, expires, persists and refuses mob-target interpretation");
     }
+    // Action indices, not names/ranks: separate additive rate and flat layers.
+    var layerActions=new AbnormalStateAction[]{new(39,200),new(39,100),new(119,7),
+        new(3,10),new(4,150),new(5,11),new(6,160),new(13,12),new(46,170),
+        new(15,13),new(16,180),new(10,14),new(11,190),new(8,15),new(9,200),
+        new(73,4),new(86,5),new(90,6)};
+    var statLayers=AbnormalParameterLayers.FromActions(layerActions);
+    var primaryLayers=new[]{statLayers.Strength,statLayers.Constitution,statLayers.Dexterity,
+        statLayers.Intelligence,statLayers.MentalPower};
+    Check(primaryLayers.All(m=>m.Flat==7&&m.Rate==1300&&m.ApplyCluster(100,3,1)==140)&&
+        statLayers.Wc==new AbnormalParameterModifier(10,150)&&
+        statLayers.Ac==new AbnormalParameterModifier(7,160)&&
+        statLayers.Ma==new AbnormalParameterModifier(12,170)&&
+        statLayers.Mr==new AbnormalParameterModifier(8,180)&&
+        statLayers.Th==new AbnormalParameterModifier(14,190)&&
+        statLayers.Tb==new AbnormalParameterModifier(9,200),
+        "native abnormal parameter layers add rates from 1000 and flats after rates for all eleven fields");
+    var layerEngine=new AbnormalStateEngine();
+    var layerFixture=playerSlow with {Definition=playerSlow.Definition with {Duplicate=0},
+        SubState=playerSlow.SubState with {Actions=new AbnormalStateAction[]{new(39,200),new(119,7),default,default}}};
+    Check(layerEngine.TryApply(layerFixture,default,0,durationOverrideTenths:10)&&
+        layerEngine.ParameterLayersAt(0).Strength.ApplyCluster(100)==127&&
+        layerEngine.TryApply(layerFixture,default,1,durationOverrideTenths:10)&&
+        layerEngine.ParameterLayersAt(1).Strength.ApplyCluster(100)==127&&
+        layerEngine.ParameterLayersAt(11)==default&&layerEngine.Advance(11).Count==0,
+        "native parameter aggregate derives from active registry and removes expired or replaced contributions");
     var healPacket=ZoneAbnormalStateCodec.PeriodicHeal(1,55,100,2);
     Check(healPacket.Opcode==0x243C&&healPacket.Payload.Length==13&&
         BinaryPrimitives.ReadUInt32LittleEndian(healPacket.Payload.Span[2..])==100&&
@@ -1475,7 +1500,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 323) throw new InvalidOperationException("Unexpected check count");
+    if (count != 325) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

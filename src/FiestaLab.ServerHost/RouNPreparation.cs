@@ -133,7 +133,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         {
             var loadout = Loadout(id);
             var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
-            return new(loadout.Stats.Level,loadout.Stats.Constitution,Math.Max(0,gear.Ac-(combatWorld?.PlayerStateArgument(id,73)??0)))
+            return new(loadout.Stats.Level,loadout.Stats.Constitution,(int)Math.Clamp((long)gear.Ac+(combatWorld?.PlayerParameterLayers(id).Ac.Flat??0),0,int.MaxValue))
                 { Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                     FreeArmour=loadout.FreeEffects.Ac,FreeEvasion=loadout.FreeEffects.Evasion,
                     ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
@@ -144,7 +144,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         {
             var loadout=Loadout(id);
             var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
-            return new(loadout.Stats.Level,loadout.Stats.MentalPower,Math.Max(0,gear.Mr-(combatWorld?.PlayerStateArgument(id,86)??0)))
+            return new(loadout.Stats.Level,loadout.Stats.MentalPower,(int)Math.Clamp((long)gear.Mr+(combatWorld?.PlayerParameterLayers(id).Mr.Flat??0),0,int.MaxValue))
             {
                 Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                 FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion,

@@ -116,6 +116,7 @@ public sealed class AbnormalStateEngine
     private long lastTick=-1;
     public IReadOnlyList<ActiveAbnormalState> At(long now)=>active.Values.Where(e=>now<e.State.ExpiresAt)
         .OrderBy(e=>e.State.StateIndex).Select(e=>e.State).ToArray();
+    public AbnormalParameterLayers ParameterLayersAt(long now)=>AbnormalParameterLayers.FromStates(At(now));
     public int Sum(int action,long now)=>(int)Math.Min(int.MaxValue,
         active.Values.Where(e=>now<e.State.ExpiresAt).Sum(e=>(long)e.State.Argument(action)));
     public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)

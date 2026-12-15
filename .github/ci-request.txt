@@ -424,3 +424,5 @@ P1-25c.1 | full | native periodic player recovery and lethal DOT death projectio
 P1-25c.2 lethal DOT full TCP fixture
 
 P1-25c.3 correct DOT loot source handle and preserve TCP lifecycle packets
+
+P1-25d.1 native abnormal parameter aggregate and NA2016 skill batch codec
