@@ -142,10 +142,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         internal Session(WorldSessions owner, WorldTransferIdentity identity, ushort handle)
         {
             this.owner = owner;
+            DiagnosticSessionId=identity.DiagnosticSessionId??Guid.NewGuid();
             AccountId = identity.AccountId;
             WorldNumber = identity.WorldNumber;
             Handle = handle;
         }
+        public Guid DiagnosticSessionId {get;}
         public long AccountId { get; }
         public byte WorldNumber { get; }
         public ushort Handle { get; }

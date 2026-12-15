@@ -98,6 +98,27 @@ public sealed class DiagnosticCollector:IAsyncDisposable
             opcode:safe.Opcode,length:safe.Length,outcome:safe.Outcome,reason:safe.Reason,data:safe.Data),safe.Category);
     }
 
+    // Metadata-only boundary: no packet body, account name or ticket argument.
+    public Guid? RecordPacket(DiagnosticComponent component,Guid connectionId,Guid? sessionId,
+        int localPort,long packetIndex,bool received,ushort opcode,int payloadLength,Guid? traceId=null,Guid? parentEventId=null,
+        int? mapId=null,long? mapEpoch=null,IReadOnlyDictionary<string,object?>? data=null)
+    {
+        if(component is not (DiagnosticComponent.Login or DiagnosticComponent.WorldManager or DiagnosticComponent.Zone)||
+            localPort is <1 or >65535||packetIndex<=0||payloadLength is <0 or >65533)return null;
+        var item=Create(DiagnosticLevel.Diagnostic,DiagnosticCategory.Transport,component,"Framing",
+            received?"packet.received":"packet.write_completed",opcode:opcode,length:payloadLength,mapId:mapId,
+            data:DiagnosticPrivacy.Filter(data)) with {ConnectionId=connectionId,SessionId=sessionId,LocalPort=localPort,
+                PacketIndex=packetIndex,TraceId=traceId,ParentEventId=parentEventId};
+        return Enqueue(item,DiagnosticCategory.Transport)?item.EventId:null;
+    }
+
+    public void RecordSessionBinding(DiagnosticComponent component,Guid connectionId,Guid sessionId,int localPort)
+    {
+        if(component is not (DiagnosticComponent.Login or DiagnosticComponent.WorldManager or DiagnosticComponent.Zone))return;
+        _=Enqueue(Create(DiagnosticLevel.Info,DiagnosticCategory.Transport,component,"Admission","connection.session_bound")
+            with {ConnectionId=connectionId,SessionId=sessionId,LocalPort=localPort},DiagnosticCategory.Transport);
+    }
+
     private DiagnosticEvent Create(DiagnosticLevel level,DiagnosticCategory category,DiagnosticComponent component,
         string phase,string message,ushort? opcode=null,int? length=null,string? outcome=null,string? reason=null,
         long? characterRef=null,int? mapId=null,IReadOnlyDictionary<string,object?>? data=null)=>
@@ -156,6 +177,9 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     string session=e.SessionId?.ToString("N")??"-";
                     string line=$"[{e.TimestampUtc}] [{e.Level}] [{e.Component}] [{context}/{session}] {e.Message}";
                     if(e.Phase!="Unspecified")line+=" phase="+e.Phase;
+                    if(e.LocalPort is int port)line+=" local_port="+port.ToString(CultureInfo.InvariantCulture);
+                    if(e.PacketIndex is long index)line+=" packet_index="+index.ToString(CultureInfo.InvariantCulture);
+                    if(e.TraceId is Guid trace)line+=" trace_id="+trace.ToString("N");
                     if(e.Opcode is ushort op)line+=$" opcode=0x{op:X4}";
                     if(e.PayloadLength is int len)line+=" length="+len.ToString(CultureInfo.InvariantCulture);
                     if(e.Outcome is {} outcome)line+=" outcome="+outcome;

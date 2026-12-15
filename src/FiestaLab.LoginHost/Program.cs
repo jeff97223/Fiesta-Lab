@@ -64,6 +64,7 @@ try
         using var client = await listener.AcceptTcpClientAsync(stop.Token);
         const ushort seed = 1;
         using var connection = new FiestaConnection(client.GetStream(), new FiestaRollingCipher(protocolTable, seed), NullCipher.Instance);
+        ConnectionDiagnostics.Attach(connection,diagnostics,DiagnosticComponent.Login,9010,Guid.NewGuid());
         var transfers = new WorldTransferStore();
         var world = new LoginWorld(1, "FiestaLab", 6);
         try

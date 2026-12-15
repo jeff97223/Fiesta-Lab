@@ -20,7 +20,14 @@ public sealed record DiagnosticEvent(
     string Category, string Component, string Phase,
     Guid? ConnectionId, Guid? SessionId, long? CharacterRef, int? MapId, long? MapEpoch,
     ushort? Opcode, string? OpcodeName, int? PayloadLength, string? Outcome,
-    string? ReasonCode, long? DurationUs, string Message, IReadOnlyDictionary<string, object?>? Data);
+    string? ReasonCode, long? DurationUs, string Message, IReadOnlyDictionary<string, object?>? Data)
+{
+    public long? PacketIndex {get;init;}
+    public int? LocalPort {get;init;}
+    public Guid? TraceId {get;init;}
+    public Guid? ParentEventId {get;init;}
+    public string? GapKind {get;init;}
+}
 
 internal static class DiagnosticPrivacy
 {

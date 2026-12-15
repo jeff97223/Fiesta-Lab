@@ -108,7 +108,8 @@ public sealed class LoginSession(LoginVersionGate versionGate, LoginAccountGate 
                 phase = "TransferWrite";
                 System.Text.Encoding.ASCII.GetBytes("127.0.0.1").CopyTo(body, 1);
                 System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(17), worldPort);
-                pendingTicket = transfers.Issue(new WorldTransferIdentity(accountId, name, world.Number));
+                pendingTicket = transfers.Issue(new WorldTransferIdentity(accountId, name, world.Number)
+                {DiagnosticSessionId=ConnectionDiagnostics.SessionId(connection)});
                 pendingTicket.CopyTo(body, 19);
                 await connection.WritePacketAsync(new FiestaPacket(0x0C0C, body), token);
                 sent = true;

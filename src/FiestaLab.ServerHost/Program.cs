@@ -300,7 +300,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
                 // The worker writes the safe outcome; do not block the socket
                 // thread with a synchronous diagnostic console write.
             },actors,stop.Token,loginDiagnostic,
-            ex=>diagnostics.Emit(DiagnosticSignal.SessionFailed,DiagnosticComponent.ServerHost));
+            ex=>diagnostics.Emit(DiagnosticSignal.SessionFailed,DiagnosticComponent.ServerHost),collector:diagnostics);
     }
     catch (SocketException ex)
     {

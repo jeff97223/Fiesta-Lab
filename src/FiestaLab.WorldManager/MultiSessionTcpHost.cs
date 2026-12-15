@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using FiestaLab.Login;
 using FiestaLibReloaded.Networking;
 using FiestaLab.Content;
+using FiestaLab.Diagnostics;
 
 namespace FiestaLab.WorldManager;
 
@@ -14,17 +15,19 @@ public static class MultiSessionTcpHost
         Func<IZoneAdmissionProvider?> createZoneProvider,Func<TcpClient,FiestaConnection> loginTransport,
         Func<TcpClient,FiestaConnection> worldTransport,
         Func<FiestaConnection,FiestaConnection,WorldSessions.Session,CombatRoute,CancellationToken,Task> gameplay,
-        MapActorRuntime actors,CancellationToken ct,Action<string>? diagnostic=null,Action<Exception>? failure=null)
+        MapActorRuntime actors,CancellationToken ct,Action<string>? diagnostic=null,Action<Exception>? failure=null,
+        DiagnosticCollector? collector=null)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token=lifetime.Token;
-        var broker=new ZonePeerBroker(createZoneProvider);
+        var broker=new ZonePeerBroker(createZoneProvider,collector,listeners.ZonePort);
 
         async Task Login(TcpClient peer)
         {
             using(peer)
             using(var connection=loginTransport(peer))
             {
+                ConnectionDiagnostics.Attach(connection,collector,DiagnosticComponent.Login,listeners.LoginPort,Guid.NewGuid());
                 var provider=createLoginProvider();
                 if(provider is null)
                 {
@@ -38,7 +41,10 @@ public static class MultiSessionTcpHost
         {
             using(peer)
             using(var connection=worldTransport(peer))
+            {
+                ConnectionDiagnostics.Attach(connection,collector,DiagnosticComponent.WorldManager,listeners.WorldPort);
                 await sessions.RunWorldAsync(connection,seed,broker.WaitAsync,gameplay,token,diagnostic,actors);
+            }
         }
         async Task Zone(TcpClient peer)
         {
@@ -86,10 +92,10 @@ public static class MultiSessionTcpHost
         finally{lifetime.Cancel();await Task.WhenAll(loops);}
     }
 
-    private sealed class ZonePeerBroker(Func<IZoneAdmissionProvider?> createProvider)
+    private sealed class ZonePeerBroker(Func<IZoneAdmissionProvider?> createProvider,DiagnosticCollector? collector,ushort port)
     {
         private sealed record Pending(ZoneAdmissionContext Identity,
-            TaskCompletionSource<FiestaConnection?> Completion);
+            TaskCompletionSource<FiestaConnection?> Completion,Guid SessionId);
         private readonly object gate=new();
         private readonly Dictionary<ZoneAdmissionContext,Pending> waiting=new();
         private TaskCompletionSource changed=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -104,7 +110,7 @@ public static class MultiSessionTcpHost
         {
             var identity=new ZoneAdmissionContext(lobby.Session.AccountId,lobby.Session.WorldNumber,
                 lobby.Reservation.CharacterId,lobby.Reservation.MapId);
-            var pending=new Pending(identity,new(TaskCreationOptions.RunContinuationsAsynchronously));
+            var pending=new Pending(identity,new(TaskCreationOptions.RunContinuationsAsynchronously),lobby.Session.DiagnosticSessionId);
             lock(gate)
             {
                 if(!waiting.TryAdd(identity,pending))return null;
@@ -184,6 +190,7 @@ public static class MultiSessionTcpHost
                 {
                     if(!waiting.TryGetValue(pending.Identity,out var current)||!ReferenceEquals(current,pending))
                         return false;
+                    ConnectionDiagnostics.Attach(transport,collector,DiagnosticComponent.Zone,port,pending.SessionId);
                     handedOff=pending.Completion.TrySetResult(transport);
                     Signal();
                     return handedOff;

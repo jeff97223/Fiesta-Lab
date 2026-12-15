@@ -106,6 +106,22 @@ c = c[:start] + """        // The connection has exactly one serial reader. Keep
             Buffer.BlockCopy(frameData, 2, payload, 0, payload.Length);
         return new FiestaPacket(opcode, payload);""" + c[end:]
 
+# OBS-2: a per-connection observer at the canonical decoded/read and completed
+# write boundaries. No new framing, raw buffer capture or cipher changes.
+c = replace_once(c, "    private bool _disposed;", """    private bool _disposed;
+    public Action<bool, FiestaPacket>? PacketObserved { get; set; }
+    private void Observe(bool received, FiestaPacket packet)
+    {
+        try { PacketObserved?.Invoke(received, packet); }
+        catch (Exception e) when (e is not OutOfMemoryException) { }
+    }""")
+assert c.count("        return new FiestaPacket(opcode, payload);") == 2
+c = c.replace("        return new FiestaPacket(opcode, payload);", """        var packet = new FiestaPacket(opcode, payload);
+        Observe(true, packet);
+        return packet;""")
+c = replace_once(c, "        _stream.Flush();", "        _stream.Flush();\n        Observe(false, packet);")
+c = replace_once(c, "        await _stream.FlushAsync(ct);", "        await _stream.FlushAsync(ct);\n        Observe(false, packet);")
+
 # All source and context checks complete before any write.
 packet.write_text(p, encoding="utf-8", newline="\n")
 connection.write_text(c, encoding="utf-8", newline="\n")

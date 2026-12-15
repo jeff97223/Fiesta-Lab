@@ -47,6 +47,7 @@ public static class WorldEntryTransport
                 reason = "Rejected";
                 return null;
             }
+            ConnectionDiagnostics.BindSession(connection,session.DiagnosticSessionId);
             WorldLobbyDiagnostic.Report(diagnostic, "WorldEntry: phase=Admission; event=Accepted");
             phase = "CharacterListBuild";
             var list = session.BuildCharacterList(resolve);

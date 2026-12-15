@@ -2,7 +2,11 @@ using System.Security.Cryptography;
 
 namespace FiestaLab.Login;
 
-public sealed record WorldTransferIdentity(long AccountId, string AccountName, byte WorldNumber);
+public sealed record WorldTransferIdentity(long AccountId, string AccountName, byte WorldNumber)
+{
+    // Server-generated correlation only; never derived from the ticket or account.
+    public Guid? DiagnosticSessionId {get;init;}
+}
 
 /// <summary>In-process reservations, called only by trusted server code after authentication.
 /// This is not an authentication provider; no client or socket endpoint is exposed here.</summary>

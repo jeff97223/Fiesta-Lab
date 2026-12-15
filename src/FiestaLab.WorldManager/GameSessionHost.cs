@@ -227,6 +227,7 @@ public sealed class GameSessionHost
                     }
                     // A returned transport is not independent proof of authentication.
                     Report("ZoneEntry: phase=Provider; event=TransportReturned");
+                    ConnectionDiagnostics.BindSession(zone,lobby.Session.DiagnosticSessionId);
                     phase = "MapLoginRead";
                     Report("ZoneEntry: phase=MapLoginRead; event=Waiting");
                     var entry = await zone.ReadPacketAsync(zoneDeadline.Token);

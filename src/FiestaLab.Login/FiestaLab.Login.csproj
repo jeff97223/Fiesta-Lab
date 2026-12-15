@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../FiestaLab.Diagnostics/FiestaLab.Diagnostics.csproj" />
     <ProjectReference Include="../../.upstream/FiestaLib-Reloaded/src/FiestaLibReloaded.Networking/FiestaLibReloaded.Networking.csproj" />
   </ItemGroup>
 </Project>
