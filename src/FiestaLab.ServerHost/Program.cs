@@ -278,7 +278,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
     });
     try
     {
-        using var listeners=new LocalGameListeners(checkHost?0:9010,checkHost?0:9110,checkHost?0:9011);
+        using var listeners=new LocalGameListeners((ushort)(checkHost?0:9010),(ushort)(checkHost?0:9110),(ushort)(checkHost?0:9011));
         diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login,new Dictionary<string,object?>{{"local_port",listeners.LoginPort}});
         diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.WorldManager,new Dictionary<string,object?>{{"local_port",listeners.WorldPort}});
         diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Zone,new Dictionary<string,object?>{{"local_port",listeners.ZonePort}});

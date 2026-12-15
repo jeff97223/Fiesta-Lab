@@ -203,7 +203,10 @@ public sealed class DiagnosticCollector:IAsyncDisposable
             }
             ct.ThrowIfCancellationRequested();
             // The marker is written only after successful drain and disposal of all files.
-            await File.WriteAllTextAsync(Path.Combine(RunDirectory,".completed"),"completed\n",ct);
+            string pendingMarker=Path.Combine(RunDirectory,".completed.tmp");
+            await File.WriteAllTextAsync(pendingMarker,"completed\n",ct);
+            ct.ThrowIfCancellationRequested();
+            File.Move(pendingMarker,Path.Combine(RunDirectory,".completed"));
         }
         catch(Exception e) when(e is not OutOfMemoryException)
         {

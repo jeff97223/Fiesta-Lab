@@ -43,7 +43,7 @@ def validate(run, stdout):
 with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
     root = Path(temp)
     env = dict(os.environ, FIESTALAB_LOG_DIR=str(root), FIESTALAB_LOGIN_DIAGNOSTICS="0")
-    with subprocess.Popen([server, "--check-play-host", shine], env=env, text=True,
+    with subprocess.Popen([server, "--check-play-host", shine], env=env, text=True, errors="replace",
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
         try:
             deadline = time.monotonic() + 60
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
     env.pop("FIESTALAB_LOG_DIR")
     default_root = Path(login).parent / "Logs"
     before = set(default_root.iterdir()) if default_root.exists() else set()
-    p = subprocess.run(["dotnet", login, "--check-protocol"], env=env, text=True, capture_output=True, timeout=30)
+    p = subprocess.run(["dotnet", login, "--check-protocol"], env=env, text=True, errors="replace", capture_output=True, timeout=30)
     assert p.returncode == 0 and "NA2016 protocol table verified" in p.stdout, p.stderr
     runs = set(default_root.iterdir()) - before
     assert len(runs) == 1, runs
