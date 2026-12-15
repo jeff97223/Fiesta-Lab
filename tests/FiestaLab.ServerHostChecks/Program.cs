@@ -492,7 +492,7 @@ try
     var buffAttack=neutralAttack with {Abnormal=combatLayers};
     var buffDefense=neutralDefense with {Abnormal=combatLayers};
     var neutralMagicAttack=new MagicalAttackProfile(20,30,100,100){Dexterity=30,Aim=100};
-    var neutralMagicDefense=new MagicalDefenseProfile(20,30,50){Dexterity=30,Evasion=100};
+    var layerMagicDefense=new MagicalDefenseProfile(20,30,50){Dexterity=30,Evasion=100};
     Check(EmuZoneDamage.ResolvePhysical(buffAttack,neutralDefense,500)>
             EmuZoneDamage.ResolvePhysical(neutralAttack,neutralDefense,500)&&
         EmuZoneDamage.ResolvePhysical(neutralAttack,buffDefense,500)<
@@ -502,10 +502,10 @@ try
         EmuZoneDamage.NormalAccuracyPermille(neutralAttack,buffDefense)<
             EmuZoneDamage.NormalAccuracyPermille(neutralAttack,neutralDefense),
         "native abnormal layers change physical damage, defence and accuracy in engagement accessors");
-    Check(EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack with {Abnormal=combatLayers},neutralMagicDefense,0,500)>
-        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,neutralMagicDefense,0,500)&&
-        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,neutralMagicDefense with {Abnormal=combatLayers},0,500)<
-        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,neutralMagicDefense,0,500)&&
+    Check(EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack with {Abnormal=combatLayers},layerMagicDefense,0,500)>
+        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,layerMagicDefense,0,500)&&
+        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,layerMagicDefense with {Abnormal=combatLayers},0,500)<
+        EmuZoneDamage.ResolveNormalMagic(neutralMagicAttack,layerMagicDefense,0,500)&&
         EmuZoneDamage.ResolvePhysicalSkill(buffAttack,neutralDefense,10,10,1000,1000,1000,0,500)>
         EmuZoneDamage.ResolvePhysicalSkill(neutralAttack,neutralDefense,10,10,1000,1000,1000,0,500)&&
         EmuZoneDamage.ResolveMagicSkill(20,30,100,100,20,30,50,10,10,1000,1000,1000,0,500,

@@ -432,3 +432,5 @@ P1-25d.1b import FiestaPacket in WorldManagerChecks
 P1-25d.1c prevent duplicate map-frame DOT death broadcasts
 
 P1-25d.2 pass native abnormal layers into engagement rules and revalidate Windows DOT transport
+
+P1-25d.2b fix duplicate local in Host test and rerun full checks
