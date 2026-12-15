@@ -1663,6 +1663,53 @@ try
     Check(slashWire.Any(p=>p.Opcode==0x2427&&BinaryPrimitives.ReadInt32LittleEndian(p.Payload.Span[2..])==1)&&
         slashWire.Any(p=>p.Opcode==0x1C18&&BinaryPrimitives.ReadInt32LittleEndian(p.Payload.Span[2..])==1),
         "late sight projects the native RedSlash bit and brief state");
+    // Exercise a different native action through the same skill and status path.
+    var severSkill=combatSkillCatalog.FindByIndex("SeverBone01")??throw new InvalidDataException("Missing native Bone Slicer");
+    var severWeapon=Attack(0,"ArmourFixture");
+    severWeapon["AtkSpd"]=(ushort)1000;severWeapon["AtkDly"]=(ushort)800;
+    severWeapon["HitTime"]=(ushort)300;severWeapon["MinWC"]=1u;severWeapon["MaxWC"]=2u;
+    var severWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,severWeapon),armourMobs);
+    var severWorld=new CatalogCombatWorld(id=>{
+        var m=new CatalogCombatMap(id,64,armourMobs,severWeapons,new ToggleNavigation(),(_,_,_)=>true,
+            _=>new PlayerAttackRules(50,5,1000),_=>new(7,100,300,300),_=>new(7,5,120),
+            (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),500,
+            physicalRoll:()=>0,mobSkillStatusRoll:()=>999,useDataAttackTiming:true);
+        m.Spawn(1,"ArmourFixture",new(0,0));return m;
+    });
+    severWorld.Register(1);
+    var severRoot=Path.Combine(root,"sever-bone");
+    var severStore=new JsonCombatCharacterStore(severRoot);
+    var severRoster=new AccountCharacterRoster(severRoot,severWorld,severStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var severStats=classCatalog.Find(1,severSkill.DemandLevel)??throw new InvalidDataException("Missing Bone Slicer level");
+    if(severRoster.Create(989,1,0,309,"SeverFighter",1,new(10,0),severStats.MaxHp,basicAppearance,armourKit)!=Outcome.Ok)
+        throw new InvalidDataException("Missing Bone Slicer character");
+    var severScroll=itemCatalog.FindByIndex(severSkill.IndexName)??throw new InvalidDataException("Missing Bone Slicer scroll");
+    var severSaved=severStore.Load(309)!;
+    severStore.Save(severSaved with {Level=(byte)severSkill.DemandLevel,Experience=xpBands.At(severSkill.DemandLevel).PreviousExperience,
+        Hp=severStats.MaxHp,MaxHp=severStats.MaxHp,Spirit=new CharacterSpirit(severStats.MaxSp,severStats.MaxSp),
+        Inventory=new CharacterInventory(severSaved.Inventory!.Cells.Append(new CharacterItemCell(9,20,severScroll.Id,1)).ToArray())});
+    if(severRoster.Connect(989,1,0,309,out var severEntry)!=Outcome.Ok||severEntry is null)
+        throw new InvalidDataException("Missing Bone Slicer route");
+    var severRoute=severEntry.Value;
+    Check(severRoster.LearnOwnedSkillScroll(989,1,severRoute,20,itemCatalog,out var learnedSever)==Outcome.Ok&&
+        learnedSever==severSkill.Id&&severRoster.AttackOwned(989,1,severRoute,1,0).Outcome==Outcome.Ok,
+        "native Bone Slicer scroll and aggro use the ordinary gameplay path");
+    MobStrikeEvent SeverTick(int now)=>severWorld.Tick(now).Single().Mobs.Single().Result.Event;
+    var originalStart=SeverTick(0);var originalImpact=SeverTick(3);
+    int severSp=severRoster.CaptureOwned(989,1,severRoute)!.Value.Spirit!.Value.Current;
+    var severResult=severRoster.CastOwnedSkill(989,1,severRoute,severSkill.Id,1,5);
+    for(int tick=6;tick<=15&&severResult.Outcome==Outcome.Ok&&severResult.Hit is null;tick++)
+        if(severRoster.CompleteOwnedSkill(989,1,severRoute,tick) is {} completion)severResult=completion;
+    var severVisible=severRoster.CaptureOwnedVisibleMobs(989,1,severRoute,1000)!.Single();
+    Check(severResult is {Outcome:Outcome.Ok,Hit:{SkillStatus:SkillStatusOutcome.Applied}}&&
+        severVisible.State(0) is {} severEffect&&severEffect.Argument(21)==300&&
+        severRoster.CaptureOwned(989,1,severRoute)!.Value.Spirit!.Value.Current==severSp-severSkill.Sp,
+        "Bone Slicer action 21 applies through generic impact and pays native SP once");
+    Check(originalStart==MobStrikeEvent.Started&&originalImpact==MobStrikeEvent.Impact&&
+        SeverTick(17)==MobStrikeEvent.None&&SeverTick(18)==MobStrikeEvent.Started&&
+        SeverTick(21)==MobStrikeEvent.Impact&&SeverTick(40)==MobStrikeEvent.None&&SeverTick(41)==MobStrikeEvent.Started,
+        "Bone Slicer preserves existing deadline and changes subsequent native attack period from 18 to 23 ticks");
     var bleedProfile=bone!.Effects.Single();
     var dotState=new AbnormalStateEngine();
     var dotCaster=new TargetIdentity(771,1);
@@ -2663,6 +2710,20 @@ try
     Check(overflow!.PlanBagRelocation(0,1,itemCatalog,3,null,out var swapped,out bool fullExchange)==Outcome.Ok&&
         fullExchange&&AtLot(swapped,0)==nativeMax&&AtLot(swapped,1)==2&&SumLot(swapped)==SumLot(lots),
         "native same-bag relocation exchanges two stacks when destination is full");
+    // Original SHN rows outside the historical 0/14 stack whitelist.
+    var nativeStackRows=Enumerable.Range(0,ushort.MaxValue).Select(i=>itemCatalog.Find((ushort)i))
+        .OfType<InventoryItemDefinition>().Where(d=>PlainMerchantItem.IsStack(d)&&d.ItemClass is not (0 or 14)&&d.MaxLot>=3)
+        .GroupBy(d=>d.ItemClass).Select(g=>g.First()).ToArray();
+    Check(nativeStackRows.Length>0&&nativeStackRows.All(d=>{
+        var bag=new CharacterInventory(new[]{new CharacterItemCell(9,0,d.Id,3)});
+        if(bag.PlanBagRelocation(0,1,itemCatalog,2,1,out var splitBag,out bool ex)!=Outcome.Ok||ex||splitBag is null||
+            splitBag.Cells.Sum(c=>c.Lot)!=3)return false;
+        if(splitBag.PlanBagRelocation(1,0,itemCatalog,2,null,out var merged,out ex)!=Outcome.Ok||ex||
+            merged?.Cells.Single().Lot!=3)return false;
+        var attr=Na2016PlainStarterAttributes.Resolve(itemCatalog,new InitialItemCell(9,0,d.Id,3));
+        return attr is not null&&attr.Length==PlainMerchantItem.QuantityWidth(d.ItemClass)&&attr[0]==3&&attr.Skip(1).All(b=>b==0);
+    }),"native non-0/14 stack classes split, merge and encode their original lot width");
+    Console.WriteLine("Native additional stack classes: "+string.Join(",",nativeStackRows.Select(d=>d.ItemClass)));
     var single=new CharacterInventory(new[]{new CharacterItemCell(9,0,swordDef.Id,1)});
     Check(single.PlanBagRelocation(0,1,itemCatalog,2,1,out _,out _)==Outcome.Invalid&&
         single.PlanBagRelocation(0,1,itemCatalog,2,null,out var movedSingle,out bool moveExchange)==Outcome.Ok&&
@@ -3973,7 +4034,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=541) throw new Exception("Unexpected check count");
+if(count!=545) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

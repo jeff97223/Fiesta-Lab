@@ -9,14 +9,24 @@ public enum TbCurseApplyKind { NoProc, Applied, Renewed, WeakerIgnored, Unsuppor
 public readonly record struct TbCurseTransition(TbCurseApplyKind Kind,ActiveTbCurse? Expired,
     ActiveTbCurse? Active);
 
-// Per-character, single-owner neutral CURSETB slot. Other abnormal states
-// and cross-index priority rules are deliberately not interpreted here.
-// No wall-clock reads, hidden random draws, cumulative stat mutation or I/O.
+// Compatibility projection for the existing player CURSETB producer and save format.
+// The active state itself is owned by the shared abnormal-state registry.
 public sealed class FlatTbCurseState
 {
     private long tick;
-    public ActiveTbCurse? Active { get; private set; }
-    public int TbDelta=>Active?.TbDelta??0;
+    private readonly AbnormalStateEngine registry=new();
+    public ActiveTbCurse? Active
+    {
+        get
+        {
+            var states=registry.At(tick);
+            if(states.Count==0)return null;
+            var state=states.Single();
+            return new(state.Profile.StateId,state.StateIndex,state.Strength,-state.Argument(90),
+                state.StartedAt,state.ExpiresAt,state.Profile.Definition.SaveType);
+        }
+    }
+    public int TbDelta=>-registry.Sum(90,tick);
 
     private void ValidateTick(long now)
     {
@@ -27,10 +37,10 @@ public sealed class FlatTbCurseState
     public ActiveTbCurse? Advance(long now)
     {
         ValidateTick(now);
+        var previous=Active;
         tick=now;
-        if(Active is not {} state || now<state.ExpiresAt) return null;
-        Active=null;
-        return state;
+        _=registry.Advance(now);
+        return previous is {} state&&now>=state.ExpiresAt?state:null;
     }
 
     // Side-effect-free capture: only a live state allowed by the original save
@@ -67,8 +77,7 @@ public sealed class FlatTbCurseState
         var policy=policies.Find(profile.SaveType) ??
             throw new InvalidDataException("Unknown abnormal state save policy");
         if(!policy.Keeps(reason)) return result;
-        result.Active=new ActiveTbCurse(profile.StateId,profile.StateIndex,profile.Strength,
-            profile.TbDelta,now-data.ElapsedTicks,checked(now+data.RemainingTicks),profile.SaveType);
+        result.registry.RestoreState(profile.Effect,default,now,data.ElapsedTicks,data.RemainingTicks);
         return result;
     }
 
@@ -82,23 +91,12 @@ public sealed class FlatTbCurseState
         // Resistance is a separate draw after a successful proc. The
         // ordinary mob SwingDamage path deliberately supplies no gate.
         bool resisted=proc&&(resist?.Invoke()??false);
-        long end=proc&&!resisted ? checked(now+profile.NeutralDurationTicks) : now;
         var expired=Advance(now);
         if(!proc) return new(TbCurseApplyKind.NoProc,expired,Active);
         if(resisted)return new(TbCurseApplyKind.Resisted,expired,Active);
         bool renewal=Active.HasValue;
-        if(Active is {} old)
-        {
-            // Zone.c 12456–12460 and 10379–10435: lookup by index;
-            // weaker strength rejected, equal/stronger refreshes expiry.
-            // Other indices of the same subtype require native priority data.
-            if(old.StateIndex!=profile.StateIndex || old.StateId!=profile.StateId)
-                return new(TbCurseApplyKind.UnsupportedConflict,expired,Active);
-            if(profile.Strength<old.Strength)
-                return new(TbCurseApplyKind.WeakerIgnored,expired,Active);
-        }
-        Active=new ActiveTbCurse(profile.StateId,profile.StateIndex,profile.Strength,
-            profile.TbDelta,now,end,profile.SaveType);
+        if(!registry.TryApply(profile.Effect,default,now,durationOverrideTenths:profile.NeutralDurationTicks))
+            return new(TbCurseApplyKind.WeakerIgnored,expired,Active);
         return new(renewal ? TbCurseApplyKind.Renewed : TbCurseApplyKind.Applied,expired,Active);
     }
 }

@@ -71,12 +71,12 @@ public sealed class AbnormalStateEngine
 {
     private sealed record Entry(ActiveAbnormalState State,long NextAction);
     private readonly Dictionary<int,Entry> active=new();
-    private int lastTick=-1;
-    public IReadOnlyList<ActiveAbnormalState> At(int now)=>active.Values.Where(e=>now<e.State.ExpiresAt)
+    private long lastTick=-1;
+    public IReadOnlyList<ActiveAbnormalState> At(long now)=>active.Values.Where(e=>now<e.State.ExpiresAt)
         .OrderBy(e=>e.State.StateIndex).Select(e=>e.State).ToArray();
-    public int Sum(int action,int now)=>(int)Math.Min(int.MaxValue,
+    public int Sum(int action,long now)=>(int)Math.Min(int.MaxValue,
         active.Values.Where(e=>now<e.State.ExpiresAt).Sum(e=>(long)e.State.Argument(action)));
-    public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,int now,uint extraKeepTimeMs=0)
+    public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null)
     {
         if(now<0||now<lastTick)throw new ArgumentException("Nonmonotonic abnormal state clock");
         var previous=active.GetValueOrDefault(profile.StateIndex);
@@ -106,8 +106,18 @@ public sealed class AbnormalStateEngine
             }
         }
         uint duration=checked(profile.KeepTimeMs+(profile.Definition.KeepTimePower!=0?extraKeepTimeMs:0));
-        active[profile.StateIndex]=new(new(profile,caster,now,(long)now+AbnormalEffectProfile.Duration(duration)),now);
+        long ticks=durationOverrideTenths??AbnormalEffectProfile.Duration(duration);
+        if(ticks<=0)throw new ArgumentOutOfRangeException(nameof(durationOverrideTenths));
+        active[profile.StateIndex]=new(new(profile,caster,now,checked(now+ticks)),now);
         return true;
+    }
+
+    // Rehydrate an already validated saved state without a new proc or duration roll.
+    internal void RestoreState(AbnormalEffectProfile profile,TargetIdentity caster,long now,long elapsed,long remaining)
+    {
+        if(now<0||now<lastTick||elapsed<0||remaining<=0)throw new ArgumentException("Invalid saved state clock");
+        lastTick=now;
+        active.Add(profile.StateIndex,new(new(profile,caster,checked(now-elapsed),checked(now+remaining)),now));
     }
 
     private static int Compare(IReadOnlyList<AbnormalStateAction> old,IReadOnlyList<AbnormalStateAction> next)
@@ -122,7 +132,7 @@ public sealed class AbnormalStateEngine
         return positive?1:0;
     }
 
-    public IReadOnlyList<AbnormalPulse> Advance(int now)
+    public IReadOnlyList<AbnormalPulse> Advance(long now)
     {
         if(now<lastTick||now<0)throw new ArgumentException("Nonmonotonic abnormal state clock");
         if(now==lastTick)return Array.Empty<AbnormalPulse>();

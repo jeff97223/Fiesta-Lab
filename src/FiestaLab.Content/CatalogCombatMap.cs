@@ -49,6 +49,7 @@ public sealed class CatalogCombatMap
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
     private readonly Dictionary<int, Slot> instances = new();
     private readonly Dictionary<int,AbnormalStateEngine> activeStates=new();
+    private readonly Dictionary<int,(int Move,int Attack)> appliedRates=new();
     private int normalAttackTick;
     private int StateArgument(int id,int action,int now)=>activeStates.TryGetValue(id,out var states)?states.Sum(action,now):0;
     private PhysicalDefenseProfile EffectiveDefense(int id,int now)
@@ -56,12 +57,18 @@ public sealed class CatalogCombatMap
         var basis=instances[id].Definition.Defense;
         return basis with {Armour=(int)Math.Max(0L,(long)basis.Armour-StateArgument(id,73,now))};
     }
-    private void ClearPeriodicStates(int id)=>activeStates.Remove(id);
+    private void ClearPeriodicStates(int id)
+    {
+        activeStates.Remove(id);
+        appliedRates.Remove(id);
+    }
     private void UpdateRates(int id,int now)
     {
         var slot=instances[id];
-        slot.Actor.SetAbnormalMoveRate(Math.Max(0,1000-StateArgument(id,88,now)));
+        int movement=Math.Max(0,1000-StateArgument(id,88,now));
         int rate=(int)Math.Min(10000L,1000L+StateArgument(id,21,now));
+        if(appliedRates.GetValueOrDefault(id,(1000,1000))==(movement,rate))return;
+        slot.Actor.SetAbnormalMoveRate(movement);
         var timing=slot.Rules.Timing;
         if(useDataAttackTiming)
             timing=slot.Weapon.HitType==1
@@ -71,6 +78,8 @@ public sealed class CatalogCombatMap
             timing=new MobStrikeTiming((int)((long)timing.WindupTenths*rate/1000),
                 (int)((long)timing.PeriodTenths*rate/1000));
         map.SetMobStrikeTiming(id,timing);
+        if(movement==1000&&rate==1000)appliedRates.Remove(id);
+        else appliedRates[id]=(movement,rate);
     }
     private readonly SortedSet<(long Due, int Id)> respawns = new();
     private readonly Dictionary<int, long> dueById = new();
@@ -322,7 +331,7 @@ public sealed class CatalogCombatMap
         List<MobPeriodicHit>? pulses=null;
         foreach(var (id,registry) in activeStates.OrderBy(p=>p.Key).ToArray())
         {
-            if(!map.Health(id).Alive){activeStates.Remove(id);continue;}
+            if(!map.Health(id).Alive){ClearPeriodicStates(id);continue;}
             foreach(var pulse in registry.Advance(nowTenths))
                 if(map.ApplyNonlethalPeriodicDamage(id,pulse.Caster,pulse.StateIndex,pulse.Damage,nowTenths) is {} hit)
                     (pulses??=new()).Add(hit);
