@@ -1273,7 +1273,8 @@ public sealed class CatalogCombatWorld
                     AbnormalParameterLayers.FromActions(e.SubState.Actions).ChangesResourceMaximums&&
                     resourceClassStats?.Invoke(target.CharacterId,levels.GetValueOrDefault(target.CharacterId,(byte)1)) is null)))
                 return new(Outcome.Invalid,null);
-            int recovered=map.HealLivingPlayer(target.Identity,cast.Skill.HealAmount);
+            // Native impact pays SP before state application; a self buff may clamp SP.
+            spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
             SkillStatusOutcome status=SkillStatusOutcome.None;
             lastEvent=nowTenths;
             var grade=resourceItems is not null&&inventories.TryGetValue(target.CharacterId,out var inv)
@@ -1288,9 +1289,8 @@ public sealed class CatalogCombatWorld
                 if(TryApplyPlayerState(target,effect,route.Identity,draw,cast.Skill.EmpoweredKeepTimeMs))
                     status|=SkillStatusOutcome.Applied;
             }
-            // Read current SP again after a self buff may have changed its maximum.
-            var current=spirits[route.CharacterId];
-            spirits[route.CharacterId]=current with {Current=current.Current-cast.Skill.Sp};
+            // TemplateStore resolves actual recovery after enchant application.
+            int recovered=map.HealLivingPlayer(target.Identity,cast.Skill.HealAmount);
             var hp=map.Roster.Capture(target.Identity);
             return new(Outcome.Ok,new PlayerHitResult(0,new MapMobHealth(hp.Hp,hp.MaxHp),false)
                 {SupportTarget=target.Identity,IsHealing=cast.Skill.HealAmount>0,RecoveredHp=recovered,SkillStatus=status});

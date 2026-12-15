@@ -82,3 +82,5 @@ Player snapshots retain native public state ID, strength, elapsed/remaining tick
 
 - P1-25d.4b b6d70438 entièrement vert : CI 49621365751 (Core, Network, 555 World), Windows 49621365746 (332 Host, les quatre tests du cycle de vie HP/SP), artefact 16917518795, SHA256 fc469edb4a618c131b38dc0801673fa23eebe4144f5d6ad204a8782d444b7b5f. Couverture 418/2791.
 - P1-25e.1 en validation : voie mono-cible Self/Friend et Party sans groupe (self seulement, scanner natif 303798–303842), détection SpecialIndex=1 / SpecialValue, effets positifs par capacité. Même pending cast/cooldown/SP que les attaques, cibles qualifiées par génération, portée native mover et politique FieldList, soin clamp, flags heal/enchant et ordre HP du destinataire, projection privée HP et publique 2452. Pas de PvP ni party distant simulé. Tests World attendus 558, Host 333 ; couverture à mesurer ; TCP support dédié et AoE encore à traiter.
+
+- P1-25e.1b : correction CS1503 du fixture World (niveau byte), paiement SP avant application des états et clamp du soin après enchant, pour éviter un SP négatif si un état self modifie le maximum. Revalidation requise.

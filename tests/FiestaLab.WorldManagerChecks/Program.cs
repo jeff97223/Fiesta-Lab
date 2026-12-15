@@ -1140,7 +1140,7 @@ try
     var supportStore=new JsonCombatCharacterStore(supportRoot);
     var supportRoster=new AccountCharacterRoster(supportRoot,supportMap,supportStore,xpBands,classStats:classCatalog,
         combatSkills:combatSkillCatalog,parameterItems:itemCatalog);
-    var supportStats=classCatalog.Find(6,directHeal.DemandLevel)??throw new InvalidDataException("Missing original cleric level");
+    var supportStats=classCatalog.Find(6,checked((byte)directHeal.DemandLevel))??throw new InvalidDataException("Missing original cleric level");
     var supportTargetStats=classCatalog.Find(1,1)!;
     if(supportRoster.Create(9031,1,0,9031,"HealCleric",1,new(10,0),supportStats.MaxHp,basicAppearance with {Class=6},clericKit)!=Outcome.Ok||
         supportRoster.Create(9032,1,0,9032,"HealTarget",1,new(10,0),supportTargetStats.MaxHp,basicAppearance,fighterKit)!=Outcome.Ok)
