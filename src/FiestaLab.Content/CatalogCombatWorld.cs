@@ -35,6 +35,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public FreeStatEffects FreeEffects { get; init; }
     public IReadOnlyList<ActiveAbnormalState>? AbnormalStates {get;init;}
     public long StateClock {get;init;}
+    public AbnormalResourceBonus ResourceBonus {get;init;}
     public AbnormalParameterLayers ParameterLayers=>AbnormalParameterLayers.FromStates(AbnormalStates);
     public ActiveTbCurse? TbCurse { get; init; }
     public long TbCurseRemainingTicks { get; init; }
@@ -62,6 +63,10 @@ public sealed class CatalogCombatWorld
     private readonly ConcurrentIndex<int, byte> levels = new();
     private readonly ConcurrentIndex<int,CharacterFreeStats> freeStats = new();
     private readonly ConcurrentIndex<int,AbnormalStateEngine> playerStates = new();
+    private readonly ConcurrentIndex<int,AbnormalResourceBonus> resourceBonuses=new();
+    private Func<int,byte,CharacterClassStats?>? resourceClassStats;
+    private InventoryItemCatalog? resourceItems;
+    private CharacterFreeStatCatalog? resourceFreeStats;
     private AbnormalStateCatalog? curseCatalog;
     private AbnormalStateSavePolicies? cursePolicies;
     private readonly ConcurrentIndex<int, Dictionary<int,long>> skillCooldowns = new();
@@ -172,6 +177,65 @@ public sealed class CatalogCombatWorld
         cursePolicies=policies;
     }
 
+    // Composition-only trusted catalogue callback. No client-supplied values.
+    public void ConfigureResourceParameters(Func<int,byte,CharacterClassStats?> natural,
+        InventoryItemCatalog? items=null,CharacterFreeStatCatalog? free=null)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(natural);
+        if(resourceClassStats is not null||routes.Count!=0)
+            throw new InvalidOperationException("Resource parameters must be configured before admission");
+        resourceClassStats=natural;resourceItems=items;resourceFreeStats=free;
+    }
+
+    private AbnormalParameterLayers ResourceLayers(int id)
+        =>playerStates.TryGetValue(id,out var engine)?engine.ParameterLayersAt(NowTenths):default;
+
+    private static AbnormalResourceBonus CalculateResourceBonus(CharacterClassStats natural,
+        CharacterEquipmentParameters gear,FreeStatEffects free,AbnormalParameterLayers layers,bool hasSpirit)
+    {
+        if(!layers.ChangesResourceMaximums)return default;
+        var normal=gear.ResourceMaximums(natural,free);
+        var effective=gear.ResourceMaximums(natural,free,layers);
+        return new(checked(effective.Hp-normal.Hp),hasSpirit?checked(effective.Sp-normal.Sp):0);
+    }
+
+    private AbnormalResourceBonus CalculateResourceBonus(int id,byte level,CharacterInventory? inventory,
+        CharacterFreeStats free,AbnormalParameterLayers layers,bool hasSpirit)
+    {
+        if(!layers.ChangesResourceMaximums)return default;
+        var natural=resourceClassStats?.Invoke(id,level)
+            ??throw new InvalidDataException("Missing natural parameters for resource-changing state");
+        var gear=inventory is not null&&resourceItems is not null
+            ?CharacterEquipmentParameters.FromInventory(inventory,resourceItems):default;
+        return CalculateResourceBonus(natural,gear,resourceFreeStats?.Effects(free)??default,layers,hasSpirit);
+    }
+
+    private void PublishResourceBonus(int id,AbnormalResourceBonus bonus)
+    {
+        if(bonus==default)resourceBonuses.Remove(id);else resourceBonuses[id]=bonus;
+    }
+
+    private void RefreshResourceBonus(CombatRoute route)
+    {
+        int id=route.CharacterId;
+        var old=resourceBonuses.GetValueOrDefault(id);
+        var layers=ResourceLayers(id);
+        if(old==default&&!layers.ChangesResourceMaximums)return;
+        var next=CalculateResourceBonus(id,levels.GetValueOrDefault(id,(byte)1),
+            inventories.GetValueOrDefault(id),freeStats.GetValueOrDefault(id),layers,spirits.ContainsKey(id));
+        if(next==old)return;
+        var roster=loaded[route.MapId].Roster;
+        var state=roster.Capture(route.Identity);
+        roster.SetMaximumHealth(route.Identity,Math.Max(1,checked(state.MaxHp-old.Hp+next.Hp)));
+        if(spirits.TryGetValue(id,out var spirit))
+        {
+            int maximum=Math.Max(0,checked(spirit.Maximum-old.Sp+next.Sp));
+            spirits[id]=new(Math.Min(spirit.Current,maximum),maximum);
+        }
+        PublishResourceBonus(id,next);
+    }
+
     private AbnormalStateSavePolicies RequireCursePolicies()=>cursePolicies ??
         throw new InvalidDataException("Missing original abnormal state save policies");
 
@@ -198,6 +262,8 @@ public sealed class CatalogCombatWorld
         foreach(var route in routes.Values.Where(r=>r.MapId==mapId).OrderBy(r=>r.CharacterId))
         {
             if(!playerStates.TryGetValue(route.CharacterId,out var engine))continue;
+            // Expiration is authoritative before a pulse can use the maxima.
+            RefreshResourceBonus(route);
             var roster=loaded[mapId].Roster;
             foreach(var pulse in engine.Advance(now))
             {
@@ -228,9 +294,13 @@ public sealed class CatalogCombatWorld
         if(!Current(route)||loaded[route.MapId].Roster.Hp(route.Identity)<=0||curseCatalog is null)return false;
         var expected=AbnormalEffectProfile.Resolve(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille,true)??FlatTbCurseProfile.ResolveResistibleEffect(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille)?.Effect;
         if(expected is null||expected.StateId!=profile.StateId||RequireCursePolicies().Find(expected.Definition.SaveType) is null||!expected.ShouldProc(roll))return false;
+        if(AbnormalParameterLayers.FromActions(expected.SubState.Actions).ChangesResourceMaximums&&
+            resourceClassStats?.Invoke(route.CharacterId,levels.GetValueOrDefault(route.CharacterId,(byte)1)) is null)return false;
         var engine=playerStates.GetValueOrDefault(route.CharacterId)??new AbnormalStateEngine();
         if(!engine.TryApply(expected,caster,NowTenths,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration))return false;
-        playerStates[route.CharacterId]=engine;return true;
+        playerStates[route.CharacterId]=engine;
+        RefreshResourceBonus(route);
+        return true;
     }
     public void ApplyMobState(TargetIdentity identity,AbnormalEffectProfile profile,int roll,int nowTenths)
     {
@@ -312,6 +382,7 @@ public sealed class CatalogCombatWorld
         var slot=playerStates.GetValueOrDefault(route.CharacterId)??new AbnormalStateEngine();
         if(!slot.TryApply(profile.Effect,default,NowTenths,durationOverrideTenths:profile.NeutralDurationTicks))return new(TbCurseApplyKind.WeakerIgnored,null,old);
         playerStates[route.CharacterId]=slot;
+        RefreshResourceBonus(route);
         return new(old is null?TbCurseApplyKind.Applied:TbCurseApplyKind.Renewed,null,CurrentTbCurse(route.CharacterId));
     }
 
@@ -328,6 +399,7 @@ public sealed class CatalogCombatWorld
         {
             slot.Retain(NowTenths,RequireCursePolicies(),reason);
             if(slot.At(NowTenths).Count==0)playerStates.Remove(id);
+            if(routes.TryGetValue(id,out var route))RefreshResourceBonus(route);
         }
     }
 
@@ -395,6 +467,7 @@ public sealed class CatalogCombatWorld
             FreeStats = freeStats.GetValueOrDefault(route.CharacterId),
             AbnormalStates=playerStates.TryGetValue(route.CharacterId,out var engine)?engine.At(NowTenths):Array.Empty<ActiveAbnormalState>(),
             StateClock=NowTenths,
+            ResourceBonus=resourceBonuses.GetValueOrDefault(route.CharacterId),
             TbCurse = CurrentTbCurse(route.CharacterId),
             TbCurseRemainingTicks = CurrentTbCurse(route.CharacterId) is {} curse ? curse.ExpiresAt-NowTenths : 0,
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
@@ -494,19 +567,22 @@ public sealed class CatalogCombatWorld
         {
             var old=CharacterEquipmentParameters.FromInventory(before,catalog);
             var next=CharacterEquipmentParameters.FromInventory(after,catalog);
-            int hpMax=checked(snapshot.MaxHp+next.GradeHp-old.GradeHp);
+            var bonus=CalculateResourceBonus(route.CharacterId,levels.GetValueOrDefault(route.CharacterId,(byte)1),
+                after,snapshot.FreeStats,ResourceLayers(route.CharacterId),snapshot.Spirit.HasValue);
+            int hpMax=checked(snapshot.MaxHp+next.GradeHp-old.GradeHp+bonus.Hp-snapshot.ResourceBonus.Hp);
             if(hpMax<=0)throw new InvalidDataException("Invalid equipment maximum HP");
             var spirit=snapshot.Spirit;
             if(spirit is {} sp)
             {
-                int spMax=checked(sp.Maximum+next.GradeSp-old.GradeSp);
+                int spMax=checked(sp.Maximum+next.GradeSp-old.GradeSp+bonus.Sp-snapshot.ResourceBonus.Sp);
                 if(spMax<0)throw new InvalidDataException("Invalid equipment maximum SP");
                 spirit=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
             }
-            snapshot=snapshot with {MaxHp=hpMax,Hp=Math.Min(snapshot.Hp,hpMax),Spirit=spirit};
+            snapshot=snapshot with {MaxHp=hpMax,Hp=Math.Min(snapshot.Hp,hpMax),Spirit=spirit,ResourceBonus=bonus};
         }
         save(snapshot with {Inventory=after});
         inventories[route.CharacterId]=after;
+        PublishResourceBonus(route.CharacterId,snapshot.ResourceBonus);
         loaded[route.MapId].Roster.SetMaximumHealth(route.Identity,snapshot.MaxHp);
         if(snapshot.Spirit is {} currentSp)spirits[route.CharacterId]=currentSp;
     }
@@ -752,10 +828,13 @@ public sealed class CatalogCombatWorld
             inventory=inventory?.ConsumeBagItem(slot,itemId);
             if(inventory is null)return Outcome.Invalid;
         }
-        int hpMax=checked(natural.MaxHp+effects.Hp+gear.GradeHp), spMax=checked(natural.MaxSp+effects.Sp+gear.GradeSp);
+        var bonus=CalculateResourceBonus(natural,gear,effects,state.ParameterLayers,true);
+        int hpMax=checked(natural.MaxHp+effects.Hp+gear.GradeHp+bonus.Hp),
+            spMax=checked(natural.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp);
         var nextSp=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
         save(CaptureSnapshot(route) with {FreeStats=next,Inventory=inventory,MaxHp=hpMax,
-            Hp=Math.Min(state.State.Hp,hpMax),Spirit=nextSp});
+            Hp=Math.Min(state.State.Hp,hpMax),Spirit=nextSp,ResourceBonus=bonus});
+        PublishResourceBonus(route.CharacterId,bonus);
         freeStats[route.CharacterId]=next;
         if(inventory is not null)inventories[route.CharacterId]=inventory;
         loaded[route.MapId].Roster.SetMaximumHealth(route.Identity,hpMax);
@@ -773,10 +852,12 @@ public sealed class CatalogCombatWorld
         if (stats is not null)
         {
             if (stats.Level != level) throw new InvalidDataException("Class parameter level mismatch");
-            loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, checked(stats.MaxHp+effects.Hp+gear.GradeHp));
+            var bonus=CalculateResourceBonus(stats,gear,effects,ResourceLayers(route.CharacterId),spirits.ContainsKey(route.CharacterId));
+            loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, checked(stats.MaxHp+effects.Hp+gear.GradeHp+bonus.Hp));
+            PublishResourceBonus(route.CharacterId,bonus);
             if (spirits.TryGetValue(route.CharacterId, out var spirit))
             {
-                int maximum=checked(stats.MaxSp+effects.Sp+gear.GradeSp);
+                int maximum=checked(stats.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp);
                 spirits[route.CharacterId] = new(Math.Min(spirit.Current, maximum), maximum);
             }
         }
@@ -800,6 +881,7 @@ public sealed class CatalogCombatWorld
             StoneCooldowns=stoneDeadlines.GetValueOrDefault(route.CharacterId).RelativeTo(NowTenths),
             Level = p.Level,
             FreeStats = p.FreeStats,
+            ResourceBonus=p.ResourceBonus,
             TbCurse=CaptureTbCurse(route.CharacterId,p.State.Hp>0),
             AbnormalStates=playerStates.TryGetValue(route.CharacterId,out var engine)?engine.Capture(NowTenths,RequireCursePolicies(),AbnormalStateSaveReason.Logoff,p.State.Hp>0):null,
             SkillCooldowns = CaptureSkillCooldowns(route.CharacterId),
@@ -817,6 +899,22 @@ public sealed class CatalogCombatWorld
         AbnormalStateEngine? restoredStates=null;
         var savedStates=snapshot.AbnormalStates??(snapshot.TbCurse is {} saved?new[]{new SavedAbnormalState(saved.StateId,saved.Strength,saved.ElapsedTicks,saved.RemainingTicks,0)}:Array.Empty<SavedAbnormalState>());
         if(savedStates.Count>0)restoredStates=AbnormalStateEngine.Restore(savedStates,NowTenths,curseCatalog??throw new InvalidDataException("Missing abnormal catalogue"),RequireCursePolicies(),snapshot.Hp>0);
+        // The save records live maxima plus their temporary contribution.
+        // On restore remove that contribution, then apply only the states
+        // actually retained by the native Logoff/Death policies.
+        var restoredBonus=CalculateResourceBonus(snapshot.CharacterId,snapshot.Level??1,
+            snapshot.Inventory,snapshot.FreeStats,restoredStates?.ParameterLayersAt(NowTenths)??default,snapshot.Spirit.HasValue);
+        if(snapshot.ResourceBonus!=restoredBonus)
+        {
+            int maximum=Math.Max(1,checked(snapshot.MaxHp-snapshot.ResourceBonus.Hp+restoredBonus.Hp));
+            var spirit=snapshot.Spirit;
+            if(spirit is {} sp)
+            {
+                int spMax=Math.Max(0,checked(sp.Maximum-snapshot.ResourceBonus.Sp+restoredBonus.Sp));
+                spirit=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
+            }
+            snapshot=snapshot with {Hp=Math.Min(snapshot.Hp,maximum),MaxHp=maximum,Spirit=spirit,ResourceBonus=restoredBonus};
+        }
         var identity = new TargetIdentity(handle, Interlocked.Increment(ref generation));
         var map = Prepare(snapshot.MapId, out bool exists);
         var state = new MapPlayerState(snapshot.Hp, snapshot.MaxHp,
@@ -836,6 +934,7 @@ public sealed class CatalogCombatWorld
             stoneDeadlines.Add(snapshot.CharacterId,new(snapshot.StoneCooldowns.Hp+NowTenths,snapshot.StoneCooldowns.Sp+NowTenths));
         if (snapshot.Level is byte level) levels.Add(snapshot.CharacterId, level);
         freeStats.Add(snapshot.CharacterId,snapshot.FreeStats);
+        PublishResourceBonus(snapshot.CharacterId,restoredBonus);
         if(restoredStates is not null&&restoredStates.At(NowTenths).Count>0)playerStates.Add(snapshot.CharacterId,restoredStates);
         if (snapshot.SkillCooldowns is { Count: > 0 } delays)
             skillCooldowns.Add(snapshot.CharacterId,delays.ToDictionary(k=>k.Key,k=>checked(k.Value+NowTenths)));
@@ -918,6 +1017,7 @@ public sealed class CatalogCombatWorld
         levels.Remove(route.CharacterId);
         freeStats.Remove(route.CharacterId);
         playerStates.Remove(route.CharacterId);
+        resourceBonuses.Remove(route.CharacterId);
         skillCooldowns.Remove(route.CharacterId);
         pendingMagic.Remove(route.CharacterId);
         lastMove.Remove(route.CharacterId);

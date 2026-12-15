@@ -521,6 +521,72 @@ try
         displayGear.ResourceMaximums(displayNatural,default,statLayers)==(580,380)&&
         displayGear.EffectiveClass(displayNatural,statLayers).Constitution==46,
         "native display uses engagement values and ordinary resource maxima count abnormal CON MEN only once");
+    // Edit copies of original state tables, never the source data. The
+    // native default actor applies 39/119 via ParameterEnchant, not a
+    // skill-ID/name whitelist. Exercise both Logoff policy outcomes.
+    var resourcePolicyTable=(await healParser.ReadAsync(Path.Combine(dataDirectory,"AbStateSaveTypeInfo.shn"))).Single();
+    foreach(bool retainResourceState in new[]{true,false})
+    {
+        var resourceMain=(await healParser.ReadAsync(Path.Combine(dataDirectory,"AbState.shn"))).Single();
+        var resourceSub=(await healParser.ReadAsync(Path.Combine(dataDirectory,"SubAbState.shn"))).Single();
+        var resourceMainRow=resourceMain.Rows.Single(row=>Equals(row["InxName"],playerSlow.Definition.Name));
+        var resourceSaveType=resourcePolicyTable.Rows.Select(row=>Convert.ToInt32(row["AbStateSaveType"]))
+            .First(id=>savePolicies.Find(id) is {} policy&&policy.Logoff==retainResourceState);
+        resourceMainRow["AbStateSaveType"]=resourceSaveType;
+        resourceMainRow["Duplicate"]=0;
+        var resourceRow=resourceSub.Rows.Single(row=>Equals(row["InxName"],playerSlow.SubState.Name)&&
+            Convert.ToUInt32(row["Strength"])==playerSlow.Strength);
+        resourceRow["Type"]=38;resourceRow["KeepTime"]=1000u;
+        foreach(string slot in new[]{"A","B","C","D"}){resourceRow["ActionIndex"+slot]=0;resourceRow["ActionArg"+slot]=0u;}
+        resourceRow["ActionIndexA"]=39;resourceRow["ActionArgA"]=300u;
+        resourceRow["ActionIndexB"]=119;resourceRow["ActionArgB"]=7u;
+        var resourceCatalog=AbnormalStateCatalog.FromTables(resourceMain,resourceSub);
+        var resourceEffect=AbnormalEffectProfile.Resolve(resourceCatalog,playerSlow.Definition.Name,playerSlow.Strength,1000,true)
+            ??throw new InvalidDataException("Missing native primary stat actor");
+        CatalogCombatWorld MakeResourceWorld()
+        {
+            var owner=new CatalogCombatWorld(CurseTestMap);
+            owner.ConfigureTbCurses(resourceCatalog,savePolicies);
+            owner.ConfigureResourceParameters((_,_)=>displayNatural);
+            owner.Register(901);return owner;
+        }
+        var resourceWorld=MakeResourceWorld();
+        var resourceStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"resource-state-"+retainResourceState));
+        var resourceSessions=new CombatCharacterSessions(resourceWorld,resourceStore);
+        if(resourceSessions.Create(1,901,new(5,0),500,level:20)!=Outcome.Ok)
+            throw new InvalidDataException("Resource fixture create");
+        resourceStore.Save(resourceStore.Load(1)! with {Hp=400,Spirit=new CharacterSpirit(200,300)});
+        if(resourceSessions.Connect(1,1)!=Outcome.Ok)throw new InvalidDataException("Resource fixture connect");
+        var resourceRoute=resourceWorld.RouteOf(1)!.Value;resourceWorld.Tick(0);
+        if(!resourceWorld.TryApplyPlayerState(resourceRoute,resourceEffect,resourceRoute.Identity,0))
+            throw new InvalidDataException("Resource fixture application");
+        var applied=resourceWorld.Capture(resourceRoute);
+        if(!resourceWorld.TryApplyPlayerState(resourceRoute,resourceEffect,resourceRoute.Identity,0))
+            throw new InvalidDataException("Resource fixture renewal");
+        var renewed=resourceWorld.Capture(resourceRoute);
+        if(resourceSessions.Disconnect(resourceRoute)!=Outcome.Ok)throw new InvalidDataException("Resource fixture disconnect");
+        var persisted=resourceStore.Load(1)!;
+        Check(applied.State.Hp==400&&applied.State.MaxHp==580&&applied.Spirit==new CharacterSpirit(200,380)&&
+            applied.ResourceBonus==new AbnormalResourceBonus(80,80)&&renewed.State==applied.State&&
+            renewed.Spirit==applied.Spirit&&persisted.ResourceBonus==applied.ResourceBonus&&
+            persisted.AbnormalStates?.Count==(retainResourceState?1:0),
+            "native primary buffs preserve current resources, renew without stacking and save temporary contribution "+retainResourceState);
+        // Model a checkpoint taken after recovery to the effective maxima.
+        resourceStore.Save(persisted with {Hp=580,Spirit=new CharacterSpirit(380,380)});
+        var restarted=MakeResourceWorld();
+        var restartedSessions=new CombatCharacterSessions(restarted,resourceStore);
+        if(restartedSessions.Connect(1,2)!=Outcome.Ok)throw new InvalidDataException("Resource fixture restore");
+        var restoredRoute=restarted.RouteOf(1)!.Value;
+        var restored=restarted.Capture(restoredRoute);
+        restarted.Tick(10);
+        var expired=restarted.Capture(restoredRoute);
+        Check(restored.State.MaxHp==(retainResourceState?580:500)&&restored.State.Hp==restored.State.MaxHp&&
+            restored.Spirit==new CharacterSpirit(retainResourceState?380:300,retainResourceState?380:300)&&
+            expired.State.MaxHp==500&&expired.State.Hp==500&&expired.Spirit==new CharacterSpirit(300,300)&&
+            expired.ResourceBonus==default&&expired.AbnormalStates!.Count==0&&
+            restartedSessions.Disconnect(restoredRoute)==Outcome.Ok&&resourceStore.Load(1)!.ResourceBonus==default,
+            "native primary buff restore obeys Logoff, expiry clamps resources and clears temporary contribution "+retainResourceState);
+    }
     var layerEngine=new AbnormalStateEngine();
     var layerFixture=playerSlow with {Definition=playerSlow.Definition with {Duplicate=0},
         SubState=playerSlow.SubState with {Actions=new AbnormalStateAction[]{new(39,200),new(119,7),default,default}}};
@@ -1536,7 +1602,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 328) throw new InvalidOperationException("Unexpected check count");
+    if (count != 332) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

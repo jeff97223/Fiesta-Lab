@@ -60,6 +60,11 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
                 30=>playerTarget&&(p.SubState.Type is 29 or 41 or 66)&&a.Argument<=int.MaxValue,
                 47=>playerTarget&&p.SubState.Type==29&&a.Argument<=1000,
                 82=>playerTarget&&(p.SubState.Type is 29 or 66)&&a.Argument<=int.MaxValue,
+                // Native parameter-only actor families (SubState enum).
+                // Other actor types can have independent behaviours and must
+                // not become executable merely because their actions fit.
+                1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 37 or 39 or 46 or 119
+                    =>playerTarget&&(p.SubState.Type is >=0 and <=15 or 38 or 56 or 111)&&a.Argument<=ushort.MaxValue,
                 73 or 86=>a.Argument<=int.MaxValue,
                 90=>playerTarget&&a.Argument<=int.MaxValue,
                 88=>a.Argument<=1000,

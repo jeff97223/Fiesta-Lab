@@ -28,6 +28,8 @@ public readonly record struct AbnormalParameterLayers(
     AbnormalParameterModifier Mr,AbnormalParameterModifier Th,
     AbnormalParameterModifier Tb)
 {
+    public bool ChangesResourceMaximums=>Constitution!=default||MentalPower!=default;
+
     public CombatAbnormalLayers ToCombatLayers()
     {
         static CombatAbnormalModifier M(AbnormalParameterModifier m)=>new(checked((int)m.Flat),checked((int)m.RateDelta));

@@ -79,6 +79,9 @@ public sealed class AccountCharacterRoster
         filename = Path.Combine(root, "character-roster-v1.json");
         entries = Read().ToImmutableList();
         if(experience is not null)world.ConfigurePeriodicRewardProgression(AdvancePeriodicReward);
+        if(classStats is not null)world.ConfigureResourceParameters((id,level)=>
+            entries.SingleOrDefault(c=>c.CharacterId==id)?.Appearance is {} appearance
+                ?classStats.Find(appearance.Class,level):null,parameterItems,freeStatCatalog);
     }
 
     private static bool Valid(OwnedCharacter? entry) =>
@@ -681,7 +684,7 @@ public sealed class AccountCharacterRoster
         // using the same class/free-stat/grade layers; no refill on migration.
         CombatCharacterSnapshot Normalize(CombatCharacterSnapshot snapshot)
         {
-            if(parameterItems?.GradeOptions is null||snapshot.Inventory is null||
+            if(snapshot.ResourceBonus!=default||parameterItems?.GradeOptions is null||snapshot.Inventory is null||
                 snapshot.Spirit is not {} spirit||entry.Appearance is not {} appearance||
                 snapshot.Level is not byte level||classStats?.Find(appearance.Class,level) is not {} natural)
                 return snapshot;

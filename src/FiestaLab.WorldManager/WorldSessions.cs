@@ -86,6 +86,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private readonly HashSet<int> movingMobs = new();
         private readonly Dictionary<int, byte> mobSwingIndices = new();
         private ushort playerHpOrder;
+        private AbnormalResourceBonus projectedResourceBonus;
         private bool deathMenuSent;
         private readonly ZoneOwnedCurseProjection curseProjection=new();
         private ZonePlayerSightProjection playerSightProjection=new();
@@ -437,6 +438,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 refresh = initialRefresh;
             }
             catch (InvalidDataException) { return false; }
+            projectedResourceBonus=state.Value.ResourceBonus;
             loadCompleted = true;
             return true;
         }
@@ -448,13 +450,22 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 owner.Roster.CaptureOwned(AccountId,WorldNumber,route) is not {} state)
                 return Array.Empty<FiestaPacket>();
             var packets=state.AbnormalStates is {} states?curseProjection.SyncStates(route,states,state.StateClock,initial):curseProjection.Sync(route,state.TbCurse,state.TbCurseRemainingTicks,initial);
+            bool resourceChanged=state.ResourceBonus!=projectedResourceBonus;
+            projectedResourceBonus=state.ResourceBonus;
             if(initial || packets.Count==0) return packets;
             var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)
                 ?? throw new InvalidDataException("Missing authoritative curse parameters");
             if(parameters.EquipmentParameters is null || parameters.ClassStats is null)
                 throw new InvalidDataException("Missing equipment or class data for curse projection");
             var character=ListCharacters().Single(c=>c.CharacterId==route.CharacterId);
-            return packets.Append(ZoneMapLoadCodec.EncodeParameterRefresh(character,parameters)).ToArray();
+            var result=packets.Append(ZoneMapLoadCodec.EncodeParameterRefresh(character,parameters)).ToList();
+            if(resourceChanged)
+            {
+                playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                result.Add(ZoneMobMotionCodec.Health(parameters.State.Hp,playerHpOrder));
+                if(parameters.Spirit is {} sp)result.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)sp.Current));
+            }
+            return result.AsReadOnly();
         }
 
         // Serial owner only. Only completed, same-world/map sessions within the
@@ -1894,6 +1905,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             movingMobs.Clear();
             mobSwingIndices.Clear();
             playerHpOrder=0;
+            projectedResourceBonus=default;
             deathMenuSent=false;
             lastMobFrame=-1;
             loadSent = false;

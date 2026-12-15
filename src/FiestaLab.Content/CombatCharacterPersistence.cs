@@ -5,6 +5,10 @@ using FiestaLab.Core;
 
 namespace FiestaLab.Content;
 
+// Temporary contribution already included in the live/saved maxima.
+// Persist separately so filtered states cannot permanently increase them.
+public readonly record struct AbnormalResourceBonus(int Hp,int Sp);
+
 // Combat schema deliberately separate from the original Cell-world schema.
 public sealed record CombatCharacterSnapshot
 {
@@ -41,6 +45,8 @@ public sealed record CombatCharacterSnapshot
     public SavedTbCurse? TbCurse { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<SavedAbnormalState>? AbnormalStates {get;init;}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public AbnormalResourceBonus ResourceBonus {get;init;}
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -56,6 +62,8 @@ public sealed record CombatCharacterSnapshot
             curse.RemainingTicks<=0 || curse.RemainingTicks>42_949_680-curse.ElapsedTicks))
             throw new InvalidDataException("Invalid persisted curse");
         if(AbnormalStates is {} states&&(states.Count>792||states.Any(s=>!s.IsValid)||states.Select(s=>s.StateId).Distinct().Count()!=states.Count))throw new InvalidDataException("Invalid persisted abnormal states");
+        if(ResourceBonus.Hp<0||ResourceBonus.Hp>=MaxHp||ResourceBonus.Sp<0||
+            ResourceBonus.Sp>(Spirit?.Maximum??0))throw new InvalidDataException("Invalid persisted resource bonus");
         Inventory?.Validate();
         if(Money is <0) throw new InvalidDataException("Invalid persisted money");
         if(SoulStones is {IsValid:false} || !StoneCooldowns.IsValidRemaining)

@@ -1024,15 +1024,29 @@ try
     var deltaBody=fullRefresh[0].Payload.ToArray();
     var delta=Enumerable.Range(0,deltaBody[0]).ToDictionary(i=>deltaBody[1+5*i],
         i=>System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(deltaBody.AsSpan(2+5*i)));
+    // 1802/240C carry the Total cluster. NotifyParameterChange computes
+    // ROE display values for 1035, then restores the cluster (Zone.c 210572).
+    var displayClass=parameterFixture.ClassStats!;
+    var displayFree=parameterFixture.FreeEffects;
+    int[] rawGearTotals=[11,19,23,29,Math.Max(1,displayClass.Dexterity+31)+displayFree.Evasion,37,41,43,47,53];
+    int[] expectedDisplay=[Math.Max(1,displayClass.Strength)+11+displayFree.Wc,
+        Math.Max(1,displayClass.Strength)+19+displayFree.Wc,
+        Math.Max(1,displayClass.Constitution)+23+displayFree.Ac,
+        Math.Max(1,displayClass.Dexterity)+29+displayFree.Aim,
+        Math.Max(1,displayClass.Dexterity+31)+displayFree.Evasion,
+        Math.Max(1,displayClass.Intelligence)+37+displayFree.Ma,
+        Math.Max(1,displayClass.Intelligence)+41+displayFree.Ma,
+        Math.Max(1,displayClass.MentalPower)+43+displayFree.Mr,47,53];
     Check(delta.Count==28 && !delta.ContainsKey(4) &&
-        new byte[]{0,1,2,3,5,6,7,8,9,10,11,12,13,14,15}.All(flag=>
+        new byte[]{0,1,2,3,5}.All(flag=>
             delta[flag]==System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(levelWithGear.Payload.Span.Slice(23+8*flag,4))) &&
-        delta[6]==11 && delta[7]==19 && delta[8]==23 && delta[9]==29 && delta[10]==(uint)(Math.Max(1,parameterFixture.ClassStats!.Dexterity+31)+parameterFixture.FreeEffects.Evasion) &&
-        delta[11]==37 && delta[12]==41 && delta[13]==43 && delta[14]==47 && delta[15]==53 &&
+        Enumerable.Range(6,10).All(flag=>
+            BinaryPrimitives.ReadUInt32LittleEndian(levelWithGear.Payload.Span.Slice(23+8*flag,4))==(uint)rawGearTotals[flag-6]&&
+            delta[(byte)flag]==(uint)expectedDisplay[flag-6]) &&
         delta[0x10]==74 && delta[0x11]==20 &&
         System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(fullRefresh[1].Payload.Span)==52 &&
         System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(fullRefresh[2].Payload.Span)==3,
-        "parameter refresh matches level-up totals, includes magical ratings, and keeps current and maximum resources distinct");
+        "parameter refresh uses native engagement accessors while level-up retains cluster totals and separate current/max resources");
     // Gameplay projection regression: the class data is authoritative and editable.
     // These checks exercise an offline earned-level fixture, not Zone admission.
     var expectedLevelStats=classCatalog.Find(1,2)!;

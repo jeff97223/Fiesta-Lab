@@ -436,3 +436,5 @@ P1-25d.2 pass native abnormal layers into engagement rules and revalidate Window
 P1-25d.2b fix duplicate local in Host test and rerun full checks
 
 P1-25d.3 native displayed engagement stats and resource formula
+
+P1-25d.4 reconcile temporary resource maxima through state lifecycle and persistence; check native parameter projection

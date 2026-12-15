@@ -228,8 +228,15 @@ public static class ZoneMapLoadCodec
                 Add(2,old.Dexterity,next.Dexterity);Add(3,old.Intelligence,next.Intelligence);
                 Add(5,old.MentalPower,next.MentalPower);
             }
-            Add(0x10,current.State.MaxHp,checked(current.State.MaxHp+after.GradeHp-before.GradeHp));
-            if(current.Spirit is {} sp)Add(0x11,sp.Maximum,checked(sp.Maximum+after.GradeSp-before.GradeSp));
+            int hpDelta=after.GradeHp-before.GradeHp,spDelta=after.GradeSp-before.GradeSp;
+            if(current.ClassStats is {} basis&&current.ParameterLayers.ChangesResourceMaximums)
+            {
+                var oldMax=before.ResourceMaximums(basis,current.FreeEffects,current.ParameterLayers);
+                var nextMax=after.ResourceMaximums(basis,current.FreeEffects,current.ParameterLayers);
+                hpDelta=nextMax.Hp-oldMax.Hp;spDelta=nextMax.Sp-oldMax.Sp;
+            }
+            Add(0x10,current.State.MaxHp,checked(current.State.MaxHp+hpDelta));
+            if(current.Spirit is {} sp)Add(0x11,sp.Maximum,checked(sp.Maximum+spDelta));
         }
         int[] oldValues=[before.WcMin,before.WcMax,before.Ac,before.TotalAim,before.Evasion,
             before.MaMin,before.MaMax,before.Mr,before.MagicAim,before.MagicEvasion];
