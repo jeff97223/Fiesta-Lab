@@ -402,3 +402,5 @@ P1-23 | full | 2026-12-14 | generic SHN skill and abnormal effect capabilities, 
 P1-23 | full | 2026-12-14 | generic status projection assertion correction
 
 P1-23 | full | 2026-12-14 | shared player curse registry, actual Bone Slicer timing and native stack checks
+
+P1-23 | full | 2026-12-14 | shared abnormal deadline preflight before state mutation

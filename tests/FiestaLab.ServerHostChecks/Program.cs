@@ -166,6 +166,7 @@ try
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
     Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    // Regress the native lot layouts as well as the shared player-state clock.
     var hostLotCatalog=rt.Data.InventoryItems??throw new InvalidDataException("Missing native item catalogue");
     var hostLotRows=Enumerable.Range(0,ushort.MaxValue).Select(i=>hostLotCatalog.Find((ushort)i))
         .OfType<InventoryItemDefinition>().Where(d=>PlainMerchantItem.IsStack(d)&&d.ItemClass is not (0 or 14)&&d.MaxLot>=3)

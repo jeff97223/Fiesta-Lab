@@ -91,6 +91,8 @@ public sealed class FlatTbCurseState
         // Resistance is a separate draw after a successful proc. The
         // ordinary mob SwingDamage path deliberately supplies no gate.
         bool resisted=proc&&(resist?.Invoke()??false);
+        // Preflight the deadline before advancing/expiring the existing state.
+        if(proc&&!resisted)_=checked(now+profile.NeutralDurationTicks);
         var expired=Advance(now);
         if(!proc) return new(TbCurseApplyKind.NoProc,expired,Active);
         if(resisted)return new(TbCurseApplyKind.Resisted,expired,Active);

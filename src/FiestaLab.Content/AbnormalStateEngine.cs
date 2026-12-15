@@ -79,6 +79,7 @@ public sealed class AbnormalStateEngine
     public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null)
     {
         if(now<0||now<lastTick)throw new ArgumentException("Nonmonotonic abnormal state clock");
+        int? replacedIndex=null;
         var previous=active.GetValueOrDefault(profile.StateIndex);
         if(previous is not null&&now<previous.State.ExpiresAt)
         {
@@ -101,14 +102,16 @@ public sealed class AbnormalStateEngine
                 if(old.SubState.Type!=profile.SubState.Type||old.SubState.SubType!=profile.SubState.SubType)continue;
                 int relation=Compare(old.SubState.Actions,profile.SubState.Actions);
                 if(relation<0)return false;
-                if(relation>0){active.Remove(old.StateIndex);break;}
+                if(relation>0){replacedIndex=old.StateIndex;break;}
                 break;
             }
         }
         uint duration=checked(profile.KeepTimeMs+(profile.Definition.KeepTimePower!=0?extraKeepTimeMs:0));
         long ticks=durationOverrideTenths??AbnormalEffectProfile.Duration(duration);
         if(ticks<=0)throw new ArgumentOutOfRangeException(nameof(durationOverrideTenths));
-        active[profile.StateIndex]=new(new(profile,caster,now,checked(now+ticks)),now);
+        long expires=checked(now+ticks);
+        if(replacedIndex is int index)active.Remove(index);
+        active[profile.StateIndex]=new(new(profile,caster,now,expires),now);
         return true;
     }
 
