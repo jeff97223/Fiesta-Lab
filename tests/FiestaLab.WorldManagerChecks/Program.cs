@@ -1827,8 +1827,10 @@ try
         "distinct native periodic states coexist and spend SP only on direct casts");
     var bothSight=ZoneSightCodec.EncodeMobs(new[]{bothDots},bleedRoute.Identity.Handle,_=>(ushort)812);
     Check(bothSight.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C09,0x2427,0x1C18,0x2427,0x1C18})&&
-        BinaryPrimitives.ReadInt32LittleEndian(bothSight[1].Payload.Span[2..])==55&&
-        BinaryPrimitives.ReadInt32LittleEndian(bothSight[3].Payload.Span[2..])==51,
+        BinaryPrimitives.ReadInt32LittleEndian(bothSight[1].Payload.Span[2..])==51&&
+        BinaryPrimitives.ReadInt32LittleEndian(bothSight[2].Payload.Span[2..])==51&&
+        BinaryPrimitives.ReadInt32LittleEndian(bothSight[3].Payload.Span[2..])==55&&
+        BinaryPrimitives.ReadInt32LittleEndian(bothSight[4].Payload.Span[2..])==55,
         "new viewer receives both independent status indexes");
     var bothFrame=bleedWorld.Tick(310).Single();
     Check(bothFrame.PeriodicHits.Select(p=>p.StateIndex).SequenceEqual(new[]{51,55})&&

@@ -45,7 +45,7 @@
 
 - P1-22d : préparation Bone Slicer, ordonnanceur à cadence modifiable pour les nouveaux swings, impacts engagés et échéance de lancement conservés. File ordonnée par échéance puis ordre de lancement, borne 64 avec report du lancement au lieu de dépasser la capacité. Taux natif SeverBone +300/+350 sur 1000. API map hors tick, aucun producteur actif ni changement de cadence en jeu à ce lot. 38 MobStrike / 20 MobTiming confirmés ([CI 49422559111](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49422559111)). Raccordement état, skill et animation à poursuivre.
 
-- P1-23 — décision officielle : registre générique des états, catalogue par capacité, quantités natives. Premier raccordement sur monstres, projection générique et lecture DemandType. Migration de la persistance des états joueur, empowerment complet et validation réelle restent ouverts. CI-full et Windows demandés ; couverture exacte à lire dans les logs.
+- P1-23 — décision officielle : registre générique des états, catalogue par capacité, quantités natives. Premier raccordement sur monstres, projection générique et lecture DemandType. Migration de la persistance des états joueur, empowerment complet et validation réelle restent ouverts. CI-full et Windows demandés ; première lecture World : 418/2791 compétences, échec d'une assertion historique d'ordre des paquets DOT, corrigée pour vérifier les deux paires Set/Brief. Relance demandée.
 
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.
