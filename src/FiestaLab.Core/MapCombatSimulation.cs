@@ -36,6 +36,9 @@ public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Own
 public enum SkillStatusOutcome { None=0, Applied=1, Resisted=2 }
 public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth Health, bool Killed)
 {
+    public TargetIdentity? SupportTarget {get;init;}
+    public bool IsHealing {get;init;}
+    public int RecoveredHp {get;init;}
     public int ExperienceAwarded { get; init; }
     public long? DropId { get; init; }
     public bool Missed { get; init; }
@@ -228,6 +231,40 @@ public sealed class MapCombatSimulation
 
     // Same map-owned hit/reward path for an immediate skill; the caller owns its SP and per-skill/group cooldown.
     // A null damage result means the trusted skill resolver lacks required data; zero is a resolved miss.
+    // Same serial map/attack clock as offensive skills. The target identity
+    // includes its incarnation; a disconnected or recycled handle is invalid.
+    public Outcome CheckPlayerSupport(TargetIdentity caster,TargetIdentity target,int now,int range,bool checkCooldown)
+    {
+        OutsideTick();
+        if(now<0||now<lastTick||now<lastEvent||range is <0 or >1_000_000)return Outcome.Invalid;
+        if(Roster.Find(caster) is not {} a||Roster.Find(target) is not {} b||
+            !a.Alive||!a.Eligible||!b.Alive||!b.Eligible)return Outcome.Missing;
+        long dx=(long)a.X-b.X,dy=(long)a.Y-b.Y;
+        if(dx*dx+dy*dy>(long)range*range)return Outcome.OutOfRange;
+        if(checkCooldown&&now<Roster.NextAttack(caster))return Outcome.Cooldown;
+        return caster==target||visible(MapId,new(a.X,a.Y),new(b.X,b.Y))?Outcome.Ok:Outcome.Blocked;
+    }
+
+    public Outcome ReservePlayerSupport(TargetIdentity caster,TargetIdentity target,int now,int range,int swing)
+    {
+        var result=CheckPlayerSupport(caster,target,now,range,true);
+        if(result!=Outcome.Ok)return result;
+        if(swing<=0)return Outcome.Invalid;
+        Roster.SetNextAttack(caster,(long)now+swing);lastEvent=now;
+        return Outcome.Ok;
+    }
+
+    public int HealLivingPlayer(TargetIdentity target,int amount)
+    {
+        OutsideTick();
+        if(amount<0||Roster.Find(target) is not {} p||!p.Alive||!p.Eligible)
+            throw new InvalidOperationException("Invalid living heal target");
+        var state=Roster.Capture(target);
+        int healed=Math.Min(amount,state.MaxHp-state.Hp);
+        if(healed>0)Roster.RestoreLivingHealth(target,state.Hp+healed);
+        return healed;
+    }
+
     public Outcome CheckPlayerSkill(TargetIdentity attacker, int mobId, int nowTenths,
         PlayerAttackRules rules)
     {

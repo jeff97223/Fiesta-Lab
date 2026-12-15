@@ -168,6 +168,10 @@ try
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
     Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    Check(genericSkills.Definitions.Any(s=>s.IsSupport&&s.HealAmount>0)&&
+        genericSkills.Definitions.Where(s=>s.IsSupport).All(s=>s.HealAmount>0||s.Effects.Count>0)&&
+        genericSkills.Definitions.Where(s=>s.IsSupport).SelectMany(s=>s.Effects).All(e=>e.IsBeneficial),
+        "native support catalogue opens only executable positive healing and state capabilities");
     // Native SHN array positions (including unnamed continuation columns).
     Check(genericSkills.Find(20)?.Empowerment.KeepTime.SequenceEqual(new[]{5000,6000,7000,8000,10000})==true&&
         genericSkills.Find(40)?.Empowerment.Damage.SequenceEqual(new[]{3,4,5,6,8})==true&&
@@ -1603,7 +1607,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 332) throw new InvalidOperationException("Unexpected check count");
+    if (count != 333) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

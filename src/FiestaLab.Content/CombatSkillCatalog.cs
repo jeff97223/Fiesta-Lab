@@ -5,8 +5,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FiestaLab.Content;
 
-// Executable P1 family: simple single-enemy strikes (magical and reviewed physical).
+// Executable P1 capabilities: single-enemy strikes and single living friendly targets.
 // Unsupported effects are not reinterpreted as damage. All numeric gameplay values come from files.
+public enum SkillTargetKind { Enemy=0, Me=1, Party=2, Friend=3, Spot=4 }
+
 public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLevel, int UseClass,
     int Sp, int Range, int CooldownMs, int CooldownGroup, int GroupCooldownMs,
     int Minimum, int Maximum, int MinimumRate, int MaximumRate,
@@ -15,6 +17,12 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public int CastTimeMs { get; init; }
     public bool IsMovingSkill { get; init; }
     public bool IsPhysical { get; init; }
+    public SkillTargetKind FirstTarget {get;init;}
+    public SkillTargetKind LastTarget {get;init;}
+    public int HealAmount {get;init;}
+    public bool IsSupport=>FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party or SkillTargetKind.Friend;
+    // Without a party registry the native ungrouped Party scanner selects only self.
+    public bool AllowsSupportTarget(bool self)=>IsSupport&&(self||FirstTarget==SkillTargetKind.Friend&&LastTarget==SkillTargetKind.Friend);
     public string PrerequisiteName { get; init; } = "-";
     public IReadOnlyList<AbnormalEffectProfile> Effects {get;init;}=Array.Empty<AbnormalEffectProfile>();
     public int WeaponDemand {get;init;}=2;
@@ -161,7 +169,21 @@ public sealed class CombatSkillCatalog
             if (name != S(s, "InxName") || name != S(v, "InxName")) continue;
             bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0;
             bool magical=N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
-            if(!physical&&!magical)continue;
+            int first=N(a,"First"),last=N(a,"Last"),effectType=N(a,"EffectType");
+            bool support=first is >=1 and <=3&&last is >=1 and <=3&&effectType is 5 or 11;
+            if(!physical&&!magical&&!support)continue;
+            if(support&&(physical||magical))continue;
+            int heal=0;
+            foreach(string k in new[]{"A","B","C","D","E"})
+            {
+                int special=N(a,"SpecialIndex"+k);
+                if(special==0)continue;
+                if(!support||effectType!=5||special!=1||heal!=0||
+                    !a.ContainsKey("SpecialValue"+k)){heal=-1;break;}
+                heal=N(a,"SpecialValue"+k);
+                if(heal<=0){heal=-1;break;}
+            }
+            if(heal<0||support&&effectType==5&&heal<=0)continue;
             var effects=new List<AbnormalEffectProfile>();
             bool unsupported=false;
             foreach(string slot in new[]{"A","B","C","D"})
@@ -170,13 +192,14 @@ public sealed class CombatSkillCatalog
                 if(stateName is "-" or "")continue;
                 int strength=N(a,"StaStrength"+slot);
                 var effect=abnormalStates is null||strength<1?null:
-                    AbnormalEffectProfile.Resolve(abnormalStates,stateName,(uint)strength,N(a,"StaSucRate"+slot));
-                if(effect is null){unsupported=true;break;}
+                    AbnormalEffectProfile.Resolve(abnormalStates,stateName,(uint)strength,N(a,"StaSucRate"+slot),support);
+                if(effect is null||support&&!effect.IsBeneficial){unsupported=true;break;}
                 effects.Add(effect);
             }
             if(unsupported)continue;
-            // Do not turn heals, buffs, item skills or field/area casts into a single-target strike.
-            if (N(a,"First") != 0 || N(a,"Last") != 0 ||
+            // A supported heal or buff is not a zero-damage offensive strike.
+            if (support&&heal==0&&effects.Count==0)continue;
+            if ((!support&&(first!=0||last!=0)) ||
                 N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
                 N(a,"Range") < 0 || N(a,"DemandType") is <0 or >14 ||
                 (a.ContainsKey("SkillTargetState")&&N(a,"SkillTargetState")!=0) ||
@@ -185,21 +208,22 @@ public sealed class CombatSkillCatalog
                 N(a,"DemandSoul") != 0 || N(a,"HitID") != 0 ||
                 (magical && (N(a,"MinWC") != 0 || N(a,"MaxWC") != 0 || N(a,"MinWCRate") != 0 || N(a,"MaxWCRate") != 0)) ||
                 (physical && (N(a,"MinMA") != 0 || N(a,"MaxMA") != 0 || N(a,"MinMARate") != 0 || N(a,"MaxMARate") != 0)) ||
-                new[]{"A","B","C","D","E"}.Any(k => N(a,"SpecialIndex"+k) != 0)) continue;
+                (support&&new[]{"MinWC","MaxWC","MinWCRate","MaxWCRate","MinMA","MaxMA","MinMARate","MaxMARate"}.Any(k=>N(a,k)!=0))) continue;
             string power=physical?"WC":"MA";
             int demand = N(v,"uiDemandLv"), min = N(a,"Min"+power), max = N(a,"Max"+power);
             int minRate = N(a,"Min"+power+"Rate"), maxRate = N(a,"Max"+power+"Rate");
             if (demand <= 0 || min < 0 || max < min || minRate < 0 || maxRate < 0 ||
-                (max == 0 && maxRate == 0)) continue;
+                (!support&&max == 0 && maxRate == 0)) continue;
             var skill = new InstantMagicSkill((ushort)id,name,demand,N(a,"UseClass"),N(a,"SP"),N(a,"Range"),
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
-                N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
+                support?0:N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
+                    FirstTarget=(SkillTargetKind)first,LastTarget=(SkillTargetKind)last,HealAmount=heal,
                     PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),
                     WeaponDemand=N(a,"DemandType"),Empowerment=Empower(a) };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
-                skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)
+                skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs < (support?0:1) || skill.HitTimeMs < 0)
                 throw new InvalidDataException("Invalid simple combat skill: " + name);
             definitions.Add(skill.Id, skill);
         }

@@ -27,7 +27,8 @@ public sealed record SkillEmpowermentProfile(IReadOnlyList<int> Limits,
         // Native nT0 damage is a flat addition to both damage endpoints.
         // nT1 is subtracted from SP; nT2 adds milliseconds to state duration;
         // nT3 reduces both individual and group cooldowns.
-        return basis with {Minimum=checked(basis.Minimum+damage),Maximum=checked(basis.Maximum+damage),
+        return basis with {Minimum=basis.IsSupport?0:checked(basis.Minimum+damage),Maximum=basis.IsSupport?0:checked(basis.Maximum+damage),
+            HealAmount=basis.HealAmount>0?Math.Max(1,checked(basis.HealAmount+damage)):0,
             Sp=Math.Max(0,basis.Sp-sp),CooldownMs=Math.Max(0,basis.CooldownMs-cool),
             GroupCooldownMs=Math.Max(0,basis.GroupCooldownMs-cool),EmpoweredKeepTimeMs=(uint)keep};
     }

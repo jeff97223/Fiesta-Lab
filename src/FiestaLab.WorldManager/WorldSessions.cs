@@ -61,7 +61,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             if(selected is not {} route||route.MapId!=source.MapId)return false;
             var body=packet.Payload.Span;
-            bool Known(ushort handle)=>handle==source.Identity.Handle||
+            bool Known(ushort handle)=>handle==source.Identity.Handle||handle==route.Identity.Handle||
+                owner.active.Values.Any(p=>p.selected is {} peer&&peer.MapId==route.MapId&&
+                    peer.Identity.Handle==handle&&p.IsZoneLoaded&&playerSightProjection.HasPeer(peer))||
                 (owner.HandlesFor(route.MapId).ResolveMob(handle) is int id&&advertisedMobs.ContainsKey(id));
             return packet.Opcode switch
             {
@@ -73,6 +75,22 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 0x2025=>body.Length==2&&BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
                 _=>false
             };
+        }
+        internal IReadOnlyList<FiestaPacket> ProjectPeerCombat(CombatRoute source,IReadOnlyList<FiestaPacket> packets)
+        {
+            var result=new List<FiestaPacket>();
+            foreach(var packet in packets)
+            {
+                if(!CanObserveCombatPacket(source,packet))continue;
+                result.Add(packet);
+                var b=packet.Payload.Span;
+                // Only the healed player gets the private HP confirmation.
+                if(packet.Opcode==0x2452&&b.Length==19&&b[4]==1&&
+                    BinaryPrimitives.ReadUInt16LittleEndian(b[5..])==Handle&&(b[7]&0x10)!=0)
+                    result.Add(ZoneMobMotionCodec.Health(checked((int)BinaryPrimitives.ReadUInt32LittleEndian(b[13..])),
+                        BinaryPrimitives.ReadUInt16LittleEndian(b[17..])));
+            }
+            return result.AsReadOnly();
         }
         private CombatRoute? preparedLoad;
         private bool loadSent, loadCompleted;
@@ -1790,14 +1808,24 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 reply=new[]{ZoneMagicSkillCodec.EncodeCastFailure(0xFC8)};
                 return true;
             }
-            if (ResolveVisibleMob(request.TargetHandle, radius) is not int mobId)
+            int mobId=0;CombatRoute? supportTarget=null;
+            if(owner.Roster.IsSupportSkill(request.SkillId))
             {
-                reply = Array.AsReadOnly(new[] { ZoneMagicSkillCodec.EncodeCastFailure(0xFCB) });
-                return true;
+                if(request.TargetHandle==Handle)supportTarget=route;
+                else
+                {
+                    var peer=owner.active.Values.SingleOrDefault(p=>p.WorldNumber==WorldNumber&&p.IsZoneLoaded&&
+                        p.selected is {} target&&target.MapId==route.MapId&&target.Identity.Handle==request.TargetHandle);
+                    if(peer?.selected is {} target&&CanObservePeer(target,radius)&&peer.CanObservePeer(route,radius))
+                        supportTarget=target;
+                }
+                if(supportTarget is null){reply=new[]{ZoneMagicSkillCodec.EncodeCastFailure(0xFCB)};return true;}
             }
+            else if(ResolveVisibleMob(request.TargetHandle,radius) is int visibleMob)mobId=visibleMob;
+            else {reply=new[]{ZoneMagicSkillCodec.EncodeCastFailure(0xFCB)};return true;}
             var before = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             var result = owner.Roster.CastOwnedSkill(AccountId, WorldNumber, route,
-                request.SkillId, mobId, nowTenths,moving);
+                request.SkillId, mobId, nowTenths,moving,supportTarget,radius);
             if(result.Outcome==Outcome.Ok && result.Hit is null)
             {
                 pendingSkillRequest=request;
@@ -1884,9 +1912,21 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                         packets.Add(new FiestaPacket(0x105B,new[]{remain}));
                 }
             }
-            // Blast was sent at launch, before this authoritative damage result.
-            packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,
-                skillSequence, hit.HpOrder, hit));
+            // Allocate player HP order from the recipient session, not
+            // from the caster or each observer. Public and owner share it.
+            if(hit.SupportTarget is {} target)
+            {
+                var recipient=owner.active.Values.SingleOrDefault(p=>p.IsZoneLoaded&&p.WorldNumber==WorldNumber&&
+                    p.selected is {} active&&active.MapId==route.MapId&&active.Identity==target)
+                    ??throw new InvalidOperationException("Missing support recipient session");
+                recipient.playerHpOrder=recipient.playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(recipient.playerHpOrder+1);
+                hit=hit with {HpOrder=recipient.playerHpOrder};
+                packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle,request,skillSequence,hit.HpOrder,hit));
+                if(ReferenceEquals(recipient,this)&&hit.IsHealing)
+                    packets.Add(ZoneMobMotionCodec.Health(hit.Health.Hp,hit.HpOrder));
+            }
+            else
+                packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,skillSequence, hit.HpOrder, hit));
             // Zone.c really-dead mob broadcast (0x244A) applies to skill kills too.
             if(hit.Killed) packets.Add(ZoneNormalAttackCodec.EncodeDeath(Handle,request.TargetHandle));
             return packets.AsReadOnly();

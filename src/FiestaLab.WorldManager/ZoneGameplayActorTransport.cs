@@ -95,7 +95,7 @@ public static partial class ZoneGameplayTransport
             try
             {
                 if(session.CurrentMapId==source.MapId&&source.Identity.Handle!=session.Handle&&session.CanObservePeer(source,sightRadius))
-                    Queue(replies.Where(p=>session.CanObserveCombatPacket(source,p)));
+                    Queue(session.ProjectPeerCombat(source,replies));
             }
             catch(Exception e) when(e is not OutOfMemoryException)
             {packetDiagnostic?.Invoke("MapGameplay: peer projection failure="+e.GetType().Name);lifetime.Cancel();}

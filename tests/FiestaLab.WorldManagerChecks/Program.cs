@@ -1119,6 +1119,56 @@ try
     var bothFlags=ZoneMagicSkillCodec.EncodeDamageNa2016(1,new(6000,2),3,4,
         new PlayerHitResult(1,new MapMobHealth(9,10),false){SkillStatus=SkillStatusOutcome.Applied|SkillStatusOutcome.Resisted});
     Check(bothFlags.Payload.Span[7]==0x61,"native damage packet retains simultaneous enchant and resistance bits");
+    var directHealWire=ZoneMagicSkillCodec.EncodeDamageNa2016(1,new ZoneObjectSkillRequest(1,2),3,4,
+        new PlayerHitResult(0,new MapMobHealth(100,100),false){SupportTarget=new TargetIdentity(2,1),IsHealing=true,RecoveredHp=17,SkillStatus=SkillStatusOutcome.Applied});
+    Check(directHealWire.Payload.Length==19&&directHealWire.Payload.Span[7]==0x30&&
+        BinaryPrimitives.ReadUInt32LittleEndian(directHealWire.Payload.Span[9..])==17&&
+        BinaryPrimitives.ReadUInt32LittleEndian(directHealWire.Payload.Span[13..])==100&&
+        BinaryPrimitives.ReadUInt16LittleEndian(directHealWire.Payload.Span[17..])==4,
+        "native direct heal 2452 carries actual restored HP, heal/enchant bits and recipient order");
+    var clericKit=starterCatalog.Find(6)??throw new InvalidDataException("Missing original cleric kit");
+    var supportSkills=combatSkillCatalog.Definitions.Where(s=>s.IsSupport&&combatSkillCatalog.CanUse(s,6,s.DemandLevel)&&
+        s.DemandLevel<=125&&combatSkillCatalog.CanUseWeapon(s,clericKit.WeaponId)).ToArray();
+    var directHeal=supportSkills.FirstOrDefault(s=>s.HealAmount>0&&s.AllowsSupportTarget(false)&&s.Effects.Count==0)
+        ??throw new InvalidDataException("Missing original simple friendly healing skill");
+    var supportMap=new CatalogCombatWorld(id=>new CatalogCombatMap(id,64,mobs,weapons,new ToggleNavigation(),(_,_,_)=>true,
+        _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(1,1,1,2),_=>new PhysicalDefenseProfile(1,2,2),
+        (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),0,mobSkillStatusRoll:()=>0,allowFriendlyPeers:true));
+    supportMap.Register(1);
+    supportMap.ConfigureTbCurses(iceStates,await AbnormalStateSavePolicies.LoadAsync(fixtureDirectory));
+    var supportRoot=Path.Combine(root,"direct-heal-owned");
+    var supportStore=new JsonCombatCharacterStore(supportRoot);
+    var supportRoster=new AccountCharacterRoster(supportRoot,supportMap,supportStore,xpBands,classStats:classCatalog,
+        combatSkills:combatSkillCatalog,parameterItems:itemCatalog);
+    var supportStats=classCatalog.Find(6,directHeal.DemandLevel)??throw new InvalidDataException("Missing original cleric level");
+    var supportTargetStats=classCatalog.Find(1,1)!;
+    if(supportRoster.Create(9031,1,0,9031,"HealCleric",1,new(10,0),supportStats.MaxHp,basicAppearance with {Class=6},clericKit)!=Outcome.Ok||
+        supportRoster.Create(9032,1,0,9032,"HealTarget",1,new(10,0),supportTargetStats.MaxHp,basicAppearance,fighterKit)!=Outcome.Ok)
+        throw new InvalidDataException("Missing support fixture characters");
+    var savedCleric=supportStore.Load(9031)!;
+    // Explicit test-only learned skill and wounded recipient; acquisition is
+    // already covered by the original scroll/ownership checks.
+    supportStore.Save(savedCleric with {Level=(byte)directHeal.DemandLevel,Experience=xpBands.At(directHeal.DemandLevel).PreviousExperience,
+        LearnedSkills=new[]{directHeal.Id},Spirit=new CharacterSpirit(Math.Max(directHeal.Sp,1),Math.Max(directHeal.Sp,1))});
+    var savedRecipient=supportStore.Load(9032)!;supportStore.Save(savedRecipient with {Hp=1});
+    if(supportRoster.Connect(9031,1,0,9031,out var supportCasterRoute)!=Outcome.Ok||
+        supportRoster.Connect(9032,1,0,9032,out var supportPeerRoute)!=Outcome.Ok)
+        throw new InvalidDataException("Missing support routes");
+    var casterRoute=supportCasterRoute!.Value;var targetRoute=supportPeerRoute!.Value;
+    int spBeforeSupport=supportMap.Capture(casterRoute).Spirit!.Value.Current;
+    Check(supportRoster.CastOwnedSkill(9032,1,targetRoute,directHeal.Id,0,0,supportTarget:casterRoute,sightRadius:1000).Outcome==Outcome.Invalid&&
+        supportRoster.CastOwnedSkill(9031,1,casterRoute,directHeal.Id,0,0).Outcome==Outcome.Invalid,
+        "support cannot bypass learned ownership or reinterpret a mob handle");
+    var supportResult=supportRoster.CastOwnedSkill(9031,1,casterRoute,directHeal.Id,0,0,supportTarget:targetRoute,sightRadius:1000);
+    for(int tick=1;tick<=600&&supportResult.Outcome==Outcome.Ok&&supportResult.Hit is null;tick++)
+        if(supportRoster.CompleteOwnedSkill(9031,1,casterRoute,tick) is {} nextSupport)supportResult=nextSupport;
+    int recoveredSupport=Math.Min(directHeal.HealAmount,savedRecipient.MaxHp-1);
+    Check(supportResult is {Outcome:Outcome.Ok,Hit:{IsHealing:true}}&&
+        supportResult.Hit.Value.SupportTarget==targetRoute.Identity&&supportResult.Hit.Value.RecoveredHp==recoveredSupport&&
+        supportMap.Capture(targetRoute).State.Hp==1+recoveredSupport&&supportMap.Capture(casterRoute).Spirit!.Value.Current==spBeforeSupport-directHeal.Sp&&
+        supportRoster.Disconnect(9031,1,casterRoute)==Outcome.Ok&&supportRoster.Disconnect(9032,1,targetRoute)==Outcome.Ok&&
+        supportStore.Load(9032)!.Hp==1+recoveredSupport,
+        "original friendly heal consumes SP once, caps recipient HP, and persists both distinct actors");
     var mageKit=starterCatalog.Find(16) ?? throw new Exception("Missing original mage kit");
     var spellInfo=Info(0,"SpellFixture",200);spellInfo["Level"]=1u;
     var spellServer=Server(0,"SpellFixture",2,2,17);spellServer["Men"]=2u;spellServer["MR"]=2u;
@@ -4106,7 +4156,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=555) throw new Exception("Unexpected check count");
+if (count != 558) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

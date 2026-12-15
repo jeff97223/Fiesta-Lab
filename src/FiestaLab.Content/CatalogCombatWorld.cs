@@ -72,7 +72,7 @@ public sealed class CatalogCombatWorld
     private readonly ConcurrentIndex<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly ConcurrentIndex<int, int> lastMove = new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
-        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false);
+        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false,CombatRoute? SupportTarget=null,int SightRadius=0);
     private readonly ConcurrentIndex<int,PendingMagic> pendingMagic = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly ConcurrentIndex<int, PortalPrompt> prompts = new();
@@ -1176,8 +1176,11 @@ public sealed class CatalogCombatWorld
         if(!Current(route) || !pendingMagic.TryGetValue(route.CharacterId,out var cast) || cast.Route!=route)
             return new PlayerAttackAttempt(Outcome.Missing,null);
         if(nowTenths<lastTick || nowTenths<lastEvent) return new PlayerAttackAttempt(Outcome.Invalid,null);
-        if(Capture(route).State.Hp==0 || !ReferenceEquals(loaded[route.MapId].SkillTargetToken(cast.MobId),cast.Target)
-            || !loaded[route.MapId].Health(cast.MobId).Alive)
+        var map=loaded[route.MapId];
+        bool targetValid=cast.SupportTarget is {} target
+            ?Current(target)&&target.MapId==route.MapId&&map.CheckSupport(route.Identity,target.Identity,nowTenths,cast.Skill,cast.SightRadius,false)==Outcome.Ok
+            :ReferenceEquals(map.SkillTargetToken(cast.MobId),cast.Target)&&map.Health(cast.MobId).Alive;
+        if(Capture(route).State.Hp==0 || !targetValid)
         {
             pendingMagic.Remove(route.CharacterId);
             return new PlayerAttackAttempt(Outcome.Missing,null);
@@ -1188,7 +1191,7 @@ public sealed class CatalogCombatWorld
     }
 
     internal PlayerAttackAttempt CastMagic(CombatRoute route,int mobId,int nowTenths,InstantMagicSkill skill,
-        CharacterClassStats stats,MagicWeaponPower weapon,bool moving=false)
+        CharacterClassStats stats,MagicWeaponPower weapon,bool moving=false,CombatRoute? supportTarget=null,int sightRadius=0)
     {
         OutsideTick();
         if (!Current(route) || !spirits.TryGetValue(route.CharacterId,out var spirit)) return new(Outcome.Missing,null);
@@ -1201,12 +1204,25 @@ public sealed class CatalogCombatWorld
             return new(Outcome.Cooldown,null);
         if(pendingMagic.ContainsKey(route.CharacterId)) return new(Outcome.Cooldown,null);
         if(skill.CastTimeMs>0 && moving) return new(Outcome.Cooldown,null);
-        var validation=loaded[route.MapId].CheckMagic(route.Identity,mobId,nowTenths,skill);
-        if(validation!=Outcome.Ok) return new(validation,null);
-        if(loaded[route.MapId].SkillTargetToken(mobId) is not object target) return new(Outcome.Missing,null);
+        if(skill.IsSupport!=supportTarget.HasValue)return new(Outcome.Invalid,null);
+        var map=loaded[route.MapId];
+        Outcome validation;object? target;
+        if(supportTarget is {} peer)
+        {
+            if(!Current(peer)||peer.MapId!=route.MapId)return new(Outcome.Missing,null);
+            validation=map.CheckSupport(route.Identity,peer.Identity,nowTenths,skill,sightRadius,true);
+            target=peer.Identity;
+        }
+        else
+        {
+            validation=map.CheckMagic(route.Identity,mobId,nowTenths,skill);
+            target=map.SkillTargetToken(mobId);
+        }
+        if(validation!=Outcome.Ok)return new(validation,null);
+        if(target is null)return new(Outcome.Missing,null);
         // Zone.c 305850: three-tick shift for ordinary non-moving object skill.
         long delay=(skill.CastTimeMs>0 ? Math.Max(1,skill.CastTimeMs/100) : 0)+(skill.IsMovingSkill?0:3);
-        var cast=new PendingMagic(route,mobId,target,skill,stats,weapon,(long)nowTenths+delay);
+        var cast=new PendingMagic(route,mobId,target,skill,stats,weapon,(long)nowTenths+delay,SupportTarget:supportTarget,SightRadius:sightRadius);
         if(delay==0) return LaunchMagic(cast,nowTenths);
         pendingMagic.Add(route.CharacterId,cast);
         lastEvent=nowTenths;
@@ -1219,7 +1235,10 @@ public sealed class CatalogCombatWorld
         var skill=cast.Skill;
         if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<skill.Sp)
             return new(Outcome.Invalid,null);
-        var accepted=loaded[route.MapId].ReserveMagic(route.Identity,cast.MobId,nowTenths,skill);
+        var map=loaded[route.MapId];
+        var accepted=cast.SupportTarget is {} peer
+            ?Current(peer)&&peer.MapId==route.MapId?map.ReserveSupport(route.Identity,peer.Identity,nowTenths,skill,cast.SightRadius):Outcome.Missing
+            :map.ReserveMagic(route.Identity,cast.MobId,nowTenths,skill);
         if(accepted!=Outcome.Ok) return new(accepted,null);
         if(!skillCooldowns.TryGetValue(route.CharacterId,out var delays))
             skillCooldowns.Add(route.CharacterId,delays=new());
@@ -1242,6 +1261,40 @@ public sealed class CatalogCombatWorld
         var route=cast.Route;
         if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<cast.Skill.Sp)
             return new(Outcome.Invalid,null);
+        if(cast.SupportTarget is {} target)
+        {
+            var map=loaded[route.MapId];
+            if(!Current(target)||target.MapId!=route.MapId)return new(Outcome.Missing,null);
+            var valid=map.CheckSupport(route.Identity,target.Identity,nowTenths,cast.Skill,cast.SightRadius,false);
+            if(valid!=Outcome.Ok)return new(valid,null);
+            // Validate state source availability before mutating HP or SP.
+            if(cast.Skill.Effects.Count>0&&(curseCatalog is null||cursePolicies is null||
+                cast.Skill.Effects.Any(e=>!e.IsBeneficial||cursePolicies.Find(e.Definition.SaveType) is null||
+                    AbnormalParameterLayers.FromActions(e.SubState.Actions).ChangesResourceMaximums&&
+                    resourceClassStats?.Invoke(target.CharacterId,levels.GetValueOrDefault(target.CharacterId,(byte)1)) is null)))
+                return new(Outcome.Invalid,null);
+            int recovered=map.HealLivingPlayer(target.Identity,cast.Skill.HealAmount);
+            SkillStatusOutcome status=SkillStatusOutcome.None;
+            lastEvent=nowTenths;
+            var grade=resourceItems is not null&&inventories.TryGetValue(target.CharacterId,out var inv)
+                ?CharacterEquipmentParameters.FromInventory(inv,resourceItems).Grade:default;
+            foreach(var effect in cast.Skill.Effects)
+            {
+                int draw=map.RollSupportState();
+                if(!effect.ShouldProc(draw))continue;
+                int resistance=NativeAbnormalResistance.FixedGradePermille(grade,effect.Definition.DispelIndex,effect.SubDispelIndex);
+                if(NativeAbnormalResistance.Resists(resistance,map.RollSupportState()))
+                {status|=SkillStatusOutcome.Resisted;continue;}
+                if(TryApplyPlayerState(target,effect,route.Identity,draw,cast.Skill.EmpoweredKeepTimeMs))
+                    status|=SkillStatusOutcome.Applied;
+            }
+            // Read current SP again after a self buff may have changed its maximum.
+            var current=spirits[route.CharacterId];
+            spirits[route.CharacterId]=current with {Current=current.Current-cast.Skill.Sp};
+            var hp=map.Roster.Capture(target.Identity);
+            return new(Outcome.Ok,new PlayerHitResult(0,new MapMobHealth(hp.Hp,hp.MaxHp),false)
+                {SupportTarget=target.Identity,IsHealing=cast.Skill.HealAmount>0,RecoveredHp=recovered,SkillStatus=status});
+        }
         var result=loaded[route.MapId].CastMagic(route.Identity,cast.MobId,nowTenths,cast.Skill,cast.Stats,cast.Weapon);
         if(result.Outcome==Outcome.Ok)
         {

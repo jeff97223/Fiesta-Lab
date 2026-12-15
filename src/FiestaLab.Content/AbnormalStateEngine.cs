@@ -37,6 +37,11 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
     }
 
     public bool PlayerTarget {get;init;}
+    // Positive parameter and recovery capabilities; negative stat, slow and
+    // damage actors must never be treated as friendly buffs.
+    public bool IsBeneficial=>PlayerTarget&&SubState.Actions.Where(a=>a!=default).All(a=>
+        a.Index is 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 37 or 39 or 46 or 119||
+        (SubState.Type is 29 or 41 or 66&&a.Index is 26 or 30 or 47 or 82));
     public static AbnormalEffectProfile? Resolve(AbnormalStateCatalog catalog,string name,uint strength,int proc,bool playerTarget=false)
     {
         if(strength is <1 or >39||proc is <0 or >1000)return null;

@@ -104,8 +104,9 @@ public sealed class CatalogCombatMap
         AbnormalStateCatalog? curseCatalog=null,
         Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact=null,Func<int>? curseRoll=null,
         Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact=null,
-        Func<int>? mobSkillStatusRoll=null)
+        Func<int>? mobSkillStatusRoll=null,bool allowSupportSkills=true,bool allowFriendlyPeers=false)
     {
+        AllowSupportSkills=allowSupportSkills;AllowFriendlyPeers=allowFriendlyPeers;
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons = weapons ?? throw new ArgumentNullException(nameof(weapons));
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
@@ -381,6 +382,31 @@ public sealed class CatalogCombatMap
         normalAttackTick=nowTenths;
         return RegisterKill(id,nowTenths,map.TryPlayerAttack(attacker,id,nowTenths));
     }
+
+    private bool AllowSupportSkills {get;}
+    private bool AllowFriendlyPeers {get;}
+    // Zone.c 281636: ordinary unmounted mover BodySize=50.
+    // 312688–312699 and 308273–308283: the two native distance margins.
+    private int? SupportRange(InstantMagicSkill skill,int sightRadius)
+    {
+        if(sightRadius is <=0 or >1_000_000||NativeObjectSkillRange.Resolve(skill.Range,1000) is not int range)return null;
+        return Math.Min(range,sightRadius);
+    }
+    internal Outcome CheckSupport(TargetIdentity caster,TargetIdentity target,int now,InstantMagicSkill skill,int sightRadius,bool cooldown)
+    {
+        if(!AllowSupportSkills||!skill.AllowsSupportTarget(caster==target)||
+            caster!=target&&!AllowFriendlyPeers||SupportRange(skill,sightRadius) is not int range||
+            skill.Effects.Count>0&&mobSkillStatusRoll is null)return Outcome.Invalid;
+        return map.CheckPlayerSupport(caster,target,now,range,cooldown);
+    }
+    internal Outcome ReserveSupport(TargetIdentity caster,TargetIdentity target,int now,InstantMagicSkill skill,int sightRadius)
+    {
+        var result=CheckSupport(caster,target,now,skill,sightRadius,true);
+        return result==Outcome.Ok?map.ReservePlayerSupport(caster,target,now,SupportRange(skill,sightRadius)!.Value,
+            Math.Max(1,skill.SwingTimeMs/100)):result;
+    }
+    internal int HealLivingPlayer(TargetIdentity target,int amount)=>map.HealLivingPlayer(target,amount);
+    internal int RollSupportState()=>mobSkillStatusRoll?.Invoke()??throw new InvalidOperationException("Missing state roll provider");
 
     internal object? SkillTargetToken(int id) => instances.TryGetValue(id,out var slot) ? slot.Actor : null;
 

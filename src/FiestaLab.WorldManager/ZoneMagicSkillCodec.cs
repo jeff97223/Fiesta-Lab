@@ -119,10 +119,12 @@ public static class ZoneMagicSkillCodec
         if (hit.AppliedDamage < 0 || hit.Health.MaxHp <= 0 ||
             hit.Health.Hp < 0 || hit.Health.Hp > hit.Health.MaxHp ||
             hit.Killed != !hit.Health.Alive ||
-            (hit.Missed && (hit.AppliedDamage != 0 || hit.Killed)))
+            (hit.Missed && (hit.AppliedDamage != 0 || hit.Killed))||
+            hit.RecoveredHp<0||hit.SupportTarget is {} support&&(support.Handle!=handle||hit.AppliedDamage!=0||hit.Killed||hit.Missed)||
+            hit.SupportTarget is null&&(hit.IsHealing||hit.RecoveredHp!=0)||!hit.IsHealing&&hit.RecoveredHp!=0)
             throw new InvalidDataException("Invalid skill result");
         BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
-        body[2] = (byte)((hit.Missed ? 4 : 1) | (hit.SkillStatus switch
+        body[2] = (byte)((hit.SupportTarget.HasValue?(hit.IsHealing?0x10:0):hit.Missed ? 4 : 1) | (hit.SkillStatus switch
         {
             SkillStatusOutcome.None=>0,
             SkillStatusOutcome.Applied=>0x20,
@@ -131,7 +133,7 @@ public static class ZoneMagicSkillCodec
             _=>throw new InvalidDataException("Unknown skill effect result")
         }));
         body[3] = hit.Killed ? (byte)1 : (byte)0;
-        BinaryPrimitives.WriteUInt32LittleEndian(body[4..], (uint)hit.AppliedDamage);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[4..], (uint)(hit.IsHealing?hit.RecoveredHp:hit.AppliedDamage));
         BinaryPrimitives.WriteUInt32LittleEndian(body[8..], (uint)hit.Health.Hp);
         BinaryPrimitives.WriteUInt16LittleEndian(body[12..], hpOrder);
     }

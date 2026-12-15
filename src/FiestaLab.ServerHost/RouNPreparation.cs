@@ -190,7 +190,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 playerStateImpact:enableCurse?(victim,effect,roll,now)=>combatWorld!.ApplyMobState(victim,effect,roll,now):null,
                 curseRoll:enableCurse?()=>Draw(curseRandom,1000):null,
                 mobSkillStatusRoll:data.Mobs.ResistanceProfiles is not null && data.AbnormalStates is not null
-                    ?()=>Draw(skillStatusRandom,1000):null);
+                    ?()=>Draw(skillStatusRandom,1000):null,
+                allowSupportSkills:field.CanSkill!=0,allowFriendlyPeers:field.AllowsFriendlySkills);
         },portalPlan,selected,(field,plan,result)=>
         {
             if (result.Spawned + result.Failures.Count + plan.Exclusions.Sum(e=>e.Count) != plan.DeclaredPopulation)

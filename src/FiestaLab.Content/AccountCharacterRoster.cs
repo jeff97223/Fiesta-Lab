@@ -539,8 +539,10 @@ public sealed class AccountCharacterRoster
             items?.FindByIndex("SkillReloadbundleOne")?.Id,store.Save,out remaining);
     }
 
+    public bool IsSupportSkill(ushort skillId)=>combatSkills?.Find(skillId)?.IsSupport==true;
+
     public PlayerAttackAttempt CastOwnedSkill(long accountId,byte worldNumber,CombatRoute route,
-        ushort skillId,int mobId,int nowTenths,bool moving=false)
+        ushort skillId,int mobId,int nowTenths,bool moving=false,CombatRoute? supportTarget=null,int sightRadius=0)
     {
         var before = CaptureOwned(accountId,worldNumber,route);
         if (before is null) return new(Outcome.Missing,null);
@@ -573,7 +575,9 @@ public sealed class AccountCharacterRoster
                 new MagicWeaponPower(gear.MaMin,gear.MaMax);
         }
         skill=skill.Empowerment.Apply(skill,combatSkills.TotalEmpowerment(skill.Id,before.Value.Empowerments));
-        var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving);
+        if(skill.IsSupport!=supportTarget.HasValue||supportTarget is {} target&&
+            !entries.Any(c=>c.CharacterId==target.CharacterId&&c.WorldNumber==worldNumber))return new(Outcome.Invalid,null);
+        var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving,supportTarget,sightRadius);
         AdvanceAfterReward(route,before.Value,result);
         return result;
     }
