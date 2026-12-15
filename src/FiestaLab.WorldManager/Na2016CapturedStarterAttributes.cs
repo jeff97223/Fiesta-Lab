@@ -96,9 +96,17 @@ public static class Na2016PlainStarterAttributes
         // without assigning a value. Use a deterministic zero padding byte,
         // not an invented quantity or per-instance field.
         if (cell.Box == 9 && itemClass == 11 && cell.Lot == 1) return new byte[1];
-        // Z24: classes BYTELOT and UPSOURCE share the one-byte lot writer.
-        if (cell.Box == 9 && itemClass is 0 or 14 && cell.Lot <= byte.MaxValue)
-            return new[] { (byte)cell.Lot };
+        if(cell.Box==9)
+        {
+            switch(PlainMerchantItem.QuantityWidth(itemClass))
+            {
+                case 1 when cell.Lot<=byte.MaxValue:return new[]{(byte)cell.Lot};
+                case 2 when cell.Lot<=ushort.MaxValue:
+                    var word=new byte[2];System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(word,(ushort)cell.Lot);return word;
+                case 4:
+                    var dword=new byte[4];System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(dword,(uint)cell.Lot);return dword;
+            }
+        }
         return null;
     }
 }

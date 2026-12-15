@@ -158,12 +158,18 @@ try
         rt.Data.Mobs.Get("EldItemMctNina").Resistance==default(MobResistanceProfile)&&
         rt.Data.Mobs.Get("DT_EntranceGate").Resistance==default(MobResistanceProfile),
         "boss resistances and the two native zero profile forms are preserved");
-    Check(rt.Data.CombatSkills?.Find(6020)?.Slow is {StateIndex:78,ReductionPermille:150,DurationTenths:100}&&
-        rt.Data.CombatSkills.Find(6027)?.Slow?.ReductionPermille==360,
+    Check(rt.Data.CombatSkills?.Find(6020)?.Effects.Single() is {StateIndex:78,DurationTenths:100} slow&&slow.Argument(88)==150&&
+        rt.Data.CombatSkills.Find(6027)?.Effects.Single().Argument(88)==360,
         "assembled host loads original IceBolt effect ranks alongside mob resistance catalogue");
-    Check(rt.Data.CombatSkills?.Find(4120)?.Bleed is {StateIndex:55,DamagePerTick:11,IntervalTenths:10,DurationTenths:250}&&
-        rt.Data.CombatSkills.Find(4121) is null,
+    Check(rt.Data.CombatSkills?.Find(4120)?.Effects.Single() is {StateIndex:55,DamagePerTick:11,IntervalTenths:10,DurationTenths:250}&&
+        rt.Data.CombatSkills.Find(4121) is not null,
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
+    var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
+    Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    Check(genericSkills.SourceCount==2791&&genericSkills.Find(20)?.Effects.Single().Argument(21)==300&&
+        genericSkills.Find(21)?.Effects.Single().Argument(21)==350&&genericSkills.Find(40)?.Effects.Single().Argument(73)==8&&
+        genericSkills.Find(42) is not null&&genericSkills.Find(6043) is not null&&genericSkills.Find(4060) is not null,
+        "assembled host uses generic action registry for fighter, mage and archer ranks");
     var nativeFly=rt.Data.Mobs.Get("Ec_PhinoFlie");
     var nativeBigFly=rt.Data.Mobs.Get("BigPhinoFlie");
     var nativeBook=rt.Data.Mobs.Get("Ec_ArchMageBook");
@@ -1390,7 +1396,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 303) throw new InvalidOperationException("Unexpected check count");
+    if (count != 304) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

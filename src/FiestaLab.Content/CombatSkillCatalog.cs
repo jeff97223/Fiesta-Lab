@@ -16,10 +16,8 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public bool IsMovingSkill { get; init; }
     public bool IsPhysical { get; init; }
     public string PrerequisiteName { get; init; } = "-";
-    public MobSlowSkillEffect? Slow { get; init; }
-    public MobBleedSkillEffect? Bleed { get; init; }
-    public MobArmourBreakSkillEffect? ArmourBreak { get; init; }
-    public int? ReviewedWeaponDemand { get; init; }
+    public IReadOnlyList<AbnormalEffectProfile> Effects {get;init;}=Array.Empty<AbnormalEffectProfile>();
+    public int WeaponDemand {get;init;}=2;
 }
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
@@ -43,14 +41,25 @@ public sealed class CombatSkillCatalog
         this.physicalWeapons=physicalWeapons;
     }
 
-    private Dictionary<ushort,int> WeaponHands {get;init;}=new();
-    // Reviewed ordinary melee subset. Do not silently interpret other native demands.
-    public bool CanUseReviewedWeapon(InstantMagicSkill skill,ushort? weaponId)
+    private Dictionary<ushort,(int Class,int Hands,int Type)> WeaponTypes {get;init;}=new();
+    public int SourceCount {get;private init;}
+    public int Count=>skills.Count;
+    public IReadOnlyList<InstantMagicSkill> Definitions=>skills.Values.OrderBy(x=>x.Id).ToArray();
+
+    // WeaponDemandType from Zone.h and native csl_Toggle_CanUseSkill_WeaponType.
+    public bool CanUseWeapon(InstantMagicSkill skill,ushort? weaponId,ushort? shieldId=null)
     {
-        if(skill.ReviewedWeaponDemand is not int demand)return true;
-        if(weaponId is null)return demand is 2 or 6;
-        if(!WeaponHands.TryGetValue(weaponId.Value,out int hands))return false;
-        return demand switch {0=>hands==0,1=>hands==1,2 or 3 or 6=>true,_=>false};
+        int demand=skill.WeaponDemand;
+        if(demand is 2 or 6)return true;
+        ushort? id=demand==7?shieldId:weaponId;
+        if(id is null||!WeaponTypes.TryGetValue(id.Value,out var w))return false;
+        return demand switch
+        {
+            0=>w.Hands==0,1=>w.Hands==1,3=>w.Class==5,
+            4=>w.Type==13,5=>w.Type==5,7=>w.Class==7,
+            8=>w.Type==2,9=>w.Type==10,10=>w.Type==3,11=>w.Type==11,
+            12=>w.Type==18,13=>w.Type==17,14=>w.Type==19,_=>false
+        };
     }
 
     public SkillScrollUseTiming? ScrollUseTiming { get; private init; }
@@ -91,7 +100,7 @@ public sealed class CombatSkillCatalog
     public static CombatSkillCatalog FromTables(CharacterCreationCatalog defaults,TableEntry active,
         TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null)
     {
-        var wanted = defaults.Skills.Select(s => (int)s.SkillId).ToHashSet();
+        ArgumentNullException.ThrowIfNull(defaults);
         static int N(Dictionary<string, object?> row, string name) => MobCatalog.Number(row, name);
         static string S(Dictionary<string, object?> row, string name) =>
             row.TryGetValue(name, out var raw) && raw is string value ? value :
@@ -105,63 +114,35 @@ public sealed class CombatSkillCatalog
         var columns = matrix.Schema.Columns.Where(c => c.Name != "UseClass").Select(c => c.Name).ToArray();
         var allows = matrix.Rows.ToDictionary(r => N(r,"UseClass"),
             r => columns.Select((name,i) => (name,id:i+1)).Where(x => N(r,x.name) != 0).Select(x => x.id).ToHashSet());
-        // Load the ordinary archer physical family even though its combat skills
-        // are learned later, not granted to a newly created archer. Runtime
-        // ownership/class/level gates below the catalogue are unchanged.
-        var archerGroups=allows.Where(pair=>pair.Value.Contains(11) && pair.Value.Count<columns.Length)
-            .Select(pair=>pair.Key).ToHashSet();
-        // Explicitly reviewed IceBolt family, not a blanket grant of later skills.
-        // Ownership and level still belong to the existing learning/cast path.
-        bool IceBolt(int id,Dictionary<string,object?> row)=>abnormalStates is not null &&
-            id is >=6020 and <=6027 && S(row,"InxName")==$"IceBolt{id-6019:00}";
-        // The three ordinary Mage FireBolt ranks use the same reviewed
-        // single-target magical path as MagicMissile. Advanced ranks remain
-        // outside this slice; no grant of scroll ownership or job change.
-        bool FireBolt(int id,Dictionary<string,object?> row)=>
-            id is >=6040 and <=6042 && S(row,"InxName")==$"FireBolt{id-6039:00}";
-        bool RedSlash(int id,Dictionary<string,object?> row)=>abnormalStates is not null &&
-            id is >=40 and <=41&&S(row,"InxName")==$"RedSlash{id-39:00}";
         var definitions = new Dictionary<ushort, InstantMagicSkill>();
-        foreach (int id in wanted.Concat(activeRows.Where(pair=>archerGroups.Contains(N(pair.Value,"UseClass"))||
-                     IceBolt(pair.Key,pair.Value)||FireBolt(pair.Key,pair.Value)||RedSlash(pair.Key,pair.Value)).Select(pair=>pair.Key)).Distinct())
+        foreach(int id in activeRows.Keys.Order())
         {
             if (!activeRows.TryGetValue(id, out var a) || !serverRows.TryGetValue(id, out var s) ||
                 !viewRows.TryGetValue(id, out var v)) continue;
             if(id<0 || id>=ushort.MaxValue) continue;
             string name = S(a, "InxName");
             if (name != S(s, "InxName") || name != S(v, "InxName")) continue;
-            bool redSlash=RedSlash(id,a);
-            bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0 && (archerGroups.Contains(N(a,"UseClass"))||redSlash);
-            bool iceBolt=IceBolt(id,a);
-            bool magical=(wanted.Contains(id)||iceBolt||FireBolt(id,a)) && N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
-            if(!physical && !magical) continue;
-            var stateSlots=new[]{"A","B","C","D"}.Where(k=>S(a,"StaName"+k)!="-"&&S(a,"StaName"+k)!="").ToArray();
-            MobSlowSkillEffect? slow=null;
-            MobBleedSkillEffect? bleed=null;
-            MobArmourBreakSkillEffect? armourBreak=null;
-            bool boneArrow=id==4120&&name=="BoneArrow01";
-            bool puryImpact=id==4060&&name=="PuryImpact01";
-            if(stateSlots.Length!=0)
+            bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0;
+            bool magical=N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
+            if(!physical&&!magical)continue;
+            var effects=new List<AbnormalEffectProfile>();
+            bool unsupported=false;
+            foreach(string slot in new[]{"A","B","C","D"})
             {
-                if(stateSlots.Length!=1||abnormalStates is null)continue;
-                string slot=stateSlots[0];
+                string stateName=S(a,"StaName"+slot);
+                if(stateName is "-" or "")continue;
                 int strength=N(a,"StaStrength"+slot);
-                if(strength<1)continue;
-                if(iceBolt&&magical)
-                    slow=MobSlowSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
-                else if((boneArrow||puryImpact)&&physical&&strength==1&&
-                    S(a,"StaName"+slot)==(boneArrow?"StaBoneArrow":"StaPuryImpactStun"))
-                    bleed=MobBleedSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
-                else if(redSlash&&physical&&strength==id-39&&S(a,"StaName"+slot)=="StaRedSlash")
-                    armourBreak=MobArmourBreakSkillEffect.Resolve(abnormalStates,S(a,"StaName"+slot),(uint)strength,N(a,"StaSucRate"+slot));
-                if(slow is null&&bleed is null&&armourBreak is null)continue;
+                var effect=abnormalStates is null||strength<1?null:
+                    AbnormalEffectProfile.Resolve(abnormalStates,stateName,(uint)strength,N(a,"StaSucRate"+slot));
+                if(effect is null){unsupported=true;break;}
+                effects.Add(effect);
             }
-            else if(iceBolt||boneArrow||puryImpact||redSlash)continue; // no damage-only fallback for reviewed stateful skills
+            if(unsupported)continue;
             // Do not turn heals, buffs, item skills or field/area casts into a single-target strike.
             if (N(a,"First") != 0 || N(a,"Last") != 0 ||
                 N(a,"Area") != 0 || N(a,"TargetNumber") != 1 ||
-                N(a,"Range") < 0 || (N(a,"Range")==0&&!redSlash) ||
-                (redSlash&&(N(a,"Range")!=0||N(a,"DemandType") is not (0 or 1 or 2 or 3 or 6))) ||
+                N(a,"Range") < 0 || N(a,"DemandType") is <0 or >14 ||
+                (a.ContainsKey("SkillTargetState")&&N(a,"SkillTargetState")!=0) ||
                 N(a,"HP") != 0 || N(a,"HPRate") != 0 || N(a,"LP") != 0 || N(a,"SPRate") != 0 ||
                 N(a,"UseItem") != 0 || N(a,"DemandItem1") != 0 || N(a,"DemandItem2") != 0 ||
                 N(a,"DemandSoul") != 0 || N(a,"HitID") != 0 ||
@@ -177,8 +158,8 @@ public sealed class CombatSkillCatalog
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
-                    PrerequisiteName=S(a,"DemandSk"),Slow=slow,Bleed=bleed,ArmourBreak=armourBreak,
-                    ReviewedWeaponDemand=redSlash?N(a,"DemandType"):null };
+                    PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),
+                    WeaponDemand=N(a,"DemandType") };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
                 skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)
@@ -187,12 +168,14 @@ public sealed class CombatSkillCatalog
         }
         var powers = new Dictionary<ushort, MagicWeaponPower>();
         var physicalPowers=new Dictionary<ushort,MagicWeaponPower>();
-        var weaponHands=new Dictionary<ushort,int>();
+        var weaponTypes=new Dictionary<ushort,(int Class,int Hands,int Type)>();
         foreach (var (id,row) in Unique(items))
         {
-            if (id < 0 || id >= ushort.MaxValue || N(row,"Class") != 5) continue;
-            if(row.ContainsKey("TwoHand")&&N(row,"TwoHand") is int hands&&hands is 0 or 1)
-                weaponHands.Add((ushort)id,hands);
+            if (id < 0 || id >= ushort.MaxValue || N(row,"Class") is not (5 or 7)) continue;
+            int itemClass=N(row,"Class");
+            if(row.ContainsKey("TwoHand")&&row.ContainsKey("WeaponType"))
+                weaponTypes.Add((ushort)id,(itemClass,N(row,"TwoHand"),N(row,"WeaponType")));
+            if(itemClass!=5)continue;
             int min = N(row,"MinMA"), max = N(row,"MaxMA");
             if (min >= 0 && max >= min) powers.Add((ushort)id,new(min,max));
             min=N(row,"MinWC");max=N(row,"MaxWC");
@@ -209,7 +192,7 @@ public sealed class CombatSkillCatalog
         }
         return new(definitions,allows,powers,physicalPowers)
         {
-            WeaponHands=weaponHands,
+            WeaponTypes=weaponTypes,SourceCount=active.Rows.Count,
             ScrollUseTiming=ReadUseTiming("UseSkill"),
             PotionUseTiming=ReadUseTiming("UsePotion")
         };

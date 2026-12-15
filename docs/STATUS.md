@@ -43,7 +43,9 @@
 
 - P1-22c : Fatal Slash RedSlash01/02 (40/41), premiers rangs guerrier 7/17, action native 73 réduction AC de 8/17, durée non renforcée 20 s, état 1, résistance SubDispelIndex4. Etat partagé, projection dégâts physiques normaux/compétences, visibilité et retrait; garde DemandType/TwoHand pour cette famille seulement. 540 World attendus, [CI 49419536445](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49419536445) success. Bone Slicer et empowerment non raccordés; client réel non validé.
 
-- P1-22d : préparation Bone Slicer, ordonnanceur à cadence modifiable pour les nouveaux swings, impacts engagés et échéance de lancement conservés. File ordonnée par échéance puis ordre de lancement, borne 64 avec report du lancement au lieu de dépasser la capacité. Taux natif SeverBone +300/+350 sur 1000. API map hors tick, aucun producteur actif ni changement de cadence en jeu à ce lot. 38 MobStrike / 20 MobTiming attendus ; CI-full demandée. Raccordement état, skill et animation à poursuivre.
+- P1-22d : préparation Bone Slicer, ordonnanceur à cadence modifiable pour les nouveaux swings, impacts engagés et échéance de lancement conservés. File ordonnée par échéance puis ordre de lancement, borne 64 avec report du lancement au lieu de dépasser la capacité. Taux natif SeverBone +300/+350 sur 1000. API map hors tick, aucun producteur actif ni changement de cadence en jeu à ce lot. 38 MobStrike / 20 MobTiming confirmés ([CI 49422559111](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49422559111)). Raccordement état, skill et animation à poursuivre.
+
+- P1-23 — décision officielle : registre générique des états, catalogue par capacité, quantités natives. Premier raccordement sur monstres, projection générique et lecture DemandType. Migration de la persistance des états joueur, empowerment complet et validation réelle restent ouverts. CI-full et Windows demandés ; couverture exacte à lire dans les logs.
 
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.

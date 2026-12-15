@@ -102,33 +102,12 @@ public static class ZoneSightCodec
         // The first entries correspond to mobs in their original input order.
         for(int i=0;i<mobs.Count;i++)
         {
-            if(mobs[i].Slow is {} slow)
+            foreach(var state in mobs[i].States)
             {
                 ushort handle=entries[i].Handle;
-                packets.Add(ZoneAbnormalStateCodec.Set(handle,slow.StateIndex));
-                packets.Add(ZoneAbnormalStateCodec.Brief(handle,slow.StateIndex,
-                    ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].SlowRemainingTicks),slow.Strength));
-            }
-            if(mobs[i].Bleed is {} bleed)
-            {
-                ushort handle=entries[i].Handle;
-                packets.Add(ZoneAbnormalStateCodec.Set(handle,bleed.StateIndex));
-                packets.Add(ZoneAbnormalStateCodec.Brief(handle,bleed.StateIndex,
-                    ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].BleedRemainingTicks),bleed.Strength));
-            }
-            if(mobs[i].ArmourBreak is {} armour)
-            {
-                ushort handle=entries[i].Handle;
-                packets.Add(ZoneAbnormalStateCodec.Set(handle,armour.StateIndex));
-                packets.Add(ZoneAbnormalStateCodec.Brief(handle,armour.StateIndex,
-                    ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].ArmourBreakRemainingTicks),armour.Strength));
-            }
-            if(mobs[i].Poison is {} poison)
-            {
-                ushort handle=entries[i].Handle;
-                packets.Add(ZoneAbnormalStateCodec.Set(handle,poison.StateIndex));
-                packets.Add(ZoneAbnormalStateCodec.Brief(handle,poison.StateIndex,
-                    ZoneAbnormalStateCodec.RemainingMilliseconds(mobs[i].PoisonRemainingTicks),poison.Strength));
+                packets.Add(ZoneAbnormalStateCodec.Set(handle,state.StateIndex));
+                packets.Add(ZoneAbnormalStateCodec.Brief(handle,state.StateIndex,
+                    ZoneAbnormalStateCodec.RemainingMilliseconds(state.ExpiresAt-mobs[i].StateClock),state.Strength));
             }
         }
         return packets.AsReadOnly();

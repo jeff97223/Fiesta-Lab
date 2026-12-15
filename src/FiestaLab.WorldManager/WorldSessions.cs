@@ -585,50 +585,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             {
                 if (!advertisedMobs.TryGetValue(mob.RuntimeId,out var old) || respawned.Contains(mob.RuntimeId) ||
                     handles.Mob(mob.RuntimeId) is not ushort handle) continue;
-                if(old.Slow!=mob.Slow)
-                {
-                    if(old.Slow is {} oldSlow && (mob.Slow is null||mob.Slow.Value.StateIndex!=oldSlow.StateIndex))
-                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,oldSlow.StateIndex));
-                    if(mob.Slow is {} slow)
+                var priorStates=old.States.ToDictionary(x=>x.StateIndex);
+                var currentStates=mob.States.ToDictionary(x=>x.StateIndex);
+                foreach(var prior in old.States)
+                    if(!currentStates.ContainsKey(prior.StateIndex))
+                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,prior.StateIndex));
+                foreach(var state in mob.States)
+                    if(!priorStates.TryGetValue(state.StateIndex,out var previous)||previous!=state)
                     {
-                        packets.Add(ZoneAbnormalStateCodec.Set(handle,slow.StateIndex));
-                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,slow.StateIndex,
-                            ZoneAbnormalStateCodec.RemainingMilliseconds(mob.SlowRemainingTicks),slow.Strength));
+                        packets.Add(ZoneAbnormalStateCodec.Set(handle,state.StateIndex));
+                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,state.StateIndex,
+                            ZoneAbnormalStateCodec.RemainingMilliseconds(state.ExpiresAt-mob.StateClock),state.Strength));
                     }
-                }
-                if(old.Bleed!=mob.Bleed)
-                {
-                    if(old.Bleed is {} oldDot&&(mob.Bleed is null||mob.Bleed.Value.StateIndex!=oldDot.StateIndex))
-                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,oldDot.StateIndex));
-                    if(mob.Bleed is {} dot)
-                    {
-                        packets.Add(ZoneAbnormalStateCodec.Set(handle,dot.StateIndex));
-                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,dot.StateIndex,
-                            ZoneAbnormalStateCodec.RemainingMilliseconds(mob.BleedRemainingTicks),dot.Strength));
-                    }
-                }
-                if(old.Poison!=mob.Poison)
-                {
-                    if(old.Poison is {} oldPoison&&(mob.Poison is null||mob.Poison.Value.StateIndex!=oldPoison.StateIndex))
-                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,oldPoison.StateIndex));
-                    if(mob.Poison is {} poison)
-                    {
-                        packets.Add(ZoneAbnormalStateCodec.Set(handle,poison.StateIndex));
-                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,poison.StateIndex,
-                            ZoneAbnormalStateCodec.RemainingMilliseconds(mob.PoisonRemainingTicks),poison.Strength));
-                    }
-                }
-                if(old.ArmourBreak!=mob.ArmourBreak)
-                {
-                    if(old.ArmourBreak is {} oldArmour&&(mob.ArmourBreak is null||mob.ArmourBreak.Value.StateIndex!=oldArmour.StateIndex))
-                        packets.Add(ZoneAbnormalStateCodec.Reset(handle,oldArmour.StateIndex));
-                    if(mob.ArmourBreak is {} armour)
-                    {
-                        packets.Add(ZoneAbnormalStateCodec.Set(handle,armour.StateIndex));
-                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,armour.StateIndex,
-                            ZoneAbnormalStateCodec.RemainingMilliseconds(mob.ArmourBreakRemainingTicks),armour.Strength));
-                    }
-                }
                 if (old.Position != mob.Position)
                 {
                     bool running = motion is not null && motion.TryGetValue(mob.RuntimeId,out var entry) &&

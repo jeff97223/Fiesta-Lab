@@ -396,3 +396,5 @@ P1-22b | full | 2026-12-14 | native object skill range and MobInfo absolute size
 P1-22c | full | 2026-12-14 | ordinary Fatal Slash shared armour reduction
 
 P1-22d | full | 2026-12-14 | dynamic mob strike timing and committed deadlines
+
+P1-23 | full | 2026-12-14 | generic SHN skill and abnormal effect capabilities, native lot widths

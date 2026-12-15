@@ -11,9 +11,24 @@ public sealed record EquipmentDisplacement(CharacterItemCell Worn,CharacterItemC
 // actually represent. Special currencies/charged items are not inferred.
 public static class PlainMerchantItem
 {
-    public static bool IsStack(InventoryItemDefinition item) =>
-        item.ItemClass is 0 or 14 && item.MaxLot is >0 and <=byte.MaxValue;
+    public static int QuantityWidth(int itemClass)=>itemClass switch
+    {
+        // Fiesta2.bin.c 501280–501710 reads these pure lot attributes.
+        0 or 12 or 14 or 19 or 20 or 22 or 25 or 33 or 34=>1,
+        1 or 3 or 21 or 35=>2,
+        2 or 24=>4,
+        _=>0
+    };
+    public static bool IsQuantity(InventoryItemDefinition item)=>QuantityWidth(item.ItemClass) switch
+    {
+        1=>item.MaxLot is >0 and <=byte.MaxValue,
+        2=>item.MaxLot is >0 and <=ushort.MaxValue,
+        4=>item.MaxLot is >0,
+        _=>false
+    };
+    public static bool IsStack(InventoryItemDefinition item)=>item.MaxLot>1&&IsQuantity(item);
     public static bool IsSingle(InventoryItemDefinition item) =>
+        IsQuantity(item)&&item.MaxLot==1 ||
         item.ItemClass==11 && item.ItemType==1 && item.MaxLot==1 ||
         PlainEquipmentLayout.CanWear(item);
     public static bool CanBuy(InventoryItemDefinition item,uint lot) =>
@@ -186,12 +201,12 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         next=null; acquired=null;
         if(!item.IsValid || item.ItemId!=definition.Id || capacity is <1 or >1024)
             return Outcome.Invalid;
-        if(definition.ItemClass is 0 or 14)
+        if(PlainMerchantItem.IsQuantity(definition))
         {
-            if(!PlainMerchantItem.IsStack(definition) || item.Lot>definition.MaxLot.GetValueOrDefault())
+            if(item.Lot>definition.MaxLot.GetValueOrDefault())
                 return Outcome.Invalid;
             int maximum=definition.MaxLot.GetValueOrDefault();
-            var existing=Cells.Where(c=>c.Box==9 && c.Slot<capacity && c.ItemId==item.ItemId &&
+            var existing=Cells.Where(c=>PlainMerchantItem.IsStack(definition)&&c.Box==9 && c.Slot<capacity && c.ItemId==item.ItemId &&
                 c.Lot>0 && c.Lot<=maximum-item.Lot).OrderBy(c=>c.Slot).FirstOrDefault();
             if(existing is not null)
             {

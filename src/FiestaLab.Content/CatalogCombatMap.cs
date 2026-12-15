@@ -16,14 +16,9 @@ public readonly record struct VisibleMob(int RuntimeId, int DefinitionId, Pursui
 {
     public int Level { get; init; }
     public MapMobHealth Health { get; init; }
-    public ActiveMobSlow? Slow {get;init;}
-    public long SlowRemainingTicks {get;init;}
-    public ActiveMobBleed? Bleed {get;init;}
-    public long BleedRemainingTicks {get;init;}
-    public ActiveMobBleed? Poison {get;init;}
-    public long PoisonRemainingTicks {get;init;}
-    public ActiveMobArmourBreak? ArmourBreak {get;init;}
-    public long ArmourBreakRemainingTicks {get;init;}
+    public IReadOnlyList<ActiveAbnormalState> States {get;init;}=Array.Empty<ActiveAbnormalState>();
+    public int StateClock {get;init;}
+    public ActiveAbnormalState? State(int index)=>States.Where(x=>x.StateIndex==index).Select(x=>(ActiveAbnormalState?)x).FirstOrDefault();
 }
 public sealed record MobSpawnFailure(int Id,string GroupIndex,string MobName,int Attempts);
 public sealed record NavigablePopulationResult(int Spawned,IReadOnlyList<MobSpawnFailure> Failures);
@@ -53,19 +48,30 @@ public sealed class CatalogCombatMap
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
     private readonly Dictionary<int, Slot> instances = new();
-    // Sparse active states: empty maps do not scan all actors for DOT.
-    private readonly Dictionary<(int MobId,int StateIndex),MobBleedState> bleeds=new();
-    // Only the two reviewed distinct native Type/SubType families can enter this dictionary.
-    private readonly Dictionary<int,ActiveMobArmourBreak> armourBreaks=new();
+    private readonly Dictionary<int,AbnormalStateEngine> activeStates=new();
     private int normalAttackTick;
-    private ActiveMobArmourBreak? ArmourBreakAt(int id,int now) =>
-        armourBreaks.TryGetValue(id,out var effect)&&now<effect.ExpiresAt?effect:null;
+    private int StateArgument(int id,int action,int now)=>activeStates.TryGetValue(id,out var states)?states.Sum(action,now):0;
     private PhysicalDefenseProfile EffectiveDefense(int id,int now)
     {
         var basis=instances[id].Definition.Defense;
-        return ArmourBreakAt(id,now) is {} active?active.Project(basis):basis;
+        return basis with {Armour=(int)Math.Max(0L,(long)basis.Armour-StateArgument(id,73,now))};
     }
-    private void ClearPeriodicStates(int id){bleeds.Remove((id,51));bleeds.Remove((id,55));armourBreaks.Remove(id);}
+    private void ClearPeriodicStates(int id)=>activeStates.Remove(id);
+    private void UpdateRates(int id,int now)
+    {
+        var slot=instances[id];
+        slot.Actor.SetAbnormalMoveRate(Math.Max(0,1000-StateArgument(id,88,now)));
+        int rate=(int)Math.Min(10000L,1000L+StateArgument(id,21,now));
+        var timing=slot.Rules.Timing;
+        if(useDataAttackTiming)
+            timing=slot.Weapon.HitType==1
+                ?MobTimingProfiles.CreateMagical(slot.Weapon,rate,impactPolicy==MobImpactPolicy.QueuedCommitted)
+                :MobTimingProfiles.Create(slot.Weapon,rate,impactPolicy==MobImpactPolicy.QueuedCommitted);
+        else if(rate!=1000)
+            timing=new MobStrikeTiming((int)((long)timing.WindupTenths*rate/1000),
+                (int)((long)timing.PeriodTenths*rate/1000));
+        map.SetMobStrikeTiming(id,timing);
+    }
     private readonly SortedSet<(long Due, int Id)> respawns = new();
     private readonly Dictionary<int, long> dueById = new();
     public int PendingRespawns => dueById.Count;
@@ -298,16 +304,9 @@ public sealed class CatalogCombatMap
             var position = slot.Actor.Position;
             long dx = (long)position.X - p.X, dy = (long)position.Y - p.Y;
             if (Math.Abs(dx) >= radius || Math.Abs(dy) >= radius || dx * dx + dy * dy >= limit) continue;
-            var slow=slot.Actor.SlowAt(nowTenths);
-            var bleed=bleeds.GetValueOrDefault((id,55))?.At(nowTenths);
-            var poison=bleeds.GetValueOrDefault((id,51))?.At(nowTenths);
-            var armourBreak=ArmourBreakAt(id,nowTenths);
-            result.Add(new VisibleMob(id, slot.Definition.Id, position)
-                { Level = slot.Definition.Level, Health = health, Slow=slow,
-                  SlowRemainingTicks=slow is {} state ? state.ExpiresAt-nowTenths : 0,
-                  Bleed=bleed,BleedRemainingTicks=bleed is {} dot ? dot.ExpiresAt-nowTenths : 0,
-                  Poison=poison,PoisonRemainingTicks=poison is {} tox ? tox.ExpiresAt-nowTenths : 0,
-                  ArmourBreak=armourBreak,ArmourBreakRemainingTicks=armourBreak is {} broken?broken.ExpiresAt-nowTenths:0 });
+            var states=activeStates.TryGetValue(id,out var registry)?registry.At(nowTenths):Array.Empty<ActiveAbnormalState>();
+            result.Add(new VisibleMob(id,slot.Definition.Id,position)
+                {Level=slot.Definition.Level,Health=health,States=states,StateClock=nowTenths});
         }
         return result.AsReadOnly();
     }
@@ -316,19 +315,18 @@ public sealed class CatalogCombatMap
     // Newly spawned actors become eligible for their first AI tick on the next cycle.
     public MapCombatTick Tick(int nowTenths)
     {
+        // Expired modifiers no longer affect launches in this frame.
+        foreach(int id in activeStates.Keys.Order().ToArray())
+            if(map.Health(id).Alive)UpdateRates(id,nowTenths);
         var result = map.Tick(nowTenths);
-        foreach(var id in armourBreaks.Where(p=>nowTenths>=p.Value.ExpiresAt||!map.Health(p.Key).Alive).Select(p=>p.Key).ToArray())
-            armourBreaks.Remove(id);
-        // Execute after the validated map clock advances, including sleeping
-        // maps. Only active effects are enumerated, one pulse per frame.
         List<MobPeriodicHit>? pulses=null;
-        foreach(var (key,bleed) in bleeds.OrderBy(p=>p.Key).ToArray())
+        foreach(var (id,registry) in activeStates.OrderBy(p=>p.Key).ToArray())
         {
-            if(!map.Health(key.MobId).Alive){bleeds.Remove(key);continue;}
-            int damage=bleed.Advance(nowTenths);
-            if(bleed.Active is not {} active){bleeds.Remove(key);continue;}
-            if(damage>0&&map.ApplyNonlethalPeriodicDamage(key.MobId,bleed.Caster,active.StateIndex,damage,nowTenths) is {} hit)
-                (pulses??=new()).Add(hit);
+            if(!map.Health(id).Alive){activeStates.Remove(id);continue;}
+            foreach(var pulse in registry.Advance(nowTenths))
+                if(map.ApplyNonlethalPeriodicDamage(id,pulse.Caster,pulse.StateIndex,pulse.Damage,nowTenths) is {} hit)
+                    (pulses??=new()).Add(hit);
+            if(registry.At(nowTenths).Count==0)activeStates.Remove(id);
         }
         if(pulses is not null)result=result with {PeriodicHits=pulses.AsReadOnly()};
         if (navigation is IMobBudgetNavigation && result.IndexBuilds != 0)
@@ -373,7 +371,7 @@ public sealed class CatalogCombatMap
     internal Outcome CheckMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill)
     {
         if(!instances.TryGetValue(id,out var slot))return Outcome.Missing;
-        if((skill.Slow is not null||skill.Bleed is not null||skill.ArmourBreak is not null) &&
+        if(skill.Effects.Count>0 &&
             (slot.Definition.Resistance is null||mobSkillStatusRoll is null)) return Outcome.Invalid;
         if(NativeObjectSkillRange.Resolve(skill.Range,slot.Definition.AbsoluteSize) is not int range)
             return Outcome.Invalid;
@@ -406,53 +404,37 @@ public sealed class CatalogCombatMap
                     skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,skill.HitRate,
                     physicalRoll?.Invoke() ?? roll,physicalRoll?.Invoke() ?? roll);
             if(slot.Definition.MentalPower is not int men || slot.Definition.MagicResistance is not int mr) return null;
+            mr=(int)Math.Max(0L,(long)mr-StateArgument(id,86,nowTenths));
             return EmuZoneDamage.ResolveMagicSkill(stats.Level,stats.Intelligence,weapon.Minimum,weapon.Maximum,
                 slot.Definition.Level,men,mr,skill.Minimum,skill.Maximum,skill.MinimumRate,skill.MaximumRate,
                 skill.HitRate,magicRoll?.Invoke() ?? roll,magicRoll?.Invoke(),
                 stats.Dexterity,profile.Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0,
                 freeMagicDamage:profile.FreeMagicDamage,freeAim:profile.FreeAim,aimRateDelta:profile.AimRateDelta);
         }
-        if((skill.Slow is not null||skill.Bleed is not null||skill.ArmourBreak is not null) &&
+        if(skill.Effects.Count>0 &&
             (!instances.TryGetValue(id,out var slowTarget)||slowTarget.Definition.Resistance is null||mobSkillStatusRoll is null))
             return new(Outcome.Invalid,null);
         var result=RegisterKill(id,nowTenths,map.ResolvePlayerSkillImpact(attacker,id,nowTenths,skill.AggroRate,Resolve));
-        // smo_SkillBlast: the ordinary state proc is separate from the
-        // damage/miss result. Do not retain a state on a killed incarnation.
-        if(skill.Slow is {} effect && result.Hit is {Killed:false} hit &&
-            mobSkillStatusRoll is {} draw && effect.ShouldProc(draw()))
+        if(result.Hit is {Killed:false} hit&&mobSkillStatusRoll is {} draw)
         {
-            var target=instances[id];
-            var resistance=target.Definition.Resistance!.Value.ForSubDispelIndex(effect.SubDispelIndex);
-            var outcome=NativeAbnormalResistance.Resists(resistance,draw()) ? SkillStatusOutcome.Resisted :
-                target.Actor.TryApplySlow(effect.StateIndex,effect.Strength,effect.ReductionPermille,effect.DurationTenths,nowTenths)
-                    ? SkillStatusOutcome.Applied : SkillStatusOutcome.None;
+            var outcome=SkillStatusOutcome.None;
+            foreach(var effect in skill.Effects)
+            {
+                if(!effect.ShouldProc(draw()))continue;
+                int resistance=instances[id].Definition.Resistance!.Value.ForSubDispelIndex(effect.SubDispelIndex);
+                if(NativeAbnormalResistance.Resists(resistance,draw()))
+                {
+                    if(outcome==SkillStatusOutcome.None)outcome=SkillStatusOutcome.Resisted;
+                    continue;
+                }
+                if(!activeStates.TryGetValue(id,out var registry))activeStates.Add(id,registry=new());
+                if(registry.TryApply(effect,attacker,nowTenths))
+                {
+                    UpdateRates(id,nowTenths);
+                    outcome=SkillStatusOutcome.Applied;
+                }
+            }
             result=result with {Hit=hit with {SkillStatus=outcome}};
-        }
-        if(skill.Bleed is {} dot&&result.Hit is {Killed:false} dotHit&&
-            mobSkillStatusRoll is {} dotDraw&&dot.ShouldProc(dotDraw()))
-        {
-            int resist=instances[id].Definition.Resistance!.Value.ForSubDispelIndex(dot.SubDispelIndex);
-            var outcome=SkillStatusOutcome.Resisted;
-            if(!NativeAbnormalResistance.Resists(resist,dotDraw()))
-            {
-                var key=(id,dot.StateIndex);
-                if(!bleeds.TryGetValue(key,out var state))bleeds.Add(key,state=new MobBleedState());
-                outcome=state.TryApply(dot,attacker,nowTenths)?SkillStatusOutcome.Applied:SkillStatusOutcome.None;
-            }
-            result=result with {Hit=dotHit with {SkillStatus=outcome}};
-        }
-        if(skill.ArmourBreak is {} armour&&result.Hit is {Killed:false} armourHit&&
-            mobSkillStatusRoll is {} armourDraw&&armour.ShouldProc(armourDraw()))
-        {
-            int resist=instances[id].Definition.Resistance!.Value.ForSubDispelIndex(armour.SubDispelIndex);
-            var outcome=SkillStatusOutcome.Resisted;
-            if(!NativeAbnormalResistance.Resists(resist,armourDraw()))
-            {
-                var next=ActiveMobArmourBreak.Apply(ArmourBreakAt(id,nowTenths),armour,nowTenths);
-                outcome=next.HasValue?SkillStatusOutcome.Applied:SkillStatusOutcome.None;
-                if(next is {} active)armourBreaks[id]=active;
-            }
-            result=result with {Hit=armourHit with {SkillStatus=outcome}};
         }
         return result;
     }

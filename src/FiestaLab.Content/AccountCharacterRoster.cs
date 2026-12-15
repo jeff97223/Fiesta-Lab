@@ -542,7 +542,8 @@ public sealed class AccountCharacterRoster
         // worn.Length>1 rejected any dressed character's skill request.
         var weapons=inventory.Cells.Where(c=>PlainEquipmentLayout.IsWeapon(c,parameterItems)).ToArray();
         if(weapons.Length>1)return new(Outcome.Invalid,null); // existing single-weapon layout invariant
-        if(!combatSkills.CanUseReviewedWeapon(skill,weapons.Length==0?null:weapons[0].ItemId))
+        var shield=inventory.Cells.FirstOrDefault(c=>c.Box==8&&c.Slot==10&&c!=weapons.FirstOrDefault());
+        if(!combatSkills.CanUseWeapon(skill,weapons.Length==0?null:weapons[0].ItemId,shield?.ItemId))
             return new(Outcome.Invalid,null);
         MagicWeaponPower? weapon=weapons.Length==0?new MagicWeaponPower(0,0):
             skill.IsPhysical?combatSkills.PhysicalWeapon(weapons[0].ItemId):combatSkills.Weapon(weapons[0].ItemId);

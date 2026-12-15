@@ -1081,6 +1081,12 @@ try
     // Real NA2016 starter skill and equipped staff, exercised on a small owned fixture map.
     var iceStates=await AbnormalStateCatalog.LoadAsync(fixtureDirectory);
     var combatSkillCatalog=await CombatSkillCatalog.LoadAsync(fixtureDirectory,defaults,iceStates);
+    Console.WriteLine($"ActiveSkill coverage: {combatSkillCatalog.Count}/{combatSkillCatalog.SourceCount}");
+    Check(combatSkillCatalog.SourceCount==2791&&combatSkillCatalog.Count>0&&
+        combatSkillCatalog.Find(20)?.Effects.Single().Argument(21)==300&&
+        combatSkillCatalog.Find(21)?.Effects.Single().Argument(21)==350&&
+        combatSkillCatalog.Find(6043) is not null,
+        "data-driven catalogue opens SeverBone and advanced FireBolt from native rows");
     var missile=combatSkillCatalog.Find(6000);
     Check(missile is {IndexName:"MagicMissile01",CastTimeMs:0,Sp:3,Range:400,CooldownMs:1800,GroupCooldownMs:1800,
           Minimum:5,Maximum:7,HitRate:1000,AggroRate:375,SwingTimeMs:833,HitTimeMs:333} &&
@@ -1117,12 +1123,12 @@ try
     var fire2=combatSkillCatalog.Find(6041);
     var fire3=combatSkillCatalog.Find(6042);
     Check(fire1 is {IndexName:"FireBolt01",DemandLevel:5,Sp:7,Range:400,CooldownMs:5000,
-        Minimum:26,Maximum:33,HitTimeMs:133,IsPhysical:false,Slow:null,Bleed:null}&&
+        Minimum:26,Maximum:33,HitTimeMs:133,IsPhysical:false,Effects:{Count:0}}&&
         fire2 is {IndexName:"FireBolt02",DemandLevel:11,Sp:8,CooldownMs:15000,
             Minimum:78,Maximum:99,PrerequisiteName:"FireBolt01"}&&
         fire3 is {IndexName:"FireBolt03",DemandLevel:17,Sp:12,Minimum:128,Maximum:160,
             PrerequisiteName:"FireBolt02"}&&
-        combatSkillCatalog.Find(6043) is null&&!mageKit.SkillIds.Contains((ushort)6040)&&
+        !mageKit.SkillIds.Contains((ushort)6040)&&
         !combatSkillCatalog.CanUse(fire1,16,4)&&combatSkillCatalog.CanUse(fire1,16,5)&&
         !combatSkillCatalog.CanUse(fire1,1,11),
         "three original ordinary FireBolt ranks retain class, level, damage and cooldown");
@@ -1193,10 +1199,11 @@ try
     // deterministic status draws at each valid authoritative impact.
     var iceSkill=combatSkillCatalog.Find(6020);
     Check(iceSkill is {IndexName:"IceBolt01",DemandLevel:3,Sp:7,Range:450,CooldownMs:15000,
-        Slow:{StateId:300,StateIndex:78,SubDispelIndex:2,Strength:1,TriggerPermille:1000,
-            KeepTimeMs:10000,DurationTenths:100,ReductionPermille:150}} &&
-        combatSkillCatalog.Find(6027)?.Slow?.ReductionPermille==360&&
-        combatSkillCatalog.Find(6260) is null&&!combatSkillCatalog.CanUse(iceSkill,16,2),
+        Effects:[{StateId:300,StateIndex:78,SubDispelIndex:2,Strength:1,TriggerPermille:1000,
+            KeepTimeMs:10000,DurationTenths:100}]} &&
+        iceSkill.Effects[0].Argument(88)==150&&
+        combatSkillCatalog.Find(6027)?.Effects.Single().Argument(88)==360&&
+        !combatSkillCatalog.CanUse(iceSkill,16,2),
         "original IceBolt ranks retain exact slow and class/level gates without enabling IceBlast");
     var iceInfo=Info(0,"SpellFixture",1000);iceInfo["Level"]=1u;
     var iceServer=Server(0,"SpellFixture",2,2,17);iceServer["Men"]=2u;iceServer["MR"]=2u;
@@ -1264,7 +1271,7 @@ try
     var iceImpact=iceRoster.CompleteOwnedSkill(977,1,iceRoute,3);
     var iceVisible=iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single();
     Check(iceImpact is {Outcome:Outcome.Ok,SkillLaunched:true,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Applied}}&&
-        iceVisible.Slow is {ReductionPermille:150,StartedAt:3,ExpiresAt:103}&&
+        iceVisible.State(78) is {StartedAt:3,ExpiresAt:103} iceActive&&iceActive.Argument(88)==150&&
         iceDraws.Count==2&&iceRoster.CaptureOwned(977,1,iceRoute)!.Value.Spirit!.Value.Current==iceSp-7,
         "IceBolt applies original slow and consumes SP once after separate proc/resist draws");
     var icePackets=ZoneSightCodec.EncodeMobs(new[]{iceVisible},iceRoute.Identity.Handle,_=>(ushort)801);
@@ -1295,7 +1302,7 @@ try
     var beforeIceExpiry=iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single();
     iceWorld.Tick(103);
     var afterIceExpiry=iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single();
-    Check(beforeIceExpiry.SlowRemainingTicks==1&&afterIceExpiry.Slow is null&&
+    Check(beforeIceExpiry.State(78)?.ExpiresAt-beforeIceExpiry.StateClock==1&&afterIceExpiry.State(78) is null&&
         afterIceExpiry.Position.X-beforeIceExpiry.Position.X==10,"IceBolt expiry restores full movement rate");
     var iceEarlyReset=iceEarlyObserver.SyncMobSight(1000).Where(p=>p.Opcode==0x2428).ToArray();
     var iceLateReset=iceLateObserver.SyncMobSight(1000).Where(p=>p.Opcode==0x2428).ToArray();
@@ -1309,7 +1316,7 @@ try
     var iceAgain=iceRoster.CastOwnedSkill(977,1,iceRoute,6020,1,153);
     var iceResisted=iceRoster.CompleteOwnedSkill(977,1,iceRoute,156);
     Check(iceAgain.Outcome==Outcome.Ok&&iceResisted is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Resisted}}&&
-        iceDraws.Count==0&&iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single().Slow is null&&
+        iceDraws.Count==0&&iceRoster.CaptureOwnedVisibleMobs(977,1,iceRoute,1000)!.Single().State(78) is null&&
         ZoneMagicSkillCodec.EncodeDamageNa2016(iceRoute.Identity.Handle,new(6020,801),2,2,iceResisted!.Value.Hit!.Value).Payload.Span[7]==0x41,
         "resistance cancels only the slow, retains damage and emits native resist bit");
     // P1-15a: original Mage equipment, distinct from the existing bare starter
@@ -1549,50 +1556,49 @@ try
     Check(aiming is {IndexName:"AimingShot01",IsPhysical:true,DemandLevel:3,CastTimeMs:100,IsMovingSkill:false,
         Sp:5,Range:450,CooldownMs:7000,Minimum:126,Maximum:144,HitRate:905,SwingTimeMs:533,HitTimeMs:233} &&
         powerShot is {IndexName:"PowerShot01",IsPhysical:true,DemandLevel:5,CastTimeMs:100,Minimum:207,Maximum:237} &&
-        combatSkillCatalog.Find(4060)?.Bleed is not null && combatSkillCatalog.Find(4120)?.Bleed is not null,
+        combatSkillCatalog.Find(4060)?.Effects.Single().DamagePerTick>0 && combatSkillCatalog.Find(4120)?.Effects.Single().DamagePerTick>0,
         "original archer direct-strike rows retained; stateful shots are not converted to plain damage");
     Check(archerKit.WeaponId==1250 && !archerKit.SkillIds.Contains((ushort)4000) &&
         combatSkillCatalog.CanUse(aiming!,11,3) && !combatSkillCatalog.CanUse(aiming!,11,2) &&
         !combatSkillCatalog.CanUse(aiming!,16,3) && combatSkillCatalog.PhysicalWeapon(1250) is {Maximum:>0},
         "real archer bow and class/level gates; new characters are not granted learned skills");
     var bone=combatSkillCatalog.Find(4120);
-    var topBleed=MobBleedSkillEffect.Resolve(iceStates,"StaBoneArrow",17,1000);
+    var topBleed=AbnormalEffectProfile.Resolve(iceStates,"StaBoneArrow",17,1000);
     Check(bone is {IndexName:"BoneArrow01",DemandLevel:15,IsPhysical:true,IsMovingSkill:true,Sp:24,
-        Range:450,CooldownMs:15000,Bleed:{StateId:205,StateIndex:55,SubDispelIndex:4,DamagePerTick:11,
-        IntervalTenths:10,DurationTenths:250,TriggerPermille:1000}}&&
-        topBleed is {DamagePerTick:802,DurationTenths:300}&&combatSkillCatalog.Find(4121) is null&&
+        Range:450,CooldownMs:15000,Effects:[{StateId:205,StateIndex:55,SubDispelIndex:4,DamagePerTick:11,
+        IntervalTenths:10,DurationTenths:250,TriggerPermille:1000}]}&&
+        topBleed is {DamagePerTick:802,DurationTenths:300}&&combatSkillCatalog.Find(4121) is not null&&
         !combatSkillCatalog.CanUse(bone,11,14)&&combatSkillCatalog.CanUse(bone,11,15)&&
         !archerKit.SkillIds.Contains((ushort)4120),
         "original BoneArrow base class rank and later state data, with level/ownership gates preserved");
     var pury=combatSkillCatalog.Find(4060);
     Check(pury is {IndexName:"PuryImpact01",DemandLevel:11,IsPhysical:true,IsMovingSkill:true,Sp:17,
-        Range:450,CooldownMs:15000,Bleed:{StateId:201,StateIndex:51,SubDispelIndex:4,DamagePerTick:8,
-        IntervalTenths:10,DurationTenths:200,TriggerPermille:1000}}&&
+        Range:450,CooldownMs:15000,Effects:[{StateId:201,StateIndex:51,SubDispelIndex:4,DamagePerTick:8,
+        IntervalTenths:10,DurationTenths:200,TriggerPermille:1000}]}&&
         combatSkillCatalog.CanUse(pury,11,11)&&!combatSkillCatalog.CanUse(pury,11,10)&&
-        !archerKit.SkillIds.Contains((ushort)4060)&&combatSkillCatalog.Find(4160) is null&&
-        MobBleedSkillEffect.Resolve(iceStates,"StaPoisonShot",1,1000) is null&&
-        MobBleedSkillEffect.Resolve(iceStates,"StaPuryImpactStun",17,1000) is {DamagePerTick:685,DurationTenths:300},
+        !archerKit.SkillIds.Contains((ushort)4060)&&
+        AbnormalEffectProfile.Resolve(iceStates,"StaPoisonShot",1,1000) is {Definition.KeepTimePower:1}&&
+        AbnormalEffectProfile.Resolve(iceStates,"StaPuryImpactStun",17,1000) is {DamagePerTick:685,DurationTenths:300},
         "native base archer poison is PuryImpact, not the advanced PoisonShot internal family");
     var red1=combatSkillCatalog.Find(40);
     var red2=combatSkillCatalog.Find(41);
     Check(red1 is {IndexName:"RedSlash01",IsPhysical:true,DemandLevel:7,Range:0,Sp:11,
-        Minimum:29,Maximum:35,CooldownMs:15000,ArmourBreak:{StateId:1,StateIndex:1,
-        SubDispelIndex:4,Strength:1,Reduction:8,DurationTenths:200}}&&
-        red2 is {IndexName:"RedSlash02",DemandLevel:17,PrerequisiteName:"RedSlash01",ArmourBreak:{Strength:2,Reduction:17}}&&
-        combatSkillCatalog.Find(42) is null&&!combatSkillCatalog.CanUse(red1,1,6)&&
+        Minimum:29,Maximum:35,CooldownMs:15000,Effects:[{StateId:1,StateIndex:1,
+        SubDispelIndex:4,Strength:1,DurationTenths:200}]}&&red1.Effects[0].Argument(73)==8&&
+        red2 is {IndexName:"RedSlash02",DemandLevel:17,PrerequisiteName:"RedSlash01",Effects:[{Strength:2}]}&&
+        red2.Effects[0].Argument(73)==17&&
+        combatSkillCatalog.Find(42) is not null&&!combatSkillCatalog.CanUse(red1,1,6)&&
         combatSkillCatalog.CanUse(red1,1,7)&&!combatSkillCatalog.CanUse(red1,16,7)&&
-        combatSkillCatalog.CanUseReviewedWeapon(red1,250),
+        combatSkillCatalog.CanUseWeapon(red1,250),
         "native ordinary Fatal Slash ranks preserve zero range, state, weapon and class gates");
-    var broken=ActiveMobArmourBreak.Apply(null,red1!.ArmourBreak!,10)!.Value;
-    var upgraded=ActiveMobArmourBreak.Apply(broken,red2!.ArmourBreak!,20)!.Value;
-    var armourBasis=new PhysicalDefenseProfile(7,5,120);
-    Check(broken is {Reduction:8,StartedAt:10,ExpiresAt:210}&&broken.Project(armourBasis).Armour==112&&
-        upgraded.Project(armourBasis).Armour==103&&armourBasis.Armour==120&&
-        upgraded.Project(armourBasis with {Armour=2}).Armour==0&&
-        ActiveMobArmourBreak.Apply(upgraded,red1.ArmourBreak!,21) is null&&
-        ActiveMobArmourBreak.Apply(upgraded,red2.ArmourBreak!,22) is {ExpiresAt:222}&&
-        ActiveMobArmourBreak.Apply(upgraded,red1.ArmourBreak!,220) is {Reduction:8},
-        "flat AC break is non-mutating, floors safely, rejects weaker refresh and expires exactly");
+    var genericArmour=new AbnormalStateEngine();
+    var effect1=red1!.Effects.Single();var effect2=red2!.Effects.Single();
+    var armourCaster=new TargetIdentity(771,1);
+    Check(genericArmour.TryApply(effect1,armourCaster,10)&&genericArmour.Sum(73,10)==8&&
+        genericArmour.TryApply(effect2,armourCaster,20)&&genericArmour.Sum(73,20)==17&&
+        !genericArmour.TryApply(effect1,armourCaster,21)&&genericArmour.TryApply(effect2,armourCaster,22)&&
+        genericArmour.At(22).Single().ExpiresAt==222&&genericArmour.Sum(73,222)==0,
+        "generic AC break rejects weaker refresh and expires exactly");
     var armourInfo=Info(0,"ArmourFixture",100000);armourInfo["Level"]=7u;armourInfo["AbsoluteSize"]=1000u;
     var armourServer=Server(0,"ArmourFixture",5,120,0);armourServer["ResIndex"]="FixtureResistance";
     var armourMobs=MobCatalog.FromTables(Make("MobInfo",[..ic,"AbsoluteSize"],armourInfo),
@@ -1642,46 +1648,44 @@ try
     }
     var slashVisible=armourRoster.CaptureOwnedVisibleMobs(988,1,armourObserverRoute,1000)!.Single();
     Check(slashResult is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Applied}}&&
-        armourDraws.Count==0&&slashVisible.ArmourBreak is {Reduction:8}&&
+        armourDraws.Count==0&&slashVisible.State(1) is {} slashState&&slashState.Argument(73)==8&&
         armourRoster.CaptureOwned(987,1,armourRoute)!.Value.Spirit!.Value.Current==armourSp-11,
         "native melee range and resistance-gated AC debuff resolve on the shared mob");
     int duringTick=Math.Max(slashTick+1,5);
     var boostedHit=armourRoster.AttackOwned(988,1,armourObserverRoute,1,duringTick);
-    var restoredHit=armourRoster.AttackOwned(988,1,armourObserverRoute,1,(int)slashVisible.ArmourBreak!.Value.ExpiresAt);
+    var restoredHit=armourRoster.AttackOwned(988,1,armourObserverRoute,1,(int)slashVisible.State(1)!.Value.ExpiresAt);
     Check(boostedHit.Hit is {} boosted&&plainHit.Hit is {} baseline&&boosted.AppliedDamage>baseline.AppliedDamage&&
         restoredHit.Hit?.AppliedDamage==baseline.AppliedDamage&&
         armourMap!.Definition(1).Armour==120&&
-        armourRoster.CaptureOwnedVisibleMobs(988,1,armourObserverRoute,1000)!.Single().ArmourBreak is null,
+        armourRoster.CaptureOwnedVisibleMobs(988,1,armourObserverRoute,1000)!.Single().State(1) is null,
         "another player benefits from shared AC reduction until the exact deadline, not after");
     var slashWire=ZoneSightCodec.EncodeMobs(new[]{slashVisible},armourObserverRoute.Identity.Handle,_=>(ushort)99);
     Check(slashWire.Any(p=>p.Opcode==0x2427&&BinaryPrimitives.ReadInt32LittleEndian(p.Payload.Span[2..])==1)&&
         slashWire.Any(p=>p.Opcode==0x1C18&&BinaryPrimitives.ReadInt32LittleEndian(p.Payload.Span[2..])==1),
         "late sight projects the native RedSlash bit and brief state");
-    var bleedProfile=bone!.Bleed!;
-    var dotState=new MobBleedState();
+    var bleedProfile=bone!.Effects.Single();
+    var dotState=new AbnormalStateEngine();
     var dotCaster=new TargetIdentity(771,1);
     var dotTicks=new List<int>();
     dotState.TryApply(bleedProfile,dotCaster,0);
-    for(int tick=0;tick<=250;tick++)if(dotState.Advance(tick)>0)dotTicks.Add(tick);
-    Check(dotTicks.SequenceEqual(Enumerable.Range(0,25).Select(n=>1+n*10))&&dotState.Active is null,
+    for(int tick=0;tick<=250;tick++)if(dotState.Advance(tick).Count>0)dotTicks.Add(tick);
+    Check(dotTicks.SequenceEqual(Enumerable.Range(0,25).Select(n=>1+n*10))&&dotState.At(250).Count==0,
         "native strict periodic deadline produces 25 pulses and expires before another");
     dotState.TryApply(topBleed!,dotCaster,250);
-    Check(dotState.Advance(300)==802&&dotState.Advance(300)==0&&
-        !dotState.TryApply(bleedProfile,dotCaster,300)&&dotState.Advance(301)==802&&
-        dotState.Advance(550)==0&&dotState.Active is null,
+    Check(dotState.Advance(300).Single().Damage==802&&dotState.Advance(300).Count==0&&
+        !dotState.TryApply(bleedProfile,dotCaster,300)&&dotState.Advance(301).Single().Damage==802&&
+        dotState.Advance(550).Count==0&&dotState.At(550).Count==0,
         "clock gap executes at most one pulse per frame, weaker refresh rejected and expiry wins");
-    // Zone.c aeo_Set 10374–10416: Duplicate=0 rejects lower
-    // strength, but equal strength replaces caster and refreshes the deadline.
-    var refreshedDot=new MobBleedState();
+    var refreshedDot=new AbnormalStateEngine();
     var replacementCaster=new TargetIdentity(772,1);
-    Check(refreshedDot.TryApply(bleedProfile,dotCaster,100)&&refreshedDot.Advance(101)==11&&
-        refreshedDot.TryApply(bleedProfile,replacementCaster,105)&&refreshedDot.Caster==replacementCaster&&
-        refreshedDot.Active is {StartedAt:105,ExpiresAt:355}&&
-        refreshedDot.Advance(105)==0&&refreshedDot.Advance(106)==11,
+    Check(refreshedDot.TryApply(bleedProfile,dotCaster,100)&&refreshedDot.Advance(101).Single().Damage==11&&
+        refreshedDot.TryApply(bleedProfile,replacementCaster,105)&&refreshedDot.At(105).Single().Caster==replacementCaster&&
+        refreshedDot.At(105).Single() is {StartedAt:105,ExpiresAt:355}&&
+        refreshedDot.Advance(105).Count==0&&refreshedDot.Advance(106).Single().Damage==11,
         "equal-strength native DOT refresh replaces caster and resets pulse deadline");
-    Check(!refreshedDot.TryApply(pury!.Bleed!,dotCaster,107)&&
-        refreshedDot.Caster==replacementCaster&&refreshedDot.Active is {StateIndex:55,ExpiresAt:355},
-        "one periodic-state instance cannot be overwritten by a distinct native family");
+    Check(refreshedDot.TryApply(pury!.Effects.Single(),dotCaster,107)&&
+        refreshedDot.At(107).Count==2&&refreshedDot.At(107).Single(x=>x.StateIndex==55).Caster==replacementCaster,
+        "generic registry permits different native Type/SubType families to coexist");
     // This scenario now includes four direct strikes. Keep its target alive
     // for the coexistence assertions, independently of the IceBolt fixture.
     var bleedInfo=Info(0,"SpellFixture",100000);bleedInfo["Level"]=1u;
@@ -1769,7 +1773,7 @@ try
     var boneHit=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,0);
     var boneVisible=bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single();
     Check(boneHit is {Outcome:Outcome.Ok,SkillLaunched:true,Hit:{AppliedDamage:>0,SkillStatus:SkillStatusOutcome.Applied}}&&
-        boneVisible.Bleed is {StateIndex:55,StartedAt:0,ExpiresAt:250}&&bleedDraws.Count==2&&
+        boneVisible.State(55) is {StateIndex:55,StartedAt:0,ExpiresAt:250}&&bleedDraws.Count==2&&
         bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current==bleedSp-24,
         "BoneArrow authoritative direct impact applies state after distinct proc/resistance draws and one SP payment");
     var boneFrame=bleedWorld.Tick(1).Single();
@@ -1802,12 +1806,12 @@ try
         "retarget after DOT consumes the next shared monster order");
     var secondBone=bleedRoster.CastOwnedSkill(981,1,bleedRoute,4120,1,150);
     Check(secondBone is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0,HpOrder:6,SkillStatus:SkillStatusOutcome.Resisted}}&&
-        bleedDraws.Count==0&&bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is {ExpiresAt:250},
+        bleedDraws.Count==0&&bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().State(55) is {ExpiresAt:250},
         "resisted repeat deals direct damage without refreshing the active bleed");
     // Expiration before any overdue pulse; the independent Core fixture
     // covers the actual nonlethal HP floor. The production skill remains rank one.
     Check(bleedWorld.Tick(250).Single().PeriodicHits.Count==0&&
-        bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().Bleed is null&&
+        bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().State(55) is null&&
         bleedMap!.Health(1).Alive,"expiry suppresses overdue pulses even after a clock gap");
     // Native Type33 poison and Type22 bleeding use different state indexes
     // and may coexist. Both effects use the same target HP order.
@@ -1818,7 +1822,7 @@ try
     if(bothDots.RuntimeId==0)throw new InvalidDataException($"DOT fixture target missing: bone={renewedBone.Outcome}/{renewedBone.Hit}, poison={puryHit.Outcome}/{puryHit.Hit}, hp={bleedMap!.Health(1).Hp}");
     Check(renewedBone is {Outcome:Outcome.Ok,Hit:{SkillStatus:SkillStatusOutcome.Applied}}&&
         puryHit is {Outcome:Outcome.Ok,Hit:{SkillStatus:SkillStatusOutcome.Applied}}&&
-        bothDots.Bleed is {StateIndex:55,ExpiresAt:550}&&bothDots.Poison is {StateIndex:51,ExpiresAt:509}&&
+        bothDots.State(55) is {StateIndex:55,ExpiresAt:550}&&bothDots.State(51) is {StateIndex:51,ExpiresAt:509}&&
         bleedDraws.Count==0&&bleedRoster.CaptureOwned(981,1,bleedRoute)!.Value.Spirit!.Value.Current==bleedSp-24*3-17,
         "distinct native periodic states coexist and spend SP only on direct casts");
     var bothSight=ZoneSightCodec.EncodeMobs(new[]{bothDots},bleedRoute.Identity.Handle,_=>(ushort)812);
@@ -1840,13 +1844,13 @@ try
         "both loaded viewers observe identical poison and bleeding damage");
     var poisonEnd=bleedWorld.Tick(509).Single();
     var poisonEndView=bleedObserverA.SyncMobSight(1000,poisonEnd);
-    Check(bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single() is {Poison:null,Bleed:{StateIndex:55}}&&
+    Check(bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().States is [{StateIndex:55}]&&
         poisonEndView.Count(p=>p.Opcode==0x2428)==1&&
         BinaryPrimitives.ReadInt32LittleEndian(poisonEndView.Single(p=>p.Opcode==0x2428).Payload.Span[2..])==51&&
         poisonEnd.PeriodicHits.All(p=>p.StateIndex==55),
         "poison expiry removes only its own state and never emits an expired pulse");
     Check(bleedWorld.Tick(550).Single().PeriodicHits.Count==0&&
-        bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single() is {Poison:null,Bleed:null},
+        bleedRoster.CaptureOwnedVisibleMobs(981,1,bleedRoute,1000)!.Single().States.Count==0,
         "both independent effects expire without late damage");
     var archerRoot=Path.Combine(root,"archer-aiming");
     var archerWorld=SpellWorld(targetHp:500,movementEnabled:true);
@@ -3967,7 +3971,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=540) throw new Exception("Unexpected check count");
+if(count!=541) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -163,6 +163,12 @@ public sealed class MobActor
     private readonly int attackRange;
     private int lastTick = -1;
     private ActiveMobSlow? slow;
+    private int abnormalMoveRate=1000;
+    public void SetAbnormalMoveRate(int rate)
+    {
+        if(rate is <0 or >1000)throw new ArgumentOutOfRangeException(nameof(rate));
+        abnormalMoveRate=rate;
+    }
     // Native ShineMobileObject::so_mobile_GetHPChangeOrder increments a WORD.
     // This counter belongs to the target incarnation, not to any observer.
     private ushort hpOrder;
@@ -218,7 +224,7 @@ public sealed class MobActor
         var decision = pursuit.Decide(Position, candidate, attackRange, alive);
         if(!alive||slow is {} expired&&nowTenths>=expired.ExpiresAt)slow=null;
         var step = motion.Step(mapId, Position, decision, attackRange, navigation,
-            1000-(slow?.ReductionPermille??0));
+            Math.Max(0,abnormalMoveRate-(slow?.ReductionPermille??0)));
         Position = step.Position;
         lastTick = nowTenths;
         return new(decision, Position, step.Blocked);
