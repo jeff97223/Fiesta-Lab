@@ -18,3 +18,18 @@ public static class NativeObjectSkillRange
         return accepted<=1_000_000?(int)accepted:null;
     }
 }
+
+// Field cast uses the caster's native body size, not a target mob's AbsoluteSize.
+// Zone.c 307929–307941 and sdb_Load 312688–312699.
+// Caller must supply a known body size already in world units; no guessed fallback.
+public static class NativeFieldSkillRange
+{
+    public static int? Resolve(int rawRange,int? casterBodySize)
+    {
+        if(rawRange is <0 or >1_000_000||casterBodySize is null or <0)return null;
+        long attackDistance=(long)rawRange+Math.Max(50,rawRange/10);
+        long distance=attackDistance+casterBodySize.Value;
+        long accepted=distance+Math.Min(60,distance/4);
+        return accepted<=1_000_000?(int)accepted:null;
+    }
+}

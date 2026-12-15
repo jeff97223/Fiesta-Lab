@@ -36,6 +36,42 @@ public static class ZoneMagicSkillCodec
         return true;
     }
 
+    // Zone.c 305163–305216; Zone.h 3966131–3966252.
+    // The client confirms the sequence at offsets 10 (owner) and 12 (peer).
+    // 2443 is the distinct trap path, not the normal sequenced field start.
+    public static FiestaPacket EncodeFieldStart(ZoneFieldSkillRequest request,ushort sequence)
+    {
+        var body=new byte[12];
+        WriteFieldStart(body,request,sequence);
+        return new FiestaPacket(0x2450,body);
+    }
+
+    public static FiestaPacket EncodePeerFieldStart(ushort caster,ZoneFieldSkillRequest request,ushort sequence)
+    {
+        var body=new byte[14];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,caster);
+        WriteFieldStart(body.AsSpan(2),request,sequence);
+        return new FiestaPacket(0x2451,body);
+    }
+
+    private static void WriteFieldStart(Span<byte> body,ZoneFieldSkillRequest request,ushort sequence)
+    {
+        BinaryPrimitives.WriteUInt16LittleEndian(body,request.SkillId);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[2..],request.X);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[6..],request.Y);
+        BinaryPrimitives.WriteUInt16LittleEndian(body[10..],sequence);
+    }
+
+    // Native sds_Finish broadcasts even when the target list is empty.
+    // Keep this explicit: existing object/batch callers still require a nonempty list.
+    public static FiestaPacket EncodeEmptyFieldDamageNa2016(ushort caster,ushort sequence)
+    {
+        var body=new byte[5];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,sequence);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),caster);
+        return new FiestaPacket(0x2452,body);
+    }
+
     public static FiestaPacket EncodeStart(ZoneObjectSkillRequest request, ushort sequence)
     {
         var body = new byte[6];

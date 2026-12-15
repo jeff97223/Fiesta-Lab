@@ -1520,6 +1520,24 @@ try
         fieldRequest==new ZoneFieldSkillRequest(6000,0x1234,0x5678)&&
         !ZoneMagicSkillCodec.TryReadFieldRequest(new FiestaPacket(0x2441,new byte[9]),out _),
         "native field cast decoder reads exact XY and rejects truncated requests; duplicate damage targets rejected");
+    var fieldWire=new ZoneFieldSkillRequest(0x1770,0x12345678,0x89abcdef);
+    var fieldOwnerStart=ZoneMagicSkillCodec.EncodeFieldStart(fieldWire,0xbeef);
+    var fieldPeerStart=ZoneMagicSkillCodec.EncodePeerFieldStart(0x1f40,fieldWire,0xbeef);
+    Check(fieldOwnerStart.Opcode==0x2450&&fieldOwnerStart.Payload.Span.SequenceEqual(
+        new byte[]{0x70,0x17,0x78,0x56,0x34,0x12,0xef,0xcd,0xab,0x89,0xef,0xbe})&&
+        fieldPeerStart.Opcode==0x2451&&fieldPeerStart.Payload.Span.SequenceEqual(
+        new byte[]{0x40,0x1f,0x70,0x17,0x78,0x56,0x34,0x12,0xef,0xcd,0xab,0x89,0xef,0xbe}),
+        "field starts preserve full unsigned XY and the same sequence for owner and peer");
+    var emptyField=ZoneMagicSkillCodec.EncodeEmptyFieldDamageNa2016(8000,0xbeef);
+    bool emptyObjectRejected=false;
+    try{_ = ZoneMagicSkillCodec.EncodeDamageNa2016(8000,0xbeef,Array.Empty<ZoneSkillDamageTarget>());}
+    catch(InvalidDataException){emptyObjectRejected=true;}
+    Check(emptyField.Opcode==0x2452&&emptyField.Payload.Span.SequenceEqual(new byte[]{0xef,0xbe,0x40,0x1f,0})&&
+        emptyObjectRejected,"native empty field result has a zero count without relaxing existing nonempty batch guard");
+    Check(NativeFieldSkillRange.Resolve(0,0)==62&&NativeFieldSkillRange.Resolve(100,20)==212&&
+        NativeFieldSkillRange.Resolve(500,25)==635&&NativeFieldSkillRange.Resolve(100,null)==null&&
+        NativeFieldSkillRange.Resolve(100,-1)==null&&NativeFieldSkillRange.Resolve(1_000_000,0)==null,
+        "field reach uses caster body, minimum margin, capped tolerance and rejects unknown or invalid inputs");
     var skillAck=ZoneMagicSkillCodec.EncodeCastSuccess();
     var skillFailure=ZoneMagicSkillCodec.EncodeCastFailure(0xFC6);
     Check(skillAck.Opcode==0x2435 && skillAck.Payload.IsEmpty &&
@@ -4263,7 +4281,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 563) throw new Exception("Unexpected check count");
+if (count != 566) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
