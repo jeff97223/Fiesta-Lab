@@ -49,6 +49,8 @@
 
 - P1-24 partiel — Empowerment natif par tableaux positionnels et chaîne de rang, allocation persistée (4811/4814/4810, 103D), flags enchant/résistance indépendants ; registre générique joueur, Link/Die/Logoff, migration TB, projection états et DOT non létaux propriétaire. Révision moteur e489179d034c007ec58649eaddc5368bda778d68 : [CI 49438135316](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49438135316) verte (Core/Network/549 World, smoke hors déclencheur), [Windows 49438135156](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49438135156) verte (307 Host), [artefact 16832372133](https://github.com/jeff97223/Fiesta-Lab/actions/runs/49438135156/artifacts/16832372133), 38 047 083 octets, SHA256 4d7811bd9eb4ef8f518cd18b6b60953f30b5d9c4851a049464ca778206fe54b0, expiration 22 décembre 2026 01:28 UTC. Couverture SHN 418/2791 inchangée. Restent la formule KeepTimePower complète, projection/paramètres joueur complets, soins/buffs/AoE, DOT létal action 67 (type 67 = knockback), bonus/immunités et validation client réel. Lot non clôturé.
 
+- P1-24b en validation : durée native par défaut calculée après promotion de force Duplicate, au lieu de pré-calculer sur la ligne entrante dans ApplyMobState. Seuil 60001 ms et snapshot joueur testés (551 World/308 Host attendus) ; CI et Windows à vérifier. La formule complète KeepTimePower/empowerment des autres voies reste ouverte.
+
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.
 2. Valider le routage/admission avec les fournisseurs autorisés et deux vrais clients ; traiter les divergences observées.

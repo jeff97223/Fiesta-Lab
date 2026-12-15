@@ -179,13 +179,13 @@ public sealed class CatalogCombatWorld
         return hits.AsReadOnly();
     }
     // Trusted producer, never an arbitrary client state request.
-    public bool TryApplyPlayerState(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,uint extraKeepTimeMs=0,long? durationOverrideTenths=null)
+    public bool TryApplyPlayerState(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)
     {
         if(!Current(route)||loaded[route.MapId].Roster.Hp(route.Identity)<=0||curseCatalog is null)return false;
         var expected=AbnormalEffectProfile.Resolve(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille,true)??FlatTbCurseProfile.ResolveResistibleEffect(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille)?.Effect;
         if(expected is null||expected.StateId!=profile.StateId||RequireCursePolicies().Find(expected.Definition.SaveType) is null||!expected.ShouldProc(roll))return false;
         var engine=playerStates.GetValueOrDefault(route.CharacterId)??new AbnormalStateEngine();
-        if(!engine.TryApply(expected,caster,NowTenths,extraKeepTimeMs,durationOverrideTenths))return false;
+        if(!engine.TryApply(expected,caster,NowTenths,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration))return false;
         playerStates[route.CharacterId]=engine;return true;
     }
     public void ApplyMobState(TargetIdentity identity,AbnormalEffectProfile profile,int roll,int nowTenths)
@@ -193,8 +193,7 @@ public sealed class CatalogCombatWorld
         if(!ticking||nowTenths!=NowTenths)throw new InvalidOperationException("State impact must belong to current world tick");
         foreach(var route in routes.Values)if(route.Identity==identity)
         {
-            long rounded=(long)profile.KeepTimeMs+999;
-            _=TryApplyPlayerState(route,profile,default,roll,durationOverrideTenths:rounded<60001?rounded/100:rounded/1000*10);return;
+            _=TryApplyPlayerState(route,profile,default,roll,nativeDefaultDuration:true);return;
         }
     }
 

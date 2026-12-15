@@ -419,10 +419,12 @@ try
         "world owns authoritative timed curse by current character route");
     // Native slow must coexist with legacy curse in one registry.
     var playerSlow=genericSkills.Find(6020)!.Effects.Single();
-    Check(curseWorld.TryApplyPlayerState(curseRoute,playerSlow,default,0)&&
+    Check(curseWorld.TryApplyPlayerState(curseRoute,playerSlow,default,0,nativeDefaultDuration:true)&&
         curseWorld.Capture(curseRoute).AbnormalStates!.Count==2&&
         curseWorld.PlayerStateArgument(curseRoute.Identity,88)==playerSlow.Argument(88),
         "player curse and native slow coexist in the same generic registry");
+    Check(curseWorld.Capture(curseRoute).AbnormalStates!.Single(s=>s.StateId==playerSlow.StateId).RemainingTicks==109,
+        "native default duration reaches authoritative player state and persisted snapshot");
 
     curseWorld.Tick(10);
     Check(curseWorld.Transfer(curseRoute,902,1,new(5,0))==Outcome.Ok &&
@@ -1419,7 +1421,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 307) throw new InvalidOperationException("Unexpected check count");
+    if (count != 308) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

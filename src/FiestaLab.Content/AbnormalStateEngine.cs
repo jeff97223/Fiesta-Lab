@@ -17,6 +17,13 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
     public int IntervalTenths=>Argument(26)/100;
     public int DamagePerTick=>Argument(27);
     public static int Duration(uint ms)=>(int)(ms<=60000?(long)ms/100:ms/1000L*10);
+    // Zone.c aeo_Set: the zero explicit-duration branch adds 999 ms before
+    // choosing tenths (<= 60000 ms) or whole seconds. Use the promoted row.
+    public static int NativeDefaultDuration(uint ms)
+    {
+        long adjusted=(long)ms+999;
+        return (int)(adjusted<=60000?adjusted/100:adjusted/1000*10);
+    }
     public bool ShouldProc(int roll)
     {
         if(roll is <0 or >=1000)throw new ArgumentOutOfRangeException(nameof(roll));
@@ -82,9 +89,10 @@ public sealed class AbnormalStateEngine
         .OrderBy(e=>e.State.StateIndex).Select(e=>e.State).ToArray();
     public int Sum(int action,long now)=>(int)Math.Min(int.MaxValue,
         active.Values.Where(e=>now<e.State.ExpiresAt).Sum(e=>(long)e.State.Argument(action)));
-    public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null)
+    public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)
     {
         if(now<0||now<lastTick)throw new ArgumentException("Nonmonotonic abnormal state clock");
+        if(nativeDefaultDuration&&durationOverrideTenths.HasValue)throw new ArgumentException("Conflicting abnormal state duration sources");
         int? replacedIndex=null;
         var previous=active.GetValueOrDefault(profile.StateIndex);
         if(previous is not null&&now<previous.State.ExpiresAt)
@@ -113,7 +121,7 @@ public sealed class AbnormalStateEngine
             }
         }
         uint duration=checked(profile.KeepTimeMs+(profile.Definition.KeepTimePower!=0?extraKeepTimeMs:0));
-        long ticks=durationOverrideTenths??AbnormalEffectProfile.Duration(duration);
+        long ticks=durationOverrideTenths??(nativeDefaultDuration?AbnormalEffectProfile.NativeDefaultDuration(duration):AbnormalEffectProfile.Duration(duration));
         if(ticks<=0)throw new ArgumentOutOfRangeException(nameof(durationOverrideTenths));
         long expires=checked(now+ticks);
         if(replacedIndex is int index)active.Remove(index);

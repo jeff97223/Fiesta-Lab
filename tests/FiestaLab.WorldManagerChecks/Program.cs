@@ -1616,6 +1616,23 @@ try
         !genericArmour.TryApply(effect1,armourCaster,21)&&genericArmour.TryApply(effect2,armourCaster,22)&&
         genericArmour.At(22).Single().ExpiresAt==222&&genericArmour.Sum(73,222)==0,
         "generic AC break rejects weaker refresh and expires exactly");
+    Check(AbnormalEffectProfile.NativeDefaultDuration(59000)==599&&
+        AbnormalEffectProfile.NativeDefaultDuration(59002)==600&&
+        AbnormalEffectProfile.NativeDefaultDuration(301000)==3010&&
+        AbnormalEffectProfile.Duration(59000)==590,
+        "native default duration rounds before the 60-second threshold; explicit duration stays distinct");
+    // Synthetic duplicate flag and short rank-one duration; promotion resolves
+    // the real rank-two row through the original SHN catalogue.
+    var duplicateFixture=effect1 with {Definition=effect1.Definition with {Duplicate=2},
+        SubState=effect1.SubState with {KeepTimeMs=1000}};
+    var duplicateEngine=new AbnormalStateEngine();
+    Check(duplicateEngine.TryApply(duplicateFixture,armourCaster,10,nativeDefaultDuration:true)&&
+        duplicateEngine.At(10).Single().ExpiresAt==29&&
+        duplicateEngine.TryApply(duplicateFixture,armourCaster,11,nativeDefaultDuration:true)&&
+        duplicateEngine.At(11).Single().Strength==2&&
+        duplicateEngine.At(11).Single().ExpiresAt==220&&duplicateEngine.At(219).Count==1&&
+        duplicateEngine.At(220).Count==0,
+        "native default duration is calculated after duplicate promotion, not from the incoming row");
     var armourInfo=Info(0,"ArmourFixture",100000);armourInfo["Level"]=7u;armourInfo["AbsoluteSize"]=1000u;
     var armourServer=Server(0,"ArmourFixture",5,120,0);armourServer["ResIndex"]="FixtureResistance";
     var armourMobs=MobCatalog.FromTables(Make("MobInfo",[..ic,"AbsoluteSize"],armourInfo),
@@ -4051,7 +4068,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=549) throw new Exception("Unexpected check count");
+if(count!=551) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
