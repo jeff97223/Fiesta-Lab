@@ -525,6 +525,16 @@ public sealed class AccountCharacterRoster
         return result;
     }
 
+    public ushort AllocateOwnedEmpowerment(long accountId,byte worldNumber,CombatRoute route,
+        ushort id,SkillEmpowerment plus,SkillEmpowerment minus,InventoryItemCatalog? items,out byte remaining)
+    {
+        remaining=0;
+        if(CaptureOwned(accountId,worldNumber,route) is not {} state||state.ClassStats is not {} stats||
+            combatSkills?.Find(id) is not {} skill)return 0x884;
+        return world.AllocateEmpowerment(route,skill,plus,minus,stats.SkillPowerPoints,combatSkills,
+            items?.FindByIndex("SkillReloadbundleOne")?.Id,store.Save,out remaining);
+    }
+
     public PlayerAttackAttempt CastOwnedSkill(long accountId,byte worldNumber,CombatRoute route,
         ushort skillId,int mobId,int nowTenths,bool moving=false)
     {
@@ -558,6 +568,7 @@ public sealed class AccountCharacterRoster
             power=skill.IsPhysical?new MagicWeaponPower(gear.WcMin,gear.WcMax):
                 new MagicWeaponPower(gear.MaMin,gear.MaMax);
         }
+        skill=skill.Empowerment.Apply(skill,combatSkills.TotalEmpowerment(skill.Id,before.Value.Empowerments));
         var result = world.CastMagic(route,mobId,nowTenths,skill,stats,power,moving);
         AdvanceAfterReward(route,before.Value,result);
         return result;

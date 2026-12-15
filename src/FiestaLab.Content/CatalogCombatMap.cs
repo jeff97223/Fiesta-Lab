@@ -433,14 +433,14 @@ public sealed class CatalogCombatMap
                 int resistance=instances[id].Definition.Resistance!.Value.ForSubDispelIndex(effect.SubDispelIndex);
                 if(NativeAbnormalResistance.Resists(resistance,draw()))
                 {
-                    if(outcome==SkillStatusOutcome.None)outcome=SkillStatusOutcome.Resisted;
+                    outcome|=SkillStatusOutcome.Resisted;
                     continue;
                 }
                 if(!activeStates.TryGetValue(id,out var registry))activeStates.Add(id,registry=new());
-                if(registry.TryApply(effect,attacker,nowTenths))
+                if(registry.TryApply(effect,attacker,nowTenths,skill.EmpoweredKeepTimeMs))
                 {
                     UpdateRates(id,nowTenths);
-                    outcome=SkillStatusOutcome.Applied;
+                    outcome|=SkillStatusOutcome.Applied;
                 }
             }
             result=result with {Hit=hit with {SkillStatus=outcome}};

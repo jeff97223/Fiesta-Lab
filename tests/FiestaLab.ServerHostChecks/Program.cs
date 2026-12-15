@@ -166,6 +166,10 @@ try
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
     Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    Check(genericSkills.Find(20)?.Empowerment.KeepTime.SequenceEqual(new[]{5000,6000,7000,8000,10000})==true&&
+        genericSkills.Find(40)?.Empowerment.Damage.SequenceEqual(new[]{3,4,5,6,8})==true&&
+        genericSkills.Find(6020)?.Empowerment.Cooldown.SequenceEqual(new[]{750,1500,2250,3000,4500})==true,
+        "host loads positional native empowerment arrays for multiple classes");
     // Regress the native lot layouts as well as the shared player-state clock.
     var hostLotCatalog=rt.Data.InventoryItems??throw new InvalidDataException("Missing native item catalogue");
     var hostLotRows=Enumerable.Range(0,ushort.MaxValue).Select(i=>hostLotCatalog.Find((ushort)i))
@@ -1407,7 +1411,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 305) throw new InvalidOperationException("Unexpected check count");
+    if (count != 306) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

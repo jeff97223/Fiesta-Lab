@@ -32,6 +32,8 @@ public sealed record CombatCharacterSnapshot
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<ushort,ushort>? Empowerments {get;init;}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? Money { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public CharacterFreeStats FreeStats { get; init; }
@@ -57,6 +59,8 @@ public sealed record CombatCharacterSnapshot
             throw new InvalidDataException("Invalid persisted soulstone state");
         if(LearnedSkills is { } known && (known.Count>ushort.MaxValue || known.Contains(ushort.MaxValue) ||
             known.Distinct().Count()!=known.Count)) throw new InvalidDataException("Invalid persisted skill list");
+        if(Empowerments is {} emp && emp.Any(k=>LearnedSkills?.Contains(k.Key)!=true||!new SkillEmpowerment(k.Value).IsValid))
+            throw new InvalidDataException("Invalid persisted empowerment");
         if (SkillCooldowns is { } delays && (delays.Count>512 || delays.Any(k=>k.Key<0 || k.Key>131071 || k.Value<=0 || k.Value>int.MaxValue)))
             throw new InvalidDataException("Invalid persisted skill cooldown");
         if (Level is 0) throw new InvalidDataException("Invalid persisted level");

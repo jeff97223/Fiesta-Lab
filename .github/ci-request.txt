@@ -404,3 +404,5 @@ P1-23 | full | 2026-12-14 | generic status projection assertion correction
 P1-23 | full | 2026-12-14 | shared player curse registry, actual Bone Slicer timing and native stack checks
 
 P1-23 | full | 2026-12-14 | shared abnormal deadline preflight before state mutation
+
+P1-24 | full | 2026-12-14 | native empowerment arrays, allocation and independent skill outcome flags

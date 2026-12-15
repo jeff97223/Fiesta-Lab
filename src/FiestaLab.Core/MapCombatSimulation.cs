@@ -32,7 +32,8 @@ public readonly record struct MapLootDrop(long Id, int MobId, TargetIdentity Own
     public bool IsPublic { get; init; }
     public bool CanLoot(TargetIdentity collector) => IsPublic || Owner == collector;
 }
-public enum SkillStatusOutcome { None, Applied, Resisted }
+[Flags]
+public enum SkillStatusOutcome { None=0, Applied=1, Resisted=2 }
 public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth Health, bool Killed)
 {
     public int ExperienceAwarded { get; init; }

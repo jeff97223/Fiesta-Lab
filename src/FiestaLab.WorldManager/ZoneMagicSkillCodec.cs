@@ -88,6 +88,7 @@ public static class ZoneMagicSkillCodec
             SkillStatusOutcome.None=>0,
             SkillStatusOutcome.Applied=>0x20,
             SkillStatusOutcome.Resisted=>0x40,
+            (SkillStatusOutcome.Applied|SkillStatusOutcome.Resisted)=>0x60,
             _=>throw new InvalidDataException("Unknown skill effect result")
         }));
         body[offset + 3] = hit.Killed ? (byte)1 : (byte)0;

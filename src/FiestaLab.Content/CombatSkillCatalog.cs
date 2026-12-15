@@ -18,6 +18,8 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public string PrerequisiteName { get; init; } = "-";
     public IReadOnlyList<AbnormalEffectProfile> Effects {get;init;}=Array.Empty<AbnormalEffectProfile>();
     public int WeaponDemand {get;init;}=2;
+    public SkillEmpowermentProfile Empowerment {get;init;}=SkillEmpowermentProfile.Neutral;
+    public uint EmpoweredKeepTimeMs {get;init;}
 }
 
 public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
@@ -42,6 +44,15 @@ public sealed class CombatSkillCatalog
     }
 
     private Dictionary<ushort,(int Class,int Hands,int Type)> WeaponTypes {get;init;}=new();
+    private Dictionary<ushort,ushort> RankRoots {get;init;}=new();
+    public ushort RankRoot(ushort skillId)=>RankRoots.GetValueOrDefault(skillId,skillId);
+    public SkillEmpowerment TotalEmpowerment(ushort id,IReadOnlyDictionary<ushort,ushort>? points)
+    {
+        if(points is null)return default;
+        var root=RankRoot(id);
+        var family=points.Where(k=>RankRoot(k.Key)==root).Select(k=>new SkillEmpowerment(k.Value)).ToArray();
+        return SkillEmpowerment.From(family.Sum(x=>x.At(0)),family.Sum(x=>x.At(1)),family.Sum(x=>x.At(2)),family.Sum(x=>x.At(3)));
+    }
     public int SourceCount {get;private init;}
     public int Count=>skills.Count;
     public IReadOnlyList<InstantMagicSkill> Definitions=>skills.Values.OrderBy(x=>x.Id).ToArray();
@@ -114,6 +125,32 @@ public sealed class CombatSkillCatalog
         var columns = matrix.Schema.Columns.Where(c => c.Name != "UseClass").Select(c => c.Name).ToArray();
         var allows = matrix.Rows.ToDictionary(r => N(r,"UseClass"),
             r => columns.Select((name,i) => (name,id:i+1)).Where(x => N(r,x.name) != 0).Select(x => x.id).ToHashSet());
+        // SHN has 4 nIMPT columns followed by four contiguous five-value
+        // arrays; trailing members have blank names decoded as UndefinedN.
+        // Read their actual column positions rather than guessing names.
+        IReadOnlyList<int> ReadArray(Dictionary<string,object?> row,string first,int count)
+        {
+            var cols=active.Schema.Columns;
+            int at=Enumerable.Range(0,cols.Count).Single(i=>cols[i].Name==first);
+            if(at+count>cols.Count||cols.Skip(at).Take(count).Any(c=>c.Length!=4))
+                throw new InvalidDataException("Invalid native empowerment array "+first);
+            return Array.AsReadOnly(cols.Skip(at).Take(count).Select(c=>N(row,c.Name)).ToArray());
+        }
+        SkillEmpowermentProfile Empower(Dictionary<string,object?> row)
+        {
+            if(!row.ContainsKey("nIMPT"))return SkillEmpowermentProfile.Neutral;
+            return new(ReadArray(row,"nIMPT",4),ReadArray(row,"nT0",5),ReadArray(row,"nT1",5),
+                ReadArray(row,"nT2",5),ReadArray(row,"nT3",5));
+        }
+        var names=activeRows.Where(k=>k.Key is >=0 and <65535).GroupBy(k=>S(k.Value,"InxName"),StringComparer.OrdinalIgnoreCase)
+            .Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>(ushort)g.Single().Key,StringComparer.OrdinalIgnoreCase);
+        var roots=new Dictionary<ushort,ushort>();
+        foreach(var id in names.Values)
+        {
+            ushort root=id;var seen=new HashSet<ushort>{id};
+            while(names.TryGetValue(S(activeRows[root],"DemandSk"),out ushort previous)&&seen.Add(previous))root=previous;
+            roots[id]=root;
+        }
         var definitions = new Dictionary<ushort, InstantMagicSkill>();
         foreach(int id in activeRows.Keys.Order())
         {
@@ -159,7 +196,7 @@ public sealed class CombatSkillCatalog
                 N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
                     PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),
-                    WeaponDemand=N(a,"DemandType") };
+                    WeaponDemand=N(a,"DemandType"),Empowerment=Empower(a) };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
                 skill.HitRate < 0 || skill.AggroRate < 0 || skill.SwingTimeMs <= 0 || skill.HitTimeMs < 0)
@@ -192,7 +229,7 @@ public sealed class CombatSkillCatalog
         }
         return new(definitions,allows,powers,physicalPowers)
         {
-            WeaponTypes=weaponTypes,SourceCount=active.Rows.Count,
+            WeaponTypes=weaponTypes,RankRoots=roots,SourceCount=active.Rows.Count,
             ScrollUseTiming=ReadUseTiming("UseSkill"),
             PotionUseTiming=ReadUseTiming("UsePotion")
         };

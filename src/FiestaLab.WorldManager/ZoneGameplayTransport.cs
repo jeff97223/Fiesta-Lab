@@ -124,6 +124,9 @@ public static partial class ZoneGameplayTransport
                     return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                 accepted=session.TryHandleMerchantSale(packet,portalSettings,inventorySettings,out reply);
                 break;
+            case 0x4811:
+                accepted=session.TryHandleEmpowerment(packet,inventorySettings,out reply);
+                break;
             case 0x105C:
             case 0x1062:
                 accepted=session.TryHandleFreeStat(packet,inventorySettings,out reply);

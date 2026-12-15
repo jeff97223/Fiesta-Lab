@@ -28,8 +28,13 @@ public static class ZoneStarterSkillsCodec
         BinaryPrimitives.WriteUInt32LittleEndian(active.AsSpan(4), (uint)character.CharacterId);
         BinaryPrimitives.WriteUInt16LittleEndian(active.AsSpan(8), (ushort)skills.Active.Count);
         for (int i = 0; i < skills.Active.Count; i++)
-            BinaryPrimitives.WriteUInt16LittleEndian(active.AsSpan(10 + i * 12), skills.Active[i]);
-        // Initial cooldown, empowerment and mastery: zero, not a mutable runtime.
+        {
+            int at=10+i*12;
+            BinaryPrimitives.WriteUInt16LittleEndian(active.AsSpan(at),skills.Active[i]);
+            BinaryPrimitives.WriteUInt16LittleEndian(active.AsSpan(at+6),
+                state.Empowerments?.GetValueOrDefault(skills.Active[i])??0);
+        }
+        // Cooldown and mastery retain the existing projection; empowerment is per learned rank.
         var passive = new byte[2 + skills.Passive.Count * 2];
         BinaryPrimitives.WriteUInt16LittleEndian(passive, (ushort)skills.Passive.Count);
         for (int i = 0; i < skills.Passive.Count; i++)

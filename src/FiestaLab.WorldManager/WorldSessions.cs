@@ -1319,6 +1319,43 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        public bool TryHandleEmpowerment(FiestaPacket packet,ZoneInventorySettings? settings,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded||selected is not CombatRoute route||packet.Opcode!=0x4811||packet.Payload.Length!=6)return false;
+            var body=packet.Payload.Span;
+            ushort id=BinaryPrimitives.ReadUInt16LittleEndian(body);
+            var plus=new SkillEmpowerment(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]));
+            var minus=new SkillEmpowerment(BinaryPrimitives.ReadUInt16LittleEndian(body[4..]));
+            var packets=new List<FiestaPacket>();
+            if(minus.IsValid&&minus.Total>0&&settings?.Catalog?.FindByIndex("SkillReloadbundleOne") is {} def)
+            {
+                int left=minus.Total;
+                foreach(var cell in (owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells??
+                    Array.Empty<CharacterItemCell>()).Where(c=>c.Box==9&&c.ItemId==def.Id).OrderBy(c=>c.Slot))
+                {
+                    int count=Math.Min(left,cell.Lot);
+                    var address=new ZoneItemAddress(9,cell.Slot);
+                    var delta=ZoneInventoryCodec.Cell(address,address,count==cell.Lot?null:cell with {Lot=cell.Lot-count},settings.Attributes);
+                    if(delta is null){packets.Clear();break;}
+                    packets.Add(delta);left-=count;if(left==0)break;
+                }
+                if(left!=0){reply=new[]{EmpowermentAck(id,0x886)};return true;}
+            }
+            ushort result=owner.Roster.AllocateOwnedEmpowerment(AccountId,WorldNumber,route,id,plus,minus,
+                settings?.Catalog,out byte remaining);
+            if(result!=0x881)packets.Clear();
+            packets.Add(EmpowermentAck(id,result));
+            if(result==0x881)packets.Add(new(0x4810,new[]{remaining}));
+            reply=packets.AsReadOnly();return true;
+        }
+
+        private static FiestaPacket EmpowermentAck(ushort id,ushort error)
+        {
+            var body=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(body,id);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),error);return new(0x4814,body);
+        }
+
         public bool TryHandleFreeStat(FiestaPacket packet, ZoneInventorySettings? settings,
             out IReadOnlyList<FiestaPacket> reply)
         {

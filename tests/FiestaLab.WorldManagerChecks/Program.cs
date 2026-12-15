@@ -1092,6 +1092,18 @@ try
           Minimum:5,Maximum:7,HitRate:1000,AggroRate:375,SwingTimeMs:833,HitTimeMs:333} &&
           combatSkillCatalog.CanUse(missile,16,1) && !combatSkillCatalog.CanUse(missile,1,1) &&
           combatSkillCatalog.Weapon(1750)==new MagicWeaponPower(1,2), "original starter skill and weapon data joined");
+    var empowerBase=combatSkillCatalog.Find(6000)!;
+    var empowered=empowerBase.Empowerment.Apply(empowerBase,SkillEmpowerment.From(5,1,0,5));
+    Check(empowered.Minimum==8&&empowered.Maximum==10&&empowered.Sp==2&&empowered.CooldownMs==1260&&
+        empowered.GroupCooldownMs==1260&&empowered.Range==empowerBase.Range&&
+        combatSkillCatalog.Find(6020)!.Empowerment.Apply(combatSkillCatalog.Find(6020)!,SkillEmpowerment.From(0,0,5,0)).EmpoweredKeepTimeMs==3000,
+        "native empowerment columns use their positional arrays and preserve range");
+    Check(combatSkillCatalog.RankRoot(6040)==combatSkillCatalog.RankRoot(6043)&&
+        combatSkillCatalog.TotalEmpowerment(6040,new Dictionary<ushort,ushort>{{6040,1},{6041,2}})==SkillEmpowerment.From(3,0,0,0),
+        "native rank chain aggregates allocations across learned ranks");
+    var bothFlags=ZoneMagicSkillCodec.EncodeDamageNa2016(1,new(6000,2),3,4,
+        new PlayerHitResult(1,new MapMobHealth(9,10),false){SkillStatus=SkillStatusOutcome.Applied|SkillStatusOutcome.Resisted});
+    Check(bothFlags.Payload.Span[7]==0x61,"native damage packet retains simultaneous enchant and resistance bits");
     var mageKit=starterCatalog.Find(16) ?? throw new Exception("Missing original mage kit");
     var spellInfo=Info(0,"SpellFixture",200);spellInfo["Level"]=1u;
     var spellServer=Server(0,"SpellFixture",2,2,17);spellServer["Men"]=2u;spellServer["MR"]=2u;
@@ -4034,7 +4046,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=545) throw new Exception("Unexpected check count");
+if(count!=548) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

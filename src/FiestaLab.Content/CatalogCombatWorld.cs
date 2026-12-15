@@ -38,6 +38,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public byte? FreeRemaining { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
+    public IReadOnlyDictionary<ushort,ushort>? Empowerments {get;init;}
     public long? Money { get; init; }
 }
 
@@ -50,6 +51,7 @@ public sealed class CatalogCombatWorld
     private readonly ConcurrentIndex<int, CombatRoute> routes = new();
     private readonly ConcurrentIndex<int, CharacterInventory> inventories = new();
     private readonly ConcurrentIndex<int,IReadOnlyList<ushort>> learnedSkills = new();
+    private readonly ConcurrentIndex<int,Dictionary<ushort,ushort>> empowerments=new();
     private readonly ConcurrentIndex<int,long> money = new();
     private readonly ConcurrentIndex<int, CharacterSpirit> spirits = new();
     private readonly ConcurrentIndex<int, CharacterSoulStones> soulStones = new();
@@ -305,6 +307,7 @@ public sealed class CatalogCombatWorld
             TbCurse = CurrentTbCurse(route.CharacterId),
             TbCurseRemainingTicks = CurrentTbCurse(route.CharacterId) is {} curse ? curse.ExpiresAt-NowTenths : 0,
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
+            Empowerments=empowerments.TryGetValue(route.CharacterId,out var emp)?new Dictionary<ushort,ushort>(emp):null,
             Money=money.TryGetValue(route.CharacterId,out long balance)?balance:null
         };
     }
@@ -699,6 +702,7 @@ public sealed class CatalogCombatWorld
             Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
             Inventory = CaptureInventory(route),
             LearnedSkills=p.LearnedSkills,
+            Empowerments=p.Empowerments?.ToDictionary(k=>k.Key,k=>k.Value),
             Money=p.Money,
             Spirit = p.Spirit,
             SoulStones = p.SoulStones,
@@ -738,6 +742,7 @@ public sealed class CatalogCombatWorld
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
         if(snapshot.LearnedSkills is { } known) learnedSkills.Add(snapshot.CharacterId,Array.AsReadOnly(known.ToArray()));
+        if(snapshot.Empowerments is {Count:>0} allocations)empowerments.Add(snapshot.CharacterId,new(allocations));
         if(snapshot.Money is long balance) money.Add(snapshot.CharacterId,balance);
         if (snapshot.Spirit is CharacterSpirit spirit) spirits.Add(snapshot.CharacterId, spirit);
         if(snapshot.SoulStones is { } stones) soulStones.Add(snapshot.CharacterId,stones);
@@ -819,6 +824,7 @@ public sealed class CatalogCombatWorld
         routes.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
         learnedSkills.Remove(route.CharacterId);
+        empowerments.Remove(route.CharacterId);
         money.Remove(route.CharacterId);
         soulStones.Remove(route.CharacterId);
         stoneDeadlines.Remove(route.CharacterId);
@@ -928,6 +934,52 @@ public sealed class CatalogCombatWorld
         int now=at??NowTenths;
         var remaining = delays.Where(k=>k.Value>now).ToDictionary(k=>k.Key,k=>k.Value-now);
         return remaining.Count == 0 ? null : remaining;
+    }
+
+    // Single-owner transaction. All four nibbles, total budget, rank-chain
+    // caps and reset item consumption are preflighted before durable mutation.
+    internal ushort AllocateEmpowerment(CombatRoute route,InstantMagicSkill skill,SkillEmpowerment plus,
+        SkillEmpowerment minus,int budget,CombatSkillCatalog catalog,ushort? resetItem,
+        Action<CombatCharacterSnapshot> save,out byte remaining)
+    {
+        OutsideTick();remaining=0;
+        if(!Current(route)||Capture(route).State.Hp<=0||!learnedSkills.TryGetValue(route.CharacterId,out var known)||
+            !known.Contains(skill.Id))return 0x884;
+        if(!plus.IsValid||!minus.IsValid)return 0x884;
+        if(Enumerable.Range(0,4).Any(i=>plus.At(i)>0&&minus.At(i)>0))return 0x889;
+        var current=empowerments.GetValueOrDefault(route.CharacterId)??new();
+        var own=new SkillEmpowerment(current.GetValueOrDefault(skill.Id));
+        var aggregate=catalog.TotalEmpowerment(skill.Id,current);
+        int[] next=new int[4];
+        for(int i=0;i<4;i++)
+        {
+            if(minus.At(i)>own.At(i)||aggregate.At(i)+plus.At(i)>5)return 0x884;
+            next[i]=own.At(i)+plus.At(i)-minus.At(i);
+            if(next[i]>5)return 0x884;
+        }
+        int spent=current.Values.Sum(v=>new SkillEmpowerment(v).Total)+plus.Total-minus.Total;
+        if(spent>budget||spent<0)return 0x883;
+        var inventory=CaptureInventory(route);
+        if(minus.Total>0)
+        {
+            if(resetItem is not ushort item||inventory is null)return 0x886;
+            int left=minus.Total;
+            foreach(var cell in inventory.Cells.Where(c=>c.Box==9&&c.ItemId==item).OrderBy(c=>c.Slot).ToArray())
+            {
+                int count=Math.Min(left,cell.Lot);
+                if(count>0)inventory=inventory!.ConsumeBagLot(cell.Slot,item,count);
+                left-=count;if(left==0)break;
+            }
+            if(left!=0||inventory is null)return 0x886;
+        }
+        var changed=new Dictionary<ushort,ushort>(current);
+        ushort value=SkillEmpowerment.From(next[0],next[1],next[2],next[3]).Packed;
+        if(value==0)changed.Remove(skill.Id);else changed[skill.Id]=value;
+        save(CaptureSnapshot(route) with {Empowerments=changed.Count==0?null:changed,Inventory=inventory});
+        if(changed.Count==0)empowerments.Remove(route.CharacterId);else empowerments[route.CharacterId]=changed;
+        if(inventory is not null)inventories[route.CharacterId]=inventory;
+        remaining=(byte)Math.Clamp(budget-spent,0,255);
+        return 0x881;
     }
 
     internal bool CancelMagic(CombatRoute route) => Current(route) &&
