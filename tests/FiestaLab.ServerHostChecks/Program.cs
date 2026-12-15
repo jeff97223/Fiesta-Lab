@@ -1740,20 +1740,47 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             var impact=await Task.WhenAll(Until(za,Impact),Until(zb,Impact));
             Check(impact[0].Payload.Span.SequenceEqual(impact[1].Payload.Span),
                 "lethal DOT dotSkill impact reaches both TCP viewers");
-            async Task<(FiestaPacket Death,List<byte[]> Pulses,List<uint> Experience)> ObserveDeath(FiestaConnection peer)
+            // ITEMONFIELD (1C0B) carries the SOURCE MOB handle at +12,
+            // not the loot owner's player handle. Ownership is the +14 flag.
+            // Retain every matching record from the death frame regardless of
+            // transport ordering; do not discard a drop while awaiting 244A.
+            async Task<(FiestaPacket Death,List<byte[]> Pulses,List<uint> Experience,
+                List<byte[]> Drops,bool Respawn)> ObserveLifecycle(FiestaConnection peer)
             {
-                List<byte[]> pulses=new();List<uint> xp=new();
-                var death=await Until(peer,p=>
+                List<byte[]> pulses=new();List<uint> xp=new();List<byte[]> drops=new();
+                List<FiestaPacket> death=new();bool respawn=false;
+                while(death.Count==0||drops.Count==0||!respawn)
                 {
+                    var p=await peer.ReadPacketAsync(ct);
                     if(p.Opcode==0x243C&&p.Payload.Length==13&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==target)
                         pulses.Add(p.Payload.ToArray());
                     if(p.Opcode==0x240B&&p.Payload.Length==6&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..])==target)
                         xp.Add(BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span));
-                    return p.Opcode==0x244A&&p.Payload.Length==4&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==target;
-                });
-                return (death,pulses,xp);
+                    if(p.Opcode==0x244A&&p.Payload.Length==4&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==target)
+                    {
+                        if(death.Count!=0)throw new InvalidDataException("Duplicate DOT death packet");
+                        death.Add(p);
+                    }
+                    if(p.Opcode==0x1C0B&&p.Payload.Length>=1)
+                        for(int i=0;i<p.Payload.Span[0];i++)
+                        {
+                            var item=p.Payload.Slice(1+i*ZoneLootCodec.ElementSize,ZoneLootCodec.ElementSize);
+                            if(BinaryPrimitives.ReadUInt16LittleEndian(item.Span[2..])==lethal.Reward.ItemId&&
+                                BinaryPrimitives.ReadUInt16LittleEndian(item.Span[12..])==target)
+                                drops.Add(item.ToArray());
+                        }
+                    if(death.Count!=0&&p.Opcode==0x1C09&&p.Payload.Length>=1)
+                        for(int i=0;i<p.Payload.Span[0];i++)
+                        {
+                            var record=p.Payload.Slice(1+i*ZoneSightCodec.ElementSize,ZoneSightCodec.ElementSize);
+                            if(BinaryPrimitives.ReadUInt16LittleEndian(record.Span)==target&&
+                                BinaryPrimitives.ReadUInt16LittleEndian(record.Span[3..])==originalTarget.DefinitionId)
+                                respawn=true;
+                        }
+                }
+                return (death.Single(),pulses,xp,drops,respawn);
             }
-            var deaths=await Task.WhenAll(ObserveDeath(za),ObserveDeath(zb));
+            var deaths=await Task.WhenAll(ObserveLifecycle(za),ObserveLifecycle(zb));
             uint expectedXp=(uint)runtime.Data.Mobs.Get(lethal.MobName).Experience;
             Check(deaths[0].Pulses.Count>=2&&deaths[0].Pulses.Count==deaths[1].Pulses.Count&&
                 deaths[0].Pulses.Zip(deaths[1].Pulses).All(p=>p.First.SequenceEqual(p.Second))&&
@@ -1763,35 +1790,13 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
                 BinaryPrimitives.ReadUInt16LittleEndian(deaths[0].Death.Payload.Span[2..])==handleA&&
                 deaths[0].Experience.SequenceEqual(new[]{expectedXp})&&deaths[1].Experience.Count==0,
                 "same lethal pulses and native death for both peers; XP emitted only to caster");
-            ushort DropHandle(FiestaPacket packet)
-            {
-                if(packet.Opcode!=0x1C0B||packet.Payload.IsEmpty)return 0;
-                for(int i=0;i<packet.Payload.Span[0];i++)
-                {
-                    var item=packet.Payload.Span.Slice(1+i*ZoneLootCodec.ElementSize,ZoneLootCodec.ElementSize);
-                    if(BinaryPrimitives.ReadUInt16LittleEndian(item[2..])==lethal.Reward.ItemId&&
-                        BinaryPrimitives.ReadUInt16LittleEndian(item[12..])==handleA)
-                        return BinaryPrimitives.ReadUInt16LittleEndian(item);
-                }
-                return 0;
-            }
-            var dotDrops=await Task.WhenAll(Until(za,p=>DropHandle(p)!=0),Until(zb,p=>DropHandle(p)!=0));
-            Check(DropHandle(dotDrops[0])==DropHandle(dotDrops[1])&&
+            Check(deaths[0].Drops.Count==1&&deaths[1].Drops.Count==1&&
+                deaths[0].Drops[0].AsSpan(0,14).SequenceEqual(deaths[1].Drops[0].AsSpan(0,14))&&
+                deaths[0].Drops[0][14]==8&&deaths[1].Drops[0][14]==0&&
                 await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedVisibleItemDrops(ownerA,1,
                     runtime.World.RouteOf(idA)!.Value,10000)!.Count(d=>d.MobId==originalTarget.RuntimeId&&
                         d.Owner==runtime.World.RouteOf(idA)!.Value.Identity&&d.Item==lethal.Reward)==1,ct),
                 "one deterministic fixture reward from DOT death is projected to both TCP peers");
-            bool Respawn(FiestaPacket packet)
-            {
-                if(packet.Opcode!=0x1C09||packet.Payload.IsEmpty)return false;
-                for(int i=0;i<packet.Payload.Span[0];i++)
-                {
-                    var record=packet.Payload.Span.Slice(1+i*ZoneSightCodec.ElementSize,ZoneSightCodec.ElementSize);
-                    if(BinaryPrimitives.ReadUInt16LittleEndian(record[3..])==originalTarget.DefinitionId)return true;
-                }
-                return false;
-            }
-            await Task.WhenAll(Until(za,Respawn),Until(zb,Respawn));
             Check(await actors.InvokeAsync(map,()=>
             {
                 var a=runtime.World.Capture(runtime.World.RouteOf(idA)!.Value);

@@ -422,3 +422,5 @@ P1-25b generic lethal DOT action 67, reward and projection
 P1-25c.1 | full | native periodic player recovery and lethal DOT death projection
 
 P1-25c.2 lethal DOT full TCP fixture
+
+P1-25c.3 correct DOT loot source handle and preserve TCP lifecycle packets
