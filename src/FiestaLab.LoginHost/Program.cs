@@ -3,11 +3,16 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using FiestaLab.Login;
+using FiestaLab.Diagnostics;
 using FiestaLibReloaded.Networking;
+
+await using var diagnostics=DiagnosticCollector.Start(DiagnosticComponent.LoginHost);
+Console.WriteLine("Logs: "+diagnostics.RunDirectory);
 
 if (args.Length == 1 && args[0] == "--check-protocol")
 {
     byte[] verified = Na2016ProtocolTable.LoadVerified();
+    diagnostics.Emit(DiagnosticSignal.ProtocolVerified,DiagnosticComponent.LoginHost);
     Console.WriteLine($"NA2016 protocol table verified: {verified.Length} bytes, SHA-256 {Na2016ProtocolTable.ExpectedSha256}");
     return 0;
 }
@@ -27,19 +32,24 @@ try
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidDataException)
 {
+    diagnostics.Emit(DiagnosticSignal.ProtocolRefused,DiagnosticComponent.LoginHost);
     Console.Error.WriteLine("Protocol configuration refused: " + ex.GetType().Name);
     return 2;
 }
 
 var admissionLoader = new ExternalAdmissionLoader();
-if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusée par défaut : aucun plugin valide configuré.");
+if (!admissionLoader.IsConfigured)
+{
+    diagnostics.Emit(DiagnosticSignal.AdmissionUnavailable,DiagnosticComponent.Login);
+    Console.WriteLine("Admission Login refusée par défaut : aucun plugin valide configuré.");
+}
 // Local laboratory fixture only: the 32 ASCII characters are the test secret.
 var password = Encoding.ASCII.GetBytes("098f6bcd4621d373cade4e832627b4f6");
 LocalTestAccount account;
 try { account = new LocalTestAccount("test", password); }
 finally { CryptographicOperations.ZeroMemory(password); }
 var session = new LoginSession(new LoginVersionGate("10022024000000"), new LoginAccountGate(account),
-        Environment.GetEnvironmentVariable("FIESTALAB_LOGIN_DIAGNOSTICS") == "1" ? Console.Error.WriteLine : null);
+        diagnostics.ReportLegacy);
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
@@ -47,6 +57,7 @@ var listener = new TcpListener(IPAddress.Loopback, 9010);
 try
 {
     listener.Start();
+    diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login,new Dictionary<string,object?>{{"local_port",9010}});
     Console.WriteLine("Fiesta Lab LoginHost écoute sur le port 9010 (compte de laboratoire: test).");
     while (!stop.Token.IsCancellationRequested)
     {
@@ -58,14 +69,17 @@ try
         try
         {
             var ok = await session.RunWorldSelectionAsync(connection, seed, admissionLoader.CreateProvider(), 1, world, 9110, transfers, stop.Token);
+            diagnostics.Emit(DiagnosticSignal.LoginSelectionEnded,DiagnosticComponent.Login,new Dictionary<string,object?>{{"accepted",ok}});
             Console.WriteLine("Résultat sélection monde : " + ok);
         }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
+            diagnostics.Emit(DiagnosticSignal.LoginSessionCancelled,DiagnosticComponent.Login);
             Console.Error.WriteLine("Session Login expirée ou annulée.");
         }
         catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
         {
+            diagnostics.Emit(DiagnosticSignal.SessionFailed,DiagnosticComponent.Login);
             Console.Error.WriteLine("Session Login interrompue : " + ex.GetType().Name);
         }
     }
@@ -77,6 +91,7 @@ catch (OperationCanceledException)
 }
 catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
 {
+    diagnostics.Emit(DiagnosticSignal.NetworkFailed,DiagnosticComponent.LoginHost);
     Console.Error.WriteLine("Erreur réseau : " + ex.GetType().Name);
     return 1;
 }

@@ -26,7 +26,11 @@ public static class MultiSessionTcpHost
             using(var connection=loginTransport(peer))
             {
                 var provider=createLoginProvider();
-                if(provider is null)return;
+                if(provider is null)
+                {
+                    WorldLobbyDiagnostic.Report(diagnostic,"LoginPeer: phase=Admission; event=ProviderUnavailable");
+                    return;
+                }
                 await sessions.RunRegisteredLoginAsync(connection,login,seed,provider,token);
             }
         }
@@ -38,19 +42,25 @@ public static class MultiSessionTcpHost
         }
         async Task Zone(TcpClient peer)
         {
-            if(!await broker.RouteAsync(peer,token))peer.Dispose();
+            if(!await broker.RouteAsync(peer,token))
+            {
+                WorldLobbyDiagnostic.Report(diagnostic,"ZonePeer: phase=Admission; event=PeerRejected");
+                peer.Dispose();
+            }
         }
-        async Task AcceptLoop(Func<CancellationToken,ValueTask<TcpClient>> accept,Func<TcpClient,Task> handle)
+        async Task AcceptLoop(string component,Func<CancellationToken,ValueTask<TcpClient>> accept,Func<TcpClient,Task> handle)
         {
             var pending=new HashSet<Task>();
             async Task Serve(TcpClient peer)
             {
+                WorldLobbyDiagnostic.Report(diagnostic,component+": phase=Accept; event=PeerAccepted");
                 try{await handle(peer);}
                 catch(OperationCanceledException) when(token.IsCancellationRequested){peer.Dispose();}
                 catch(Exception e) when(e is not OutOfMemoryException)
                 {
                     peer.Dispose();failure?.Invoke(e);
                 }
+                finally{WorldLobbyDiagnostic.Report(diagnostic,component+": phase=Session; event=PeerFinished");}
             }
             try
             {
@@ -70,8 +80,8 @@ public static class MultiSessionTcpHost
                 await Task.WhenAll(pending);
             }
         }
-        var loops=new[]{AcceptLoop(listeners.AcceptLoginAsync,Login),
-            AcceptLoop(listeners.AcceptWorldAsync,World),AcceptLoop(listeners.AcceptZoneAsync,Zone)};
+        var loops=new[]{AcceptLoop("LoginPeer",listeners.AcceptLoginAsync,Login),
+            AcceptLoop("WorldPeer",listeners.AcceptWorldAsync,World),AcceptLoop("ZonePeer",listeners.AcceptZoneAsync,Zone)};
         try{await Task.WhenAny(loops);lifetime.Cancel();}
         finally{lifetime.Cancel();await Task.WhenAll(loops);}
     }

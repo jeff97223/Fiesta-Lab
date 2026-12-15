@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../FiestaLab.Diagnostics/FiestaLab.Diagnostics.csproj" />
     <ProjectReference Include="../FiestaLab.Login/FiestaLab.Login.csproj" />
   </ItemGroup>
 </Project>

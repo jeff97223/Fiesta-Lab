@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../FiestaLab.Diagnostics/FiestaLab.Diagnostics.csproj" />
     <ProjectReference Include="../FiestaLab.WorldManager/FiestaLab.WorldManager.csproj" />
   </ItemGroup>
 </Project>

@@ -466,3 +466,4 @@ P1-25e.4b.3b.2 three observer TCP validation
 P1-25e.4b.3b.2 fix | full | rename TCP field impacts local variable
 P1-25e.4b.3b.2 | full | verify TCP field blast sequence and exact rewards
 P1-25e.4b.3b.2 | full | 349 Host checks expected after additional blast assertion
+OBS-1 | full | diagnostics collector, hosts, retention, privacy and checks

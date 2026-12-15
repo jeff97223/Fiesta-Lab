@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/server-host-build.yml'
       - 'src/FiestaLab.ServerHost/**'
+      - 'src/FiestaLab.LoginHost/**'
+      - 'src/FiestaLab.Diagnostics/**'
+      - 'tests/FiestaLab.DiagnosticsChecks/**'
+      - 'tools/check_host_diagnostics.py'
       - 'src/FiestaLab.Login/Na2016ProtocolTable.cs'
       - 'src/FiestaLab.Login/FiestaRollingCipher.cs'
       - 'tests/FiestaLab.ServerHostChecks/**'
@@ -104,6 +108,10 @@ jobs:
         run: python tools/patch_fiestalib_framing.py
       - name: Retrieve reviewed Zone data fixtures
         run: python tools/fetch_zone_fixtures.py
+      - name: OBS-1 diagnostics checks
+        run: dotnet run --project tests/FiestaLab.DiagnosticsChecks/FiestaLab.DiagnosticsChecks.csproj -c Release
+      - name: Compile standalone LoginHost
+        run: dotnet build src/FiestaLab.LoginHost/FiestaLab.LoginHost.csproj -c Release
       - name: Compile unified host
         run: dotnet build src/FiestaLab.ServerHost/FiestaLab.ServerHost.csproj -c Release
       - name: Compile isolated host checks
@@ -112,9 +120,12 @@ jobs:
         run: dotnet run --project tests/FiestaLab.ServerHostChecks/FiestaLab.ServerHostChecks.csproj -c Release --no-build -- .upstream/na2016-fixture
       - name: Publish unified Windows preparation executable
         run: dotnet publish src/FiestaLab.ServerHost/FiestaLab.ServerHost.csproj -c Release -r win-x64 --self-contained true -o out/server-host
+      - name: Verify automatic host logs and graceful full host stop
+        run: python tools/check_host_diagnostics.py out/server-host/FiestaLab.ServerHost.exe .upstream/na2016-fixture src/FiestaLab.LoginHost/bin/Release/net10.0/FiestaLab.LoginHost.dll
       - name: Verify packaged diagnostics against original play data
         shell: pwsh
         run: |
+          $env:FIESTALAB_LOG_DIR = Join-Path $env:RUNNER_TEMP "fiestalab-packaged-validation-logs"
           & ./out/server-host/FiestaLab.ServerHost.exe --check-protocol | Tee-Object -FilePath out/server-host/VALIDATION-PROTOCOL.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./out/server-host/FiestaLab.ServerHost.exe --check-roun .upstream/na2016-fixture | Tee-Object -FilePath out/server-host/VALIDATION.txt
@@ -136,6 +147,8 @@ jobs:
           The play-data check uses the same map selection as --play; inspect prepared maps,
           population exclusions and directed gate results. Starts at gates, not a walking test.
           Use: FiestaLab.ServerHost.exe --play "<reviewed server 9Data/Shine directory>"
+          Logs are created automatically under Logs next to the executable; override FIESTALAB_LOG_DIR if needed.
+          JSONL is canonical; server and errors logs rotate at 25 MiB. Preserve a run with .pin.
           Preserve your existing local save directory and authorized admission configuration.
           Back up your save directory before replacing the executable or testing a new build.
           See TEST-P1.md for the real-client checklist. Passing CI does not close P1.

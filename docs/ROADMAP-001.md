@@ -17,7 +17,7 @@ La P1 n'exige pas toutes les classes, cartes, quêtes, KQ, guildes et systèmes 
 
 ### Observabilité — décision du 15 décembre 2026
 Après clôture technique de P1-25, dans P1 : deux lots courts approuvés par le propriétaire après audit indépendant, sans lancer P2 ni retarder la validation du client réel.
-- OBS-1 : noyau FiestaLab.Diagnostics sans dépendance externe ; JSONL canonique + vue .log ; dossier Logs/<YYYY-MM-DD_HHmmssZ>_<runId>, events_0001.jsonl et server_0001.log ; Channel<T> borné, écritures hors chemin critique des acteurs 100 ms ; rotation 25 Mio, rétention 2 Gio / 14 jours, flush propre, pont loginDiagnostic avec masquage strict des secrets d'admission.
+- OBS-1 : noyau FiestaLab.Diagnostics sans dépendance externe ; JSONL canonique + vue .log ; dossier Logs/<YYYY-MM-DD_HHmmssZ>_<runId>, events_0001.jsonl et server_0001.log ; Channel<T> borné, écritures hors chemin critique des acteurs 100 ms ; rotation 25 Mio, rétention 2 Gio / 14 jours, flush propre, pont loginDiagnostic avec masquage strict des secrets d'admission ; vue errors pour Warning/Error, modèle v1, compteur de pertes par catégorie et tolérance aux pannes. Statut courant dans STATUS.
 - OBS-2 : RX/TX (connection_id, session_id, local_port, opcode, payload_length), décisions acteur (map_tick, caster_handle, trace_id, outcome, reason_code), taxonomie des lacunes, run-summary.md et unsupported.csv à la fermeture, &mark <note> jeu/console.
 - Hors périmètre : replay engine, comparateur binaire, SQLite et R&D lourde. Pas de changement de phase. Ne pas commencer l'implémentation OBS dans le commit de clôture P1-25.
 

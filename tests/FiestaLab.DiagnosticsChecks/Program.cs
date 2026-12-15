@@ -1,0 +1,115 @@
+using System.Diagnostics;
+using System.Text.Json;
+using FiestaLab.Diagnostics;
+
+int count=0;
+void Check(bool ok,string name)
+{
+    if(!ok)throw new InvalidOperationException("FAIL: "+name);
+    count++;Console.WriteLine("PASS: "+name);
+}
+var root=Directory.CreateTempSubdirectory("fiesta-diagnostics-checks-");
+try
+{
+    static JsonElement[] Read(string dir)=>Directory.GetFiles(dir,"events_*.jsonl").Order(StringComparer.Ordinal)
+        .SelectMany(File.ReadLines).Select(line=>{using var doc=JsonDocument.Parse(line);return doc.RootElement.Clone();}).ToArray();
+    string concurrent=Path.Combine(root.FullName,"concurrent");
+    var collector=DiagnosticCollector.Start(DiagnosticComponent.ServerHost,new(concurrent,Capacity:8192,RotationBytes:4096,StopTimeout:TimeSpan.FromSeconds(15)));
+    Parallel.For(0,8,thread=>
+    {
+        for(int i=0;i<100;i++)
+            if(!collector.Emit(DiagnosticSignal.Listening,DiagnosticComponent.ServerHost,
+                new Dictionary<string,object?>{{"count",thread*100+i}}))throw new InvalidOperationException("Unexpected queue saturation");
+    });
+    collector.ReportLegacy("ZoneGameplay: event=PacketReceived; opcode=0x2441; length=10");
+    collector.ReportLegacy("WorldEntry: phase=Admission; end=Rejected");
+    await collector.DisposeAsync();
+    var records=Read(collector.RunDirectory);
+    Check(records.Length==805&&records.Select(r=>r.GetProperty("run_sequence").GetInt64()).SequenceEqual(Enumerable.Range(1,805).Select(x=>(long)x)),
+        "concurrent producers preserve complete records and a strict single-writer run sequence");
+    Check(records.Select(r=>r.GetProperty("event_id").GetGuid()).Distinct().Count()==records.Length&&
+        records.All(r=>r.GetProperty("schema_version").GetInt32()==1&&r.GetProperty("run_id").GetGuid()==collector.RunId&&
+            r.GetProperty("monotonic_elapsed_us").GetInt64()>=0&&r.GetProperty("timestamp_utc").GetString()!.EndsWith("Z",StringComparison.Ordinal)),
+        "schema identity, timestamps and monotonic clock present");
+    var eventFiles=Directory.GetFiles(collector.RunDirectory,"events_*.jsonl");
+    Check(eventFiles.Length>1&&eventFiles.All(p=>new FileInfo(p).Length<=4096)&&
+        Directory.GetFiles(collector.RunDirectory,"server_*.log").All(p=>new FileInfo(p).Length<=4096)&&
+        Directory.GetFiles(collector.RunDirectory,"errors_*.log").All(p=>new FileInfo(p).Length<=4096),
+        "rotation is measured in UTF-8 bytes and every JSON line parses");
+    Check(File.Exists(Path.Combine(collector.RunDirectory,".completed"))&&records[^1].GetProperty("message").GetString()=="run.stopped"&&
+        records[^1].GetProperty("data").GetProperty("written_events").GetInt64()==804&&collector.DroppedEventsCount==0,
+        "graceful drain and final event count before run.stopped");
+    string errorText=string.Concat(Directory.GetFiles(collector.RunDirectory,"errors_*.log").Select(File.ReadAllText));
+    Check(errorText.Contains("outcome=Rejected",StringComparison.Ordinal)&&!errorText.Contains("PacketReceived",StringComparison.Ordinal),
+        "errors stream only contains warning and error events");
+    var packet=records.Single(r=>r.GetProperty("opcode").ValueKind==JsonValueKind.Number);
+    Check(packet.GetProperty("opcode").GetInt32()==0x2441&&packet.GetProperty("payload_length").GetInt32()==10,
+        "legacy protocol metadata captured without payload");
+
+    string retention=Path.Combine(root.FullName,"retention");Directory.CreateDirectory(retention);
+    string Finished(int days,int size,bool pinned=false,bool done=true)
+    {
+        var dir=Path.Combine(retention,RunRetention.RunName(DateTime.UtcNow.AddDays(-days),Guid.NewGuid()));
+        Directory.CreateDirectory(dir);File.WriteAllBytes(Path.Combine(dir,"events_0001.jsonl"),new byte[size]);
+        if(done){string marker=Path.Combine(dir,".completed");File.WriteAllText(marker,"");File.SetLastWriteTimeUtc(marker,DateTime.UtcNow.AddDays(-days));}
+        if(pinned)File.WriteAllText(Path.Combine(dir,".pin"),"");
+        return dir;
+    }
+    string aged=Finished(15,100),oldest=Finished(4,100),recent=Finished(1,100),pin=Finished(20,100,true),active=Finished(30,100,done:false);
+    string unrelated=Path.Combine(retention,"unrelated");Directory.CreateDirectory(unrelated);
+    var purge=RunRetention.Purge(retention,DateTime.UtcNow,200,TimeSpan.FromDays(14));
+    Check(purge.Runs==2&&!Directory.Exists(aged)&&!Directory.Exists(oldest)&&Directory.Exists(recent)&&Directory.Exists(pin)&&
+        Directory.Exists(active)&&Directory.Exists(unrelated),"age and cumulative size retention protects pinned, unfinished and unrelated directories");
+
+    var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var saturated=new DiagnosticCollector(DiagnosticComponent.ServerHost,new(Path.Combine(root.FullName,"saturation"),Capacity:2,
+        StopTimeout:TimeSpan.FromSeconds(5)),null,ct=>gate.Task.WaitAsync(ct),null);
+    Check(saturated.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Zone)&&saturated.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Zone)&&
+        !saturated.Emit(DiagnosticSignal.AutosaveFailed,DiagnosticComponent.Zone)&&
+        saturated.DroppedEvents(DiagnosticCategory.Persistence)==1&&saturated.DroppedEventsCount==1,
+        "bounded queue rejects immediately and records loss by category");
+    gate.SetResult();await saturated.DisposeAsync();
+    var stopped=Read(saturated.RunDirectory)[^1];
+    Check(stopped.GetProperty("data").GetProperty("dropped_persistence").GetInt64()==1&&
+        stopped.GetProperty("data").GetProperty("dropped_events").GetInt64()==1,"final summary includes lost category totals");
+
+    int warnings=0;
+    var fault=new DiagnosticCollector(DiagnosticComponent.LoginHost,new(Path.Combine(root.FullName,"fault"),Capacity:4),
+        _=>throw new IOException("fake disk full"),null,_=>Interlocked.Increment(ref warnings));
+    await fault.DisposeAsync();
+    Check(fault.IsDegraded&&warnings==1&&!File.Exists(Path.Combine(fault.RunDirectory,".completed")),
+        "disk failure degrades once and never marks failed run complete");
+    var never=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var timed=new DiagnosticCollector(DiagnosticComponent.LoginHost,new(Path.Combine(root.FullName,"timeout"),StopTimeout:TimeSpan.FromMilliseconds(50)),
+        null,ct=>never.Task.WaitAsync(ct),_=>{});
+    var clock=Stopwatch.StartNew();await timed.DisposeAsync();
+    Check(timed.IsDegraded&&clock.Elapsed<TimeSpan.FromSeconds(2)&&!File.Exists(Path.Combine(timed.RunDirectory,".completed")),
+        "bounded shutdown returns on stalled consumer");
+    never.TrySetResult(); // let its own worker dispose streams before cleanup
+    await Task.Delay(150);
+
+    string secrets=Path.Combine(root.FullName,"privacy");
+    var privacy=DiagnosticCollector.Start(DiagnosticComponent.LoginHost,new(secrets,StopTimeout:TimeSpan.FromSeconds(5)));
+    const string password="password-FAKE-Secret-001",ticket="ticket-FAKE-Secret-002",key="key-FAKE-Secret-003";
+    privacy.ReportLegacy("LoginSelection: phase=Authentication; end=AccountRejected; password="+password);
+    privacy.ReportLegacy("PasswordField: "+password);
+    privacy.ReportLegacy("ZoneEntry: phase=Provider; event=Waiting; ticket="+ticket);
+    privacy.ReportLegacy("LoginSelection: phase=Authentication; end="+key);
+    privacy.ReportLegacy("ZoneGameplay: event=PacketReceived; opcode=0x2441; length=10\r\n"+ticket);
+    var mutable=new Dictionary<string,object?>{{"password",password},{"ticket",ticket},{"count",7},{"accepted",true},
+        {"local_port",key},{"payload",new byte[]{1,2,3}},{"map_count",new Dictionary<string,object?>{{"secret",key}}}};
+    privacy.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login,mutable,outcome:key);mutable["count"]=999;
+    privacy.ReportLegacy("LoginSelection: phase=Authentication; end=AccountRejected");
+    await privacy.DisposeAsync();
+    var all=string.Join("\n",Directory.GetFiles(privacy.RunDirectory).Select(File.ReadAllText));
+    Check(!all.Contains(password,StringComparison.Ordinal)&&!all.Contains(ticket,StringComparison.Ordinal)&&!all.Contains(key,StringComparison.Ordinal)&&
+        !all.Contains("PasswordField",StringComparison.Ordinal)&&!all.Contains("999",StringComparison.Ordinal),
+        "strict allowlist drops secrets, unknown messages, raw data and later dictionary mutations");
+    var safeRecords=Read(privacy.RunDirectory);
+    Check(safeRecords.Count(r=>r.GetProperty("message").GetString()=="legacy.redacted")==5&&
+        safeRecords.Single(r=>r.GetProperty("message").GetString()=="Listening").GetProperty("data").GetProperty("count").GetInt64()==7&&
+        safeRecords.Any(r=>r.GetProperty("outcome").ValueKind==JsonValueKind.String&&r.GetProperty("outcome").GetString()=="AccountRejected"),
+        "redacted events remain countable and safe admission outcomes survive");
+    Console.WriteLine($"{count} OBS-1 diagnostics checks passed");
+}
+finally {root.Delete(recursive:true);}

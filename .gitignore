@@ -9,3 +9,4 @@
 *.rar
 *.7z
 .env
+**/Logs/

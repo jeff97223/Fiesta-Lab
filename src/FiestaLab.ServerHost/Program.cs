@@ -3,22 +3,36 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using FiestaLab.Content;
+using FiestaLab.Diagnostics;
 using FiestaLab.Core;
 using FiestaLab.Login;
 using FiestaLab.ServerHost;
 using FiestaLab.WorldManager;
 using FiestaLibReloaded.Networking;
 
+await using var diagnostics=DiagnosticCollector.Start(DiagnosticComponent.ServerHost);
+Console.WriteLine("Logs: "+diagnostics.RunDirectory);
+
 if (args.Length == 1 && args[0] == "--check-protocol")
 {
     byte[] verified = Na2016ProtocolTable.LoadVerified();
+    diagnostics.Emit(DiagnosticSignal.ProtocolVerified,DiagnosticComponent.ServerHost);
     Console.WriteLine($"NA2016 protocol table verified: {verified.Length} bytes, SHA-256 {Na2016ProtocolTable.ExpectedSha256}");
     return 0;
 }
 
-if (args.Length == 2 && args[0] == "--play")
+if (args.Length == 2 && args[0] is "--play" or "--check-play-host")
 {
-    return await RunPlayableServerAsync(args[1]);
+    try
+    {
+        return await RunPlayableServerAsync(args[1],diagnostics,args[0]=="--check-play-host");
+    }
+    catch(Exception ex) when(ex is not OutOfMemoryException)
+    {
+        diagnostics.Emit(DiagnosticSignal.PreparationFailed,DiagnosticComponent.ServerHost);
+        Console.Error.WriteLine("ServerHost interrompu : "+ex.GetType().Name);
+        return 1;
+    }
 }
 
 if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world" or "--check-play-data"))
@@ -31,6 +45,7 @@ if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world" or "--
     return 2;
 }
 
+diagnostics.Emit(DiagnosticSignal.PreparationStarted,DiagnosticComponent.ServerHost);
 var temporary = Directory.CreateTempSubdirectory("fiestalab-server-check-");
 try
 {
@@ -69,6 +84,7 @@ try
         saved.CharacterId != id || saved.MapId != preparation.MapId ||
         saved.X != start.X || saved.Y != start.Y)
         throw new InvalidDataException("Offline persistence verification failed");
+    diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost);
     Console.WriteLine("Runtime composed: Login / WorldManager / Zone");
     Console.WriteLine($"RouN field: {preparation.MapId}; movement bitmap: {preparation.Navigation.WidthTiles}x{preparation.Navigation.HeightTiles}");
     Console.WriteLine($"RouN original declared monsters: {preparation.Population.DeclaredPopulation}");
@@ -167,12 +183,13 @@ try
 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
     ArgumentException or FormatException or InvalidOperationException or OverflowException or KeyNotFoundException)
 {
-    Console.Error.WriteLine("Server preparation failed: " + ex.Message);
+    diagnostics.Emit(DiagnosticSignal.PreparationFailed,DiagnosticComponent.ServerHost);
+    Console.Error.WriteLine("Server preparation failed: " + ex.GetType().Name);
     return 1;
 }
 finally { temporary.Delete(recursive: true); }
 
-static async Task<int> RunPlayableServerAsync(string shineDirectory)
+static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCollector diagnostics,bool checkHost)
 {
     byte[] protocolTable;
     try
@@ -181,13 +198,20 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidDataException)
     {
-        Console.Error.WriteLine("Table protocole refusee : " + ex.Message);
+        diagnostics.Emit(DiagnosticSignal.ProtocolRefused,DiagnosticComponent.ServerHost);
+        Console.Error.WriteLine("Table protocole refusee : " + ex.GetType().Name);
         return 2;
     }
 
-    string saveDir = Path.Combine(AppContext.BaseDirectory, "save");
+    diagnostics.Emit(DiagnosticSignal.ProtocolVerified,DiagnosticComponent.ServerHost);
+    // Explicit isolated full-host diagnostic; no changes to real saves.
+    var checkSave=checkHost?Directory.CreateTempSubdirectory("fiestalab-host-check-"):null;
+    string saveDir=checkSave?.FullName??Path.Combine(AppContext.BaseDirectory,"save");
     Directory.CreateDirectory(saveDir);
+    try
+    {
 
+    diagnostics.Emit(DiagnosticSignal.PreparationStarted,DiagnosticComponent.ServerHost);
     Console.WriteLine("Chargement des donnees de Roumen et des cartes voisines...");
     int autosaveInterval;
     try
@@ -197,28 +221,38 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     }
     catch (ArgumentException ex)
     {
-        Console.Error.WriteLine("Configuration autosave invalide : " + ex.Message);
+        diagnostics.Emit(DiagnosticSignal.ConfigurationRefused,DiagnosticComponent.ServerHost);
+        Console.Error.WriteLine("Configuration autosave invalide : " + ex.GetType().Name);
         return 2;
     }
     var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011,
         includeForest: true, autosaveIntervalTenths: autosaveInterval, includeAdjacent: true);
     var runtime = preparation.Runtime;
+    diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost);
 
     LoginAccountGate accounts;
     try{accounts=ConfiguredTestAccounts.Load(Environment.GetEnvironmentVariable("FIESTALAB_TEST_ACCOUNTS"));}
     catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
     {
+        diagnostics.Emit(DiagnosticSignal.ConfigurationRefused,DiagnosticComponent.ServerHost);
         Console.Error.WriteLine("Configuration des comptes de test refusee.");
         return 2;
     }
 
     var admissionLoader = new ExternalAdmissionLoader();
-    if (!admissionLoader.IsConfigured) Console.WriteLine("Admission Login refusee par defaut : aucun plugin valide configure.");
+    if (!admissionLoader.IsConfigured)
+    {
+        diagnostics.Emit(DiagnosticSignal.AdmissionUnavailable,DiagnosticComponent.Login);
+        Console.WriteLine("Admission Login refusee par defaut : aucun plugin valide configure.");
+    }
     var zoneAdmissionLoader = new ExternalZoneAdmissionLoader();
-    if (!zoneAdmissionLoader.IsConfigured) Console.WriteLine(ExternalZoneAdmissionLoader.ClosedMessage);
+    if (!zoneAdmissionLoader.IsConfigured)
+    {
+        diagnostics.Emit(DiagnosticSignal.AdmissionUnavailable,DiagnosticComponent.Zone);
+        Console.WriteLine(ExternalZoneAdmissionLoader.ClosedMessage);
+    }
 
-    Action<string>? loginDiagnostic = Environment.GetEnvironmentVariable("FIESTALAB_LOGIN_DIAGNOSTICS") == "1"
-        ? Console.Error.WriteLine : null;
+    Action<string> loginDiagnostic=diagnostics.ReportLegacy;
     var login = new LoginSession(new LoginVersionGate("10022024000000"), accounts, loginDiagnostic);
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
@@ -236,11 +270,15 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
     {
         var saved=autosaves[id].Advance();
         foreach(var failure in saved.Failures)
-            Console.Error.WriteLine($"Autosave echouee : personnage {failure.CharacterId}, {failure.ErrorType}");
+            diagnostics.Emit(DiagnosticSignal.AutosaveFailed,DiagnosticComponent.Zone,characterRef:failure.CharacterId,mapId:id);
     });
     try
     {
-        using var listeners=new LocalGameListeners(9010,9110,9011);
+        using var listeners=new LocalGameListeners(checkHost?0:9010,checkHost?0:9110,checkHost?0:9011);
+        diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login,new Dictionary<string,object?>{{"local_port",listeners.LoginPort}});
+        diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.WorldManager,new Dictionary<string,object?>{{"local_port",listeners.WorldPort}});
+        diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Zone,new Dictionary<string,object?>{{"local_port",listeners.ZonePort}});
+        if(checkHost)stop.CancelAfter(TimeSpan.FromMilliseconds(300));
         await MultiSessionTcpHost.RunAsync(listeners,runtime.Sessions,login,seed,
             admissionLoader.CreateProvider,zoneAdmissionLoader.CreateProvider,
             socket=>new FiestaConnection(socket.GetStream(),new FiestaRollingCipher(protocolTable,seed),NullCipher.Instance),
@@ -251,16 +289,21 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory)
                     preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems),
                     laboratoryAccountId:Environment.GetEnvironmentVariable("FIESTALAB_LAB_COMMANDS")=="1"?1L:null,
                     packetDiagnostic:loginDiagnostic);
+                diagnostics.Emit(DiagnosticSignal.GameplayEnded,DiagnosticComponent.Zone,opcode:gameplay.Opcode,outcome:gameplay.End.ToString());
                 Console.WriteLine("Fin gameplay : "+gameplay.End+
                     (gameplay.Opcode is ushort op?$" (opcode 0x{op:X4})":""));
             },actors,stop.Token,loginDiagnostic,
-            ex=>Console.Error.WriteLine("Session interrompue : "+ex.GetType().Name));
+            ex=>diagnostics.Emit(DiagnosticSignal.SessionFailed,DiagnosticComponent.ServerHost));
     }
     catch (SocketException ex)
     {
+        diagnostics.Emit(DiagnosticSignal.NetworkFailed,DiagnosticComponent.ServerHost);
         Console.Error.WriteLine("Impossible d'ouvrir les ports serveur : " + ex.SocketErrorCode);
         return 1;
     }
 
+    if(checkHost)Console.WriteLine("PASS diagnostic host: listeners and map actors stopped.");
     return 0;
+    }
+    finally {checkSave?.Delete(recursive:true);}
 }
