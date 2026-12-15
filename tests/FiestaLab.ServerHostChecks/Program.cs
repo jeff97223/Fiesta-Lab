@@ -1950,23 +1950,59 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
                 Until(zb,p=>p.Opcode==0x2451),Until(zc,p=>p.Opcode==0x2451));
             Check(starts[0].Opcode==0x2450&&starts[1].Payload.Span[2..].SequenceEqual(starts[0].Payload.Span)&&
                 starts[2].Payload.Span.SequenceEqual(starts[1].Payload.Span),"field start broadcasts common XY and sequence");
-            bool FieldImpact(FiestaPacket packet)=>packet.Opcode==0x2452&&
+            ushort fieldSequence=BinaryPrimitives.ReadUInt16LittleEndian(starts[0].Payload.Span[10..]);
+            bool FieldBlast(FiestaPacket packet)=>packet.Opcode==0x2457&&packet.Payload.Length==6&&
                 BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[2..])==handleA;
-            var fieldImpacts=await Task.WhenAll(Until(za,FieldImpact),Until(zb,FieldImpact),Until(zc,FieldImpact));
+            var fieldBlasts=await Task.WhenAll(Until(za,FieldBlast),Until(zb,FieldBlast),Until(zc,FieldBlast));
+            Check(fieldBlasts.All(p=>BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==fieldSequence&&
+                BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..])==fieldSkill.Id)&&
+                fieldBlasts[1].Payload.Span.SequenceEqual(fieldBlasts[0].Payload.Span)&&
+                fieldBlasts[2].Payload.Span.SequenceEqual(fieldBlasts[0].Payload.Span),
+                "field blast preserves the start sequence and skill ID on all three TCP connections");
+            bool FieldImpact(FiestaPacket packet)=>packet.Opcode==0x2452&&packet.Payload.Length>=5&&
+                BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span[2..])==handleA;
+            var fieldXp=new List<(ushort Handle,uint Amount)>();
+            var fieldSpUpdates=new List<uint>();
+            var fieldImpacts=await Task.WhenAll(Until(za,p=>
+            {
+                if(p.Opcode==0x240B&&p.Payload.Length==6)
+                    fieldXp.Add((BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[4..]),
+                        BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span)));
+                if(p.Opcode==0x240F&&p.Payload.Length==4)
+                    fieldSpUpdates.Add(BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span));
+                return FieldImpact(p);
+            }),Until(zb,FieldImpact),Until(zc,FieldImpact));
             var body=fieldImpacts[0].Payload.ToArray();
             Check(body[4]==2&&fieldImpacts[1].Payload.Span.SequenceEqual(body),"two field mobs hit and full observer receives same results");
             Check(fieldImpacts[2].Payload.Span[4]==1&&fieldImpacts[2].Payload.Span[5..].SequenceEqual(body.AsSpan(19,14)),
                 "partial observer receives only the second announced mob, preserving HP order");
             var deadA=await Until(za,p=>p.Opcode==0x244A);
             var deadB=await Until(za,p=>p.Opcode==0x244A);
-            Check(!deadA.Payload.Span.SequenceEqual(deadB.Payload.Span),"distinct mob deaths published once per killed target");
-            Check(await actors.InvokeAsync(map,()=>
-            {
-                var after=runtime.World.Capture(runtime.World.RouteOf(idA)!.Value);
-                return runtime.World.Health(map,1).Hp==0&&runtime.World.Health(map,2).Hp==0&&runtime.World.Health(map,3).Hp==1&&
-                    after.Spirit!.Value.Current==before.Spirit!.Value.Current-fieldSkill.Sp&&
-                    after.State.Progress.Experience>before.State.Progress.Experience;
-            },ct)&&failures.IsEmpty,"field impact spends SP once, awards XP and leaves outside target unharmed");
+            ushort[] killedHandles={BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(5)),
+                BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(19))};
+            Check(BinaryPrimitives.ReadUInt16LittleEndian(body)==fieldSequence&&
+                killedHandles.Distinct().Count()==2&&
+                new[]{deadA,deadB}.All(p=>p.Payload.Length==4&&
+                    BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..])==handleA)&&
+                new[]{deadA,deadB}.Select(p=>BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span))
+                    .Order().SequenceEqual(killedHandles.Order()),
+                "field result and both native deaths identify the two distinct killed targets");
+            int expectedFieldXp=runtime.Data.Mobs.Get(fieldFixture.Value.MobName).Experience;
+            Check(fieldXp.Count==2&&fieldXp.All(x=>x.Amount==(uint)expectedFieldXp)&&
+                fieldXp.Select(x=>x.Handle).Order().SequenceEqual(killedHandles.Order())&&
+                fieldSpUpdates.SequenceEqual(new[]{(uint)(before.Spirit!.Value.Current-fieldSkill.Sp)})&&
+                await actors.InvokeAsync(map,()=>
+                {
+                    var routeA=runtime.World.RouteOf(idA)!.Value;
+                    var after=runtime.World.Capture(routeA);
+                    var fieldDrops=runtime.Roster.CaptureOwnedVisibleItemDrops(ownerA,1,routeA,10000)!;
+                    return runtime.World.Health(map,1).Hp==0&&runtime.World.Health(map,2).Hp==0&&runtime.World.Health(map,3).Hp==1&&
+                        after.Spirit!.Value.Current==before.Spirit!.Value.Current-fieldSkill.Sp&&
+                        after.State.Progress.Experience==before.State.Progress.Experience+2L*expectedFieldXp&&
+                        fieldDrops.Count==2&&fieldDrops.Select(d=>d.MobId).Order().SequenceEqual(new[]{1,2})&&
+                        fieldDrops.All(d=>d.Owner==routeA.Identity&&d.Item==fieldFixture.Value.Reward);
+                },ct)&&failures.IsEmpty,
+                "field impact sends one SP update, two exact XP rewards and two owned drops; outside target unchanged");
             return;
         }
         if(heal is not null)

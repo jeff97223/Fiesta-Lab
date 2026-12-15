@@ -464,3 +464,4 @@ P1-25e.4b.3b.2 native field session integration
 
 P1-25e.4b.3b.2 three observer TCP validation
 P1-25e.4b.3b.2 fix | full | rename TCP field impacts local variable
+P1-25e.4b.3b.2 | full | verify TCP field blast sequence and exact rewards
