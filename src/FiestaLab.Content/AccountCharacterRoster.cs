@@ -596,7 +596,7 @@ public sealed class AccountCharacterRoster
 
     private void AdvanceAfterReward(CombatRoute route,CombatCharacterState before,PlayerAttackAttempt result)
     {
-        if(result.Hit is {ExperienceAwarded:>0})
+        if(result.Hit is {ExperienceAwarded:>0}||result.FieldHits?.Any(h=>h.Hit.ExperienceAwarded>0)==true)
             AdvanceRewardLevel(route,before.ExperienceBand?.Level??(byte)1);
     }
     private bool AdvancePeriodicReward(CombatRoute route)

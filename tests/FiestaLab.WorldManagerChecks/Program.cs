@@ -1175,7 +1175,7 @@ try
     var spellMobs=MobCatalog.FromTables(Make("MobInfo",ic,spellInfo),
         Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
     var spellWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),spellMobs);
-    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null, bool movementEnabled=false, uint? absoluteSize=null)
+    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null, bool movementEnabled=false, uint? absoluteSize=null, IMobNavigation? fieldNavigation=null)
     {
         var localMobs=spellMobs;
         if(targetHp is int hp)
@@ -1186,11 +1186,17 @@ try
                 Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
         }
         var w=new CatalogCombatWorld(id=>{
-            var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,nav,(_,_,_)=>true,
+            var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,fieldNavigation??nav,(_,_,_)=>true,
                 _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
                 (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1,RespawnDelayTenths:10) { ItemDrop=itemDrop },500,
                 playerStepBudget:movementEnabled ? _=>12 : null);
-            map.Spawn(1,"SpellFixture",new(0,0));
+            if(fieldNavigation is null)map.Spawn(1,"SpellFixture",new(0,0));
+            else
+            {
+                map.Spawn(1,"SpellFixture",new(60,60));
+                map.Spawn(2,"SpellFixture",new(65,60));
+                map.Spawn(3,"SpellFixture",new(140,60));
+            }
             return map;
         });
         w.Register(1);w.Register(2);return w;
@@ -1538,6 +1544,65 @@ try
         NativeFieldSkillRange.Resolve(500,25)==635&&NativeFieldSkillRange.Resolve(100,null)==null&&
         NativeFieldSkillRange.Resolve(100,-1)==null&&NativeFieldSkillRange.Resolve(1_000_000,0)==null,
         "field reach uses caster body, minimum margin, capped tolerance and rejects unknown or invalid inputs");
+    // Synthetic single-step field fixture based on real class/weapon coefficients.
+    // No production catalogue admission or client transport is enabled.
+    var fieldRoot=Path.Combine(root,"field-lifecycle");
+    Directory.CreateDirectory(fieldRoot);
+    byte[] fieldBitmap=new byte[8+16*64];
+    BinaryPrimitives.WriteInt32LittleEndian(fieldBitmap,16);
+    BinaryPrimitives.WriteInt32LittleEndian(fieldBitmap.AsSpan(4),64);
+    string fieldMove=Path.Combine(fieldRoot,"F.shbd"),fieldAttack=Path.Combine(fieldRoot,"F.shab");
+    File.WriteAllBytes(fieldMove,fieldBitmap);File.WriteAllBytes(fieldAttack,fieldBitmap);
+    var fieldNav=EmuZoneBlockNavigation.Load(1,fieldMove,fieldAttack);
+    var fieldWorld=SpellWorld(targetHp:500,fieldNavigation:fieldNav);
+    var fieldStore=new JsonCombatCharacterStore(fieldRoot);
+    var fieldRoster=new AccountCharacterRoster(fieldRoot,fieldWorld,fieldStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var fieldStats=classCatalog.Find(16,1)!;
+    if(fieldRoster.Create(993,1,0,993,"FieldMage",1,new(10,10),fieldStats.MaxHp,mageAppearance,mageKit)!=Outcome.Ok)
+        throw new InvalidDataException("Field fixture creation");
+    fieldStore.Save(fieldStore.Load(993)! with {Spirit=new CharacterSpirit(46,46)});
+    if(fieldRoster.Connect(993,1,0,993,out var fieldRouteValue)!=Outcome.Ok||fieldRouteValue is null)
+        throw new InvalidDataException("Field fixture connection");
+    var fieldRoute=fieldRouteValue.Value;
+    var fieldSkill=combatSkillCatalog.Find(6000)! with {FirstTarget=SkillTargetKind.Spot,
+        LastTarget=SkillTargetKind.Enemy,Area=80,TargetNumber=2,CastTimeMs=200,
+        HitTimeMs=500,SwingTimeMs=300,CooldownMs=1000,GroupCooldownMs=1000,IsMovingSkill=false};
+    int fieldSp=fieldWorld.Capture(fieldRoute).Spirit!.Value.Current;
+    var fieldPower=new MagicWeaponPower(20,20);
+    var fieldCenter=new PursuitPoint(60,60);
+    PlayerAttackAttempt FieldCast(int now,PursuitPoint center,int? body=50,bool moving=false)=>
+        fieldWorld.CastMagic(fieldRoute,0,now,fieldSkill,fieldStats,fieldPower,moving,
+            fieldCenter:center,casterBodySize:body);
+    Check(FieldCast(0,fieldCenter,null).Outcome==Outcome.Invalid&&
+        FieldCast(0,fieldCenter,moving:true).Outcome==Outcome.Cooldown&&
+        fieldWorld.CastMagic(fieldRoute,1,0,fieldSkill,fieldStats,fieldPower).Outcome==Outcome.Invalid&&
+        fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp,
+        "field admission needs known caster size and correct intent; moving cast rejected");
+    Check(FieldCast(0,fieldCenter) is {Outcome:Outcome.Ok,SkillLaunched:false,FieldHits:null}&&
+        fieldWorld.CancelMagic(fieldRoute)&&fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp&&
+        FieldCast(0,fieldCenter).Outcome==Outcome.Ok,
+        "cancel before field launch spends neither SP nor cooldown");
+    Check(fieldWorld.CompleteMagic(fieldRoute,4)==null&&
+        fieldWorld.CompleteMagic(fieldRoute,5) is {Outcome:Outcome.Ok,SkillLaunched:true,FieldHits:null}&&
+        !fieldWorld.CancelMagic(fieldRoute)&&fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp&&
+        fieldWorld.Health(1,1).Hp==500,
+        "field cast time plus shift reserves swing and cooldown but not HP or SP");
+    var fieldImpact=fieldWorld.CompleteMagic(fieldRoute,8);
+    Check(fieldImpact is {Outcome:Outcome.Ok,Hit:null,FieldHits:{Count:2}}&&
+        fieldImpact.Value.FieldHits!.Select(h=>h.MobId).SequenceEqual(new[]{1,2})&&
+        fieldImpact.Value.FieldHits!.All(h=>h.Hit.AppliedDamage>0&&h.Hit.HpOrder==1)&&
+        fieldWorld.Health(1,3).Hp==500&&fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp-fieldSkill.Sp,
+        "one field impact hits two distinct targets, pays SP once, leaves outside mob unchanged");
+    Check(FieldCast(9,fieldCenter).Outcome==Outcome.Cooldown&&
+        fieldWorld.CompleteMagic(fieldRoute,9) is {Outcome:Outcome.Missing}&&
+        fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp-fieldSkill.Sp,
+        "field cooldown and completion replay cannot spend twice");
+    Check(FieldCast(15,new(220,100)).Outcome==Outcome.Ok&&
+        fieldWorld.CompleteMagic(fieldRoute,20) is {Outcome:Outcome.Ok,SkillLaunched:true}&&
+        fieldWorld.CompleteMagic(fieldRoute,23) is {Outcome:Outcome.Ok,Hit:null,FieldHits:{Count:0}}&&
+        fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp-2*fieldSkill.Sp,
+        "empty field is a successful impact and pays SP exactly once");
     var skillAck=ZoneMagicSkillCodec.EncodeCastSuccess();
     var skillFailure=ZoneMagicSkillCodec.EncodeCastFailure(0xFC6);
     Check(skillAck.Opcode==0x2435 && skillAck.Payload.IsEmpty &&
@@ -4281,7 +4346,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 566) throw new Exception("Unexpected check count");
+if (count != 572) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
