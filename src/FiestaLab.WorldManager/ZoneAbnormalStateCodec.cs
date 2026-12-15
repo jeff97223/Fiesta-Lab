@@ -77,6 +77,23 @@ public sealed class ZoneOwnedCurseProjection
 {
     private CombatRoute? route;
     private ActiveTbCurse? sent;
+    private readonly Dictionary<int,ActiveAbnormalState> genericSent=new();
+    public IReadOnlyList<FiestaPacket> SyncStates(CombatRoute current,IReadOnlyList<ActiveAbnormalState> states,long now,bool initial=false)
+    {
+        bool fresh=route!=current||initial;
+        if(fresh)genericSent.Clear();
+        var packets=new List<FiestaPacket>();var next=states.ToDictionary(s=>s.StateIndex);
+        foreach(var old in genericSent.Values)if(!next.ContainsKey(old.StateIndex))packets.Add(ZoneAbnormalStateCodec.Reset(current.Identity.Handle,old.StateIndex));
+        foreach(var state in states)
+            if(!genericSent.TryGetValue(state.StateIndex,out var old)||old!=state)
+            {
+                var ms=ZoneAbnormalStateCodec.RemainingMilliseconds(state.ExpiresAt-now);
+                packets.Add(ZoneAbnormalStateCodec.Inform(state.StateIndex,ms,!fresh));
+                packets.Add(ZoneAbnormalStateCodec.Brief(current.Identity.Handle,state.StateIndex,ms,state.Strength));
+            }
+        genericSent.Clear();foreach(var s in next)genericSent.Add(s.Key,s.Value);route=current;
+        return packets.AsReadOnly();
+    }
     public IReadOnlyList<FiestaPacket> Sync(CombatRoute current,ActiveTbCurse? active,long remainingTicks,
         bool initial=false)
     {

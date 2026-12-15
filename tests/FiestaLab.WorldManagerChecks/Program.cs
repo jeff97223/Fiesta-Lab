@@ -1207,6 +1207,11 @@ try
     Check(fireRoster.CastOwnedSkill(986,1,fireRoute,6040,1,fireTick).Outcome==Outcome.Cooldown&&
         fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Spirit!.Value.Current==fireSp-7,
         "FireBolt native cooldown refuses duplicate cast without another SP payment");
+    ushort allocation=fireRoster.AllocateOwnedEmpowerment(986,1,fireRoute,6040,SkillEmpowerment.From(1,0,0,0),default,out _);
+    Check(allocation==0x881&&fireStore.Load(306)!.Empowerments![6040]==1&&
+        fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Empowerments![6040]==1,
+        "empowerment allocation commits the learned rank and its durable snapshot");
+
     // Real IceBolt data and an isolated owned mage, with two distinct
     // deterministic status draws at each valid authoritative impact.
     var iceSkill=combatSkillCatalog.Find(6020);
@@ -4046,7 +4051,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if(count!=548) throw new Exception("Unexpected check count");
+if(count!=549) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

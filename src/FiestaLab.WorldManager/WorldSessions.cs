@@ -446,7 +446,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(!IsZoneLoaded || selected is not CombatRoute route ||
                 owner.Roster.CaptureOwned(AccountId,WorldNumber,route) is not {} state)
                 return Array.Empty<FiestaPacket>();
-            var packets=curseProjection.Sync(route,state.TbCurse,state.TbCurseRemainingTicks,initial);
+            var packets=state.AbnormalStates is {} states?curseProjection.SyncStates(route,states,state.StateClock,initial):curseProjection.Sync(route,state.TbCurse,state.TbCurseRemainingTicks,initial);
             if(initial || packets.Count==0) return packets;
             var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)
                 ?? throw new InvalidDataException("Missing authoritative curse parameters");
@@ -486,7 +486,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 // Plain P1 standing projection: facing is not yet persisted by
                 // the existing movement owner; do not infer a client direction.
                 result.Add(new(other,ZonePlayerSightCodec.EncodeRecord(character,state,inventory,peer.stance,0,owner.Roster.EquipmentCatalog),
-                    state.TbCurse,state.TbCurseRemainingTicks));
+                    state.TbCurse,state.TbCurseRemainingTicks){States=state.AbnormalStates,StateClock=state.StateClock});
             }
             return result.AsReadOnly();
         }
@@ -619,6 +619,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                         packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(dotHandle,dot.StateIndex,
                             dot.AppliedDamage,dot.Health.Hp,dot.HpOrder));
                     }
+                foreach(var dot in frame.PlayerPeriodicHits.Where(h=>h.Target==route.Identity))
+                {
+                    playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                    packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(Handle,dot.StateIndex,dot.AppliedDamage,dot.Hp,playerHpOrder));
+                }
                 // Reconstruct per-impact HP from final authoritative HP plus the remaining
                 // applied damage in this ordered frame. Never apply damage a second time.
                 var events = new List<(int MobId,MobStrikeOutcome Hit)>();

@@ -118,7 +118,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             // Zone.c so_AttackRange: Archer base class 11 -> 450; others -> 100.
             // P1 owns only the five ordinary starting classes, not job changes.
             int range=loadout.Class==11 ? 450 : 100;
-            return new PlayerAttackRules(range,(itemsCatalog.NormalAttackIntervalMs(loadout.Inventory)+99)/100,1000);
+            return new PlayerAttackRules(range,Math.Max(1,(int)(((long)itemsCatalog.NormalAttackIntervalMs(loadout.Inventory)*(1000+(combatWorld?.PlayerStateArgument(id,21)??0))+99999)/100000)),1000);
         }
         PhysicalAttackProfile Attack(TargetIdentity id)
         {
@@ -133,7 +133,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         {
             var loadout = Loadout(id);
             var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
-            return new(loadout.Stats.Level,loadout.Stats.Constitution,gear.Ac)
+            return new(loadout.Stats.Level,loadout.Stats.Constitution,Math.Max(0,gear.Ac-(combatWorld?.PlayerStateArgument(id,73)??0)))
                 { Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                     FreeArmour=loadout.FreeEffects.Ac,FreeEvasion=loadout.FreeEffects.Evasion,
                     ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
@@ -144,7 +144,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         {
             var loadout=Loadout(id);
             var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
-            return new(loadout.Stats.Level,loadout.Stats.MentalPower,gear.Mr)
+            return new(loadout.Stats.Level,loadout.Stats.MentalPower,Math.Max(0,gear.Mr-(combatWorld?.PlayerStateArgument(id,86)??0)))
             {
                 Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
                 FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion,
@@ -177,7 +177,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,navigation,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
                     new(3,10,5),new(2,5),1),
-                500,playerStepBudget:_=>12,useDataAttackTiming:true,
+                500,playerStepBudget:id=>Math.Max(1,12*Math.Max(0,1000-(combatWorld?.PlayerStateArgument(id,88)??0))/1000),useDataAttackTiming:true,
                 magicRoll:()=>Draw(magicRandom,1000),physicalRoll:()=>Draw(magicRandom,1000),
                 rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??
                     throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id),
@@ -186,6 +186,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 curseImpact:enableCurse?(victim,profile,roll,now)=>
                     (combatWorld ?? throw new InvalidOperationException("Missing authoritative combat world"))
                         .ApplyMobTbCurse(victim,profile,roll,now):null,
+                playerStateImpact:enableCurse?(victim,effect,roll,now)=>combatWorld!.ApplyMobState(victim,effect,roll,now):null,
                 curseRoll:enableCurse?()=>Draw(curseRandom,1000):null,
                 mobSkillStatusRoll:data.Mobs.ResistanceProfiles is not null && data.AbnormalStates is not null
                     ?()=>Draw(skillStatusRandom,1000):null);

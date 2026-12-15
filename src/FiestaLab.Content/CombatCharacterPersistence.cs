@@ -39,6 +39,8 @@ public sealed record CombatCharacterSnapshot
     public CharacterFreeStats FreeStats { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SavedTbCurse? TbCurse { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SavedAbnormalState>? AbnormalStates {get;init;}
     public required bool Eligible { get; init; }
     public required long RemainingCooldown { get; init; }
 
@@ -53,6 +55,7 @@ public sealed record CombatCharacterSnapshot
             curse.Strength is <1 or >39 || curse.ElapsedTicks is <0 or >42_949_680 ||
             curse.RemainingTicks<=0 || curse.RemainingTicks>42_949_680-curse.ElapsedTicks))
             throw new InvalidDataException("Invalid persisted curse");
+        if(AbnormalStates is {} states&&(states.Count>792||states.Any(s=>!s.IsValid)||states.Select(s=>s.StateId).Distinct().Count()!=states.Count))throw new InvalidDataException("Invalid persisted abnormal states");
         Inventory?.Validate();
         if(Money is <0) throw new InvalidDataException("Invalid persisted money");
         if(SoulStones is {IsValid:false} || !StoneCooldowns.IsValidRemaining)

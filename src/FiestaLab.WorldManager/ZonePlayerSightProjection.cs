@@ -6,7 +6,11 @@ using FiestaLibReloaded.Networking;
 namespace FiestaLab.WorldManager;
 
 public sealed record PlayerSightCandidate(CombatRoute Route,byte[] Record,
-    ActiveTbCurse? Curse,long RemainingTicks);
+    ActiveTbCurse? Curse,long RemainingTicks)
+{
+    public IReadOnlyList<ActiveAbnormalState>? States {get;init;}
+    public long StateClock {get;init;}
+}
 
 // Per-viewer authoritative differential; not a world-wide broadcast.
 // Map and generation changes invalidate previous display identities.
@@ -70,7 +74,11 @@ public sealed class ZonePlayerSightProjection
         packets.AddRange(ZonePlayerSightCodec.EncodeBatch(added.Select(c=>c.Record).ToArray()));
         // Entry record already contains the state bit; follow it with duration/strength.
         foreach(var candidate in added)
-            if(candidate.Curse is {} curse)
+            if(candidate.States is {} states)
+            {
+                foreach(var state in states)packets.Add(ZoneAbnormalStateCodec.Brief(candidate.Route.Identity.Handle,state.StateIndex,ZoneAbnormalStateCodec.RemainingMilliseconds(state.ExpiresAt-candidate.StateClock),state.Strength));
+            }
+            else if(candidate.Curse is {} curse)
                 packets.Add(ZoneAbnormalStateCodec.Brief(candidate.Route.Identity.Handle,curse.StateIndex,
                     ZoneAbnormalStateCodec.RemainingMilliseconds(candidate.RemainingTicks),curse.Strength));
         if(!fresh)
@@ -103,6 +111,18 @@ public sealed class ZonePlayerSightProjection
                     }
                     else packets.Add(ZoneMapLoadCodec.EncodeWornAppearance(handle,
                         new CharacterItemCell(8,slot,currentItem,1),catalog));
+                }
+                if(candidate.States is {} states)
+                {
+                    var previous=(old.States??Array.Empty<ActiveAbnormalState>()).ToDictionary(s=>s.StateIndex);
+                    var nextStates=states.ToDictionary(s=>s.StateIndex);
+                    foreach(var state in previous.Values)if(!nextStates.ContainsKey(state.StateIndex))packets.Add(ZoneAbnormalStateCodec.Reset(handle,state.StateIndex));
+                    foreach(var state in states)if(!previous.TryGetValue(state.StateIndex,out var prior)||prior!=state)
+                    {
+                        if(!previous.ContainsKey(state.StateIndex))packets.Add(ZoneAbnormalStateCodec.Set(handle,state.StateIndex));
+                        packets.Add(ZoneAbnormalStateCodec.Brief(handle,state.StateIndex,ZoneAbnormalStateCodec.RemainingMilliseconds(state.ExpiresAt-candidate.StateClock),state.Strength));
+                    }
+                    continue;
                 }
                 if(old.Curse==candidate.Curse) continue;
                 if(old.Curse is {} removed && (candidate.Curse is null || candidate.Curse.Value.StateIndex!=removed.StateIndex))

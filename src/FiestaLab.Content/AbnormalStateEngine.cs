@@ -23,7 +23,8 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
         return roll<TriggerPermille;
     }
 
-    public static AbnormalEffectProfile? Resolve(AbnormalStateCatalog catalog,string name,uint strength,int proc)
+    public bool PlayerTarget {get;init;}
+    public static AbnormalEffectProfile? Resolve(AbnormalStateCatalog catalog,string name,uint strength,int proc,bool playerTarget=false)
     {
         if(strength is <1 or >39||proc is <0 or >1000)return null;
         var p=catalog.Resolve(name,strength);
@@ -43,6 +44,7 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
                 26=>a.Argument is >=100 and <=int.MaxValue,
                 27=>a.Argument is >=1 and <=ushort.MaxValue,
                 73 or 86=>a.Argument<=int.MaxValue,
+                90=>playerTarget&&a.Argument<=int.MaxValue,
                 88=>a.Argument<=1000,
                 _=>false
             };
@@ -52,7 +54,7 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
         if(dot!=actions.Any(a=>a.Index==26))return null;
         // The native Poison actor handles these periodic state types.
         if(dot&&p.SubState.Type is not (22 or 27 or 33 or 34 or 83 or 84))return null;
-        return new(p.State,p.SubState,proc,catalog);
+        return new(p.State,p.SubState,proc,catalog){PlayerTarget=playerTarget};
     }
 }
 
@@ -64,6 +66,10 @@ public readonly record struct ActiveAbnormalState(AbnormalEffectProfile Profile,
     public int Argument(int action)=>Profile.Argument(action);
 }
 public readonly record struct AbnormalPulse(int StateIndex,TargetIdentity Caster,int Damage);
+public readonly record struct SavedAbnormalState(int StateId,uint Strength,long ElapsedTicks,long RemainingTicks,long NextPulseTicks)
+{
+    public bool IsValid=>StateId>=0&&Strength is >=1 and <=39&&ElapsedTicks>=0&&ElapsedTicks<=42_949_680&&RemainingTicks>0&&RemainingTicks<=42_949_680-ElapsedTicks&&NextPulseTicks>=0&&NextPulseTicks<=42_949_680;
+}
 
 // One registry per actor incarnation, no skill-specific storage. The owner
 // supplies the serial simulation clock and executes the returned pulses.
@@ -86,7 +92,7 @@ public sealed class AbnormalStateEngine
             if(profile.Definition.Duplicate>0)
             {
                 uint strength=Math.Min((uint)profile.Definition.Duplicate,Math.Max(profile.Strength,previous.State.Strength+1));
-                var promoted=AbnormalEffectProfile.Resolve(profile.Catalog,profile.Definition.Name,strength,profile.TriggerPermille);
+                var promoted=AbnormalEffectProfile.Resolve(profile.Catalog,profile.Definition.Name,strength,profile.TriggerPermille,profile.PlayerTarget);
                 if(promoted is null)return false;
                 profile=promoted;
             }
@@ -121,6 +127,37 @@ public sealed class AbnormalStateEngine
         if(now<0||now<lastTick||elapsed<0||remaining<=0)throw new ArgumentException("Invalid saved state clock");
         lastTick=now;
         active.Add(profile.StateIndex,new(new(profile,caster,checked(now-elapsed),checked(now+remaining)),now));
+    }
+
+    public IReadOnlyList<SavedAbnormalState> Capture(long now,AbnormalStateSavePolicies policies,AbnormalStateSaveReason reason,bool alive=true)
+    {
+        return active.Values.Where(e=>now<e.State.ExpiresAt).OrderBy(e=>e.State.StateIndex).Where(e=>
+        {
+            var policy=policies.Find(e.State.Profile.Definition.SaveType)??throw new InvalidDataException("Unknown abnormal save policy");
+            return policy.Keeps(reason)&&(alive||policy.Death);
+        }).Select(e=>new SavedAbnormalState(e.State.Profile.StateId,e.State.Strength,now-e.State.StartedAt,
+            e.State.ExpiresAt-now,Math.Max(0,e.NextAction-now))).ToArray();
+    }
+    public void Retain(long now,AbnormalStateSavePolicies policies,AbnormalStateSaveReason reason)
+    {
+        foreach(var (index,e) in active.ToArray())
+            if(now>=e.State.ExpiresAt||!(policies.Find(e.State.Profile.Definition.SaveType)??throw new InvalidDataException("Unknown abnormal save policy")).Keeps(reason))active.Remove(index);
+    }
+    public static AbnormalStateEngine Restore(IEnumerable<SavedAbnormalState> records,long now,AbnormalStateCatalog catalog,AbnormalStateSavePolicies policies,bool alive)
+    {
+        var engine=new AbnormalStateEngine();
+        foreach(var saved in records)
+        {
+            if(!saved.IsValid||catalog.FindById(saved.StateId) is not {} def)throw new InvalidDataException("Invalid persisted abnormal state");
+            var profile=AbnormalEffectProfile.Resolve(catalog,def.Name,saved.Strength,0,true)??FlatTbCurseProfile.ResolveSaved(catalog,saved.StateId,saved.Strength)?.Effect;
+            if(profile is null)throw new InvalidDataException("Unsupported persisted abnormal action");
+            var policy=policies.Find(def.SaveType)??throw new InvalidDataException("Unknown abnormal save policy");
+            if(!policy.Logoff||(!alive&&!policy.Death))continue;
+            engine.RestoreState(profile,default,now,saved.ElapsedTicks,saved.RemainingTicks);
+            var entry=engine.active[profile.StateIndex];
+            engine.active[profile.StateIndex]=entry with {NextAction=checked(now+saved.NextPulseTicks)};
+        }
+        return engine;
     }
 
     private static int Compare(IReadOnlyList<AbnormalStateAction> old,IReadOnlyList<AbnormalStateAction> next)

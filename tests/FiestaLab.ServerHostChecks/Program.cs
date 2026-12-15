@@ -417,6 +417,12 @@ try
     Check(curseWorld.TryApplyTbCurse(curseRoute,tbCurse,0)?.Kind==TbCurseApplyKind.Applied &&
         curseWorld.Capture(curseRoute).TbCurse is {TbDelta:-33,ExpiresAt:3010},
         "world owns authoritative timed curse by current character route");
+    var playerSlow=genericSkills.Find(6020)!.Effects.Single();
+    Check(curseWorld.TryApplyPlayerState(curseRoute,playerSlow,default,0)&&
+        curseWorld.Capture(curseRoute).AbnormalStates!.Count==2&&
+        curseWorld.PlayerStateArgument(curseRoute.Identity,88)==playerSlow.Argument(88),
+        "player curse and native slow coexist in the same generic registry");
+
     curseWorld.Tick(10);
     Check(curseWorld.Transfer(curseRoute,902,1,new(5,0))==Outcome.Ok &&
         curseWorld.TryApplyTbCurse(curseRoute,tbCurse,0) is null &&
@@ -1412,7 +1418,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 306) throw new InvalidOperationException("Unexpected check count");
+    if (count != 307) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

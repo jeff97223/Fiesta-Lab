@@ -25,11 +25,19 @@ public static class MobMagicalStrikeProfiles
         if(weapon is null || catalog is null || policies is null) return false;
         try
         {
-            _=CreateWithCurse(mob,weapon,catalog,out var curse);
+            var effect=ResolvePlayerEffect(catalog,weapon);
+            if(effect is null)return false;
+            _=Create(mob,weapon with {StatusRate=0});
             _=MobTimingProfiles.CreateMagical(weapon);
-            return policies.Find(curse.SaveType) is not null;
+            return policies.Find(effect.Definition.SaveType) is not null;
         }
         catch(ArgumentException){return false;}
+    }
+
+    internal static AbnormalEffectProfile? ResolvePlayerEffect(AbnormalStateCatalog catalog,MobAttackDefinition weapon)
+    {
+        if(weapon.Index!=0||weapon.HitType!=1||weapon.Skill!="-"||weapon.StatusRate is <1 or >1000||weapon.StatusStrength is <1 or >39)return null;
+        return AbnormalEffectProfile.Resolve(catalog,weapon.StatusName,(uint)weapon.StatusStrength,weapon.StatusRate,true)??FlatTbCurseProfile.Resolve(catalog,weapon)?.Effect;
     }
 
     // Only the map's explicit curse-aware path may consume a nonzero status row.

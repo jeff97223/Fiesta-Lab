@@ -57,3 +57,7 @@
 
 ## Maintenance
 État courant uniquement : remplacer les constats dépassés, consigner chronologie et preuves dans les rapports existants. Historique Git intact. Évaluer les reprises sur trois missions ordinaires : références nécessaires, répétitions, preuves et durée si mesurable. Gain de temps et résolution des erreurs ChatGPT non démontrés.
+
+
+### P1-24 player registry migration
+Player snapshots retain native public state ID, strength, elapsed/remaining ticks, pulse deadline; Link/Die/Logoff rules are evaluated from the original table. Old TbCurse snapshots migrate to the generic registry. Generic player INFORM/NOEFFECT/RESET/BRIEF and peer SET/RESET/BRIEF use active registry. Normal magical attacks can produce supported player effects, with nonlethal DOT and existing AC/MR/attack and movement rates wired in the host. Full primary stat and heal/AoE/knockback/lethal DOT execution remains to implement. CI pending.

@@ -43,6 +43,7 @@ public sealed class CatalogCombatMap
     private readonly AbnormalStateCatalog? curseCatalog;
     private readonly Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact;
     private readonly Func<int>? curseRoll;
+    private readonly Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact;
     private readonly Func<int>? mobSkillStatusRoll;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
@@ -102,6 +103,7 @@ public sealed class CatalogCombatMap
         Func<TargetIdentity,MagicalDefenseProfile>? playerMagicDefense=null,
         AbnormalStateCatalog? curseCatalog=null,
         Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact=null,Func<int>? curseRoll=null,
+        Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact=null,
         Func<int>? mobSkillStatusRoll=null)
     {
         this.mobs = mobs ?? throw new ArgumentNullException(nameof(mobs));
@@ -114,7 +116,7 @@ public sealed class CatalogCombatMap
         this.playerMagicDefense=playerMagicDefense;
         if((curseCatalog is null)!=(curseImpact is null) || (curseCatalog is null)!=(curseRoll is null))
             throw new ArgumentException("Curse impact requires catalogue, sink and RNG together");
-        this.curseCatalog=curseCatalog;this.curseImpact=curseImpact;this.curseRoll=curseRoll;
+        this.curseCatalog=curseCatalog;this.curseImpact=curseImpact;this.curseRoll=curseRoll;this.playerStateImpact=playerStateImpact;
         this.mobSkillStatusRoll=mobSkillStatusRoll;
         ArgumentNullException.ThrowIfNull(playerRules);
         this.playerAttack=playerAttack ?? throw new ArgumentNullException(nameof(playerAttack));
@@ -144,7 +146,7 @@ public sealed class CatalogCombatMap
         var weapon = weapons.NormalAgainstPlayer(mob.Name);
         if (weapon is null || (weapon.HitType!=0 &&
             (playerMagicDefense is null || (!MobMagicalStrikeProfiles.Supports(mob,weapon) &&
-                (curseCatalog is null || FlatTbCurseProfile.Resolve(curseCatalog,weapon) is null)))))
+                (curseCatalog is null || (playerStateImpact is null?FlatTbCurseProfile.Resolve(curseCatalog,weapon) is null:MobMagicalStrikeProfiles.ResolvePlayerEffect(curseCatalog,weapon) is null))))))
             throw new ArgumentException("No supported normal attack");
         var rules = runtime(mob, weapon);
         if (useDataAttackTiming) rules = rules with { Timing = weapon.HitType==1
@@ -171,6 +173,8 @@ public sealed class CatalogCombatMap
             {
                 if(curseCatalog is null || curseImpact is not {} sink || curseRoll is not {} rng)
                     throw new ArgumentException("Missing curse impact configuration");
+                if(playerStateImpact is {} genericSink&&MobMagicalStrikeProfiles.ResolvePlayerEffect(curseCatalog,weapon) is {} effect)
+                    return new EmuZoneMagicalStrike(MobMagicalStrikeProfiles.Create(mob,weapon with {StatusRate=0}),playerMagicDefense,roll,magicRoll,(victim,now)=>genericSink(victim,effect,rng(),now));
                 var attack=MobMagicalStrikeProfiles.CreateWithCurse(mob,weapon,curseCatalog,out var curse);
                 return new EmuZoneMagicalStrike(attack,playerMagicDefense,roll,magicRoll,
                     (victim,now)=>sink(victim,curse,rng(),now));

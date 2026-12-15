@@ -108,6 +108,11 @@ public sealed class MapCombatRoster
             throw new InvalidOperationException("Invalid living recovery");
         players[id]=p with {Hp=hp};
     }
+    public int ApplyNonlethalPeriodicDamage(TargetIdentity id,int damage)
+    {
+        var p=players[id];if(!p.Candidate.Alive||!p.Candidate.Eligible||damage<=0)return 0;
+        int applied=Math.Min(damage,p.Hp-1);players[id]=p with {Hp=p.Hp-applied};return applied;
+    }
     public int Hp(TargetIdentity id) => players[id].Hp;
     public MapPlayerProgress Progress(TargetIdentity id) => players[id].Progress;
     internal long NextAttack(TargetIdentity id) => players[id].NextAttack;

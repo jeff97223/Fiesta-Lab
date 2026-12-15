@@ -47,6 +47,7 @@ public readonly record struct MobPeriodicHit(int MobId,int StateIndex,int Applie
 {
     public ushort HpOrder { get; init; }
 }
+public readonly record struct PlayerPeriodicHit(TargetIdentity Target,int StateIndex,int AppliedDamage,int Hp);
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
     IReadOnlyList<MapMobTick> Mobs)
 {
@@ -55,6 +56,7 @@ public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, i
     public MobPathFrameStats? PathFrame { get; init; }
     public IReadOnlyList<int> RespawnedMobIds { get; init; } = Array.Empty<int>();
     public IReadOnlyList<MobPeriodicHit> PeriodicHits { get; init; } = Array.Empty<MobPeriodicHit>();
+    public IReadOnlyList<PlayerPeriodicHit> PlayerPeriodicHits {get;init;}=Array.Empty<PlayerPeriodicHit>();
 }
 
 // Single-owner simulation for one map. Callers own the clock and input ordering.

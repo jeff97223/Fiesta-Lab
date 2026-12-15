@@ -51,6 +51,11 @@ public static class ZonePlayerSightCodec
                 throw new InvalidDataException("Invalid visible abnormal state");
             body[StateBitsOffset+curse.StateIndex/8]|=(byte)(1<<(curse.StateIndex%8));
         }
+        if(state.AbnormalStates is {} states)foreach(var effect in states)
+        {
+            if(effect.StateIndex is <0 or >=0x318||effect.ExpiresAt<=state.StateClock)throw new InvalidDataException("Invalid player abnormal state");
+            body[StateBitsOffset+effect.StateIndex/8]|=(byte)(1<<(effect.StateIndex%8));
+        }
         // Neutral P1 title, guild, animation, mount, minimon fields.
         body[194]=2; // character type
         body[197]=state.ExperienceBand?.Level ?? state.Level ?? (byte)1;
