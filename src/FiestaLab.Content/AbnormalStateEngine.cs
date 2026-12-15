@@ -16,6 +16,7 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
     public int Argument(int action)=>(int)SubState.Actions.Where(a=>a.Index==action).Sum(a=>(long)a.Argument);
     public int IntervalTenths=>Argument(26)/100;
     public int DamagePerTick=>Argument(27);
+    public int LethalDamagePerTick=>Argument(67);
     public static int Duration(uint ms)=>(int)(ms<=60000?(long)ms/100:ms/1000L*10);
     // Zone.c aeo_Set: the zero explicit-duration branch adds 999 ms before
     // choosing tenths (<= 60000 ms) or whole seconds. Use the promoted row.
@@ -50,6 +51,7 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
                 21=>a.Argument<=9000,
                 26=>a.Argument is >=100 and <=int.MaxValue,
                 27=>a.Argument is >=1 and <=ushort.MaxValue,
+                67=>!playerTarget&&a.Argument is >=1 and <=ushort.MaxValue,
                 73 or 86=>a.Argument<=int.MaxValue,
                 90=>playerTarget&&a.Argument<=int.MaxValue,
                 88=>a.Argument<=1000,
@@ -57,7 +59,8 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
             };
             if(!supported)return null;
         }
-        bool dot=actions.Any(a=>a.Index==27);
+        bool dot=actions.Any(a=>a.Index is 27 or 67);
+        if(actions.Where(a=>a.Index is 27 or 67).Sum(a=>(long)a.Argument)>ushort.MaxValue)return null;
         if(dot!=actions.Any(a=>a.Index==26))return null;
         // The native Poison actor handles these periodic state types.
         if(dot&&p.SubState.Type is not (22 or 27 or 33 or 34 or 83 or 84))return null;
@@ -72,7 +75,10 @@ public readonly record struct ActiveAbnormalState(AbnormalEffectProfile Profile,
     public uint Strength=>Profile.Strength;
     public int Argument(int action)=>Profile.Argument(action);
 }
-public readonly record struct AbnormalPulse(int StateIndex,TargetIdentity Caster,int Damage);
+public readonly record struct AbnormalPulse(int StateIndex,TargetIdentity Caster,int Damage)
+{
+    public int LethalDamage {get;init;}
+}
 public readonly record struct SavedAbnormalState(int StateId,uint Strength,long ElapsedTicks,long RemainingTicks,long NextPulseTicks)
 {
     public bool IsValid=>StateId>=0&&Strength is >=1 and <=39&&ElapsedTicks>=0&&ElapsedTicks<=42_949_680&&RemainingTicks>0&&RemainingTicks<=42_949_680-ElapsedTicks&&NextPulseTicks>=0&&NextPulseTicks<=42_949_680;
@@ -189,9 +195,9 @@ public sealed class AbnormalStateEngine
         foreach(var (index,e) in active.OrderBy(p=>p.Key).ToArray())
         {
             if(now>=e.State.ExpiresAt){active.Remove(index);continue;}
-            if(e.State.Profile.DamagePerTick==0||now<=e.NextAction)continue;
+            if((e.State.Profile.DamagePerTick==0&&e.State.Profile.LethalDamagePerTick==0)||now<=e.NextAction)continue;
             active[index]=e with {NextAction=e.NextAction+e.State.Profile.IntervalTenths};
-            pulses.Add(new(index,e.State.Caster,e.State.Profile.DamagePerTick));
+            pulses.Add(new(index,e.State.Caster,e.State.Profile.DamagePerTick){LethalDamage=e.State.Profile.LethalDamagePerTick});
         }
         return pulses;
     }

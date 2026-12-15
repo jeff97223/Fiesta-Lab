@@ -115,6 +115,27 @@ public sealed class CatalogCombatWorld
         try{return operation();}
         finally{scopedWorld=previousWorld;scopedMap=previousMap;}
     }
+    private Func<CombatRoute,bool>? periodicRewardProgression;
+    internal void ConfigurePeriodicRewardProgression(Func<CombatRoute,bool> advance)
+    {
+        OutsideTick();
+        periodicRewardProgression=advance;
+    }
+    private MapCombatTick CompletePeriodicRewards(MapCombatTick frame)
+    {
+        if(periodicRewardProgression is null||!frame.PeriodicHits.Any(h=>h.ExperienceAwarded>0))return frame;
+        var hits=frame.PeriodicHits.ToArray();
+        foreach(var group in hits.Select((hit,index)=>(hit,index)).Where(x=>x.hit.ExperienceAwarded>0).GroupBy(x=>x.hit.Caster))
+        {
+            foreach(var route in routes.Values.Where(r=>r.MapId==frame.MapId&&r.Identity==group.Key))
+                if(periodicRewardProgression(route))
+                {
+                    int index=group.Last().index;
+                    hits[index]=hits[index] with {LevelUp=true};
+                }
+        }
+        return frame with {PeriodicHits=Array.AsReadOnly(hits)};
+    }
     public MapCombatTick TickMap(int mapId,int nowTenths)
     {
         if(ScopeMap!=mapId)throw new InvalidOperationException("Map tick requires its actor scope");
@@ -122,17 +143,18 @@ public sealed class CatalogCombatWorld
         if(nowTenths<0 || nowTenths<=lastTick || nowTenths<lastEvent)
             throw new ArgumentException("Invalid map clock");
         lastTick=nowTenths;ticking=true;
+        MapCombatTick result;
         try
         {
             var pulses=AdvancePlayerStates(mapId,nowTenths);
             var map=loaded[mapId];
-            var result=map.Tick(nowTenths) with {PlayerPeriodicHits=pulses};
+            result=map.Tick(nowTenths) with {PlayerPeriodicHits=pulses};
             foreach(var route in routes.Values.Where(r=>r.MapId==mapId))
                 if(playerStates.ContainsKey(route.CharacterId)&&map.Roster.Hp(route.Identity)==0)
                     RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Death);
-            return result;
         }
         finally{ticking=false;}
+        return CompletePeriodicRewards(result);
     }
     public CatalogCombatWorld(Func<int, CatalogCombatMap> factory) =>
         this.factory = factory ?? throw new ArgumentNullException(nameof(factory));
@@ -1143,9 +1165,9 @@ public sealed class CatalogCombatWorld
             throw new ArgumentException("Invalid world clock");
         lastTick = nowTenths;
         ticking = true;
+        var results = new List<MapCombatTick>(loaded.Count);
         try
         {
-            var results = new List<MapCombatTick>(loaded.Count);
             foreach (var map in loaded.OrderBy(p=>p.Key).Select(p=>p.Value))
             {
                 var pulses=AdvancePlayerStates(map.MapId,nowTenths);
@@ -1157,8 +1179,8 @@ public sealed class CatalogCombatWorld
                 if(loaded[route.MapId].Roster.Hp(route.Identity)==0)
                     RetainTbCurse(id,AbnormalStateSaveReason.Death);
             }
-            return results.AsReadOnly();
         }
         finally { ticking = false; }
+        return Array.AsReadOnly(results.Select(CompletePeriodicRewards).ToArray());
     }
 }

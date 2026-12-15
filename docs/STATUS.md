@@ -51,7 +51,8 @@
 
 - P1-24b en validation : durée native par défaut calculée après promotion de force Duplicate, au lieu de pré-calculer sur la ligne entrante dans ApplyMobState. Seuil 60001 ms et snapshot joueur testés (551 World/308 Host attendus) ; CI et Windows à vérifier. La formule complète KeepTimePower/empowerment des autres voies reste ouverte.
 
-- P1-25a en validation : correctifs demandés après test réel RouN (541D FriendPoint et 2024 Jump), ACK 541E zéro local, 2025 diffusé aux pairs visibles, diagnostic des préférences non persistées. 553 World/310 Host attendus. Correction de l'assertion P1-24b (CI 49439844748 success, Windows 49439844697 échec CS1061). Soins/buffs/AoE/DOT létal restent à traiter.
+- P1-25a validé : 0ae8a8ee, CI 49443849615 et Windows 49443849877 success (553 World, 310 Host, deux clients TCP contrôlés). Artefact 16834408142 (38047596 octets, SHA256 7ca2df15086023c5f267617b4c5ce3acf97e8cb12382079c1f2dc5048d4f6ee3). 541D/541E solde zéro local, 2024/2025 saut visible ; test vrai client restant. Couverture 418/2791. P1-24b assertion corrigée.
+- P1-25b : action 67 pour monstres, HP0, récompenses du lanceur vivant présent, progression, respawn, projection ; validation CI à vérifier. Pas de récompense à une incarnation remplacée. Buffs, soins, Self/Ally et AoE restent ouverts.
 
 ## Priorités
 1. Valider les correctifs 3007/InxName et leur non-régression sur le client réel ; poursuivre J01–J06.

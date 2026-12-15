@@ -101,8 +101,22 @@ var floorKill=floor.ApplyPlayerHit(1,b,1,1000,2);
 Check(floorKill is {Killed:true,HpOrder:4,ExperienceAwarded:30,DropId:not null}&&
     floor.Roster.Progress(b).Experience==30&&rewardRolls==1,
     "only the subsequent lethal strike awards XP and rolls loot once");
+var lethalMap=Map(5);
+lethalMap.Roster.Add(a,100,0,1000);
+lethalMap.AddMob(1,Actor(5),new(0,5),new ConstantDamage(0),maxHp:12,
+    reward:new MapMobReward(30,false){Item=new MapItemReward(1,1)});
+var lethalPulse=lethalMap.ApplyPeriodicDamage(1,a,55,100,1,0);
+Check(lethalPulse is {AppliedDamage:12,Health:{Hp:0},ExperienceAwarded:30,DropId:not null}&&
+    lethalMap.Roster.Progress(a).Experience==30&&lethalMap.ApplyPeriodicDamage(1,a,55,0,1,1)==null,
+    "action 67 removes last HP and grants the caster reward only once");
+lethalMap.Roster.Remove(a);
+lethalMap.Roster.Add(b,100,0,1000);
+lethalMap.AddMob(2,Actor(5),new(0,5),new ConstantDamage(0),maxHp:1,
+    reward:new MapMobReward(30,false){Item=new MapItemReward(1,1)});
+Check(lethalMap.ApplyPeriodicDamage(2,a,55,0,1,2) is {Health:{Hp:0},ExperienceAwarded:0,DropId:null}&&
+    lethalMap.Roster.Progress(b).Experience==0,"stale lethal DOT cannot reward replacement incarnation");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 28) throw new Exception("Unexpected check count");
+if (count != 30) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {

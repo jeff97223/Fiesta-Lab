@@ -337,8 +337,11 @@ public sealed class CatalogCombatMap
         {
             if(!map.Health(id).Alive){ClearPeriodicStates(id);continue;}
             foreach(var pulse in registry.Advance(nowTenths))
-                if(map.ApplyNonlethalPeriodicDamage(id,pulse.Caster,pulse.StateIndex,pulse.Damage,nowTenths) is {} hit)
+                if(map.ApplyPeriodicDamage(id,pulse.Caster,pulse.StateIndex,pulse.Damage,pulse.LethalDamage,nowTenths) is {} hit)
+                {
                     (pulses??=new()).Add(hit);
+                    if(!hit.Health.Alive){RegisterDeath(id,nowTenths);break;}
+                }
             if(registry.At(nowTenths).Count==0)activeStates.Remove(id);
         }
         if(pulses is not null)result=result with {PeriodicHits=pulses.AsReadOnly()};
@@ -454,14 +457,18 @@ public sealed class CatalogCombatMap
 
     private PlayerAttackAttempt RegisterKill(int id,int nowTenths,PlayerAttackAttempt result)
     {
-        if(result.Hit?.Killed==true)ClearPeriodicStates(id);
-        if (result.Hit?.Killed == true && instances[id].Rules.RespawnDelayTenths > 0)
+        if(result.Hit?.Killed==true)RegisterDeath(id,nowTenths);
+        return result;
+    }
+    private void RegisterDeath(int id,int nowTenths)
+    {
+        ClearPeriodicStates(id);
+        if (instances[id].Rules.RespawnDelayTenths > 0)
         {
             long due = (long)nowTenths + instances[id].Rules.RespawnDelayTenths;
             dueById.Add(id, due);
             respawns.Add((due, id));
         }
-        return result;
     }
     internal IReadOnlyList<MapLootDrop> CaptureVisibleItemDrops(TargetIdentity viewer, int radius)
         => map.CaptureVisibleItemDrops(viewer, radius);

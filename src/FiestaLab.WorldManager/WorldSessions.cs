@@ -614,12 +614,28 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 // Each viewer projects the same resolved map pulse. Do not
                 // broadcast again via the caster or replay old frames.
                 foreach(var dot in frame.PeriodicHits)
-                    if(advertisedMobs.ContainsKey(dot.MobId)&&next.ContainsKey(dot.MobId)&&
-                        !respawned.Contains(dot.MobId)&&handles.Mob(dot.MobId) is ushort dotHandle)
+                {
+                    bool visibleDot=advertisedMobs.ContainsKey(dot.MobId)&&(next.ContainsKey(dot.MobId)||!dot.Health.Alive)&&!respawned.Contains(dot.MobId);
+                    bool ownReward=dot.ExperienceAwarded>0&&dot.Caster==route.Identity;
+                    if((!visibleDot&&!ownReward)||handles.Mob(dot.MobId) is not ushort dotHandle)continue;
+                    if(ownReward)
                     {
-                        packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(dotHandle,dot.StateIndex,
-                            dot.AppliedDamage,dot.Health.Hp,dot.HpOrder));
+                        var xp=new byte[6];
+                        BinaryPrimitives.WriteUInt32LittleEndian(xp,(uint)dot.ExperienceAwarded);
+                        BinaryPrimitives.WriteUInt16LittleEndian(xp.AsSpan(4),dotHandle);
+                        packets.Add(new FiestaPacket(0x240B,xp));
+                        if(dot.LevelUp)
+                        {
+                            var character=ListCharacters().Single(c=>c.CharacterId==route.CharacterId);
+                            var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)
+                                ??throw new InvalidOperationException("Missing periodic level-up snapshot");
+                            packets.Add(ZoneMapLoadCodec.EncodeLevelUp(character,parameters,dotHandle));
+                            if(parameters.FreeRemaining is byte remain)packets.Add(new FiestaPacket(0x105B,new[]{remain}));
+                        }
                     }
+                    if(visibleDot)packets.Add(ZoneAbnormalStateCodec.PeriodicDamage(dotHandle,dot.StateIndex,
+                        dot.AppliedDamage,dot.Health.Hp,dot.HpOrder));
+                }
                 foreach(var dot in frame.PlayerPeriodicHits.Where(h=>h.Target==route.Identity))
                 {
                     playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);

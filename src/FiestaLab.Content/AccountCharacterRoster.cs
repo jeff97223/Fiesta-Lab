@@ -78,6 +78,7 @@ public sealed class AccountCharacterRoster
         Directory.CreateDirectory(root);
         filename = Path.Combine(root, "character-roster-v1.json");
         entries = Read().ToImmutableList();
+        if(experience is not null)world.ConfigurePeriodicRewardProgression(AdvancePeriodicReward);
     }
 
     private static bool Valid(OwnedCharacter? entry) =>
@@ -588,20 +589,24 @@ public sealed class AccountCharacterRoster
 
     private void AdvanceAfterReward(CombatRoute route,CombatCharacterState before,PlayerAttackAttempt result)
     {
-        if (result.Hit is { ExperienceAwarded: > 0 } && experience is not null)
-        {
-            var after = world.Capture(route);
-            byte next = experience.Resolve(after.State.Progress.Experience, experienceCeiling).Level;
-            byte old = before.ExperienceBand?.Level ?? (byte)1;
-            if (next > old)
-            {
-                var entry = entries.Single(c => c.CharacterId == route.CharacterId);
-                var stats = entry.Appearance is { } appearance ? classStats?.Find(appearance.Class, next) : null;
-                var gear=parameterItems is not null&&world.CaptureInventory(route) is {} inventory
-                    ?CharacterEquipmentParameters.FromInventory(inventory,parameterItems):default;
-                world.AdvanceLevel(route,next,stats,freeStatCatalog?.Effects(after.FreeStats)??default,gear);
-            }
-        }
+        if(result.Hit is {ExperienceAwarded:>0})
+            AdvanceRewardLevel(route,before.ExperienceBand?.Level??(byte)1);
+    }
+    private bool AdvancePeriodicReward(CombatRoute route)
+        =>AdvanceRewardLevel(route,world.Capture(route).Level??(byte)1);
+
+    private bool AdvanceRewardLevel(CombatRoute route,byte old)
+    {
+        if(experience is null)return false;
+        var after=world.Capture(route);
+        byte next=experience.Resolve(after.State.Progress.Experience,experienceCeiling).Level;
+        if(next<=old)return false;
+        var entry=entries.Single(c=>c.CharacterId==route.CharacterId);
+        var stats=entry.Appearance is {} appearance?classStats?.Find(appearance.Class,next):null;
+        var gear=parameterItems is not null&&world.CaptureInventory(route) is {} inventory
+            ?CharacterEquipmentParameters.FromInventory(inventory,parameterItems):default;
+        world.AdvanceLevel(route,next,stats,freeStatCatalog?.Effects(after.FreeStats)??default,gear);
+        return true;
     }
 
     // The existing world owns the movement budget, clock and navigation checks.

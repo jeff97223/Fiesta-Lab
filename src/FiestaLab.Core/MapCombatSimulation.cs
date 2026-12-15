@@ -46,6 +46,10 @@ public readonly record struct MapMobTick(int MobId, MobStrikeTick Result);
 public readonly record struct MobPeriodicHit(int MobId,int StateIndex,int AppliedDamage,MapMobHealth Health)
 {
     public ushort HpOrder { get; init; }
+    public TargetIdentity Caster {get;init;}
+    public int ExperienceAwarded {get;init;}
+    public long? DropId {get;init;}
+    public bool LevelUp {get;init;}
 }
 public readonly record struct PlayerPeriodicHit(TargetIdentity Target,int StateIndex,int AppliedDamage,int Hp);
 public sealed record MapCombatTick(int MapId, int TimeTenths, int IndexBuilds, int IndexedPlayers,
@@ -280,16 +284,26 @@ public sealed class MapCombatSimulation
 
     // The reviewed action-27 baseline cannot kill. It can outlive its
     // caster, but only a still-present, generation-qualified caster adds hate.
-    // No XP, loot, swing reservation or SP mutation occurs here.
     public MobPeriodicHit? ApplyNonlethalPeriodicDamage(int mobId,TargetIdentity caster,int stateIndex,int damage,int nowTenths)
+        => ApplyPeriodicDamage(mobId,caster,stateIndex,damage,0,nowTenths);
+
+    // Action 67 can remove the last HP. Reuse the authoritative reward transaction
+    // for a present caster; a stale incarnation cannot receive or redirect rewards.
+    public MobPeriodicHit? ApplyPeriodicDamage(int mobId,TargetIdentity caster,int stateIndex,int damage,int lethal,int nowTenths)
     {
         OutsideTick();
         if(nowTenths<0||nowTenths<lastTick||nowTenths<lastEvent||
-            stateIndex is <0 or >=0x318||damage is <1 or >ushort.MaxValue)
+            stateIndex is <0 or >=0x318||damage<0||lethal<0||(long)damage+lethal is <1 or >ushort.MaxValue)
             throw new ArgumentException("Invalid periodic damage");
         if(!mobs.TryGetValue(mobId,out var entry)||!entry.Health.Alive)return null;
-        int applied=Math.Min(damage,entry.Health.Hp-1);
+        int applied=Math.Min(entry.Health.Hp,Math.Min(damage,entry.Health.Hp-1)+lethal);
         if(applied==0)return null;
+        if(lethal>0&&Roster.Find(caster) is {Alive:true,Eligible:true})
+        {
+            var hit=ApplyPlayerHit(mobId,caster,applied,1000,nowTenths);
+            return new(mobId,stateIndex,hit.AppliedDamage,hit.Health)
+                {HpOrder=hit.HpOrder,Caster=caster,ExperienceAwarded=hit.ExperienceAwarded,DropId=hit.DropId};
+        }
         var hp=entry.Health with {Hp=entry.Health.Hp-applied};
         if(Roster.Find(caster) is {Alive:true,Eligible:true})
         {
