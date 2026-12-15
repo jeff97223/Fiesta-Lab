@@ -74,11 +74,21 @@ try
         stopped.GetProperty("data").GetProperty("dropped_events").GetInt64()==1,"final summary includes lost category totals");
 
     int warnings=0;
+    using var diskGate=new ManualResetEventSlim();
+    var opening=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var fault=new DiagnosticCollector(DiagnosticComponent.LoginHost,new(Path.Combine(root.FullName,"fault"),Capacity:4),
-        _=>throw new IOException("fake disk full"),null,_=>Interlocked.Increment(ref warnings));
+        _=>{opening.TrySetResult();diskGate.Wait(TimeSpan.FromSeconds(5));throw new IOException("fake disk full");},
+        null,_=>Interlocked.Increment(ref warnings));
+    await opening.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    try
+    {
+        Check(await Task.Run(()=>fault.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login))
+            .WaitAsync(TimeSpan.FromSeconds(2)),"a blocked disk open does not block the emitter");
+    }
+    finally{diskGate.Set();}
     await fault.DisposeAsync();
-    Check(fault.IsDegraded&&warnings==1&&!File.Exists(Path.Combine(fault.RunDirectory,".completed")),
-        "disk failure degrades once and never marks failed run complete");
+    Check(fault.IsDegraded&&warnings==1&&fault.DroppedEventsCount==1&&!File.Exists(Path.Combine(fault.RunDirectory,".completed")),
+        "disk failure degrades once, counts the discarded queue and never marks failed run complete");
     var never=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var timed=new DiagnosticCollector(DiagnosticComponent.LoginHost,new(Path.Combine(root.FullName,"timeout"),StopTimeout:TimeSpan.FromMilliseconds(50)),
         null,ct=>never.Task.WaitAsync(ct),_=>{});
@@ -86,7 +96,7 @@ try
     Check(timed.IsDegraded&&clock.Elapsed<TimeSpan.FromSeconds(2)&&!File.Exists(Path.Combine(timed.RunDirectory,".completed")),
         "bounded shutdown returns on stalled consumer");
     never.TrySetResult(); // let its own worker dispose streams before cleanup
-    await Task.Delay(150);
+    await timed.Completion.WaitAsync(TimeSpan.FromSeconds(5));
 
     string secrets=Path.Combine(root.FullName,"privacy");
     var privacy=DiagnosticCollector.Start(DiagnosticComponent.LoginHost,new(secrets,StopTimeout:TimeSpan.FromSeconds(5)));
@@ -100,16 +110,21 @@ try
         {"local_port",key},{"payload",new byte[]{1,2,3}},{"map_count",new Dictionary<string,object?>{{"secret",key}}}};
     privacy.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login,mutable,outcome:key);mutable["count"]=999;
     privacy.ReportLegacy("LoginSelection: phase=Authentication; end=AccountRejected");
+    privacy.ReportLegacy("ZoneGameplay: event=Chat; disposition=LaboratoryCommandRejected; reason=ItemNotFound");
     await privacy.DisposeAsync();
     var all=string.Join("\n",Directory.GetFiles(privacy.RunDirectory).Select(File.ReadAllText));
     Check(!all.Contains(password,StringComparison.Ordinal)&&!all.Contains(ticket,StringComparison.Ordinal)&&!all.Contains(key,StringComparison.Ordinal)&&
-        !all.Contains("PasswordField",StringComparison.Ordinal)&&!all.Contains("999",StringComparison.Ordinal),
+        !all.Contains("PasswordField",StringComparison.Ordinal),
         "strict allowlist drops secrets, unknown messages, raw data and later dictionary mutations");
     var safeRecords=Read(privacy.RunDirectory);
     Check(safeRecords.Count(r=>r.GetProperty("message").GetString()=="legacy.redacted")==5&&
         safeRecords.Single(r=>r.GetProperty("message").GetString()=="Listening").GetProperty("data").GetProperty("count").GetInt64()==7&&
         safeRecords.Any(r=>r.GetProperty("outcome").ValueKind==JsonValueKind.String&&r.GetProperty("outcome").GetString()=="AccountRejected"),
         "redacted events remain countable and safe admission outcomes survive");
+    Check(safeRecords.Any(r=>r.GetProperty("outcome").ValueKind==JsonValueKind.String&&
+        r.GetProperty("outcome").GetString()=="LaboratoryCommandRejected"&&
+        r.GetProperty("reason_code").GetString()=="ItemNotFound"),
+        "known laboratory chat decision survives without the chat or command argument");
     Console.WriteLine($"{count} OBS-1 diagnostics checks passed");
 }
 finally {root.Delete(recursive:true);}

@@ -34,7 +34,8 @@ public sealed class DiagnosticCollector:IAsyncDisposable
     private readonly long start=Stopwatch.GetTimestamp();
     private readonly long[] dropped=new long[Enum.GetValues<DiagnosticCategory>().Length];
     private long written,sequence;
-    private int stopping,degraded;
+    private int stopping,degraded,activeEnqueues;
+    internal Task Completion=>worker;
     public Guid RunId {get;}=Guid.NewGuid();
     public string RunDirectory {get;}
     public long WrittenEventsCount=>Interlocked.Read(ref written);
@@ -77,6 +78,7 @@ public sealed class DiagnosticCollector:IAsyncDisposable
             DiagnosticSignal.AutosaveFailed=>DiagnosticCategory.Persistence,
             DiagnosticSignal.GameplayEnded=>DiagnosticCategory.Gameplay,
             DiagnosticSignal.NetworkFailed or DiagnosticSignal.SessionFailed=>DiagnosticCategory.Transport,
+            DiagnosticSignal.MapPrepared=>DiagnosticCategory.Lifecycle,
             _=>DiagnosticCategory.Lifecycle
         };
         var level=signal switch
@@ -107,8 +109,14 @@ public sealed class DiagnosticCollector:IAsyncDisposable
     private bool Enqueue(DiagnosticEvent item,DiagnosticCategory category)
     {
         if(Volatile.Read(ref stopping)!=0)return false;
-        if(queue.Writer.TryWrite(item))return true;
-        Interlocked.Increment(ref dropped[(int)category]);return false;
+        Interlocked.Increment(ref activeEnqueues);
+        try
+        {
+            if(Volatile.Read(ref stopping)!=0)return false;
+            if(queue.Writer.TryWrite(item))return true;
+            Interlocked.Increment(ref dropped[(int)category]);return false;
+        }
+        finally{Interlocked.Decrement(ref activeEnqueues);}
     }
 
     private void CountLost(DiagnosticEvent item)
@@ -159,7 +167,8 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     if(e.Level is DiagnosticLevel.Warning or DiagnosticLevel.Error)await errors.WriteLineAsync(line,ct);
                     Interlocked.Increment(ref written);inFlight=null;
                     // Legacy console echo is opt-in and happens here, never on a socket/actor.
-                    if(options.EchoLegacy&&e.Category!=DiagnosticCategory.Lifecycle.ToString())
+                    if(e.Level==DiagnosticLevel.Error||
+                        options.EchoLegacy&&e.Category!=DiagnosticCategory.Lifecycle.ToString())
                     {
                         try{Console.Error.WriteLine(line);}catch(Exception ex) when(ex is not OutOfMemoryException){}
                     }
@@ -181,6 +190,10 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     while(batch++<128&&queue.Reader.TryRead(out var item))await Write(item);
                     await Flush();
                 }
+                // An emitter already inside TryWrite when Complete won the race
+                // must finish accounting before the final snapshot. New writes
+                // after stopping are refused, not part of this run.
+                while(Volatile.Read(ref activeEnqueues)!=0)await Task.Delay(1,ct);
                 var totals=new Dictionary<string,object?>{{"written_events",WrittenEventsCount},{"dropped_events",DroppedEventsCount}};
                 foreach(var category in Enum.GetValues<DiagnosticCategory>())
                     totals["dropped_"+category.ToString().ToLowerInvariant()]=DroppedEvents(category);

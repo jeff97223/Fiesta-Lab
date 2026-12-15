@@ -9,7 +9,7 @@ public enum DiagnosticSignal
 {
     ProtocolVerified, ProtocolRefused, PreparationStarted, PreparationCompleted, PreparationFailed,
     ConfigurationRefused, AdmissionUnavailable, Listening, AutosaveFailed, SessionFailed,
-    GameplayEnded, NetworkFailed, LoginSelectionEnded, LoginSessionCancelled
+    GameplayEnded, NetworkFailed, LoginSelectionEnded, LoginSessionCancelled, MapPrepared
 }
 
 // Immutable envelope; only the collector may enqueue events. Data is copied
@@ -26,14 +26,16 @@ internal static class DiagnosticPrivacy
 {
     // Do not accept arbitrary string values, blobs, nested objects, or keys.
     // These are semantic counters, not a way to log credentials or payloads.
+    private static readonly string[] AllowedKeys={"count","map_count","map_id","character_id","local_port","timeout_seconds",
+        "autosave_seconds","spawned","unplaced","declared_population",
+        "persisted","accepted","written_events","dropped_events","purged_runs","purged_bytes","purge_errors",
+        "retained_bytes","dropped_lifecycle","dropped_admission","dropped_transport","dropped_gameplay",
+        "dropped_persistence","dropped_diagnostics"};
     internal static IReadOnlyDictionary<string, object?>? Filter(IReadOnlyDictionary<string, object?>? data)
     {
         if(data is null)return null;
         var safe=new Dictionary<string,object?>(StringComparer.Ordinal);
-        foreach(var key in new[]{"count","map_count","map_id","character_id","local_port","timeout_seconds",
-            "persisted","accepted","written_events","dropped_events","purged_runs","purged_bytes","purge_errors",
-            "retained_bytes","dropped_lifecycle","dropped_admission","dropped_transport","dropped_gameplay",
-            "dropped_persistence","dropped_diagnostics"})
+        foreach(var key in AllowedKeys)
         {
             if(!data.TryGetValue(key,out var value))continue;
             if(key is "persisted" or "accepted")

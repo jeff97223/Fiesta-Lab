@@ -35,9 +35,13 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
         "Completed","ConnectionClosed","UnsupportedWorldPacket","UnsupportedZonePacket","InvalidZoneCommand",
         "ZoneNotLoaded","CrossZoneUnavailable","CrossZoneRejected","ReturnedToLobby"
     };
-    private static readonly HashSet<string> Reasons=new(StringComparer.Ordinal){"LegacyPreferenceNotPersisted"};
+    private static readonly HashSet<string> Reasons=new(StringComparer.Ordinal)
+    {"LegacyPreferenceNotPersisted","InvalidSyntax","UnknownCommand","NotAuthorized","InventoryUnavailable",
+        "ItemCatalogUnavailable","ItemNotFound","PortalSettingsUnavailable","Missing","Invalid","Full","Blocked",
+        "NotLoaded","Denied","Unsupported","OutOfRange","Cooldown","Ok"};
     private static readonly HashSet<string> ChatDispositions=new(StringComparer.Ordinal)
-    {"NotChat","Ignored","Handled","Rejected","Command","Broadcast","Local","Unsupported","Invalid","Consumed"};
+    {"DroppedMalformed","DroppedEmpty","DroppedCommand","DroppedItemLinks","LocalChatSent",
+        "LaboratoryCommandDenied","LaboratoryCommandRejected","LaboratoryItemGranted","LaboratoryLinkStarted"};
     internal static string? SafeOutcome(string? value)=>value is not null&&Outcomes.Contains(value)?value:null;
     internal static LegacyDiagnostic Redacted(DiagnosticComponent component)=>new(component,
         DiagnosticCategory.Diagnostics,DiagnosticLevel.Diagnostic,"Unspecified","legacy.redacted");
@@ -87,7 +91,7 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
                 case "event" when Events.Contains(value):message=prefix+"."+value;break;
                 case "end" when Outcomes.Contains(value):outcome=value;message=prefix+".ended";break;
                 case "reason" when Reasons.Contains(value):reason=value;break;
-                case "disposition" when ChatDispositions.Contains(value):reason=value;break;
+                case "disposition" when ChatDispositions.Contains(value):outcome=value;break;
                 case "opcode" when value.Length==6&&value.StartsWith("0x",StringComparison.Ordinal)&&
                     ushort.TryParse(value.AsSpan(2),NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out ushort op):
                     opcode=op;break;

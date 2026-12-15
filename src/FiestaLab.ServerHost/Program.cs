@@ -84,7 +84,9 @@ try
         saved.CharacterId != id || saved.MapId != preparation.MapId ||
         saved.X != start.X || saved.Y != start.Y)
         throw new InvalidDataException("Offline persistence verification failed");
-    diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost);
+    diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost,
+        new Dictionary<string,object?>{{"map_count",preparation.PreparedMaps.Count},
+            {"declared_population",preparation.Population.DeclaredPopulation}});
     Console.WriteLine("Runtime composed: Login / WorldManager / Zone");
     Console.WriteLine($"RouN field: {preparation.MapId}; movement bitmap: {preparation.Navigation.WidthTiles}x{preparation.Navigation.HeightTiles}");
     Console.WriteLine($"RouN original declared monsters: {preparation.Population.DeclaredPopulation}");
@@ -228,10 +230,14 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
     var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011,
         includeForest: true, autosaveIntervalTenths: autosaveInterval, includeAdjacent: true);
     var runtime = preparation.Runtime;
-    diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost);
+    diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost,
+        new Dictionary<string,object?>{{"map_count",preparation.PreparedMaps.Count},{"autosave_seconds",autosaveInterval/10}});
+    foreach(var placement in preparation.PlacementReports)
+        diagnostics.Emit(DiagnosticSignal.MapPrepared,DiagnosticComponent.Zone,
+            new Dictionary<string,object?>{{"spawned",placement.Value.Spawned},{"unplaced",placement.Value.Failures.Count}},mapId:placement.Key);
 
     LoginAccountGate accounts;
-    try{accounts=ConfiguredTestAccounts.Load(Environment.GetEnvironmentVariable("FIESTALAB_TEST_ACCOUNTS"));}
+    try{accounts=ConfiguredTestAccounts.Load(checkHost?null:Environment.GetEnvironmentVariable("FIESTALAB_TEST_ACCOUNTS"));}
     catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
     {
         diagnostics.Emit(DiagnosticSignal.ConfigurationRefused,DiagnosticComponent.ServerHost);
@@ -258,9 +264,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 
     Console.WriteLine("Demarrage Fiesta Lab ServerHost en local (127.0.0.1) :");
-    Console.WriteLine("  - Login        : port 9010 (comptes de test configures)");
-    Console.WriteLine("  - WorldManager : port 9110");
-    Console.WriteLine($"  - Zone ({string.Join(" / ",preparation.PreparedMaps)}) : port 9011");
+    Console.WriteLine("  - Cartes       : "+string.Join(" / ",preparation.PreparedMaps));
     Console.WriteLine($"  - Autosave     : {autosaveInterval / 10} s de simulation par carte");
     Console.WriteLine("Appuyez sur Ctrl+C pour arreter le serveur.");
 
@@ -278,9 +282,12 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
         diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login,new Dictionary<string,object?>{{"local_port",listeners.LoginPort}});
         diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.WorldManager,new Dictionary<string,object?>{{"local_port",listeners.WorldPort}});
         diagnostics.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Zone,new Dictionary<string,object?>{{"local_port",listeners.ZonePort}});
-        if(checkHost)stop.CancelAfter(TimeSpan.FromMilliseconds(300));
+        Console.WriteLine($"  - Login        : port {listeners.LoginPort}");
+        Console.WriteLine($"  - WorldManager : port {listeners.WorldPort}");
+        Console.WriteLine($"  - Zone         : port {listeners.ZonePort}");
+        if(checkHost)stop.CancelAfter(TimeSpan.FromSeconds(2));
         await MultiSessionTcpHost.RunAsync(listeners,runtime.Sessions,login,seed,
-            admissionLoader.CreateProvider,zoneAdmissionLoader.CreateProvider,
+            ()=>checkHost?null:admissionLoader.CreateProvider(),()=>checkHost?null:zoneAdmissionLoader.CreateProvider(),
             socket=>new FiestaConnection(socket.GetStream(),new FiestaRollingCipher(protocolTable,seed),NullCipher.Instance),
             socket=>new FiestaConnection(socket.GetStream(),new FiestaRollingCipher(protocolTable,seed),NullCipher.Instance),
             async(w,z,session,_,token)=>
@@ -290,8 +297,8 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
                     laboratoryAccountId:Environment.GetEnvironmentVariable("FIESTALAB_LAB_COMMANDS")=="1"?1L:null,
                     packetDiagnostic:loginDiagnostic);
                 diagnostics.Emit(DiagnosticSignal.GameplayEnded,DiagnosticComponent.Zone,opcode:gameplay.Opcode,outcome:gameplay.End.ToString());
-                Console.WriteLine("Fin gameplay : "+gameplay.End+
-                    (gameplay.Opcode is ushort op?$" (opcode 0x{op:X4})":""));
+                // The worker writes the safe outcome; do not block the socket
+                // thread with a synchronous diagnostic console write.
             },actors,stop.Token,loginDiagnostic,
             ex=>diagnostics.Emit(DiagnosticSignal.SessionFailed,DiagnosticComponent.ServerHost));
     }

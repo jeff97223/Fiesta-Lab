@@ -1,39 +1,89 @@
-"""Exercise the actual packaged ServerHost startup/stop, and standalone LoginHost.
+"""Exercise actual packaged ServerHost startup/stop and standalone LoginHost.
 The --check-play-host path shares --play composition, listeners and actors,
-but uses temporary saves, ephemeral ports, and an automatic clean cancellation.
-No client authentication is attempted.
+but uses temporary saves, ephemeral ports, no admission provider and clean cancellation.
+Only an unauthenticated loopback connection is made, with no credential data.
 """
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 server, shine, login = map(lambda value: str(Path(value).resolve()), sys.argv[1:])
+
+def read_events(run):
+    result = []
+    for part in sorted(run.glob("events_*.jsonl")):
+        try:
+            for line in part.read_text(encoding="utf-8").splitlines():
+                try:
+                    result.append(json.loads(line))
+                except json.JSONDecodeError:
+                    # An in-progress write can be observed before the final LF.
+                    continue
+        except (OSError, UnicodeDecodeError):
+            continue
+    return result
+
+def validate(run, stdout):
+    assert "Logs: " + str(run) in stdout, stdout
+    assert (run / ".completed").is_file()
+    assert (run / "server_0001.log").is_file()
+    assert (run / "errors_0001.log").is_file()
+    events = [json.loads(line) for part in sorted(run.glob("events_*.jsonl")) for line in part.read_text(encoding="utf-8").splitlines()]
+    assert events[0]["message"] == "run.started"
+    assert events[-1]["message"] == "run.stopped"
+    assert [e["run_sequence"] for e in events] == list(range(1, len(events) + 1))
+    assert events[-1]["data"]["dropped_events"] == 0
+    return events
+
 with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
     root = Path(temp)
     env = dict(os.environ, FIESTALAB_LOG_DIR=str(root), FIESTALAB_LOGIN_DIAGNOSTICS="0")
-    for command, expected in [
-        ([server, "--check-play-host", shine], "PASS diagnostic host: listeners and map actors stopped."),
-        (["dotnet", login, "--check-protocol"], "NA2016 protocol table verified"),
-    ]:
-        before = set(root.iterdir())
-        p = subprocess.run(command, env=env, text=True, capture_output=True, timeout=90)
-        if p.returncode or expected not in p.stdout:
-            raise RuntimeError(f"Host diagnostic failed: {p.returncode}\n{p.stdout}\n{p.stderr}")
-        runs = set(root.iterdir()) - before
-        assert len(runs) == 1, runs
-        run = runs.pop()
-        assert "Logs: " + str(run) in p.stdout
-        assert (run / ".completed").is_file()
-        assert (run / "server_0001.log").is_file()
-        assert (run / "errors_0001.log").is_file()
-        events = [json.loads(line) for part in sorted(run.glob("events_*.jsonl")) for line in part.read_text(encoding="utf-8").splitlines()]
-        assert events[0]["message"] == "run.started"
-        assert events[-1]["message"] == "run.stopped"
-        assert [e["run_sequence"] for e in events] == list(range(1, len(events) + 1))
-        assert events[-1]["data"]["dropped_events"] == 0
-        if "--check-play-host" in command:
-            assert {e["component"] for e in events if e["message"] == "Listening"} == {"Login", "WorldManager", "Zone"}
-        print("PASS automatic diagnostics and completed run: " + Path(command[0]).name)
+    with subprocess.Popen([server, "--check-play-host", shine], env=env, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        try:
+            deadline = time.monotonic() + 60
+            connected = False
+            while time.monotonic() < deadline and p.poll() is None:
+                for run in root.iterdir():
+                    ports = [e["data"]["local_port"] for e in read_events(run)
+                             if e["message"] == "Listening" and e["component"] == "Login"]
+                    if ports:
+                        with socket.create_connection(("127.0.0.1", ports[-1]), timeout=2):
+                            pass
+                        connected = True
+                        break
+                if connected:
+                    break
+                time.sleep(0.03)
+            stdout, stderr = p.communicate(timeout=15)
+            assert connected, "No live login listener observed"
+            if p.returncode or "PASS diagnostic host: listeners and map actors stopped." not in stdout:
+                raise RuntimeError(f"Host diagnostic failed: {p.returncode}\n{stdout}\n{stderr}")
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    runs = list(root.iterdir())
+    assert len(runs) == 1, runs
+    events = validate(runs[0], stdout)
+    assert {e["component"] for e in events if e["message"] == "Listening"} == {"Login", "WorldManager", "Zone"}
+    messages = {e["message"] for e in events}
+    assert {"LoginPeer.PeerAccepted", "LoginPeer.ProviderUnavailable", "LoginPeer.PeerFinished"} <= messages, messages
+    print("PASS automatic ServerHost logs, actual local peer lifecycle and graceful listener stop")
+
+    # Verify the default path without any required logging environment variable.
+    env.pop("FIESTALAB_LOG_DIR")
+    default_root = Path(login).parent / "Logs"
+    before = set(default_root.iterdir()) if default_root.exists() else set()
+    p = subprocess.run(["dotnet", login, "--check-protocol"], env=env, text=True, capture_output=True, timeout=30)
+    assert p.returncode == 0 and "NA2016 protocol table verified" in p.stdout, p.stderr
+    runs = set(default_root.iterdir()) - before
+    assert len(runs) == 1, runs
+    events = validate(runs.pop(), p.stdout)
+    assert any(e["message"] == "ProtocolVerified" and e["component"] == "LoginHost" for e in events)
+    print("PASS standalone LoginHost automatic default log directory and completed run")
