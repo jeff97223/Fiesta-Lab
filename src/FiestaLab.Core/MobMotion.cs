@@ -273,12 +273,20 @@ public sealed class MobActor
     private Func<PursuitPoint,PursuitPoint,bool>? tacticAttackLine;
     private int swingTenths;
     private NativeMobWander? wander;
-    // Only the native non-roaming, non-NoBrain profile is admitted by the content adapter.
+    // Only explicit native profiles, never NoBrain, are admitted by the content adapter.
     public void ConfigureNativeWander(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool> attackLine,int restMilliseconds)
     {
         if(!UsesNativeTravel||targeting.DetectCode is not (0 or 1)||restMilliseconds is <0 or >ushort.MaxValue)
             throw new ArgumentException("Invalid native wander profile");
         wander=new(draw,attackLine,restMilliseconds);
+    }
+    public void ConfigureNativeRoaming(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool> attackLine,
+        int number,int distance,int restMilliseconds)
+    {
+        if(!UsesNativeTravel||targeting.DetectCode is not (0 or 1)||number is <0 or >127||
+            distance is <0 or >ushort.MaxValue||restMilliseconds is <0 or >ushort.MaxValue)
+            throw new ArgumentException("Invalid native roaming profile");
+        wander=new(draw,attackLine,restMilliseconds,number,distance);
     }
     private void SuspendWander()
     {
@@ -426,7 +434,9 @@ public sealed class MobActor
         }
         var target = aggro.Think(index, selector, Position.X, Position.Y, facing, alive, targeting, nowTenths);
         var candidate = target.Target is TargetIdentity id ? index.Find(id) : null;
+        bool wasReturning=pursuit.Returning;
         var decision = pursuit.Decide(Position, candidate, attackRange, alive);
+        if(alive&&wasReturning&&!pursuit.Returning)wander?.FinishReturn(nowTenths);
         if(!alive||slow is {} expired&&nowTenths>=expired.ExpiresAt)slow=null;
         int rate=Math.Max(0,abnormalMoveRate-(slow?.ReductionPermille??0));
         if(retreat is {} reserved)
@@ -456,10 +466,17 @@ public sealed class MobActor
         {
             if(!alive||rate==0||candidate is not null||decision.Action!=PursuitAction.Idle||
                 (liveRoster?.Count??index.CandidateCount)==0)SuspendWander();
-            else if(idle.Decide(mapId,Position,nowTenths,navigation,out bool endCycle) is {} goal)
-                decision=new(PursuitAction.Wander,goal,null);
-            else if(endCycle)
-                decision=pursuit.EndIdleCycle(Position);
+            else if(!wasReturning)
+            {
+                if(idle.Decide(mapId,Position,pursuit.Home,nowTenths,navigation,out bool endCycle) is {} goal)
+                    decision=new(PursuitAction.Wander,goal,null);
+                else if(endCycle)
+                {
+                    decision=pursuit.EndIdleCycle(Position);
+                    // No physical return (new anchor or already home): rest now.
+                    if(!pursuit.Returning)idle.FinishReturn(nowTenths);
+                }
+            }
         }
         var step = motion.Step(mapId, Position, decision, attackRange, navigation,rate,fineMovement?0:100);
         Position = step.Position;

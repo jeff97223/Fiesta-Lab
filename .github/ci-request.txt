@@ -534,3 +534,5 @@ CI-full native SBI dynamic door masks and live navigation checks
 CI-full native mob backstep and target overlap avoidance
 
 CI-full native ordinary mob wandering and regen cycle
+
+CI-full native parameterized mob roaming and post-return rest

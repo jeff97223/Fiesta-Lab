@@ -234,8 +234,51 @@ Check(emptyWalk.Tick(new MapCombatRoster(1).BuildIndex(64),selector,nav,0,0).Dec
     emptyWalk.Tick(new MapCombatRoster(1).BuildIndex(64),selector,nav,0,600).Decision.Action==PursuitAction.Idle,
     "empty maps do not start wander catchup");
 Check(Reject<ArgumentException>(()=>WanderActor(_=>0,detect:2)),"NoBrain cannot be configured for random wander");
+// Roaming counts attempts, not seconds. Each step uses the full configured distance.
+MobActor RoamActor(int number=2,int distance=8,int rest=3000,int returnCode=1,Func<PursuitPoint,PursuitPoint,bool>? line=null,Func<int,int>? draw=null)
+{
+    var m=new MobActor(1,new(100,100),new(0,100,500,20000),new(1500,30,0,returnCode),
+        MobStepBudget.NativeSpeeds(40,100),100,1);
+    m.ConfigureNativeRoaming(draw??(_=>0),line??((_,_)=>true),number,distance,rest);
+    return m;
+}
+var roamDraws=new List<int>();
+var roam=RoamActor(draw:limit=>{roamDraws.Add(limit);return 0;});
+Check(WanderTick(roam,0).Decision.Action==PursuitAction.Wander&&roam.Position==new PursuitPoint(100,104)&&
+    roam.Travel is {Running:false,Speed:40}&&roamDraws.SequenceEqual(new[]{64}),"roaming starts without ordinary wander lottery");
+Check(WanderTick(roam,1).Position==new PursuitPoint(100,108)&&roam.Travel is null&&roamDraws.Count==1,
+    "roaming finishes one leg before reserving another");
+Check(WanderTick(roam,2).Decision.Destination==new PursuitPoint(100,116)&&
+    WanderTick(roam,3).Position==new PursuitPoint(100,116)&&roamDraws.Count==2,"roaming uses original distance for both attempts");
+Check(WanderTick(roam,4).Decision.Action==PursuitAction.ReturnHome&&roam.Position==new PursuitPoint(100,106)&&
+    roam.Travel is {Running:true,Speed:100},"roaming returns after the configured count");
+Check(WanderTick(roam,5).Position==new PursuitPoint(100,100)&&
+    WanderTick(roam,6).Decision.Action==PursuitAction.Idle&&WanderTick(roam,36).Decision.Action==PursuitAction.Idle,
+    "roaming rest begins at completion, not return launch");
+Check(WanderTick(roam,37).Decision.Action==PursuitAction.Wander&&roamDraws.Count==3,"roaming resumes strictly after the rest deadline");
+var anchoredRoam=RoamActor(number:1,returnCode:0);
+WanderTick(anchoredRoam,0);WanderTick(anchoredRoam,1);
+Check(WanderTick(anchoredRoam,2).Decision.Action==PursuitAction.Idle&&anchoredRoam.Position==new PursuitPoint(100,108)&&
+    WanderTick(anchoredRoam,32).Decision.Action==PursuitAction.Idle&&
+    WanderTick(anchoredRoam,33).Decision.Destination==new PursuitPoint(100,116),"roaming reanchors without returning when Return2Regen is zero");
+int failedRoamDraws=0;
+var failedRoam=RoamActor(line:(_,_)=>false,draw:_=>{failedRoamDraws++;return 0;});
+Check(WanderTick(failedRoam,0).Decision.Action==PursuitAction.Idle&&WanderTick(failedRoam,1).Decision.Action==PursuitAction.Idle&&
+    WanderTick(failedRoam,2).Decision.Action==PursuitAction.Idle&&WanderTick(failedRoam,32).Decision.Action==PursuitAction.Idle&&
+    failedRoamDraws==2,"failed roaming destinations consume attempts and then rest");
+var zeroRoam=RoamActor(number:0,draw:_=>throw new Exception("zero roaming count must not draw"));
+Check(WanderTick(zeroRoam,0).Decision.Action==PursuitAction.Idle&&WanderTick(zeroRoam,100).Decision.Action==PursuitAction.Idle,
+    "zero roaming count does not walk away from regen");
+var rootedRoam=RoamActor();WanderTick(rootedRoam,0);rootedRoam.SetAbnormalMoveRate(0);
+Check(WanderTick(rootedRoam,1).Decision.Action==PursuitAction.Idle&&rootedRoam.Travel is null,
+    "root interrupts roaming");
+var attackedRoam=RoamActor();WanderTick(attackedRoam,0);attackedRoam.ObserveDamage(a,10,1000,0);
+Check(attackedRoam.Travel is null&&WanderTick(attackedRoam,1).Decision.Action==PursuitAction.RunToward,
+    "aggro interrupts roaming");
+Check(Reject<ArgumentException>(()=>RoamActor(number:128))&&Reject<ArgumentException>(()=>RoamActor(distance:65536)),
+    "roaming rejects values outside native bit widths");
 Console.WriteLine($"{count} mob strike checks passed");
-if (count != 64) throw new Exception("Unexpected check count");
+if (count != 76) throw new Exception("Unexpected check count");
 
 sealed class OpenNavigation : IMobNavigation
 {

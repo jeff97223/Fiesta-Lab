@@ -201,9 +201,12 @@ public sealed class CatalogCombatMap
     }
     private void ConfigureWander(MobActor actor,MobDefinition mob)
     {
-        if(mobWanderDraw is {} draw&&actor.UsesNativeTravel&&mob.IsRoaming==0&&
-            mob.DetectCode is 0 or 1&&mob.WalkSpeed is >0&&mob.RoamingRestTime is int rest&&rest<=ushort.MaxValue)
-            actor.ConfigureNativeWander(draw,(from,to)=>FieldAttackLine(from,to)==true,rest);
+        if(mobWanderDraw is not {} draw||!actor.UsesNativeTravel||mob.DetectCode is not (0 or 1)||
+            mob.WalkSpeed is not >0||mob.RoamingRestTime is not int rest||rest>ushort.MaxValue)return;
+        if(mob.IsRoaming==0)actor.ConfigureNativeWander(draw,(from,to)=>FieldAttackLine(from,to)==true,rest);
+        else if(mob.IsRoaming==1&&mob.RoamingNumber is int count&&count is >=0 and <=127&&
+            mob.RoamingDistance is int distance&&distance<=ushort.MaxValue)
+            actor.ConfigureNativeRoaming(draw,(from,to)=>FieldAttackLine(from,to)==true,count,distance,rest);
     }
     private IMobStrikeDamage CreateStrike(int runtimeId,MobDefinition mob,MobAttackDefinition weapon,MobRuntimeRules rules)
     {
