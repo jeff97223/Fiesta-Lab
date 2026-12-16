@@ -104,7 +104,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 }
                 if(CanObserveCombatPacket(source,packet))
                 {
-                    if(packet.Opcode==0x2069)MarkForcedNotice(BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span));
+                    if(packet.Opcode==0x2069)MarkForcedNotice(packet);
                     result.Add(packet);
                 }
             }
@@ -120,17 +120,32 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         internal void CancelItemDrop()=>pendingItemDrop=null;
         private readonly Dictionary<int, VisibleMob> advertisedMobs = new();
         private readonly HashSet<int> movingMobs = new();
-        private readonly HashSet<int> forcedMobs=new();
-        private void MarkForcedNotice(ushort handle)
+        // Compare the actual announced trajectory, not just the presence of
+        // a forced state. A second displacement may replace the first.
+        private readonly record struct ForcedNotice(PursuitPoint Origin,PursuitPoint Destination,ushort Speed,bool Backward)
         {
+            public static ForcedNotice From(ReinforcedMovement plan)=>new(plan.Origin,plan.Destination,plan.Speed,plan.Backward);
+        }
+        private readonly Dictionary<int,ForcedNotice> forcedMobs=new();
+        private void MarkForcedNotice(FiestaPacket packet)
+        {
+            var body=packet.Payload.Span;
+            if(body.Length!=22)return;
+            ushort handle=BinaryPrimitives.ReadUInt16LittleEndian(body);
             if(selected is {} route&&owner.HandlesFor(route.MapId).ResolveMob(handle) is int id&&advertisedMobs.ContainsKey(id))
-            {forcedMobs.Add(id);movingMobs.Remove(id);}
+            {
+                var origin=new PursuitPoint(checked((int)BinaryPrimitives.ReadUInt32LittleEndian(body[2..])),checked((int)BinaryPrimitives.ReadUInt32LittleEndian(body[6..])));
+                var end=new PursuitPoint(checked((int)BinaryPrimitives.ReadUInt32LittleEndian(body[10..])),checked((int)BinaryPrimitives.ReadUInt32LittleEndian(body[14..])));
+                forcedMobs[id]=new(origin,end,BinaryPrimitives.ReadUInt16LittleEndian(body[18..]),(BinaryPrimitives.ReadUInt16LittleEndian(body[20..])&1)!=0);
+                movingMobs.Remove(id);
+            }
         }
         private void AppendForcedNotice(List<FiestaPacket> packets,ushort handle,ReinforcedMovement plan)
         {
-            MarkForcedNotice(handle);
+            var notice=ZoneMobMotionCodec.Reinforced(handle,plan.Origin,plan);
+            MarkForcedNotice(notice);
             packets.Add(ZoneMobMotionCodec.CancelSkill(handle));
-            packets.Add(ZoneMobMotionCodec.Reinforced(handle,plan.Origin,plan));
+            packets.Add(notice);
         }
         private readonly Dictionary<int, byte> mobSwingIndices = new();
         private ushort playerHpOrder;
@@ -623,7 +638,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(mob.ForcedMotion is {} forced)
             {
                 packets.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,forced));
-                forcedMobs.Add(mob.RuntimeId);movingMobs.Remove(mob.RuntimeId);
+                forcedMobs[mob.RuntimeId]=ForcedNotice.From(forced);movingMobs.Remove(mob.RuntimeId);
             }
             else if(mob.Travel is {} travel)
             {
@@ -699,8 +714,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 // overwritten by ordinary 2018/201A incremental movement.
                 if(mob.ForcedMotion is {} forced)
                 {
-                    if(forcedMobs.Add(mob.RuntimeId))
+                    var notice=ForcedNotice.From(forced);
+                    if(!forcedMobs.TryGetValue(mob.RuntimeId,out var previousNotice)||previousNotice!=notice)
+                    {
                         packets.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,forced));
+                        forcedMobs[mob.RuntimeId]=notice;
+                    }
                     movingMobs.Remove(mob.RuntimeId);
                     continue;
                 }

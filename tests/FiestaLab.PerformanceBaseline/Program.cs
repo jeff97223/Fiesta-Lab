@@ -141,6 +141,38 @@ if (Maps("seventy_maps_eight_active_sleep_fast", 70, 8, 100, 20, true, true) != 
     throw new Exception("Fast path benchmark damage parity failed");
 Console.WriteLine("FAST PARITY both active workloads preserve damage checksum; exact work counts checked.");
 Maps("dense_single_map", 1, 1, 1000, 200);
+// Isolate the actual 25ms pulse cost from the 100ms AI, without an
+// artificial client or assumptions about a production network.
+void FinePulseLoad(int moving)
+{
+    const int count=7000;
+    var map=new MapCombatSimulation(1,64,selector,nav,(_,_,_)=>true);
+    var target=new TargetIdentity(1,1);
+    map.Roster.Add(target,10000,0,1_000_000_000);
+    var strike=new EmuZonePhysicalStrike(new(60,300,400,400),_=>new(60,150,120),500);
+    for(int id=1;id<=count;id++)
+    {
+        var actor=new MobActor(1,new(0,id%100),new(0,100,500,20000),new(20000,30,0,1),
+            MobStepBudget.NativeSpeeds(33,127),10,1);
+        map.AddMob(id,actor,new(2,5),strike);
+    }
+    // Existing targeting has a finite follow horizon; use forced travel to
+    // ensure exactly the intended active population for the pulse benchmark.
+    map.Tick(0,fineMobMovement:true);
+    for(int id=1;id<=moving;id++)
+        if(!map.TryBeginMobReinforcedMovement(id,new ReinforcedMovement(new(0,id%100),new(10000,id%100),127,true,0,78740)))
+            throw new Exception("Cannot prepare fine load");
+    if(map.ActiveFineMobCount!=moving)throw new Exception("Unexpected initial fine schedule");
+    Console.WriteLine($"LOAD fine_pulse_{moving} mobs={count} travellers={moving} elapsed_ms=25");
+    Measure($"fine_pulse_{moving}",_=>{
+        if(map.AdvanceMobMovement(25)||map.ActiveFineMobCount!=moving)throw new Exception("Unexpected fine schedule change");
+        return map.ActiveFineMobCount;
+    });
+}
+FinePulseLoad(0);
+FinePulseLoad(100);
+FinePulseLoad(1000);
+FinePulseLoad(7000);
 Console.WriteLine("BENCHMARK COMPLETE (no hardware-independent performance threshold).");
 
 sealed class OpenNavigation : IMobNavigation

@@ -152,8 +152,7 @@ public sealed class CatalogCombatWorld
         long previous=Clock.MobMovementMilliseconds;
         if(nowMilliseconds<=previous)return false;
         Clock.MobMovementMilliseconds=nowMilliseconds;
-        if(previous<0)return false;
-        return loaded[mapId].AdvanceMobMovement((int)Math.Min(250,nowMilliseconds-previous));
+        return loaded[mapId].AdvanceMobMovement(previous<0?0:(int)Math.Min(250,nowMilliseconds-previous),nowMilliseconds);
     }
     public MapCombatTick TickMap(int mapId,int nowTenths,bool fineMobMovement=false)
     {

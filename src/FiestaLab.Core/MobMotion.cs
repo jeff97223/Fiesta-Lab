@@ -258,24 +258,36 @@ public sealed class MobActor
     private int lastTick = -1;
     private ActiveMobSlow? slow;
     private int abnormalMoveRate=1000;
-    private bool fineMovement;
-    internal bool AdvanceOrdinaryTravel(IMobNavigation navigation,int elapsedMilliseconds)
+    private bool fineMovement,fineForced;
+    private int reinforcedElapsed;
+    internal bool HasFineTravel=>reinforced.HasValue?fineForced:fineMovement&&motion.Travel.HasValue;
+    internal bool AdvanceFineTravel(IMobNavigation navigation,int elapsedMilliseconds)
     {
-        if(!fineMovement||reinforced.HasValue||motion.Travel is null)return false;
+        if(reinforced is {} plan&&fineForced)
+        {
+            reinforcedElapsed=(int)Math.Min(plan.DurationMilliseconds,(long)reinforcedElapsed+elapsedMilliseconds);
+            var next=plan.PositionAt(plan.StartedAtMilliseconds+reinforcedElapsed);
+            if(next!=Position&&!navigation.CanTraverse(mapId,Position,next))
+            {CancelReinforcedMovement();return false;}
+            Position=next;
+            if(reinforcedElapsed>=plan.DurationMilliseconds)CancelReinforcedMovement();
+            return reinforced.HasValue;
+        }
+        if(!fineMovement||motion.Travel is null)return false;
         var result=motion.AdvanceTravel(mapId,Position,navigation,elapsedMilliseconds);
         Position=result.Position;
         return motion.Travel.HasValue;
     }
     private ReinforcedMovement? reinforced;
     public ReinforcedMovement? ReinforcedAt(long nowMilliseconds)=>reinforced is {} plan&&
-        nowMilliseconds<plan.EndMilliseconds?plan:null;
-    public bool BeginReinforcedMovement(ReinforcedMovement plan)
+        (fineForced||nowMilliseconds<plan.EndMilliseconds)?plan:null;
+    public bool BeginReinforcedMovement(ReinforcedMovement plan,bool useFineClock=false)
     {
         if(plan.Origin!=Position||plan.Origin==plan.Destination||plan.Speed==0||
             plan.DurationMilliseconds<=0||plan.StartedAtMilliseconds<(long)lastTick*100)return false;
-        reinforced=plan;motion.ResetPath();return true;
+        reinforced=plan;fineForced=useFineClock;reinforcedElapsed=0;motion.ResetPath();return true;
     }
-    public void CancelReinforcedMovement(){reinforced=null;motion.ResetPath();}
+    public void CancelReinforcedMovement(){reinforced=null;fineForced=false;reinforcedElapsed=0;motion.ResetPath();}
     public void SetAbnormalMoveRate(int rate)
     {
         if(rate<0)throw new ArgumentOutOfRangeException(nameof(rate));
@@ -336,9 +348,14 @@ public sealed class MobActor
         if (nowTenths <= lastTick) throw new ArgumentException("Only one movement step per increasing tick");
         if (index.MapId != mapId) throw new ArgumentException("Wrong map");
         fineMovement=useFineMovement&&UsesNativeTravel;
-        if(!alive){reinforced=null;motion.ResetPath();}
+        if(!alive)CancelReinforcedMovement();
         if(reinforced is {} plan)
         {
+            if(fineForced)
+            {
+                lastTick=nowTenths;
+                return new(new(PursuitAction.Idle,null,null),Position,false);
+            }
             long nowMilliseconds=(long)nowTenths*100;
             var next=plan.PositionAt(nowMilliseconds);
             bool blocked=!navigation.CanTraverse(mapId,Position,next);

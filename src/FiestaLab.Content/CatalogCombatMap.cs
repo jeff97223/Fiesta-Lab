@@ -357,7 +357,12 @@ public sealed class CatalogCombatMap
 
     // Advance combat first (including sleep clock), then process only due spawn timers.
     // Newly spawned actors become eligible for their first AI tick on the next cycle.
-    internal bool AdvanceMobMovement(int elapsedMilliseconds)=>map.AdvanceMobMovement(elapsedMilliseconds);
+    private long fineMovementMilliseconds=-1;
+    internal bool AdvanceMobMovement(int elapsedMilliseconds,long nowMilliseconds)
+    {
+        fineMovementMilliseconds=nowMilliseconds;
+        return map.AdvanceMobMovement(elapsedMilliseconds);
+    }
     public MapCombatTick Tick(int nowTenths,bool fineMobMovement=false)
     {
         // Expired modifiers no longer affect launches in this frame.
@@ -554,8 +559,8 @@ public sealed class CatalogCombatMap
                             ?(int)((long)size*50/1000):null;
                         if(source is {} center&&(!toward||body.HasValue)&&
                             ReinforcedMovement.Plan(MapId,target.Actor.Position,center,(int)action.Argument,
-                                effect.KeepTimeMs,toward,body.GetValueOrDefault(),navigation,(long)nowTenths*100) is {} plan&&
-                            target.Actor.BeginReinforcedMovement(plan))
+                                effect.KeepTimeMs,toward,body.GetValueOrDefault(),navigation,Math.Max(fineMovementMilliseconds,(long)nowTenths*100)) is {} plan&&
+                            map.TryBeginMobReinforcedMovement(id,plan))
                             forcedMotion=plan;
                     }
                 }

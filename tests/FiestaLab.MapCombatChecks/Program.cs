@@ -225,8 +225,38 @@ Check(shortActor.Travel is {Destination:{X:2,Y:0}}&&shortActor.Position==new Pur
     "short leg is announced even when shorter than a combat tick");
 Check(shortFine.AdvanceMobMovement(100)&&shortActor.Position==new PursuitPoint(2,0)&&
     shortFine.ActiveFineMobCount==0&&shortFine.Roster.Hp(a)==1000,"short leg stops exactly without launching a swing");
+// Forced movement begins between combat ticks, owns the fine schedule and
+// retains its independent duration even when a normal movement restriction applies.
+var forcedFine=Map(9);forcedFine.Roster.Add(a,100,100,1000);
+var forcedFineActor=new MobActor(9,new(100,100),new(0,100,500,20000),new(1500,30,0,1),
+    MobStepBudget.NativeSpeeds(33,127),10,1);
+forcedFine.AddMob(1,forcedFineActor,new(0,5),damage);
+forcedFine.Tick(0,fineMobMovement:true);
+var fineForce=new ReinforcedMovement(new(100,100),new(200,100),100,true,75,1000);
+Check(forcedFine.TryBeginMobReinforcedMovement(1,fineForce)&&forcedFine.ActiveFineMobCount==1&&
+    forcedFineActor.Position==new PursuitPoint(100,100),"between-tick forced motion schedules an otherwise idle mob immediately");
+Check(!forcedFine.AdvanceMobMovement(25)&&forcedFineActor.Position==new PursuitPoint(102,100)&&
+    forcedFineActor.ReinforcedAt(100)==fineForce,"forced position follows the fine clock");
+forcedFine.Tick(1,fineMobMovement:true);
+Check(forcedFineActor.Position==new PursuitPoint(102,100)&&forcedFine.Roster.Hp(a)==1000&&
+    forcedFine.ActiveFineMobCount==1,"combat tick does not advance forced travel twice or launch a swing");
+forcedFineActor.SetAbnormalMoveRate(0);
+Check(!forcedFine.AdvanceMobMovement(75)&&forcedFineActor.Position==new PursuitPoint(110,100),
+    "forced displacement remains independent of ordinary movement rate");
+var replacement=new ReinforcedMovement(new(110,100),new(110,110),100,false,175,100);
+Check(forcedFine.TryBeginMobReinforcedMovement(1,replacement)&&!forcedFine.AdvanceMobMovement(25)&&
+    forcedFineActor.Position==new PursuitPoint(110,102)&&forcedFine.ActiveFineMobCount==1,
+    "replacement forced plan starts from the actual current position");
+Check(forcedFine.AdvanceMobMovement(75)&&forcedFineActor.Position==replacement.Destination&&
+    forcedFineActor.ReinforcedAt(275)==null&&forcedFine.ActiveFineMobCount==0,
+    "forced arrival releases the fine schedule");
+var deathPlan=new ReinforcedMovement(replacement.Destination,new(210,110),100,true,275,1000);
+Check(forcedFine.TryBeginMobReinforcedMovement(1,deathPlan)&&
+    forcedFine.ApplyPlayerHit(1,a,100,1000,2).Killed&&
+    forcedFine.ActiveFineMobCount==0&&!forcedFine.AdvanceMobMovement(25)&&
+    forcedFineActor.Position==replacement.Destination,"death removes forced travel before any further pulse");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 51) throw new Exception("Unexpected check count");
+if (count != 58) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {

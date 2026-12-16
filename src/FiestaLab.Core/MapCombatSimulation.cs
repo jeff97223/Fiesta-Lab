@@ -82,6 +82,17 @@ public sealed class MapCombatSimulation
     private readonly HashSet<MobActor> owned = new();
     // Fine pulses visit only live actors with an announced native leg.
     private readonly HashSet<int> fineTravellers=new();
+    private bool fineClock;
+    // The effect resolver runs inside the same map owner as the fine clock.
+    public bool TryBeginMobReinforcedMovement(int id,ReinforcedMovement plan)
+    {
+        OutsideTick();
+        if(!mobs.TryGetValue(id,out var entry)||!entry.Health.Alive||
+            !entry.Actor.BeginReinforcedMovement(plan,fineClock))return false;
+        if(fineClock)fineTravellers.Add(id);
+        settledEmpty=false;
+        return true;
+    }
     public int ActiveFineMobCount=>fineTravellers.Count;
     public bool AdvanceMobMovement(int elapsedMilliseconds)
     {
@@ -92,7 +103,7 @@ public sealed class MapCombatSimulation
         fineTravellers.RemoveWhere(id=>
         {
             if(!mobs.TryGetValue(id,out var entry)||!entry.Health.Alive)return true;
-            if(entry.Actor.AdvanceOrdinaryTravel(navigation,elapsedMilliseconds))return false;
+            if(entry.Actor.AdvanceFineTravel(navigation,elapsedMilliseconds))return false;
             ended=true;return true;
         });
         return ended;
@@ -448,6 +459,7 @@ public sealed class MapCombatSimulation
             settledEmpty=false;
         }
         mobs[mobId]=(entry.Actor,entry.Strike,entry.Facing,hp,entry.Reward);
+        if(!hp.Alive){entry.Actor.CancelReinforcedMovement();fineTravellers.Remove(mobId);}
         lastEvent=nowTenths;
         return new(mobId,stateIndex,applied,hp){HpOrder=entry.Actor.NextHpOrder()};
     }
@@ -481,6 +493,7 @@ public sealed class MapCombatSimulation
         long? dropId = rewards.Length == 0 ? null : lastDropId + 1;
         entry.Actor.ObserveDamage(attacker, applied, ratePermille, nowTenths);
         mobs[mobId] = (entry.Actor, entry.Strike, entry.Facing, health, entry.Reward);
+        if(!health.Alive){entry.Actor.CancelReinforcedMovement();fineTravellers.Remove(mobId);}
         if (xp > 0) Roster.SetExperience(attacker, nextXp);
         for (int i = 0; i < rewards.Length; i++)
         {
@@ -624,6 +637,7 @@ public sealed class MapCombatSimulation
         lastTick = nowTenths;
         AdvanceDrops(nowTenths);
         LastPathFrame = default;
+        fineClock=fineMobMovement;
         fineTravellers.Clear();
         if (mobs.Count == 0)
             return new(MapId, nowTenths, 0, 0, Array.Empty<MapMobTick>());
@@ -647,7 +661,7 @@ public sealed class MapCombatSimulation
                 if (bounded is IMobFairBudgetNavigation fair) fair.SetActor(MapId, id);
                 results[i++] = new(id, entry.Strike.Tick(Roster, index, selector, navigation,
                     visible, entry.Facing, nowTenths, entry.Health.Alive,fineMobMovement));
-                if(fineMobMovement&&entry.Health.Alive&&entry.Actor.Travel.HasValue)fineTravellers.Add(id);
+                if(fineMobMovement&&entry.Health.Alive&&entry.Actor.HasFineTravel)fineTravellers.Add(id);
                 if (canSleep && !entry.Strike.IsQuiescent) canSleep = false;
             }
             settledEmpty = canSleep;
