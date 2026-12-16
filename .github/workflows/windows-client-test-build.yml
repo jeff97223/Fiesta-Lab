@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      # Explicit request to validate both Windows deliverables at one revision.
+      - '.github/windows-release-request.txt'
       - '.github/workflows/windows-client-test-build.yml'
       - 'tools/patch_fiestalib_framing.py'
       - 'tools/check_host_diagnostics.py'

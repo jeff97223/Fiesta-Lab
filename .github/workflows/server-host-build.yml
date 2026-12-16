@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      # Explicit request to validate both Windows deliverables at one revision.
+      - '.github/windows-release-request.txt'
       - '.github/workflows/server-host-build.yml'
       - 'src/FiestaLab.ServerHost/**'
       - 'src/FiestaLab.LoginHost/**'
