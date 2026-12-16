@@ -1622,7 +1622,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 358) throw new InvalidOperationException("Unexpected check count");
+    if (count != 359) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -2211,13 +2211,28 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         BinaryPrimitives.WriteUInt32LittleEndian(move.AsSpan(4),(uint)startPoint.Y);
         BinaryPrimitives.WriteUInt32LittleEndian(move.AsSpan(8),(uint)goal.X);
         BinaryPrimitives.WriteUInt32LittleEndian(move.AsSpan(12),(uint)goal.Y);
+        var expectedRunSpeed=await actors.InvokeAsync(map,()=>runtime.World.MovementSpeed(runtime.World.RouteOf(idA)!.Value)?.Run,ct);
         await Send(za,0x2019,move);
-        await Until(zb,p=>p.Opcode is 0x2018 or 0x201A&&p.Payload.Length==22&&
-            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA&&
-            BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span[10..])==(uint)goal.X&&
-            BinaryPrimitives.ReadUInt32LittleEndian(p.Payload.Span[14..])==(uint)goal.Y);
-        Check(await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Position==goal,ct),
-            "peer receives native authoritative movement of the other TCP client");
+        // 201A announces the authoritative path, not a completed position.
+        // Consume the next movement of A, then validate the exact wire fields.
+        var trajectoryAnnouncement=await Until(zb,p=>p.Opcode is 0x2018 or 0x201A&&p.Payload.Length>=2&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA);
+        Check(trajectoryAnnouncement.Opcode==0x201A&&trajectoryAnnouncement.Payload.Length==22&&
+            BinaryPrimitives.ReadUInt32LittleEndian(trajectoryAnnouncement.Payload.Span[2..])==(uint)startPoint.X&&
+            BinaryPrimitives.ReadUInt32LittleEndian(trajectoryAnnouncement.Payload.Span[6..])==(uint)startPoint.Y&&
+            BinaryPrimitives.ReadUInt32LittleEndian(trajectoryAnnouncement.Payload.Span[10..])==(uint)goal.X&&
+            BinaryPrimitives.ReadUInt32LittleEndian(trajectoryAnnouncement.Payload.Span[14..])==(uint)goal.Y&&
+            expectedRunSpeed is >0&&BinaryPrimitives.ReadUInt16LittleEndian(trajectoryAnnouncement.Payload.Span[18..])==expectedRunSpeed,
+            "peer receives native authoritative trajectory and effective speed of the other TCP client");
+        // Natural arrival must emit 2013 before the client requests an explicit
+        // stop. Observe that event rather than sleeping or racing a 25 ms pulse.
+        var trajectoryArrival=await Until(zb,p=>p.Opcode==0x2013&&p.Payload.Length>=2&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA);
+        Check(trajectoryArrival.Payload.Length==10&&
+            BinaryPrimitives.ReadUInt32LittleEndian(trajectoryArrival.Payload.Span[2..])==(uint)goal.X&&
+            BinaryPrimitives.ReadUInt32LittleEndian(trajectoryArrival.Payload.Span[6..])==(uint)goal.Y&&
+            await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Position==goal,ct),
+            "peer receives natural authoritative arrival and server position reaches the announced destination");
         await Send(za,0x2012,move[8..]);
         byte[] cast=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(cast,skill.Id);
         BinaryPrimitives.WriteUInt16LittleEndian(cast.AsSpan(2),target);
