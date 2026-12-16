@@ -2048,7 +2048,7 @@ try
         emptyRideBag.PlanLootPickup(groundRideReward with {ItemId=rideFood.Id},rideFood,48,out _,out _)==Outcome.Invalid,
         "typed mount attributes reject stacks, active mounts and unrelated item classes");
     Check(emptyRideBag.PlanLootPickup(new MapItemReward(classicItem.Id,1),classicItem,48,out _,out var freshRideCell)==Outcome.Ok&&
-        freshRideCell?.Riding==classicItem.NewRidingAttributes&&freshRideCell.Riding!=groundRideAttr,
+        freshRideCell is not null&&freshRideCell.Riding==classicItem.NewRidingAttributes&&freshRideCell.Riding!=groundRideAttr,
         "new monster drop initializes attributes only when no existing instance is attached");
     // On real data, exercise the entire owned 3007/3C02/3009 roundtrip
     // using an original mount allowed by IA_CanDrop. If none are tradable,
