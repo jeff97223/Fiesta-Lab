@@ -1482,10 +1482,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if(cell.Box==8)
             {
                 var proposed=new CharacterInventory(inventory.Cells.Where(c=>c!=cell).ToArray());
+                var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route);
                 parameterChange=ZoneMapLoadCodec.EncodeEquipmentParameterChange(
-                    CharacterEquipmentParameters.FromInventory(inventory,catalog),
-                    CharacterEquipmentParameters.FromInventory(proposed,catalog),
-                    owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route));
+                    owner.Roster.ProjectEquipmentParameters(inventory,catalog,parameters?.LearnedPassiveSkills),
+                    owner.Roster.ProjectEquipmentParameters(proposed,catalog,parameters?.LearnedPassiveSkills),parameters);
             }
             var beforeDrop=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
             var result=owner.Roster.DropOwnedItem(AccountId,WorldNumber,route,cell,pending.Quantity,catalog);
@@ -1772,9 +1772,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     new CharacterInventory(inventory.Cells.Select(c=>c==source?moved:
                     c==destination?displaced!:c).ToArray());
                 if(proposed is null)return true;
-                var beforeGear=CharacterEquipmentParameters.FromInventory(inventory,equipmentCatalog);
-                var afterGear=CharacterEquipmentParameters.FromInventory(proposed,equipmentCatalog);
                 var parameters=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route);
+                var beforeGear=owner.Roster.ProjectEquipmentParameters(inventory,equipmentCatalog,parameters?.LearnedPassiveSkills);
+                var afterGear=owner.Roster.ProjectEquipmentParameters(proposed,equipmentCatalog,parameters?.LearnedPassiveSkills);
                 parameterChange=ZoneMapLoadCodec.EncodeEquipmentParameterChange(beforeGear,afterGear,parameters);
             }
             Outcome outcome = packet.Opcode switch

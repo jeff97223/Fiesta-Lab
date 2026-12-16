@@ -1231,6 +1231,9 @@ try
         s.DemandLevel<=125&&combatSkillCatalog.CanUseWeapon(s,clericKit.WeaponId)).ToArray();
     var directHeal=supportSkills.FirstOrDefault(s=>s.HealAmount>0&&s.AllowsSupportTarget(false)&&s.Effects.Count==0)
         ??throw new InvalidDataException("Missing original simple friendly healing skill");
+    Check(directHeal.UsesPassiveHealRate&&!directHeal.UsesPassiveBuffTimeRate&&
+        combatSkillCatalog.Find(6000) is {UsesPassiveHealRate:false,UsesPassiveBuffTimeRate:false},
+        "native skill groups distinguish healing and buff-duration modifiers from other skills");
     var supportMap=new CatalogCombatWorld(id=>new CatalogCombatMap(id,64,mobs,weapons,new ToggleNavigation(),(_,_,_)=>true,
         _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(1,1,1,2),_=>new PhysicalDefenseProfile(1,2,2),
         (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),0,mobSkillStatusRoll:()=>0,allowFriendlyPeers:true));
@@ -1269,6 +1272,43 @@ try
         supportRoster.Disconnect(9031,1,casterRoute)==Outcome.Ok&&supportRoster.Disconnect(9032,1,targetRoute)==Outcome.Ok&&
         supportStore.Load(9032)!.Hp==1+recoveredSupport,
         "original friendly heal consumes SP once, caps recipient HP, and persists both distinct actors");
+    var rankedSupport=await StarterSkillCatalog.LoadAsync(Path.Combine(fixtureDirectory,"ActiveSkill.shn"),
+        Path.Combine(fixtureDirectory,"PassiveSkill.shn"));
+    var buffPassive=rankedSupport.PassiveScroll("BiffTimeIncrease01")!;
+    var buffSkill=combatSkillCatalog.Definitions.First(s=>s.IsSupport&&s.UsesPassiveBuffTimeRate&&
+        s.DemandLevel<=buffPassive.DemandLevel&&combatSkillCatalog.CanUse(s,9,buffPassive.DemandLevel)&&
+        s.Effects.Count==1&&s.Effects[0].IsBeneficial&&s.Effects[0].KeepTimeMs is >100 and <=3_500_000&&
+        combatSkillCatalog.CanUseWeapon(s,clericKit.WeaponId));
+    var fixtureBuffKit=clericKit with {Class=9,Items=clericKit.Items.Select(item=>item with {Class=9}).ToArray()};
+    byte buffLevel=checked((byte)buffPassive.DemandLevel);
+    var buffStats=classCatalog.Find(9,buffLevel)!;
+    var buffRoot=Path.Combine(root,"native-duration-owned");
+    var buffMap=new CatalogCombatWorld(id=>new CatalogCombatMap(id,64,mobs,weapons,new ToggleNavigation(),(_,_,_)=>true,
+        _=>new PlayerAttackRules(50,5,1000),_=>new PhysicalAttackProfile(1,1,1,2),_=>new PhysicalDefenseProfile(1,2,2),
+        (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1),0,mobSkillStatusRoll:()=>0,allowFriendlyPeers:true));
+    buffMap.Register(1);
+    buffMap.ConfigureTbCurses(iceStates,await AbnormalStateSavePolicies.LoadAsync(fixtureDirectory));
+    var buffStore=new JsonCombatCharacterStore(buffRoot);
+    var buffRoster=new AccountCharacterRoster(buffRoot,buffMap,buffStore,xpBands,classStats:classCatalog,
+        combatSkills:combatSkillCatalog,parameterItems:itemCatalog,passiveSkills:rankedSupport);
+    Check(buffRoster.Create(9034,1,0,9034,"BuffKnight",1,new(10,0),buffStats.MaxHp,basicAppearance with {Class=9},fixtureBuffKit)==Outcome.Ok,
+        "provision actual Holy Knight class for native buff-duration passive");
+    buffStore.Save(buffStore.Load(9034)! with {Level=buffLevel,Experience=xpBands.At(buffLevel).PreviousExperience,
+        LearnedSkills=new[]{buffSkill.Id},LearnedPassiveSkills=new[]{buffPassive.Id},
+        Spirit=new(buffStats.MaxSp,buffStats.MaxSp)});
+    Check(buffRoster.Connect(9034,1,0,9034,out var buffRoute)==Outcome.Ok&&buffRoute.HasValue,
+        "admitted Holy Knight owns native skill and buff-duration passive");
+    var ownedBuff=buffRoute!.Value;
+    var buffCast=buffRoster.CastOwnedSkill(9034,1,ownedBuff,buffSkill.Id,0,0,supportTarget:ownedBuff,sightRadius:1000);
+    for(int tick=1;tick<=600&&buffCast.Outcome==Outcome.Ok&&buffCast.Hit is null;tick++)
+        if(buffRoster.CompleteOwnedSkill(9034,1,ownedBuff,tick) is {} nextBuff)buffCast=nextBuff;
+    int baseBuff=(int)buffSkill.Effects[0].KeepTimeMs;
+    int additionalBuff=baseBuff*100/1000;
+    var activeBuff=buffMap.Capture(ownedBuff).AbnormalStates!.SingleOrDefault();
+    Check(buffCast.Hit is {SkillStatus:SkillStatusOutcome.Applied}&&activeBuff.Profile is not null&&
+        activeBuff.ExpiresAt-activeBuff.StartedAt==AbnormalEffectProfile.Duration((uint)(baseBuff+additionalBuff))&&
+        buffMap.Capture(ownedBuff).Spirit!.Value.Current==buffStats.MaxSp-buffSkill.Sp,
+        $"native group-99 {buffSkill.IndexName} lasts 10 percent longer and pays standard SP");
     var mageKit=starterCatalog.Find(16) ?? throw new Exception("Missing original mage kit");
     var spellInfo=Info(0,"SpellFixture",200);spellInfo["Level"]=1u;
     var spellServer=Server(0,"SpellFixture",2,2,17);spellServer["Men"]=2u;spellServer["MR"]=2u;
@@ -2461,8 +2501,9 @@ try
     Check(passiveTable.Rows.Count==503 && nativeSpRows.Length==56 && passiveTriggers.Rows.Count==16 &&
         passiveTriggers.Rows.All(r=>passiveByName.TryGetValue((string)r["PS_InxName"]!,out var linked) &&
             PN(r,"PS_Condition") is >=1 and <=3 && PN(linked,"MaxSP")==0 &&
-            starterSkills.PassiveMaxSp(new[]{(ushort)PN(linked,"ID")})==0),
-        "original conditional passive rows are not converted to permanent MaxSP");
+            starterSkills.PassiveMaxSp(new[]{(ushort)PN(linked,"ID")})==0 &&
+            starterSkills.PassiveParameters(new[]{(ushort)PN(linked,"ID")})==default),
+        "original conditional passive links grant no permanent modifiers");
     var activeIds=(await CastTable("ActiveSkill")).Rows.Select(r=>PN(r,"ID")).ToHashSet();
     var passiveStates=await AbnormalStateCatalog.LoadAsync(fixtureDirectory);
     Check(starterSkills.PassiveViews.Count==503 && starterSkills.PassiveStateLinks.Count==16 &&
@@ -2473,6 +2514,31 @@ try
             passiveStates.Resolve(l.StateName,l.Strength) is {} profile &&
             profile.SubState.Type==(l.Condition switch { 1=>100, 2=>101, 3=>103, _=>-1 })),
         "native passive view and all sixteen conditional links resolve without treating active ID collisions as learned passives");
+    var swordMasteries=new[]{starterSkills.PassiveScroll("OHSwdMastery02")!.Id,starterSkills.PassiveScroll("OHSwdMastery01")!.Id};
+    var masterSword=itemCatalog.Find(250)!;
+    var masterStaff=itemCatalog.Find(1750)!;
+    var staffMasteries=new[]{starterSkills.PassiveScroll("StaffMastery01")!.Id};
+    var masteredSword=starterSkills.WeaponMastery(swordMasteries,masterSword);
+    var masteredStaff=starterSkills.WeaponMastery(staffMasteries,masterStaff);
+    Check(masteredSword is {PhysicalFlat:7,MagicalFlat:0}&&masteredStaff is {PhysicalFlat:0,MagicalFlat:4}&&
+        starterSkills.WeaponMastery(swordMasteries,masterStaff)==default&&
+        starterSkills.WeaponMastery(staffMasteries,masterStaff with {TwoHand=0})==default,
+        "native mastery selects the latest nonzero rank, school, weapon type and hand flag");
+    var masteryAttack=new PhysicalAttackProfile(20,40,4,7);
+    var masteryDefense=new PhysicalDefenseProfile(20,1,1);
+    int unmastered=EmuZoneDamage.ResolvePhysical(masteryAttack,masteryDefense,500);
+    Check(EmuZoneDamage.ResolvePhysical(masteryAttack with {Mastery=masteredSword},masteryDefense,500)>unmastered&&
+        EmuZoneDamage.ResolvePhysicalSkill(masteryAttack with {Mastery=masteredSword},masteryDefense,0,0,0,0,1000,0,500)>
+        EmuZoneDamage.ResolvePhysicalSkill(masteryAttack,masteryDefense,0,0,0,0,1000,0,500),
+        "native flat weapon mastery reaches both actual normal and physical skill damage");
+    int ResolveStaffDamage(CombatWeaponMastery mastery)=>EmuZoneDamage.ResolveMagicSkill(20,50,18,25,20,1,1,
+        0,0,0,0,1000,0,500,attackerDexterity:10,targetEvasion:1,mastery:mastery);
+    Check(ResolveStaffDamage(masteredStaff)>ResolveStaffDamage(default),
+        "native staff mastery reaches actual magical skill damage without inflating raw item MA");
+    var generalRates=new CombatWeaponMastery {PhysicalRateDelta=200,MagicalRateDelta=200};
+    Check(EmuZoneDamage.ResolvePhysical(masteryAttack with {Mastery=generalRates},masteryDefense,500)>unmastered&&
+        ResolveStaffDamage(generalRates)>ResolveStaffDamage(default),
+        "general WC and MA passive rates enter the damage calculator's matching bound layer");
     Check(nativeSpRows.Length==56 && nativeSpRows.All(r=>starterSkills.TypedPassiveMaxSp(new[]{r.Id})==r.Sp),
         "all 56 original MaxSP rows resolve when explicitly owned as passives");
     var nativePassiveRows=passiveTable.Rows.OrderBy(r=>PN(r,"ID")).ToArray();
@@ -4724,7 +4790,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 609) throw new Exception("Unexpected check count");
+if (count != 617) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

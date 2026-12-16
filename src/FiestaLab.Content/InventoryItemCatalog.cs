@@ -25,6 +25,7 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? Evasion { get; init; }
     public int? AttackSpeed { get; init; }
     public int? WeaponType { get; init; }
+    public int? TwoHand { get; init; }
     public int? MaxLot { get; init; }
     public int? ItemType { get; init; }
     public long? BuyPrice { get; init; }
@@ -289,7 +290,7 @@ public sealed class InventoryItemCatalog
                 BasicUpgradeIndex=ReadOptional("BasicUpInx"),
                 MinMagic = ReadOptional("MinMA"), MaxMagic = ReadOptional("MaxMA"),
                 MagicArmour = ReadOptional("MR"), MagicAim = ReadOptional("MH"), MagicEvasion = ReadOptional("MB"),
-                Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),WeaponType=ReadOptional("WeaponType"),
+                Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),WeaponType=ReadOptional("WeaponType"),TwoHand=ReadOptional("TwoHand"),
                 MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type"),
                 BuyPrice=ReadPrice("BuyPrice"),BuyDemandLevel=ReadOptional("BuyDemandLv"),
                 SellPrice=ReadPrice("SellPrice"),BelongType=ReadOptional("BT_Inx"),

@@ -35,6 +35,8 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
         AreaRadius>0&&TargetNumber>1;
     public bool IsFieldArea=>FirstTarget==SkillTargetKind.Spot&&LastTarget==SkillTargetKind.Enemy&&AreaRadius>0&&TargetNumber>1;
     public int HealAmount {get;init;}
+    public bool UsesPassiveHealRate {get;init;}
+    public bool UsesPassiveBuffTimeRate {get;init;}
     public SkillStateRemoval? StateRemoval {get;init;}
     public bool IsSupport=>FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party or SkillTargetKind.Friend;
     // Without a party registry the native ungrouped Party scanner selects only self.
@@ -46,7 +48,10 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
     public uint EmpoweredKeepTimeMs {get;init;}
 }
 
-public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
+public readonly record struct MagicWeaponPower(int Minimum,int Maximum)
+{
+    public FiestaLab.EmuZone.CombatWeaponMastery Mastery {get;init;}
+}
 
 // Native scrolls use the shared UseSkill row, not the skill being learned.
 public sealed record SkillScrollUseTiming(ushort Id,int CastTimeMs,int CooldownMs,bool IsMovingSkill);
@@ -155,11 +160,12 @@ public sealed class CombatSkillCatalog
         var area=File.Exists(Path.Combine(directory,"AreaSkill.shn"))?await Read("AreaSkill"):null;
         var toggle=File.Exists(Path.Combine(directory,"ToggleSkill.shn"))?await Read("ToggleSkill"):null;
         return FromTables(defaults,active,server,view,matrix,items,abnormalStates,area,toggle,
-            File.Exists(Path.Combine(directory,"MultiHitType.shn"))?await Read("MultiHitType"):null);
+            File.Exists(Path.Combine(directory,"MultiHitType.shn"))?await Read("MultiHitType"):null,
+            File.Exists(Path.Combine(directory,"ActiveSkillGroup.shn"))?await Read("ActiveSkillGroup"):null);
     }
 
     public static CombatSkillCatalog FromTables(CharacterCreationCatalog defaults,TableEntry active,
-        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null,TableEntry? areaSkills=null,TableEntry? toggleSkills=null,TableEntry? multiHit=null)
+        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null,TableEntry? areaSkills=null,TableEntry? toggleSkills=null,TableEntry? multiHit=null,TableEntry? activeSkillGroups=null)
     {
         ArgumentNullException.ThrowIfNull(defaults);
         static int N(Dictionary<string, object?> row, string name) => MobCatalog.Number(row, name);
@@ -208,6 +214,21 @@ public sealed class CombatSkillCatalog
             while(names.TryGetValue(S(activeRows[root],"DemandSk"),out ushort previous)&&seen.Add(previous))root=previous;
             roots[id]=root;
         }
+        // Zone.c 312873–312895 joins ActiveSkillGroup.InxName into each
+        // skill's group list. Only native group 98 (heal) and 99 (duration)
+        // consume these specific passive modifiers; other heals/buffs do not.
+        var passiveGroups=new Dictionary<string,(bool Heal,bool Buff)>(StringComparer.OrdinalIgnoreCase);
+        if(activeSkillGroups is not null)
+        {
+            foreach(var row in activeSkillGroups.Rows)
+            {
+                string name=S(row,"InxName");
+                int group=N(row,"ActiveSkillGroupIndex");
+                var flags=passiveGroups.GetValueOrDefault(name);
+                if(group==98)passiveGroups[name]=(true,flags.Buff);
+                if(group==99)passiveGroups[name]=(flags.Heal,true);
+            }
+        }
         var definitions = new Dictionary<ushort, InstantMagicSkill>();
         var rejected = new Dictionary<SkillAdmissionRejection,int>();
         void Reject(SkillAdmissionRejection reason,int count=1) =>
@@ -254,7 +275,7 @@ public sealed class CombatSkillCatalog
                 heal=N(a,"SpecialValue"+k);
                 if(heal<=0){heal=-1;break;}
             }
-            if(heal<0||support&&effectType==5&&heal<=0){Reject(SkillAdmissionRejection.UnsupportedSpecialAction);continue;}
+            if(heal<0){Reject(SkillAdmissionRejection.UnsupportedSpecialAction);continue;}
             var effects=new List<AbnormalEffectProfile>();
             bool unsupported=false;
             foreach(string slot in new[]{"A","B","C","D"})
@@ -262,12 +283,23 @@ public sealed class CombatSkillCatalog
                 string stateName=S(a,"StaName"+slot);
                 if(stateName is "-" or "")continue;
                 int strength=N(a,"StaStrength"+slot);
+                int effectChance=N(a,"StaSucRate"+slot);
+                // The native enchant branch compares its 0..999 draw directly
+                // with this signed DWORD; e.g. Restore's 160000 always procs.
+                if(support)effectChance=Math.Min(1000,effectChance);
                 var effect=abnormalStates is null||strength<1?null:
-                    AbnormalEffectProfile.Resolve(abnormalStates,stateName,(uint)strength,N(a,"StaSucRate"+slot),support);
+                    AbnormalEffectProfile.Resolve(abnormalStates,stateName,(uint)strength,effectChance,support);
                 if(effect is null||support&&!effect.IsBeneficial||
                     effect.ForcedAction is {Index:109}&&!fieldArea){unsupported=true;break;}
                 effects.Add(effect);
             }
+            // Native group-99 periodic recovery has SE_HEALING with no
+            // sdi_HEALAMOUNT: its heal is emitted by the supported type-29
+            // state, not by inserting an invented direct heal at impact.
+            if(support&&effectType==5&&heal==0&&!unsupported&&
+                (first!=3||last!=3||area!=0||targets!=1||effects.Count!=1||
+                effects[0].SubState.Type!=29||effects[0].HealHpPerTick<=0&&effects[0].HealHpRate<=0))
+            {Reject(SkillAdmissionRejection.UnsupportedSpecialAction);continue;}
             if(unsupported||removal&&effects.Count!=0){Reject(SkillAdmissionRejection.UnsupportedAbnormalState);continue;}
             int hitId=N(a,"HitID");
             IReadOnlyList<SkillImpactStage> stages=Array.Empty<SkillImpactStage>();
@@ -304,12 +336,14 @@ public sealed class CombatSkillCatalog
             int minRate = N(a,"Min"+power+"Rate"), maxRate = N(a,"Max"+power+"Rate");
             if (demand <= 0 || min < 0 || max < min || minRate < 0 || maxRate < 0 ||
                 (!support&&max == 0 && maxRate == 0)){Reject(SkillAdmissionRejection.InvalidLevelOrPower);continue;}
+            var passiveGroup=passiveGroups.GetValueOrDefault(name);
             var skill = new InstantMagicSkill((ushort)id,name,demand,N(a,"UseClass"),N(a,"SP"),N(a,"Range"),
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 support?0:N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { ImpactStages=stages,FlatHp=N(a,"HP"),HpRatePermille=N(a,"HPRate"),SpRatePermille=N(a,"SPRate"),
                     CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
                     Area=area,TargetNumber=targets,FirstTarget=(SkillTargetKind)first,LastTarget=(SkillTargetKind)last,HealAmount=heal,
+                    UsesPassiveHealRate=passiveGroup.Heal,UsesPassiveBuffTimeRate=passiveGroup.Buff,
                     PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),StateRemoval=stateRemoval,
                     WeaponDemand=N(a,"DemandType"),Empowerment=Empower(a) };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||

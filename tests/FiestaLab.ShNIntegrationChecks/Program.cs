@@ -47,8 +47,13 @@ try
     var first=Passive(21,"LowerFixture",100);
     var last=Passive(24,"HigherFixture",200);
     first["Intel"]=15u; first["TB"]=12u; last["TB"]=22u;
+    foreach(var row in new[]{shared,first,last})
+        foreach(string name in new[]{"WCRateUp","MARateUp","HealUPRate","KeepTimeBuffUPRate"}) row[name]=0u;
+    first["WCRateUp"]=40u;last["WCRateUp"]=150u;first["MARateUp"]=59u;
+    first["HealUPRate"]=50u;last["HealUPRate"]=100u;last["KeepTimeBuffUPRate"]=250u;
+    string[] passiveColumns=["ID","MaxSP","Intel","TB","WCRateUp","MARateUp","HealUPRate","KeepTimeBuffUPRate"];
     await parser.WriteAsync(activePath,[Make("ActiveSkill",["ID","MaxSP"],shared)]);
-    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP","Intel","TB"],last,shared,first)]);
+    await parser.WriteAsync(passivePath,[Make("PassiveSkill",passiveColumns,last,shared,first)]);
     var initialPassives=await StarterSkillCatalog.LoadAsync(activePath,passivePath);
     Check(initialPassives.PassiveMaxSp(new ushort[]{24,11,21})==200&&
         initialPassives.PassiveMaxSp(new ushort[]{11})==0,
@@ -57,10 +62,11 @@ try
     Check(legacyTyped.Active.SequenceEqual(new ushort[]{11}) && legacyTyped.Passive.SequenceEqual(new ushort[]{21}) &&
           initialPassives.TypedPassiveMaxSp(new ushort[]{11})==900,
           "typed passive ID can share an active ID, while legacy migration grants no inferred colliding passive");
-    Check(initialPassives.PassiveParameters(new ushort[]{24,21})==new PermanentPassive(15,22),
-          "SHN Intel and TB retain independent last nonzero entries");
+    Check(initialPassives.PassiveParameters(new ushort[]{24,21})==new PermanentPassive(15,22)
+        {PhysicalRateDelta=150,MagicalRateDelta=59,HealRateDelta=100,BuffTimeRateDelta=250},
+          "native passive slots independently use last nonzero by ID, never summed ranks");
     last["MaxSP"]=325u;
-    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP","Intel","TB"],last,shared,first)]);
+    await parser.WriteAsync(passivePath,[Make("PassiveSkill",passiveColumns,last,shared,first)]);
     var reloadedPassives=await StarterSkillCatalog.LoadAsync(activePath,passivePath);
     Check(reloadedPassives.PassiveMaxSp(new ushort[]{21,24})==325&&
         initialPassives.PassiveMaxSp(new ushort[]{21,24})==200,

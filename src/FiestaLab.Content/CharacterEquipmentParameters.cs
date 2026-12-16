@@ -12,10 +12,12 @@ public readonly record struct CharacterEquipmentParameters(
     int MaMin, int MaMax, int Mr, int MagicAim, int MagicEvasion)
 {
     public int ShieldAc { get; init; }
+    public FiestaLab.EmuZone.CombatWeaponMastery WeaponMastery { get; init; }
     public int PassiveIntelligence { get; init; }
     public int PassiveEvasion { get; init; }
     public CharacterEquipmentParameters WithPassive(PermanentPassive passive) =>
-        this with {PassiveIntelligence=passive.Intelligence,PassiveEvasion=passive.Evasion};
+        this with {PassiveIntelligence=passive.Intelligence,PassiveEvasion=passive.Evasion,
+            WeaponMastery=WeaponMastery with {PhysicalRateDelta=passive.PhysicalRateDelta,MagicalRateDelta=passive.MagicalRateDelta}};
     public NativeGradeBonus Grade { get; init; }
     public int GradeHp=>checked(5*Grade.Con+Grade.Hp);
     public int GradeSp=>checked(5*Grade.Men+Grade.Sp);

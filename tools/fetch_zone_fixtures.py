@@ -50,6 +50,8 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         "4f46316c08020b1f1149069e7a386fa15b82ff6d 2907 UseClassTypeInfo.shn",
     ]))
 print("2 reviewed combat skill data fixtures verified")
+fetch("b6ecbbe8c40ae0627e8da7b0095beeff9ab7f0b0 81902 ActiveSkillGroup.shn")
+print("Reviewed native active skill groups verified")
 
 # Additional server-side inventory class mapping, not a client checksum.
 fetch("4c1a926aff7dcdb9e5297c6a75af923522e59e18 1816 ClassName.shn")
@@ -180,3 +182,7 @@ fetch("29640121d9795fb9b03aba2c881d3fa3d3d15c34 1500 PSkillSetAbstate.shn")
 fetch("744e2147ffd02251cde218653c2ef55f25d2f896 22117 World/ParamHighClericServer.txt")
 fetch("58ccac4512a3393a0a6dcfa054744a52a45a1716 22073 World/ParamWizMageServer.txt")
 fetch("5d08373b2778f0da8fed6a1a9671600ea8bd9334 22487 World/ParamChaserServer.txt")
+
+# Original Cleric promotions for native passive support checks.
+fetch("65a13f52ca1d4e1d5b3d3ffce8b5d34ad7ebe1ab 22117 World/ParamGuardianServer.txt")
+fetch("28a4b6c19460d033a17ddb09fed5343f2d6914cf 22117 World/ParamHolyKnightServer.txt")

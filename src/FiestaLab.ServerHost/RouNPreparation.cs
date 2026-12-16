@@ -159,10 +159,11 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         PhysicalAttackProfile Attack(TargetIdentity id)
         {
             var loadout = Loadout(id);
-            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog)
-                .WithPassive(roster?.PassiveParameters(id)??default);
+            var gear=roster?.CombatEquipmentParameters(id,loadout.Inventory,itemsCatalog)
+                ??CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
             return new(loadout.Stats.Level,loadout.Stats.Strength,gear.WcMin,gear.WcMax)
                 { Dexterity=loadout.Stats.Dexterity, Aim=gear.Aim,
+                    Mastery=gear.WeaponMastery,
                     FreeDamage=loadout.FreeEffects.Wc, FreeMagicDamage=loadout.FreeEffects.Ma, FreeAim=loadout.FreeEffects.Aim,
                     AimRateDelta=gear.Grade.HitRateDelta,
                     Abnormal=combatWorld?.PlayerParameterLayers(id).ToCombatLayers()??default };

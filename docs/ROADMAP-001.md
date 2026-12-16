@@ -42,3 +42,6 @@ Suivre les données ActiveSkill et PassiveSkill et les capacités natives plutô
 
 ### P1-26c — possession des compétences, paramètres et documenter les exceptions natives
 Séparer la possession active/passive et migrer les anciennes sauvegardes sans octroyer de compétence ambiguë. Appliquer les modificateurs permanents dans leur ordre natif et mesurer séparément l'admission des coûts et la validation en jeu. Les résolutions de retrait unitaire et du bonus de terrain sont décrites dans [l'audit ciblé](P1-26c-resets-drops-natifs.md) ; ne pas inventer de fonction d'objet ni de colonne de carte. L'essai avec le client NA2016 d'origine reste distinct de la CI et aucune ouverture de P2 n'est autorisée par la publication du lot.
+
+### P1-26d — maîtrises et consommateurs passifs établis
+Raccorder les maîtrises et taux WC/MA à la projection et aux dégâts, puis les coefficients de soin/durée aux groupes natifs vérifiés. Suivre la [preuve et les limites](P1-26d-passifs-natifs.md) pour ne pas appliquer un champ simplement parce qu'il est présent dans PassiveSkill.shn. La validation graphique et multijoueur NA2016 reste séparée et ne déclenche pas P2.

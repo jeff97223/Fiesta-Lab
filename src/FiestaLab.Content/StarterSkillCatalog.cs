@@ -7,7 +7,21 @@ namespace FiestaLab.Content;
 public sealed record PassiveSkillViewRow(ushort Id,string IndexName,int DemandLevel,int UseClass);
 public sealed record PassiveStateLink(ushort PassiveId,int Condition,int ChancePermille,string StateName,uint Strength);
 
-public readonly record struct PermanentPassive(int Intelligence,int Evasion);
+// Source values from cpl_RecalcParam. Only supported consumers apply them;
+// absent gameplay (e.g. Sentinel LP) must not create synthetic character stats.
+public readonly record struct PermanentPassive(int Intelligence,int Evasion)
+{
+    public int PhysicalRateDelta { get; init; }
+    public int MagicalRateDelta { get; init; }
+    public int HealRateDelta { get; init; }
+    public int BuffTimeRateDelta { get; init; }
+    public int DamageReductionRateDelta { get; init; }
+    public int MagicCriticalDamageRate { get; init; }
+    public int CriticalDamageRateDelta { get; init; }
+    public int? CastTimePermille { get; init; }
+    public int SpiritRecoveryPlus { get; init; }
+    public int MaxLightPointsPlus { get; init; }
+}
 
 public sealed record StarterSkillSet(IReadOnlyList<ushort> Active, IReadOnlyList<ushort> Passive);
 
@@ -44,15 +58,31 @@ public sealed class StarterSkillCatalog
             if(!ambiguous.Contains(id)&&!active.Contains(id)&&passiveMaxSp.TryGetValue(id,out int value))result=value;
         return result;
     }
+    private NativeWeaponMasteryCatalog weaponMasteries = new();
+    public FiestaLab.EmuZone.CombatWeaponMastery WeaponMastery(IReadOnlyList<ushort>? learned,InventoryItemDefinition? definition)
+        =>weaponMasteries.Resolve(learned,definition);
+
     private IReadOnlyDictionary<ushort,PermanentPassive> permanent = new Dictionary<ushort,PermanentPassive>();
     public PermanentPassive PassiveParameters(IReadOnlyList<ushort>? learned)
     {
         PermanentPassive total=default;
         foreach(var id in (learned??Array.Empty<ushort>()).Order())
             if(permanent.TryGetValue(id,out var value))
-                total=new(value.Intelligence!=0?value.Intelligence:total.Intelligence,
-                    value.Evasion!=0?value.Evasion:total.Evasion);
+                total=new(Last(value.Intelligence,total.Intelligence),Last(value.Evasion,total.Evasion))
+                {
+                    PhysicalRateDelta=Last(value.PhysicalRateDelta,total.PhysicalRateDelta),
+                    MagicalRateDelta=Last(value.MagicalRateDelta,total.MagicalRateDelta),
+                    HealRateDelta=Last(value.HealRateDelta,total.HealRateDelta),
+                    BuffTimeRateDelta=Last(value.BuffTimeRateDelta,total.BuffTimeRateDelta),
+                    DamageReductionRateDelta=Last(value.DamageReductionRateDelta,total.DamageReductionRateDelta),
+                    MagicCriticalDamageRate=Last(value.MagicCriticalDamageRate,total.MagicCriticalDamageRate),
+                    CriticalDamageRateDelta=Last(value.CriticalDamageRateDelta,total.CriticalDamageRateDelta),
+                    CastTimePermille=value.CastTimePermille??total.CastTimePermille,
+                    SpiritRecoveryPlus=Last(value.SpiritRecoveryPlus,total.SpiritRecoveryPlus),
+                    MaxLightPointsPlus=Last(value.MaxLightPointsPlus,total.MaxLightPointsPlus)
+                };
         return total;
+        static int Last(int value,int previous)=>value!=0?value:previous;
     }
 
     private IReadOnlyDictionary<string,ushort> passiveByName = new Dictionary<string,ushort>();
@@ -85,6 +115,7 @@ public sealed class StarterSkillCatalog
         var ambiguous = new HashSet<ushort>();
         var passiveMaxSp = new Dictionary<ushort,int>();
         var passiveNames=new Dictionary<string,ushort>(StringComparer.OrdinalIgnoreCase);
+        var masteries=new NativeWeaponMasteryCatalog();
         var permanentValues=new Dictionary<ushort,PermanentPassive>();
         var passivePrerequisites=new Dictionary<ushort,string>();
         var passiveNamesById=new Dictionary<ushort,string>();
@@ -115,7 +146,17 @@ public sealed class StarterSkillCatalog
                 {
                     string index=ReadName(row,"InxName");
                     int Value(string name)=>row.ContainsKey(name)?MobCatalog.Number(row,name):0;
-                    if(id<1000)permanentValues.Add((ushort)id,new(Value("Intel"),Value("TB")));
+                    if(id<1000)permanentValues.Add((ushort)id,new(Value("Intel"),Value("TB"))
+                    {
+                        PhysicalRateDelta=Value("WCRateUp"),MagicalRateDelta=Value("MARateUp"),
+                        HealRateDelta=Value("HealUPRate"),BuffTimeRateDelta=Value("KeepTimeBuffUPRate"),
+                        DamageReductionRateDelta=Value("DMG_MinusRate"),MagicCriticalDamageRate=Value("MACriRate"),
+                        CriticalDamageRateDelta=Value("CriDmgUpRate"),
+                        CastTimePermille=row.ContainsKey("CastingTime")&&Value("CastingTime")!=1000
+                            ?Value("CastingTime"):null,
+                        SpiritRecoveryPlus=Value("SPRecover"),MaxLightPointsPlus=Value("MaxLP")
+                    });
+                    if(id<1000)masteries.Add((ushort)id,row);
                     if(row.TryGetValue("DemandSk",out var required)&&required is string previous)
                         passivePrerequisites.Add((ushort)id,previous.Trim());
                     if(!passiveNames.TryAdd(index,(ushort)id)||!passiveNamesById.TryAdd((ushort)id,index))
@@ -167,6 +208,7 @@ public sealed class StarterSkillCatalog
         return new StarterSkillCatalog(active,passive,ambiguous,passiveMaxSp)
         {
             permanent=permanentValues,
+            weaponMasteries=masteries,
             passiveByName=passiveNames,
             prerequisites=passivePrerequisites,
             PassiveViews=new System.Collections.ObjectModel.ReadOnlyDictionary<ushort,PassiveSkillViewRow>(views),

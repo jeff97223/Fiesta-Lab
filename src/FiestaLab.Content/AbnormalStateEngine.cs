@@ -178,7 +178,7 @@ public sealed class AbnormalStateEngine
         (e.State.Profile.SubState.Actions.Any(a=>a.Index==25)||e.State.Profile.SubState.Type==67&&e.State.Profile.ForcedAction.HasValue));
     public int Sum(int action,long now)=>(int)Math.Min(int.MaxValue,
         active.Values.Where(e=>now<e.State.ExpiresAt).Sum(e=>(long)e.State.Argument(action)));
-    public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)
+    public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false,int passiveBuffRate=0)
     {
         if(now<0||now<lastTick)throw new ArgumentException("Nonmonotonic abnormal state clock");
         if(nativeDefaultDuration&&durationOverrideTenths.HasValue)throw new ArgumentException("Conflicting abnormal state duration sources");
@@ -210,6 +210,15 @@ public sealed class AbnormalStateEngine
             }
         }
         uint duration=checked(profile.KeepTimeMs+(profile.Definition.KeepTimePower!=0?extraKeepTimeMs:0));
+        // Zone.c 39143–39214: group 99 increases the skill duration
+        // after adding the nT1 empowerment, with a different rounding path
+        // at one hour. Work on the actual (possibly promoted) state's base.
+        if(passiveBuffRate!=0)
+        {
+            long baseMs=(long)profile.KeepTimeMs+extraKeepTimeMs;
+            long added=baseMs<3_600_000?baseMs*passiveBuffRate/1000:baseMs/1000*passiveBuffRate;
+            duration=checked((uint)(baseMs+added));
+        }
         long ticks=durationOverrideTenths??(nativeDefaultDuration?AbnormalEffectProfile.NativeDefaultDuration(duration):AbnormalEffectProfile.Duration(duration));
         if(ticks<=0)throw new ArgumentOutOfRangeException(nameof(durationOverrideTenths));
         long expires=checked(now+ticks);

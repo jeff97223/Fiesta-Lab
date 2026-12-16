@@ -206,10 +206,24 @@ public sealed class AccountCharacterRoster
         var inventory = world.CaptureInventory(route);
         return inventory is null || parameterItems is null ? current : current with
         {
-            EquipmentParameters = CharacterEquipmentParameters.FromInventory(inventory, parameterItems)
-                .WithPassive(passiveSkills?.PassiveParameters(current.LearnedPassiveSkills)??default)
+            EquipmentParameters = ProjectEquipmentParameters(inventory,parameterItems,current.LearnedPassiveSkills)
         };
     }
+
+    public CharacterEquipmentParameters ProjectEquipmentParameters(CharacterInventory inventory,InventoryItemCatalog catalog,
+        IReadOnlyList<ushort>? learnedPassives)
+    {
+        // Original right hand wins even if its item has no compatible bonus.
+        var hand=inventory.Cells.SingleOrDefault(c=>c.Box==8&&c.Slot==12)
+            ??inventory.Cells.SingleOrDefault(c=>c.Box==8&&c.Slot==10);
+        var mastery=passiveSkills?.WeaponMastery(learnedPassives,hand is {} cell?catalog.Find(cell.ItemId):null)??default;
+        return (CharacterEquipmentParameters.FromInventory(inventory,catalog) with {WeaponMastery=mastery})
+            .WithPassive(passiveSkills?.PassiveParameters(learnedPassives)??default);
+    }
+
+    public CharacterEquipmentParameters CombatEquipmentParameters(TargetIdentity identity,CharacterInventory inventory,
+        InventoryItemCatalog catalog)
+        => ProjectEquipmentParameters(inventory,catalog,world.LearnedPassives(identity));
 
     // Returns a native failure reason; no points or reset items are accepted from the client.
     public ushort ChangeOwnedFreeStat(long accountId, byte worldNumber, CombatRoute route,byte index,bool decrease,
@@ -675,10 +689,11 @@ public sealed class AccountCharacterRoster
         // Old isolated fixtures without ItemInfo retain their weapon-only source.
         if(parameterItems is not null)
         {
-            var gear=CharacterEquipmentParameters.FromInventory(inventory,parameterItems);
+            var gear=ProjectEquipmentParameters(inventory,parameterItems,before.Value.LearnedPassiveSkills);
             if(parameterItems.GradeOptions is not null)stats=gear.EffectiveClass(stats);
             power=skill.IsPhysical?new MagicWeaponPower(gear.WcMin,gear.WcMax):
                 new MagicWeaponPower(gear.MaMin,gear.MaMax);
+            power=power with {Mastery=gear.WeaponMastery};
         }
         skill=skill.Empowerment.Apply(skill,combatSkills.TotalEmpowerment(skill.Id,before.Value.Empowerments));
         if(skill.IsFieldArea!=fieldCenter.HasValue||fieldCenter.HasValue&&(mobId!=0||supportTarget.HasValue)||

@@ -312,11 +312,11 @@ public sealed partial class CatalogCombatWorld
         return hits.AsReadOnly();
     }
     // Trusted producer, never an arbitrary client state request.
-    public bool TryApplyPlayerState(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false,PursuitPoint? fieldCenter=null)
-        =>ApplyPlayerStateCore(route,profile,caster,roll,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration,fieldCenter,null);
+    public bool TryApplyPlayerState(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false,PursuitPoint? fieldCenter=null,int passiveBuffRate=0)
+        =>ApplyPlayerStateCore(route,profile,caster,roll,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration,fieldCenter,null,passiveBuffRate);
 
     private bool ApplyPlayerStateCore(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,
-        uint extraKeepTimeMs,long? durationOverrideTenths,bool nativeDefaultDuration,PursuitPoint? fieldCenter,PursuitPoint? mobSource)
+        uint extraKeepTimeMs,long? durationOverrideTenths,bool nativeDefaultDuration,PursuitPoint? fieldCenter,PursuitPoint? mobSource,int passiveBuffRate=0)
     {
         if(!Current(route)||!OwnsCurrentScope(route)||loaded[route.MapId].Roster.Hp(route.Identity)<=0||curseCatalog is null)return false;
         var expected=AbnormalEffectProfile.Resolve(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille,true)??FlatTbCurseProfile.ResolveResistibleEffect(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille)?.Effect;
@@ -341,7 +341,7 @@ public sealed partial class CatalogCombatWorld
             if(source is not {X:>=0 and <=1_000_000,Y:>=0 and <=1_000_000})return false;
         }
         var engine=playerStates.GetValueOrDefault(route.CharacterId)??new AbnormalStateEngine();
-        if(!engine.TryApply(expected,caster,NowTenths,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration))return false;
+        if(!engine.TryApply(expected,caster,NowTenths,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration,passiveBuffRate))return false;
         playerStates[route.CharacterId]=engine;
         // Native reinforced pre-attach cuts preparation, even Type 68.
         // Do not cancel a committed projectile.
@@ -369,6 +369,9 @@ public sealed partial class CatalogCombatWorld
     }
 
     // Read-only during serial simulation, generation-qualified like CombatInputs.
+    internal IReadOnlyList<ushort>? LearnedPassives(TargetIdentity identity)
+        => CombatInputs(identity) is {} inputs ? learnedPassiveSkills.GetValueOrDefault(inputs.CharacterId) : null;
+
     public PermanentPassive PassiveParameters(TargetIdentity identity)
         => CombatInputs(identity) is {} inputs
             ? resourcePassiveSkills?.PassiveParameters(learnedPassiveSkills.GetValueOrDefault(inputs.CharacterId))??default
@@ -1683,6 +1686,11 @@ public sealed partial class CatalogCombatWorld
             // Native impact pays SP before state application; a self buff may clamp SP.
             Pay();
             lastEvent=nowTenths;
+            var passive=PassiveParameters(route.Identity);
+            int buffRate=cast.Skill.UsesPassiveBuffTimeRate?passive.BuffTimeRateDelta:0;
+            int heal=cast.Skill.HealAmount;
+            if(heal>0&&cast.Skill.UsesPassiveHealRate)
+                heal=checked(heal+(int)((long)heal*passive.HealRateDelta/1000));
             var primary=ApplySupport(target);
             return new(Outcome.Ok,recipients.Count==1?primary:primary with
                 {AdditionalSupportHits=recipients.Skip(1).Select(ApplySupport).ToArray()})
@@ -1711,11 +1719,11 @@ public sealed partial class CatalogCombatWorld
                     int resistance=NativeAbnormalResistance.FixedGradePermille(grade,effect.Definition.DispelIndex,effect.SubDispelIndex);
                     if(NativeAbnormalResistance.Resists(resistance,map.RollSupportState()))
                     {status|=SkillStatusOutcome.Resisted;continue;}
-                    if(TryApplyPlayerState(recipient,effect,route.Identity,draw,cast.Skill.EmpoweredKeepTimeMs))
+                    if(TryApplyPlayerState(recipient,effect,route.Identity,draw,cast.Skill.EmpoweredKeepTimeMs,passiveBuffRate:buffRate))
                         status|=SkillStatusOutcome.Applied;
                 }
                 // TemplateStore resolves actual recovery after enchant application.
-                int recovered=map.HealLivingPlayer(recipient.Identity,cast.Skill.HealAmount);
+                int recovered=map.HealLivingPlayer(recipient.Identity,heal);
                 var hp=map.Roster.Capture(recipient.Identity);
                 return new PlayerHitResult(0,new MapMobHealth(hp.Hp,hp.MaxHp),false)
                     {SupportTarget=recipient.Identity,IsHealing=cast.Skill.HealAmount>0,RecoveredHp=recovered,SkillStatus=status};

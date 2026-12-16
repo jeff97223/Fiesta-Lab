@@ -1156,6 +1156,43 @@ try
         committedHoly.Spirit is {} liveHoly&&liveHoly.Maximum==priorHoly.Maximum+45&&liveHoly.Current==priorHoly.Current&&
         committedHoly.Inventory!.Cells.All(c=>c.ItemId!=holyItem.Id)&&holySession.Close()==Outcome.Ok,
         "original passive scroll saves both entitlements of a colliding ID, consumes one lot and refreshes stats without refill");
+    const long masteryOwner=9832;
+    var masteryRank=rt.Data.Skills.PassiveScroll("OHSwdMastery01")!.Id;
+    var masteryKit=rt.Data.Characters.Find(1)!;
+    var masteryId=rt.Roster.AllocateCharacterId();
+    var masteryStats=rt.Data.ClassStats!.Find(1,20)!;
+    if(rt.Roster.Create(masteryOwner,1,0,masteryId,"ArmedMastery",two.MapId,gate.Npc.Position,masteryStats.MaxHp,
+        look with {Class=1},masteryKit,2)!=Outcome.Ok)
+        throw new InvalidDataException("Mastery fixture creation failed");
+    var masterySave=holyStore.Load(masteryId)!;
+    holyStore.Save(masterySave with {Level=20,Experience=rt.Data.Experience!.At(20).PreviousExperience,
+        LearnedPassiveSkills=new[]{masteryRank}});
+    var masteryTickets=new WorldTransferStore();
+    var masteryManager=new WorldSessions(masteryTickets,rt.Roster,1);
+    var masterySession=masteryManager.Open(masteryTickets.Issue(new WorldTransferIdentity(masteryOwner,"masteryfixture",1)),"masteryfixture")!;
+    if(masterySession.Select(0,out var masteryRouteMaybe)!=Outcome.Ok||masteryRouteMaybe is not {} masteryRoute)
+        throw new InvalidDataException("Mastery fixture admission failed");
+    _=masterySession.PrepareZoneLoadAck();
+    if(!masterySession.MarkZoneLoadSent(masteryRoute)||!masterySession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Mastery fixture map load failed");
+    var masteryState=rt.Roster.CaptureOwnedParameters(masteryOwner,1,masteryRoute)!.Value;
+    var masteryGear=masteryState.EquipmentParameters!.Value;
+    int masteredWc=ZoneMapLoadCodec.ProjectDisplayed(masteryState,masteryGear)[0];
+    int rawWc=ZoneMapLoadCodec.ProjectDisplayed(masteryState,masteryGear with {WeaponMastery=default})[0];
+    int ReadWc(IReadOnlyList<FiestaPacket> packets)
+    {
+        var b=packets.Single(p=>p.Opcode==0x1035).Payload.Span;
+        for(int i=1;i<b.Length;i+=5)
+            if(b[i]==6)return BinaryPrimitives.ReadInt32LittleEndian(b[(i+1)..]);
+        throw new InvalidDataException("Mastery update did not include WC");
+    }
+    Check(masteryGear.WeaponMastery.PhysicalFlat==3&&masteredWc==rawWc+3&&
+        masterySession.TryHandleInventoryCommand(new FiestaPacket(0x3012,new byte[]{12,20}),buffSettings,out var unarm)&&
+        rt.Roster.CaptureOwnedParameters(masteryOwner,1,masteryRoute) is {} unarmed&&unarmed.EquipmentParameters is {} unarmedGear&&
+        unarmedGear.WeaponMastery==default&&ReadWc(unarm)==ZoneMapLoadCodec.ProjectDisplayed(unarmed,unarmedGear)[0]&&
+        masterySession.TryHandleInventoryCommand(new FiestaPacket(0x300F,new byte[]{20}),buffSettings,out var rearm)&&
+        ReadWc(rearm)==masteredWc&&masterySession.Close()==Outcome.Ok,
+        "actual equip and unequip handlers remove and restore native mastery in WC parameter update");
     var prompt = rt.Roster.BeginOwnedPortal(800,1,townRoute,gate.Npc.RowId,two.Portals!.Access);
     Check(prompt.Outcome==Outcome.Ok && rt.Roster.ConfirmOwnedPortal(800,1,townRoute,
           prompt.Prompt!.Value.Id,true,two.Portals.Access,out _)==Outcome.Ok,
@@ -1903,6 +1940,7 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     await MultiPlayerScenario(candidate,startPoint,healing:true);
+    await MultiPlayerScenario(candidate,startPoint,healing:true,reinforcedHealing:true);
     await MultiPlayerScenario(candidate,startPoint,curing:true);
     await MultiPlayerScenario(candidate,startPoint,dispelling:true);
     await MultiPlayerScenario(candidate,startPoint,fieldFixture:(definitions[candidate.DefinitionId].Name,rewardCandidates[candidate.DefinitionId][0]));
@@ -2430,12 +2468,12 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 456) throw new InvalidOperationException("Unexpected check count");
+    if (count != 462) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
 async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint,
-    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null,bool healing=false,bool curing=false,bool dispelling=false,
+    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null,bool healing=false,bool curing=false,bool dispelling=false,bool reinforcedHealing=false,
     (string MobName,MapItemReward Reward)? fieldFixture=null)
 {
     using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -2445,7 +2483,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     using var worldA=BoundPeer();using var worldB=BoundPeer();
     using var zoneA=BoundPeer();using var zoneB=BoundPeer();
     using var loginC=BoundPeer();using var worldC=BoundPeer();using var zoneC=BoundPeer();
-    string persistence=Path.Combine(temporary.FullName,fieldFixture.HasValue?"multi-field":healing?"multi-heal":curing?"multi-cure":dispelling?"multi-dispel":lethalFixture.HasValue?"multi-dot":"multi-map");
+    string persistence=Path.Combine(temporary.FullName,fieldFixture.HasValue?"multi-field":reinforcedHealing?"multi-heal-passive":healing?"multi-heal":curing?"multi-cure":dispelling?"multi-dispel":lethalFixture.HasValue?"multi-dot":"multi-map");
     var preparation=await RouNPreparation.LoadAsync(dataDirectory,persistence,
         listeners.WorldPort,listeners.ZonePort,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var runtime=preparation.Runtime;
@@ -2564,7 +2602,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     const string accountC="peerthree",nameC="MultiGamma",passwordC="fixture-three";
     int idA=runtime.Roster.AllocateCharacterId(),idB=runtime.Roster.AllocateCharacterId(),idC=runtime.Roster.AllocateCharacterId();
     byte basicClassB=healing||curing?(byte)6:(byte)16;
-    byte classB=curing?(byte)7:dispelling?(byte)17:basicClassB;
+    byte classB=reinforcedHealing?(byte)10:curing?(byte)7:dispelling?(byte)17:basicClassB;
     var ordinaryKitB=runtime.Data.Characters.Find(basicClassB)??throw new InvalidDataException("Missing peer kit");
     // Pure test provisioning of the native advanced class using its inherited
     // basic inventory. This does not expose a production class-change request.
@@ -2583,7 +2621,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             gearCatalog.CanEquip(d.Id,16,Math.Max(1,d.RequiredLevel)))
         .OrderBy(d=>d!.RequiredLevel).ThenBy(d=>d!.Id).FirstOrDefault()
         ??throw new InvalidDataException("Missing original low-level Mage armour");
-    byte gearLevel=(byte)Math.Max(1,mageArmour.RequiredLevel);
+    byte gearLevel=(byte)(reinforcedHealing?20:Math.Max(1,mageArmour.RequiredLevel));
     var gearStats=runtime.Data.ClassStats!.Find(16,gearLevel)
         ??throw new InvalidDataException("Missing original class stats");
     var gearStore=new JsonCombatCharacterStore(persistence);
@@ -2597,15 +2635,18 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         s.AllowsSupportTarget(false)&&s.DemandLevel<=125&&skillsB.CanUse(s,6,s.DemandLevel)&&
         skillsB.CanUseWeapon(s,kitB.WeaponId)):null;
     var cure=curing||dispelling?skillsB.Find(curing?(ushort)1660:(ushort)6160)??throw new InvalidDataException("Missing native removal profile"):null;
+    var healPassive=reinforcedHealing?runtime.Data.Skills.PassiveScroll("HealReinforce01")
+        ??throw new InvalidDataException("Missing native Guardian passive"):null;
     if((heal??cure) is {} support)
     {
         // Test-only acquisition. Use the actual rank, cost, class and equipment.
-        byte levelB=checked((byte)support.DemandLevel);
+        byte levelB=checked((byte)Math.Max(support.DemandLevel,healPassive?.DemandLevel??0));
         var statsB=runtime.Data.ClassStats!.Find(classB,levelB)??throw new InvalidDataException("Missing original class stats for support fixture");
         if(!skillsB.CanUse(support,classB,levelB)||!skillsB.CanUseWeapon(support,kitB.WeaponId))
             throw new InvalidDataException("Native class/weapon requirements absent from support fixture");
         gearStore.Save(gearStore.Load(idB)! with {Level=levelB,Experience=runtime.Data.Experience!.At(levelB).PreviousExperience,
-            LearnedSkills=new[]{support.Id},Hp=statsB.MaxHp,MaxHp=statsB.MaxHp,Spirit=new CharacterSpirit(statsB.MaxSp,statsB.MaxSp)});
+            LearnedSkills=new[]{support.Id},LearnedPassiveSkills=healPassive is {} learnedHeal?new[]{learnedHeal.Id}:null,
+            Hp=statsB.MaxHp,MaxHp=statsB.MaxHp,Spirit=new CharacterSpirit(statsB.MaxSp,statsB.MaxSp)});
     }
     var accounts=new LoginAccountGate(new[]{
         new RegisteredTestAccount(ownerA,new LocalTestAccount(accountA,Encoding.ASCII.GetBytes(passwordA))),
@@ -2931,9 +2972,12 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             var bodyHeal=frames[0].Payload.ToArray();
             int amount=checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bodyHeal.AsSpan(9)));
             int finalHp=checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bodyHeal.AsSpan(13)));
+            int expected=Math.Min(initialHeal.A.State.MaxHp-hpA,heal.HealAmount+
+                (reinforcedHealing?heal.HealAmount*50/1000:0));
             Check(frames[1].Payload.Span.SequenceEqual(bodyHeal)&&(bodyHeal[7]&0x10)!=0&&
-                amount>0&&amount<=heal.HealAmount&&finalHp==hpA+amount,
-                "TCP peer heal broadcasts identical actual recovery and resulting HP to both players");
+                amount==expected&&finalHp==hpA+amount&&(!reinforcedHealing||heal.UsesPassiveHealRate&&amount>heal.HealAmount),
+                reinforcedHealing?"TCP native Guardian passive raises group-98 healing by 5 percent in both clients' result":
+                    "TCP peer heal broadcasts identical actual recovery and resulting HP to both players");
             var privateHp=await Expect(za,0x240E);
             Check(privateHp.Payload.Length==6&&privateHp.Payload.Span[..4].SequenceEqual(bodyHeal.AsSpan(13,4))&&
                 privateHp.Payload.Span[4..].SequenceEqual(bodyHeal.AsSpan(17,2))&&
