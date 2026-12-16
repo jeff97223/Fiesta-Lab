@@ -5,5 +5,9 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="na2016-opcodes-a.tsv" LogicalName="FiestaLab.Diagnostics.na2016-opcodes-a.tsv" />
+    <EmbeddedResource Include="na2016-opcodes-b.tsv" LogicalName="FiestaLab.Diagnostics.na2016-opcodes-b.tsv" />
+  </ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="FiestaLab.DiagnosticsChecks" /></ItemGroup>
 </Project>

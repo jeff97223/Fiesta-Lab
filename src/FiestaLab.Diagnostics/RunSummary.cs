@@ -48,7 +48,8 @@ internal sealed class RunSummary
           .AppendLine($"- Opcodes RX / TX distincts : {rx.Count} / {tx.Count}")
           .AppendLine($"- Identifiés dans l'index NA2016 : RX {rx.Count(x=>NativeOpcodeNames.Find(x)!=null)}/{rx.Count}, TX {tx.Count(x=>NativeOpcodeNames.Find(x)!=null)}/{tx.Count}")
           .AppendLine($"- Agrégats non retenus (bornes mémoire) : signatures {overflow}, marqueurs {markerOverflow}, identités {identityOverflow}")
-          .AppendLine("\nLes compteurs portent sur les traces conservées ; les opcodes vus ne mesurent pas la couverture statique du moteur. L'index de noms est partiel.\n")
+          .AppendLine($"- Référentiel natif : {NativeOpcodeNames.Count} opcodes issus des énumérations client NA2016.")
+          .AppendLine("\nLes compteurs portent sur les traces conservées ; les opcodes vus ne mesurent pas la couverture statique du moteur. Un opcode absent des énumérations reste non identifié.\n")
           .AppendLine("## Catégories").AppendLine();
         foreach(var pair in gapTotals.OrderBy(x=>x.Key,StringComparer.Ordinal))md.AppendLine($"- {pair.Key} : {pair.Value}");
         md.AppendLine("\n## Principales signatures\n").AppendLine("| Composant | Phase | Opcode | Catégorie | Raison | Occurrences |")

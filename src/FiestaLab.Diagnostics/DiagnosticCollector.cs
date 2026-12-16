@@ -58,6 +58,8 @@ public sealed class DiagnosticCollector:IAsyncDisposable
         if(!Enum.IsDefined(host)||options.Capacity<=0||options.RotationBytes<=0||options.RetentionBytes<0||
             options.RetentionAge is {} age&&age<TimeSpan.Zero||options.StopTimeout is {} timeout&&timeout<=TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(options));
+        // Load immutable embedded names at host startup, never on a map actor.
+        NativeOpcodeNames.Initialize();
         this.options=options;this.host=host;this.beforeConsume=beforeConsume;
         this.open=open??(path=>new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read,
             64*1024,FileOptions.Asynchronous|FileOptions.SequentialScan));

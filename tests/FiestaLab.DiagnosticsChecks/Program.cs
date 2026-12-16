@@ -125,6 +125,9 @@ try
         r.GetProperty("outcome").GetString()=="LaboratoryCommandRejected"&&
         r.GetProperty("reason_code").GetString()=="ItemNotFound"),
         "known laboratory chat decision survives without the chat or command argument");
+    Check(NativeOpcodeNames.Count==2814&&NativeOpcodeNames.Find(0x7004)=="NC_CHAR_OPTION_GET_SHORTCUTSIZE_REQ"&&
+        NativeOpcodeNames.Find(0x7C06)=="NC_PRISON_GET_REQ"&&NativeOpcodeNames.Find(0xFFFF) is null,
+        "native opcode index contains 2814 exact client enum values");
     var observe=DiagnosticCollector.Start(DiagnosticComponent.ServerHost,new(Path.Combine(root.FullName,"obs2"),StopTimeout:TimeSpan.FromSeconds(5)));
     var connectionId=Guid.NewGuid();var sessionId=Guid.NewGuid();var traceId=Guid.NewGuid();
     observe.RecordSessionBinding(DiagnosticComponent.Zone,connectionId,sessionId,9011);
