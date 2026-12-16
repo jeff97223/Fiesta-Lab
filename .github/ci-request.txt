@@ -484,3 +484,5 @@ Movement | full | native peer trajectory projection and kernel TCP latency recon
 Movement | full | idempotent stops, bounded dense history and fresh TCP latency samples
 
 Movement | full | native haste and entangle actions, immediate cast cut at trajectory admission
+
+Movement | full | validate unsigned speed assertion correction
