@@ -17,6 +17,9 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
     private readonly PlayerMovementClock clock=new();
     private readonly PlayerMovementHistory history=new();
     private long? lastTimestamp;
+    private PlayerReinforcedMotion? announcedForce;
+    private long announcedForceRevision;
+    private CombatRoute? forceRoute;
     private readonly MovementLatencyEstimate latency=new();
     public void ObserveLatency(MovementLatency sample,long sampledAt)=>latency.Observe(sample,sampledAt);
     public int HistoryWindowMilliseconds=>lastTimestamp is long now?latency.HistoryWindowMilliseconds(now):PlayerMovementHistory.WindowMilliseconds;
@@ -42,6 +45,12 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         bool stop=packet.Opcode==0x2012;
         if((!stop&&packet.Opcode is not (0x2003 or 0x2005 or 0x2017 or 0x2019))||
             body.Length!=(stop?8:16)||session.ZonePosition() is not PursuitPoint pos)return false;
+        if(session.ZoneForcedMotion.HasValue)
+        {
+            // Client stops/runs cannot cancel or redirect a server-owned force.
+            trajectory=PlayerMovementTrajectory.At(pos);history.Reset();
+            return true;
+        }
         // Never allow an older history to validate a request after relocation.
         if(trajectory is {} prior&&prior.Position!=pos)
         {
@@ -121,17 +130,49 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
 
     public IReadOnlyList<FiestaPacket> Tick()=>Advance(100,null);
 
+    internal IReadOnlyList<FiestaPacket> SyncForcedMotion()
+    {
+        var packets=new List<FiestaPacket>();
+        if(forceRoute!=session.CurrentRoute)
+        {announcedForce=null;announcedForceRevision=0;forceRoute=session.CurrentRoute;}
+        var current=session.ZoneForcedTravel;
+        bool impact=current.Revision!=announcedForceRevision&&current.Revision>0;
+        if(!impact&&!announcedForce.HasValue&&!current.Motion.HasValue)return packets;
+        if(session.ZonePosition() is not {} pos)return packets;
+        trajectory=PlayerMovementTrajectory.At(pos);history.Reset();
+        if(impact)
+        {
+            packets.AddRange(session.InterruptForForcedMotion());
+            packets.Add(ZoneMobMotionCodec.CancelSkill(session.Handle));
+            announcedForceRevision=current.Revision;
+        }
+        if(current.Motion is {} forced)
+        {
+            if(announcedForce!=forced)packets.Add(ZoneMobMotionCodec.Reinforced(session.Handle,pos,forced.Plan));
+            announcedForce=forced;
+        }
+        else if(announcedForce.HasValue)
+        {
+            announcedForce=null;
+            // Restore the nominal speed after the temporary forced velocity.
+            packets.Add(ZoneMobMotionCodec.Stop(session.Handle,pos));
+            if(session.ZoneMovementSpeed() is {} nominal)packets.Add(ZoneMapLoadCodec.EncodeMovementSpeed(nominal));
+        }
+        return packets;
+    }
+
     private IReadOnlyList<FiestaPacket> Advance(int elapsed,long? now)
     {
         LastCorrection=null;
         LastResyncAgeMilliseconds=null;
-        var replies=new List<FiestaPacket>(2);
+        var replies=SyncForcedMotion().ToList();
         if(session.ZoneMovementSpeed() is not {} speed||session.ZonePosition() is not PursuitPoint pos)
         {
             trajectory=null;
             history.Reset();
             return replies;
         }
+        if(announcedForce.HasValue)return replies;
         if(session.ProjectMovementSpeed(speed) is {} speedPacket)replies.Add(speedPacket);
         if(trajectory is not {} current||current.Position!=pos)
         {

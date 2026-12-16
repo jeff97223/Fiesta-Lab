@@ -160,9 +160,9 @@ public sealed class MapActorRuntime : IAsyncDisposable
         {
             // Advance every player's authoritative position before combat uses
             // the map snapshot. No socket writes inside the actor.
+            AdvanceMobClock(actor,nowMilliseconds);
             foreach(var subscriber in actor.Subscribers.Values.ToArray())
                 subscriber.Movement?.Invoke(actor.Id,nowMilliseconds);
-            AdvanceMobClock(actor,nowMilliseconds);
             int now=checked((int)(nowMilliseconds/100));
             if(initial||now>actor.Now)TickCore(actor,now);
             return true;

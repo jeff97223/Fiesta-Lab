@@ -576,7 +576,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 // the existing movement owner; do not infer a client direction.
                 result.Add(new(other,ZonePlayerSightCodec.EncodeRecord(character,state,inventory,peer.stance,0,owner.Roster.EquipmentCatalog),
                     state.TbCurse,state.TbCurseRemainingTicks){States=state.AbnormalStates,StateClock=state.StateClock,
-                    Motion=peer.MovementIntent is {} motion&&motion.Goal!=state.Position?motion:null});
+                    ForcedMotion=state.ForcedMotion,ForcedRevision=state.ForcedRevision,
+                    Motion=state.ForcedMotion is null&&
+                        !owner.Roster.OwnedMovementRestricted(peer.AccountId,peer.WorldNumber,other)&&
+                        peer.MovementIntent is {} motion&&motion.Goal!=state.Position?motion:null});
             }
             return result.AsReadOnly();
         }
@@ -956,6 +959,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
 
         internal PeerMovementIntent? MovementIntent {get;set;}
+        internal (long Revision,PlayerReinforcedMotion? Motion) ZoneForcedTravel=>IsZoneLoaded&&selected is {} route?
+            owner.Roster.OwnedForcedTravel(AccountId,WorldNumber,route):default;
+        internal PlayerReinforcedMotion? ZoneForcedMotion=>ZoneForcedTravel.Motion;
+        internal IReadOnlyList<FiestaPacket> InterruptForForcedMotion()
+        {
+            var packets=new List<FiestaPacket>();
+            if(normalAttackActive){normalAttackActive=false;packets.Add(ZoneNormalAttackCodec.EncodeStop(Handle));}
+            pendingScroll=null;CancelItemDrop();CloseMerchant();
+            MovementIntent=null;
+            packets.AddRange(InterruptClassicRideCast());
+            return packets;
+        }
         internal bool ZoneAttackRestricted=>IsZoneLoaded&&selected is CombatRoute route&&
             owner.Roster.OwnedAttackRestricted(AccountId,WorldNumber,route);
         internal bool ZoneRunRestricted=>IsZoneLoaded&&selected is CombatRoute route&&

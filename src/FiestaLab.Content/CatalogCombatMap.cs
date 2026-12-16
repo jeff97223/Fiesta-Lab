@@ -48,6 +48,7 @@ public sealed class CatalogCombatMap
     private readonly Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact;
     private readonly Func<int>? curseRoll;
     private readonly Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact;
+    private readonly Action<TargetIdentity,AbnormalEffectProfile,int,int,PursuitPoint>? playerForcedStateImpact;
     private readonly Func<int>? mobSkillStatusRoll;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
@@ -114,7 +115,8 @@ public sealed class CatalogCombatMap
         Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact=null,
         Func<int>? mobSkillStatusRoll=null,bool allowSupportSkills=true,bool allowFriendlyPeers=false,bool allowFieldSkills=true,
         Func<PursuitPoint,PursuitPoint,bool?>? fieldAttackLine=null,
-        CharacterMovementSpeed? playerMovementSpeed=null)
+        CharacterMovementSpeed? playerMovementSpeed=null,
+        Action<TargetIdentity,AbnormalEffectProfile,int,int,PursuitPoint>? playerForcedStateImpact=null)
     {
         AllowSupportSkills=allowSupportSkills;AllowFriendlyPeers=allowFriendlyPeers;
         this.allowFieldSkills=allowFieldSkills;this.fieldAttackLine=fieldAttackLine;
@@ -130,6 +132,7 @@ public sealed class CatalogCombatMap
         if((curseCatalog is null)!=(curseImpact is null) || (curseCatalog is null)!=(curseRoll is null))
             throw new ArgumentException("Curse impact requires catalogue, sink and RNG together");
         this.curseCatalog=curseCatalog;this.curseImpact=curseImpact;this.curseRoll=curseRoll;this.playerStateImpact=playerStateImpact;
+        this.playerForcedStateImpact=playerForcedStateImpact;
         this.mobSkillStatusRoll=mobSkillStatusRoll;
         ArgumentNullException.ThrowIfNull(playerRules);
         this.playerAttack=playerAttack ?? throw new ArgumentNullException(nameof(playerAttack));
@@ -167,7 +170,7 @@ public sealed class CatalogCombatMap
             : MobTimingProfiles.Create(weapon, allowOverlappingImpacts: impactPolicy == MobImpactPolicy.QueuedCommitted) };
         if (delay is int value) rules = rules with { RespawnDelayTenths = value };
         if (rules.RespawnDelayTenths < 0) throw new ArgumentException("Negative respawn delay");
-        var strike = CreateStrike(mob,weapon,rules);
+        var strike = CreateStrike(id,mob,weapon,rules);
         var actor = new MobActor(MapId, position, mob.Targeting, mob.Pursuit,
             rules.Steps, rules.AttackRange, rules.InitialThreat);
         if (!navigation.CanTraverse(MapId, position, position))
@@ -178,7 +181,7 @@ public sealed class CatalogCombatMap
         instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
     }
 
-    private IMobStrikeDamage CreateStrike(MobDefinition mob,MobAttackDefinition weapon,MobRuntimeRules rules)
+    private IMobStrikeDamage CreateStrike(int runtimeId,MobDefinition mob,MobAttackDefinition weapon,MobRuntimeRules rules)
     {
         if(weapon.HitType==1 && playerMagicDefense is not null)
         {
@@ -187,7 +190,15 @@ public sealed class CatalogCombatMap
                 if(curseCatalog is null || curseImpact is not {} sink || curseRoll is not {} rng)
                     throw new ArgumentException("Missing curse impact configuration");
                 if(playerStateImpact is {} genericSink&&MobMagicalStrikeProfiles.ResolvePlayerEffect(curseCatalog,weapon) is {} effect)
+                {
+                    if(effect.ForcedAction.HasValue)
+                    {
+                        if(playerForcedStateImpact is not {} forceSink)throw new ArgumentException("Missing forced player state impact sink");
+                        return new EmuZoneMagicalStrike(MobMagicalStrikeProfiles.Create(mob,weapon with {StatusRate=0}),
+                            playerMagicDefense,roll,magicRoll,(victim,now)=>forceSink(victim,effect,rng(),now,instances[runtimeId].Actor.Position));
+                    }
                     return new EmuZoneMagicalStrike(MobMagicalStrikeProfiles.Create(mob,weapon with {StatusRate=0}),playerMagicDefense,roll,magicRoll,(victim,now)=>genericSink(victim,effect,rng(),now));
+                }
                 var attack=MobMagicalStrikeProfiles.CreateWithCurse(mob,weapon,curseCatalog,out var curse);
                 return new EmuZoneMagicalStrike(attack,playerMagicDefense,roll,magicRoll,
                     (victim,now)=>sink(victim,curse,rng(),now));
@@ -358,17 +369,80 @@ public sealed class CatalogCombatMap
     // Advance combat first (including sleep clock), then process only due spawn timers.
     // Newly spawned actors become eligible for their first AI tick on the next cycle.
     private long fineMovementMilliseconds=-1;
+    private long legacyPlayerMovementMilliseconds=-1;
+    private long forcedPlayerSequence;
+    private sealed record PlayerTravel(PlayerReinforcedMotion Motion,PursuitPoint Last,int Elapsed);
+    private readonly Dictionary<TargetIdentity,PlayerTravel> forcedPlayers=new();
+    private readonly Dictionary<TargetIdentity,long> forcedPlayerRevisions=new();
+
+    internal PlayerReinforcedMotion? PlayerForcedMotion(TargetIdentity id)=>
+        forcedPlayers.TryGetValue(id,out var travel)&&Roster.Find(id) is {Alive:true,Eligible:true}?travel.Motion:null;
+    internal long PlayerForceRevision(TargetIdentity id)=>forcedPlayerRevisions.GetValueOrDefault(id);
+    internal void CancelPlayerForcedMotion(TargetIdentity id)=>forcedPlayers.Remove(id);
+    internal void ForgetPlayerForcedMotion(TargetIdentity id)
+    {forcedPlayers.Remove(id);forcedPlayerRevisions.Remove(id);}
+    internal void MarkPlayerForcedImpact(TargetIdentity id)
+    {forcedPlayers.Remove(id);forcedPlayerRevisions[id]=checked(++forcedPlayerSequence);}
+    internal bool BeginPlayerForcedMotion(TargetIdentity id,PursuitPoint source,int distance,uint keepTimeMs,bool toward,int nowTenths)
+    {
+        if(Roster.Find(id) is not {Alive:true,Eligible:true} p)return false;
+        var origin=new PursuitPoint(p.X,p.Y);
+        long now=Math.Max(fineMovementMilliseconds,(long)nowTenths*100);
+        if(ReinforcedMovement.Plan(MapId,origin,source,distance,keepTimeMs,toward,
+            NativeFieldSkillRange.PlayerBodySize,navigation,now) is not {} plan)return false;
+        forcedPlayers[id]=new(new(plan,forcedPlayerRevisions[id]),origin,0);
+        return true;
+    }
+    // Cumulative integer projection, capped admitted time and revalidated
+    // segments. Only the authoritative map owner updates the victim roster.
+    private bool AdvanceForcedPlayers(int elapsedMilliseconds,long nowMilliseconds)
+    {
+        bool ended=false;
+        foreach(var (id,travel) in forcedPlayers.ToArray())
+        {
+            var plan=travel.Motion.Plan;
+            if(Roster.Find(id) is not {Alive:true,Eligible:true} p||new PursuitPoint(p.X,p.Y)!=travel.Last)
+            {forcedPlayers.Remove(id);ended=true;continue;}
+            int admitted=(int)Math.Min(elapsedMilliseconds,Math.Max(0,nowMilliseconds-plan.StartedAtMilliseconds));
+            int nextElapsed=(int)Math.Min(plan.DurationMilliseconds,(long)travel.Elapsed+admitted);
+            var next=plan.PositionAt(plan.StartedAtMilliseconds+nextElapsed);
+            if(next!=travel.Last)
+            {
+                if(!navigation.CanTraverse(MapId,travel.Last,next))
+                {forcedPlayers.Remove(id);ended=true;continue;}
+                Roster.Move(id,next.X,next.Y);
+            }
+            if(nextElapsed>=plan.DurationMilliseconds)
+            {forcedPlayers.Remove(id);ended=true;}
+            else forcedPlayers[id]=travel with {Last=next,Elapsed=nextElapsed};
+        }
+        return ended;
+    }
+    private void RemoveDeadForcedPlayers()
+    {
+        foreach(var id in forcedPlayers.Keys.ToArray())
+            if(Roster.Find(id) is not {Alive:true,Eligible:true})forcedPlayers.Remove(id);
+    }
     internal bool AdvanceMobMovement(int elapsedMilliseconds,long nowMilliseconds)
     {
         fineMovementMilliseconds=nowMilliseconds;
-        return map.AdvanceMobMovement(elapsedMilliseconds);
+        // Both must advance; do not short-circuit the second clock.
+        return map.AdvanceMobMovement(elapsedMilliseconds)|AdvanceForcedPlayers(elapsedMilliseconds,nowMilliseconds);
     }
     public MapCombatTick Tick(int nowTenths,bool fineMobMovement=false)
     {
+        if(!fineMobMovement)
+        {
+            long now=(long)nowTenths*100;
+            int elapsed=legacyPlayerMovementMilliseconds<0?0:(int)Math.Clamp(now-legacyPlayerMovementMilliseconds,0,250);
+            legacyPlayerMovementMilliseconds=now;
+            AdvanceForcedPlayers(elapsed,now);
+        }
         // Expired modifiers no longer affect launches in this frame.
         foreach(int id in activeStates.Keys.Order().ToArray())
             if(map.Health(id).Alive)UpdateRates(id,nowTenths);
         var result = map.Tick(nowTenths,fineMobMovement);
+        RemoveDeadForcedPlayers();
         List<MobPeriodicHit>? pulses=null;
         foreach(var (id,registry) in activeStates.OrderBy(p=>p.Key).ToArray())
         {
@@ -403,7 +477,7 @@ public sealed class CatalogCombatMap
             var rules = slot.Rules;
             var actor = new MobActor(MapId, spawnPoint, slot.Definition.Targeting,
                 slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
-            var damage=CreateStrike(slot.Definition,slot.Weapon,rules);
+            var damage=CreateStrike(key.Id,slot.Definition,slot.Weapon,rules);
             map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing, impactPolicy);
             instances[key.Id] = slot with { Actor = actor };
             respawns.Remove(key);

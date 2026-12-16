@@ -13,6 +13,8 @@ public sealed record PlayerSightCandidate(CombatRoute Route,byte[] Record,
     public IReadOnlyList<ActiveAbnormalState>? States {get;init;}
     public long StateClock {get;init;}
     public PeerMovementIntent? Motion {get;init;}
+    public PlayerReinforcedMotion? ForcedMotion {get;init;}
+    public long ForcedRevision {get;init;}
 }
 
 // Per-viewer authoritative differential; not a world-wide broadcast.
@@ -85,7 +87,12 @@ public sealed class ZonePlayerSightProjection
                 packets.Add(ZoneAbnormalStateCodec.Brief(candidate.Route.Identity.Handle,curse.StateIndex,
                     ZoneAbnormalStateCodec.RemainingMilliseconds(candidate.RemainingTicks),curse.Strength));
         foreach(var candidate in added)
-            if(candidate.Motion is {} initialMotion&&initialMotion.Goal!=Point(candidate.Record))
+            if(candidate.ForcedMotion is {} forced)
+            {
+                packets.Add(ZoneMobMotionCodec.Reinforced(candidate.Route.Identity.Handle,Point(candidate.Record),forced.Plan));
+                moving.Remove(candidate.Route.Identity.Handle);
+            }
+            else if(candidate.Motion is {} initialMotion&&initialMotion.Goal!=Point(candidate.Record))
             {
                 packets.Add(ZoneMobMotionCodec.Move(candidate.Route.Identity.Handle,Point(candidate.Record),initialMotion.Goal,initialMotion.Running,initialMotion.Speed));
                 moving.Add(candidate.Route.Identity.Handle);
@@ -100,7 +107,19 @@ public sealed class ZonePlayerSightProjection
                     packets.Add(ZoneClassicRideCodec.PeerOn(handle,BinaryPrimitives.ReadUInt16LittleEndian(candidate.Record.AsSpan(80))));
                 else if(wasRiding&&!riding)packets.Add(ZoneClassicRideCodec.PeerOff(handle));
                 var from=Point(old.Record);var to=Point(candidate.Record);
-                if(candidate.Motion is {} motion&&motion.Goal!=to)
+                if(candidate.ForcedRevision!=old.ForcedRevision&&candidate.ForcedRevision>0)
+                    packets.Add(ZoneMobMotionCodec.CancelSkill(handle));
+                if(candidate.ForcedMotion is {} forced)
+                {
+                    if(old.ForcedMotion!=forced)
+                        packets.Add(ZoneMobMotionCodec.Reinforced(handle,to,forced.Plan));
+                    moving.Remove(handle);
+                }
+                else if(old.ForcedMotion.HasValue||candidate.ForcedRevision!=old.ForcedRevision&&candidate.ForcedRevision>0)
+                {
+                    packets.Add(ZoneMobMotionCodec.Stop(handle,to));moving.Remove(handle);
+                }
+                else if(candidate.Motion is {} motion&&motion.Goal!=to)
                 {
                     if(old.Motion!=motion||!moving.Contains(handle))
                         packets.Add(ZoneMobMotionCodec.Move(handle,to,motion.Goal,motion.Running,motion.Speed));

@@ -198,6 +198,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                     (combatWorld ?? throw new InvalidOperationException("Missing authoritative combat world"))
                         .ApplyMobTbCurse(victim,profile,roll,now):null,
                 playerStateImpact:enableCurse?(victim,effect,roll,now)=>combatWorld!.ApplyMobState(victim,effect,roll,now):null,
+                playerForcedStateImpact:enableCurse?(victim,effect,roll,now,origin)=>combatWorld!.ApplyMobState(victim,effect,roll,now,origin):null,
                 curseRoll:enableCurse?()=>Draw(curseRandom,1000):null,
                 mobSkillStatusRoll:data.Mobs.ResistanceProfiles is not null && data.AbnormalStates is not null
                     ?()=>Draw(skillStatusRandom,1000):null,

@@ -729,6 +729,10 @@ public sealed class AccountCharacterRoster
     public bool OwnedRunRestricted(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.RunRestricted(route);
 
+    public (long Revision,PlayerReinforcedMotion? Motion) OwnedForcedTravel(long accountId,byte worldNumber,CombatRoute route)=>
+        entries.Any(c=>c.AccountId==accountId&&c.WorldNumber==worldNumber&&c.CharacterId==route.CharacterId)
+            ?world.PlayerForcedTravel(route):default;
+
     public bool OwnedMovementRestricted(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.MovementRestricted(route);
 

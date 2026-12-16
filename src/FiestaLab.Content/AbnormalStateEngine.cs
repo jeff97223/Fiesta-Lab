@@ -60,10 +60,9 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
         // its separate hit/release lifecycle needs its own implementation.
         bool stun=(p.SubState.Type is 21 or 96)&&p.State.SubDispelIndex!=9&&actions.Length==2&&
             actions.Any(a=>a.Index==19&&a.Argument==0)&&actions.Any(a=>a.Index==25&&a.Argument==0);
-        // ReinforcedMove actor families. Only mob-target execution has the
-        // live source/field center pipeline at present. Do not admit saved
-        // player states whose actual displacement cannot yet be applied.
-        bool reinforced=!playerTarget&&(p.SubState.Type is 67 or 68)&&
+        // ReinforcedMove requires an actual trusted source at application.
+        // Transient travel is deliberately excluded from snapshot restoration.
+        bool reinforced=(p.SubState.Type is 67 or 68)&&
             actions.Length==1&&actions[0].Index is 49 or 79 or 109;
         foreach(var a in actions)
         {
@@ -224,14 +223,14 @@ public sealed class AbnormalStateEngine
         return active.Values.Where(e=>now<e.State.ExpiresAt).OrderBy(e=>e.State.StateIndex).Where(e=>
         {
             var policy=policies.Find(e.State.Profile.Definition.SaveType)??throw new InvalidDataException("Unknown abnormal save policy");
-            return policy.Keeps(reason)&&(alive||policy.Death);
+            return !e.State.Profile.ForcedAction.HasValue&&policy.Keeps(reason)&&(alive||policy.Death);
         }).Select(e=>new SavedAbnormalState(e.State.Profile.StateId,e.State.Strength,now-e.State.StartedAt,
             e.State.ExpiresAt-now,Math.Max(0,e.NextAction-now))).ToArray();
     }
     public void Retain(long now,AbnormalStateSavePolicies policies,AbnormalStateSaveReason reason)
     {
         foreach(var (index,e) in active.ToArray())
-            if(now>=e.State.ExpiresAt||!(policies.Find(e.State.Profile.Definition.SaveType)??throw new InvalidDataException("Unknown abnormal save policy")).Keeps(reason))active.Remove(index);
+            if(now>=e.State.ExpiresAt||e.State.Profile.ForcedAction.HasValue||!(policies.Find(e.State.Profile.Definition.SaveType)??throw new InvalidDataException("Unknown abnormal save policy")).Keeps(reason))active.Remove(index);
     }
     public static AbnormalStateEngine Restore(IEnumerable<SavedAbnormalState> records,long now,AbnormalStateCatalog catalog,AbnormalStateSavePolicies policies,bool alive)
     {
@@ -242,7 +241,7 @@ public sealed class AbnormalStateEngine
             var profile=AbnormalEffectProfile.Resolve(catalog,def.Name,saved.Strength,0,true)??FlatTbCurseProfile.ResolveSaved(catalog,saved.StateId,saved.Strength)?.Effect;
             if(profile is null)throw new InvalidDataException("Unsupported persisted abnormal action");
             var policy=policies.Find(def.SaveType)??throw new InvalidDataException("Unknown abnormal save policy");
-            if(!policy.Logoff||(!alive&&!policy.Death))continue;
+            if(profile.ForcedAction.HasValue||!policy.Logoff||(!alive&&!policy.Death))continue;
             engine.RestoreState(profile,default,now,saved.ElapsedTicks,saved.RemainingTicks);
             var entry=engine.active[profile.StateIndex];
             engine.active[profile.StateIndex]=entry with {NextAction=checked(now+saved.NextPulseTicks)};

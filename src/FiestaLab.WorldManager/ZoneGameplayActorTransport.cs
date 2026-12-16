@@ -211,7 +211,10 @@ public static partial class ZoneGameplayTransport
             try
             {
                 if(!token.IsCancellationRequested&&session.CurrentMapId==id&&session.IsZoneLoaded)
+                {
                     Queue(session.SyncMobSight(sightRadius));
+                    Queue(session.SyncPlayerSight(sightRadius));
+                }
             }
             catch(Exception e) when(e is not OutOfMemoryException)
             {packetDiagnostic?.Invoke("MapGameplay: mob motion projection failure="+e.GetType().Name);lifetime.Cancel();}
@@ -222,7 +225,7 @@ public static partial class ZoneGameplayTransport
             {
                 if(token.IsCancellationRequested||session.CurrentMapId!=frame.MapId||!session.IsZoneLoaded)return;
                 if(collector is not null)ConnectionDiagnostics.SetMap(zone,frame.MapId,actors.DiagnosticEpoch(frame.MapId),now);
-                var replies=new List<FiestaPacket>();
+                var replies=movement.SyncForcedMotion().ToList();
                 var incoming=session.SyncMobSight(sightRadius,frame);
                 replies.AddRange(incoming);
                 // Map-frame periodic deaths are already projected independently

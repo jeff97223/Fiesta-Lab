@@ -45,6 +45,8 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public IReadOnlyDictionary<ushort,ushort>? Empowerments {get;init;}
     public long? Money { get; init; }
     public ushort? RideHandle {get;init;}
+    public PlayerReinforcedMotion? ForcedMotion {get;init;}
+    public long ForcedRevision {get;init;}
 }
 
 // Single trusted owner. Factory constructs fresh, optionally populated maps on demand.
@@ -303,27 +305,59 @@ public sealed partial class CatalogCombatWorld
         return hits.AsReadOnly();
     }
     // Trusted producer, never an arbitrary client state request.
-    public bool TryApplyPlayerState(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)
+    public bool TryApplyPlayerState(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false,PursuitPoint? fieldCenter=null)
+        =>ApplyPlayerStateCore(route,profile,caster,roll,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration,fieldCenter,null);
+
+    private bool ApplyPlayerStateCore(CombatRoute route,AbnormalEffectProfile profile,TargetIdentity caster,int roll,
+        uint extraKeepTimeMs,long? durationOverrideTenths,bool nativeDefaultDuration,PursuitPoint? fieldCenter,PursuitPoint? mobSource)
     {
-        if(!Current(route)||loaded[route.MapId].Roster.Hp(route.Identity)<=0||curseCatalog is null)return false;
+        if(!Current(route)||!OwnsCurrentScope(route)||loaded[route.MapId].Roster.Hp(route.Identity)<=0||curseCatalog is null)return false;
         var expected=AbnormalEffectProfile.Resolve(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille,true)??FlatTbCurseProfile.ResolveResistibleEffect(curseCatalog,profile.Definition.Name,profile.Strength,profile.TriggerPermille)?.Effect;
         if(expected is null||expected.StateId!=profile.StateId||RequireCursePolicies().Find(expected.Definition.SaveType) is null||!expected.ShouldProc(roll))return false;
         if(AbnormalParameterLayers.FromActions(expected.SubState.Actions).ChangesResourceMaximums&&
             resourceClassStats?.Invoke(route.CharacterId,levels.GetValueOrDefault(route.CharacterId,(byte)1)) is null)return false;
+        var map=loaded[route.MapId];
+        PursuitPoint? source=null;
+        if(expected.ForcedAction is {} action)
+        {
+            // 109 requires a validated field center and a real caster.
+            // Ordinary monster swings supply their own authoritative origin.
+            if(mobSource is {} origin)source=origin;
+            else if(map.Roster.Find(caster) is {Alive:true,Eligible:true} actor)
+                source=new PursuitPoint(actor.X,actor.Y);
+            else return false;
+            if(action.Index==109)
+            {
+                if(mobSource.HasValue||fieldCenter is not {} spot)return false;
+                source=spot;
+            }
+            if(source is not {X:>=0 and <=1_000_000,Y:>=0 and <=1_000_000})return false;
+        }
         var engine=playerStates.GetValueOrDefault(route.CharacterId)??new AbnormalStateEngine();
         if(!engine.TryApply(expected,caster,NowTenths,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration))return false;
         playerStates[route.CharacterId]=engine;
-        // A stun cuts preparation, never a hit already launched.
-        if(engine.AttackRestrictedAt(NowTenths))CancelMagic(route);
+        // Native reinforced pre-attach cuts preparation, even Type 68.
+        // Do not cancel a committed projectile.
+        if(expected.ForcedAction.HasValue||engine.AttackRestrictedAt(NowTenths))CancelMagic(route);
+        if(expected.ForcedAction.HasValue&&source is {} center)
+        {
+            map.MarkPlayerForcedImpact(route.Identity);
+            prompts.Remove(route.CharacterId);
+            var active=engine.At(NowTenths).Single(s=>s.StateIndex==expected.StateIndex);
+            if(!engine.EntangleRestrictedAt(NowTenths)&&active.Profile.ForcedAction is {} actual)
+                map.BeginPlayerForcedMotion(route.Identity,center,(int)actual.Argument,active.Profile.KeepTimeMs,
+                    actual.Index is 79 or 109,NowTenths);
+        }
+        else if(engine.EntangleRestrictedAt(NowTenths))map.CancelPlayerForcedMotion(route.Identity);
         RefreshResourceBonus(route);
         return true;
     }
-    public void ApplyMobState(TargetIdentity identity,AbnormalEffectProfile profile,int roll,int nowTenths)
+    public void ApplyMobState(TargetIdentity identity,AbnormalEffectProfile profile,int roll,int nowTenths,PursuitPoint? origin=null)
     {
         if(!ticking||nowTenths!=NowTenths)throw new InvalidOperationException("State impact must belong to current world tick");
-        foreach(var route in routes.Values)if(route.Identity==identity)
+        foreach(var route in routes.Values)if(route.Identity==identity&&OwnsCurrentScope(route))
         {
-            _=TryApplyPlayerState(route,profile,default,roll,nativeDefaultDuration:true);return;
+            _=ApplyPlayerStateCore(route,profile,default,roll,0,null,true,null,origin);return;
         }
     }
 
@@ -489,6 +523,8 @@ public sealed partial class CatalogCombatWorld
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
             Empowerments=empowerments.TryGetValue(route.CharacterId,out var emp)?new Dictionary<ushort,ushort>(emp):null,
             RideHandle=MountedRide(route)?.Handle,
+            ForcedMotion=loaded[route.MapId].PlayerForcedMotion(route.Identity),
+            ForcedRevision=loaded[route.MapId].PlayerForceRevision(route.Identity),
             Money=money.TryGetValue(route.CharacterId,out long balance)?balance:null
         };
     }
@@ -775,6 +811,7 @@ public sealed partial class CatalogCombatWorld
         var result = loaded[route.MapId].RelocateLaboratory(route.Identity, arrival);
         if (result == Outcome.Ok)
         {
+            loaded[route.MapId].CancelPlayerForcedMotion(route.Identity);
             pendingMagic.Remove(route.CharacterId);
             prompts.Remove(route.CharacterId);
         }
@@ -1114,6 +1151,7 @@ public sealed partial class CatalogCombatWorld
         }
         if (!exists) loaded.Add(destinationId, destination);
         pendingMagic.Remove(route.CharacterId);
+        source.ForgetPlayerForcedMotion(route.Identity);
         routes[route.CharacterId] = new(route.CharacterId, destinationId, identity);
         LinkClassicRide(route.CharacterId,destinationId);
         RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Link);
@@ -1148,6 +1186,7 @@ public sealed partial class CatalogCombatWorld
         }
         if(result!=Outcome.Ok) return result;
         pendingMagic.Remove(route.CharacterId);
+        source.ForgetPlayerForcedMotion(route.Identity);
         routes[route.CharacterId]=new(route.CharacterId,destinationId,next);
         ClearClassicRide(route.CharacterId);
         RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Death);
@@ -1162,6 +1201,7 @@ public sealed partial class CatalogCombatWorld
         if (!Current(route)) return false;
         if (!loaded[route.MapId].Roster.Remove(route.Identity))
             throw new InvalidOperationException("Route invariant broken");
+        loaded[route.MapId].ForgetPlayerForcedMotion(route.Identity);
         routes.Remove(route.CharacterId);
         classicRides.Remove(route.CharacterId);
         skillSwingDeadlines.Remove(route.CharacterId);
@@ -1190,8 +1230,12 @@ public sealed partial class CatalogCombatWorld
 
     public bool SupportsTimedMovement(CombatRoute route)=>Current(route)&&loaded[route.MapId].BaseMovementSpeed.HasValue;
 
+    public (long Revision,PlayerReinforcedMotion? Motion) PlayerForcedTravel(CombatRoute route)=>
+        Current(route)?(loaded[route.MapId].PlayerForceRevision(route.Identity),loaded[route.MapId].PlayerForcedMotion(route.Identity)):default;
+
     public bool MovementRestricted(CombatRoute route)=>Current(route)&&
-        playerStates.TryGetValue(route.CharacterId,out var states)&&states.MovementRestrictedAt(NowTenths);
+        (loaded[route.MapId].PlayerForcedMotion(route.Identity).HasValue||
+         playerStates.TryGetValue(route.CharacterId,out var states)&&states.MovementRestrictedAt(NowTenths));
 
     public bool AttackRestricted(CombatRoute route)=>Current(route)&&
         (classicRides.ContainsKey(route.CharacterId)||playerStates.TryGetValue(route.CharacterId,out var states)&&states.AttackRestrictedAt(NowTenths));
@@ -1265,6 +1309,7 @@ public sealed partial class CatalogCombatWorld
     {
         var character = Capture(route);
         if (character.State.Hp == 0 || !character.State.Eligible) return Outcome.Missing;
+        if(character.ForcedMotion.HasValue)return Outcome.Blocked;
         long dx = (long)character.Position.X - portal.Source.X;
         long dy = (long)character.Position.Y - portal.Source.Y;
         if (dx * dx + dy * dy > (long)portal.Radius * portal.Radius) return Outcome.OutOfRange;

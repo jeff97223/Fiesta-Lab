@@ -2207,8 +2207,120 @@ try
         !rideStore.Load(rideCharacter)!.Inventory!.Cells.Any(c=>c.ItemId==groundRideItem.Id),
         "mount expiring on ground disappears from sight and cannot be revived by pickup");
     Check(groundRideSession.Close()==Outcome.Ok,"ground riding scenario closes cleanly");
+    // Original ActionIndex 49/79/109 applied through the trusted world
+    // producer. Real owned sessions exercise self and observer projections.
+    var playerPush=AbnormalEffectProfile.Resolve(states,"StaKnockBack",1,1000,true)!;
+    var playerPull=AbnormalEffectProfile.Resolve(states,"StaFatalKnockBack",1,1000,true)!;
+    var playerFieldPull=AbnormalEffectProfile.Resolve(states,"StaAwayBackSpot",1,1000,true)!;
+    var playerForceNav=new SwitchableForcedNavigation();
+    var playerForceWorld=new CatalogCombatWorld(mapId=>new CatalogCombatMap(mapId,64,rt.Data.Mobs,rt.Data.Weapons,
+        playerForceNav,(_,_,_)=>true,_=>new PlayerAttackRules(50,5,1000),
+        _=>new PhysicalAttackProfile(60,3000,4000,4000),_=>throw new Exception("Unexpected forced fixture damage"),
+        (mob,weapon)=>new MobRuntimeRules(mob.Strength??0,weapon.Range,new(3,10,5),new(2,5),1),
+        0,playerMovementSpeed:CharacterMovementSpeed.Normal));
+    playerForceWorld.ConfigureTbCurses(states,savePolicies);playerForceWorld.Register(901);playerForceWorld.Register(902);
+    var playerForceFolder=Path.Combine(temporary.FullName,"player-force");
+    var playerForceStore=new JsonCombatCharacterStore(playerForceFolder);
+    var playerForceRoster=new AccountCharacterRoster(playerForceFolder,playerForceWorld,playerForceStore,rt.Data.Experience,
+        classStats:rt.Data.ClassStats,combatSkills:rt.Data.CombatSkills,parameterItems:rideItemCatalog,freeStatCatalog:rt.Data.FreeStats);
+    const long forceVictimAccount=9851,forceCasterAccount=9852;
+    if(playerForceRoster.Create(forceVictimAccount,1,0,1,"ForceVictim",901,new(100,100),start.Hp,look,kit,0)!=Outcome.Ok||
+        playerForceRoster.Create(forceCasterAccount,1,0,2,"ForceCaster",901,new(20,100),start.Hp,look,kit,0)!=Outcome.Ok)
+        throw new InvalidDataException("Forced movement fixture creation failed");
+    var forceTickets=new WorldTransferStore();
+    var forceManager=new WorldSessions(forceTickets,playerForceRoster,1);
+    var forceVictim=forceManager.Open(forceTickets.Issue(new WorldTransferIdentity(forceVictimAccount,"forcevictim",1)),"forcevictim")!;
+    var forceCaster=forceManager.Open(forceTickets.Issue(new WorldTransferIdentity(forceCasterAccount,"forcecaster",1)),"forcecaster")!;
+    if(forceVictim.Select(0,out var forcedVictimRouteValue)!=Outcome.Ok||forcedVictimRouteValue is null||
+        forceCaster.Select(0,out var forcedCasterRouteValue)!=Outcome.Ok||forcedCasterRouteValue is null)
+        throw new InvalidDataException("Forced movement admission failed");
+    var forcedVictimRoute=forcedVictimRouteValue.Value;var forcedCasterRoute=forcedCasterRouteValue.Value;
+    _=forceVictim.PrepareZoneLoadAck();_=forceCaster.PrepareZoneLoadAck();
+    if(!forceVictim.MarkZoneLoadSent(forcedVictimRoute)||!forceVictim.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>()))||
+        !forceCaster.MarkZoneLoadSent(forcedCasterRoute)||!forceCaster.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Forced movement fixture map load failed");
+    var playerForceTransport=new ZoneMovementTransport(forceVictim);
+    playerForceWorld.InMap(901,()=>
+    {
+        playerForceWorld.AdvanceMobMovement(901,0);playerForceWorld.TickMap(901,0,true);
+        _=forceCaster.SyncPlayerSight(1000);
+        Check(!playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerPush,default,0)&&
+            !playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerFieldPull,forcedCasterRoute.Identity,0)&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedRevision==0,
+            "forced player states require real caster or validated field center");
+        Check(playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerPush,forcedCasterRoute.Identity,0)&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is {Plan.Backward:true}&&
+            playerForceWorld.Capture(forcedVictimRoute).Position==new PursuitPoint(100,100)&&
+            playerForceWorld.MovementRestricted(forcedVictimRoute)&&playerForceWorld.AttackRestricted(forcedVictimRoute),
+            "native player knockback reserves movement and cancels ordinary motion before first pulse");
+        var firstForce=playerForceWorld.Capture(forcedVictimRoute).ForcedMotion!.Value;
+        var ownerForcePackets=playerForceTransport.AdvanceTo(0);
+        var peerForcePackets=forceCaster.SyncPlayerSight(1000);
+        Check(ownerForcePackets.Count(p=>p.Opcode==0x2069)==1&&ownerForcePackets.Any(p=>p.Opcode==0x2456)&&
+            peerForcePackets.Count(p=>p.Opcode==0x2069)==1&&peerForcePackets.Any(p=>p.Opcode==0x2456)&&
+            !peerForcePackets.Any(p=>p.Opcode is 0x2018 or 0x201A),
+            "owner and visible peer receive native reinforced motion and cancellation exactly once");
+        playerForceWorld.AdvanceMobMovement(901,25);
+        var forcedAt25=playerForceWorld.Capture(forcedVictimRoute).Position;
+        Check(forcedAt25==firstForce.Plan.PositionAt(firstForce.Plan.StartedAtMilliseconds+25)&&
+            !playerForceTransport.AdvanceTo(25).Any(p=>p.Opcode==0x2069)&&
+            !forceCaster.SyncPlayerSight(1000).Any(p=>p.Opcode is 0x2069 or 0x2018 or 0x201A)&&
+            !playerForceWorld.AdvanceMobMovement(901,25)&&playerForceWorld.Capture(forcedVictimRoute).Position==forcedAt25,
+            "25 ms forced motion is cumulative, duplicate clock and ordinary packet projection do not double advance");
+        var forcedStopBody=new byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(forcedStopBody,(uint)forcedAt25.X);
+        BinaryPrimitives.WriteUInt32LittleEndian(forcedStopBody.AsSpan(4),(uint)forcedAt25.Y);
+        Check(playerForceTransport.TryHandle(new FiestaPacket(0x2012,forcedStopBody),out var ignoredForcedStop)&&ignoredForcedStop.Count==0&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedMotion==firstForce&&
+            playerForceWorld.MoveElapsed(forcedVictimRoute,new(1,1),25,true)==Outcome.Blocked,
+            "client stop and normal movement cannot cancel server-owned displacement");
+        Check(playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerPush,forcedCasterRoute.Identity,0)&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is {} secondForce&&secondForce.Revision!=firstForce.Revision&&
+            secondForce.Plan.Origin==forcedAt25&&playerForceTransport.AdvanceTo(25).Any(p=>p.Opcode==0x2069)&&
+            forceCaster.SyncPlayerSight(1000).Any(p=>p.Opcode==0x2069),
+            "replacement force begins at current authoritative point and announces a distinct revision");
+        playerForceNav.Block=true;
+        playerForceWorld.AdvanceMobMovement(901,50);
+        Check(playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is null&&
+            playerForceWorld.Capture(forcedVictimRoute).Position==forcedAt25&&
+            playerForceTransport.AdvanceTo(50).Any(p=>p.Opcode==0x2013)&&forceCaster.SyncPlayerSight(1000).Any(p=>p.Opcode==0x2013),
+            "dynamic obstruction aborts force without penetrating obstacle and stops both projections");
+        playerForceNav.Block=false;
+        playerForceWorld.AdvanceMobMovement(901,2000);playerForceWorld.TickMap(901,20,true);
+        Check(playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerPull,forcedCasterRoute.Identity,0)&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is {} pullPlan&&!pullPlan.Plan.Backward&&
+            pullPlan.Plan.Destination.X<forcedAt25.X&&pullPlan.Plan.Destination.X>=20,
+            "native attraction moves toward caster and keeps target body clearance");
+        var pull=playerForceWorld.Capture(forcedVictimRoute).ForcedMotion!.Value;
+        playerForceTransport.AdvanceTo(2000);_=forceCaster.SyncPlayerSight(1000);
+        long pullClock=2000;
+        while(pullClock<pull.Plan.EndMilliseconds)
+        {
+            pullClock=Math.Min(pullClock+25,pull.Plan.EndMilliseconds);
+            playerForceWorld.AdvanceMobMovement(901,pullClock);
+        }
+        Check(playerForceWorld.Capture(forcedVictimRoute).Position==pull.Plan.Destination&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is null,
+            "native attraction reaches exact endpoint and does not continue past it");
+        long nextForceTick=Math.Max(200,(pullClock+2000)/100);
+        playerForceWorld.AdvanceMobMovement(901,nextForceTick*100);playerForceWorld.TickMap(901,(int)nextForceTick,true);
+        Check(playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerFieldPull,forcedCasterRoute.Identity,0,fieldCenter:new(300,100))&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is {} fieldForce&&fieldForce.Plan.Destination.X>pull.Plan.Destination.X,
+            "action 109 uses explicit validated field center instead of caster coordinates");
+        Check(playerForceWorld.TryApplyPlayerState(forcedVictimRoute,nativeRoot,default,0,durationOverrideTenths:5)&&
+            playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is null&&playerForceWorld.MovementRestricted(forcedVictimRoute),
+            "native entangle interrupts forced trajectory independently of nominal speed");
+        playerForceWorld.AdvanceMobMovement(901,(nextForceTick+20)*100);playerForceWorld.TickMap(901,(int)nextForceTick+20,true);
+        if(!playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerPush,forcedCasterRoute.Identity,0))
+            throw new InvalidDataException("Forced logout fixture application failed");
+        Check(forceVictim.Close()==Outcome.Ok&&
+            playerForceStore.Load(1)!.AbnormalStates?.All(s=>s.StateId!=playerPush.StateId&&s.StateId!=playerPull.StateId&&s.StateId!=playerFieldPull.StateId)!=false&&
+            playerForceWorld.RouteOf(1) is null&&forceCaster.Close()==Outcome.Ok,
+            "logout removes incarnation-owned travel and never persists a source-less reinforced state");
+        return true;
+    });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 425) throw new InvalidOperationException("Unexpected check count");
+    if (count != 437) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -3921,4 +4033,10 @@ sealed class RoutedFixtureZone(IReadOnlyDictionary<IPEndPoint,ZoneAdmissionConte
 sealed class MagicCheckNavigation:IMobNavigation
 {
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;
+}
+
+sealed class SwitchableForcedNavigation:IMobNavigation
+{
+    public bool Block {get;set;}
+    public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>!Block||from==to;
 }
