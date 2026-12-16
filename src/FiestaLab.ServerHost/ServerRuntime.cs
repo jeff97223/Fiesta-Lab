@@ -58,6 +58,8 @@ public sealed class ServerRuntime
         if (autosaveIntervalTenths <= 0) throw new ArgumentOutOfRangeException(nameof(autosaveIntervalTenths));
         if(data.AbnormalStates is {} states && data.AbnormalStatePolicies is {} policies)
             world.ConfigureTbCurses(states,policies);
+        world.ConfigureClassicRiding(data.MountMovement,data.InventoryItems,data.CombatSkills?.RideUseTiming,
+            id=>data.Fields.Ordinary.Any(f=>f.RuntimeId==id&&f.CanRide!=0));
         var store = new JsonCombatCharacterStore(persistenceDirectory);
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
             store, data.Experience, classStats: data.ClassStats, combatSkills: data.CombatSkills,

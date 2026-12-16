@@ -1806,8 +1806,111 @@ try
         rewardCandidates[candidate.DefinitionId][0],genericSkills.Find(4120)!.Effects.Single()));
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
+    // Owned, isolated server/session integration with original mount data,
+    // a deterministic calendar, and real persistent inventory. No native client.
+    var rideUse=rt.Data.CombatSkills?.RideUseTiming??throw new InvalidDataException("Missing native UseRide timing");
+    var rideCalendar=new DateTimeOffset(2026,12,15,12,0,0,TimeSpan.Zero);
+    var rideWorld=new CatalogCombatWorld(CurseTestMap);
+    rideWorld.ConfigureClassicRiding(mountMovement,rt.Data.InventoryItems,rideUse,m=>m==901,()=>rideCalendar);
+    rideWorld.Register(901);rideWorld.Register(902);
+    var rideFolder=Path.Combine(temporary.FullName,"classic-ride");
+    var rideStore=new JsonCombatCharacterStore(rideFolder);
+    var rideRoster=new AccountCharacterRoster(rideFolder,rideWorld,rideStore,rt.Data.Experience,
+        classStats:rt.Data.ClassStats,combatSkills:rt.Data.CombatSkills,parameterItems:rt.Data.InventoryItems,
+        freeStatCatalog:rt.Data.FreeStats);
+    const long rideAccount=9841;
+    const int rideCharacter=1;
+    var rideItemCatalog=rt.Data.InventoryItems!;
+    byte rideLevel=checked((byte)Math.Max(1,classicItem.RequiredLevel));
+    var rideStats=rt.Data.ClassStats!.Find(1,rideLevel)??throw new InvalidDataException("No original fighter mount level");
+    if(rideRoster.Create(rideAccount,1,0,rideCharacter,"RideTester",901,new(20,20),start.Hp,look,kit,0)!=Outcome.Ok)
+        throw new InvalidDataException("Riding fixture creation failed");
+    var rideSave=rideStore.Load(rideCharacter)!;
+    rideStore.Save(rideSave with {Level=rideLevel,Experience=rt.Data.Experience!.At(rideLevel).PreviousExperience,
+        Hp=rideStats.MaxHp,MaxHp=rideStats.MaxHp,Spirit=new CharacterSpirit(rideStats.MaxSp,rideStats.MaxSp),
+        LearnedSkills=(rideSave.LearnedSkills??kit.SkillIds).Append(rideUse.Id).Distinct().ToArray()});
+    var rideTickets=new WorldTransferStore();
+    var rideManager=new WorldSessions(rideTickets,rideRoster,1);
+    var rideSession=rideManager.Open(rideTickets.Issue(new WorldTransferIdentity(rideAccount,"ridefixture",1)),"ridefixture")!;
+    if(rideSession.Select(0,out var rr)!=Outcome.Ok||rr is null)throw new InvalidDataException("Riding admission failed");
+    var rideRoute=rr.Value;
+    _=rideSession.PrepareZoneLoadAck();
+    if(!rideSession.MarkZoneLoadSent(rideRoute)||!rideSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Riding map load failed");
+    var rideFood=rideItemCatalog.FindByIndex(classicColl.FeedIndex)!;
+    if(rideRoster.GrantLaboratoryItem(rideAccount,1,rideRoute,classicItem.Id,1,rideItemCatalog,48)!=Outcome.Ok||
+        rideRoster.GrantLaboratoryItem(rideAccount,1,rideRoute,rideFood.Id,1,rideItemCatalog,48)!=Outcome.Ok)
+        throw new InvalidDataException("Riding owned inventory grant failed");
+    var rideCell=rideRoster.CaptureOwnedInventory(rideAccount,1,rideRoute)!.Cells.Single(c=>c.ItemId==classicItem.Id);
+    var foodCell=rideRoster.CaptureOwnedInventory(rideAccount,1,rideRoute)!.Cells.Single(c=>c.ItemId==rideFood.Id);
+    var rideSettings=new ZoneInventorySettings(rt.Settings.Attributes,rideItemCatalog);
+    var rideRequest=new FiestaPacket(0x3015,new[]{checked((byte)rideCell.Slot),(byte)9});
+    rideWorld.Tick(0);
+    Check(rideSession.TryHandleSkillScrollUse(rideRequest,rideSettings,0,out var castRide)&&
+        castRide.Any(p=>p.Opcode==0x2047&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==mountMovement.Timing(0).Cast(classicColl.CastMs))&&
+        rideWorld.MovementSpeed(rideRoute)==CharacterMovementSpeed.Normal&&
+        rideRoster.MoveOwnedBagStack(rideAccount,1,rideRoute,rideCell.Slot,47)==Outcome.Blocked,
+        "owned classic ride reserves native cast, locks bag and grants no premature speed");
+    Check(rideSession.TryHandleItemUseAbort(new FiestaPacket(0x3019,Array.Empty<byte>()),out var abortRide)&&
+        abortRide.Any(p=>p.Opcode==0x2048)&&!rideRoster.OwnedRideCasting(rideAccount,1,rideRoute)&&
+        rideRoster.OwnedRide(rideAccount,1,rideRoute) is null,
+        "classic cast cancellation releases reservation without mounting");
+    if(!rideSession.TryHandleSkillScrollUse(rideRequest,rideSettings,0,out var recastRide)||!recastRide.Any(p=>p.Opcode==0x2047))
+        throw new InvalidDataException("Riding recast failed");
+    int rideNow=mountMovement.Timing(0).Cast(classicColl.CastMs)/100;
+    if(rideNow>0)rideWorld.Tick(rideNow);
+    var mountedRidePackets=rideSession.TickSkillScroll(rideSettings,rideNow);
+    var activeRide=rideRoster.OwnedRide(rideAccount,1,rideRoute)??throw new InvalidDataException("Native ride did not mount");
+    var rideExpectedSpeed=mountMovement.RidingSpeed(classicItem.IndexName,0,CharacterMovementSpeed.Normal)!.Value;
+    if(activeRide.Attributes.Hunger==0)rideExpectedSpeed=rideExpectedSpeed with {Run=0};
+    Check(mountedRidePackets.Any(p=>p.Opcode==0x203F)&&mountedRidePackets.Any(p=>p.Opcode==0x2048)&&
+        mountedRidePackets.Any(p=>p.Opcode==0x2046)&&rideWorld.MovementSpeed(rideRoute)==rideExpectedSpeed&&
+        rideWorld.AttackRestricted(rideRoute)&&activeRide.Attributes.DuringRide&&activeRide.Attributes.DeleteTime!=0,
+        "completed native mount changes authoritative movement, combat and owner packets");
+    Check(rideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==classicItem.Id).Riding==activeRide.Attributes,
+        "mounted item and original lifetime committed durably");
+    var rideBrief=ZonePlayerSightCodec.EncodeRecord(rideRoster.List(rideAccount,1).Single(),rideWorld.Capture(rideRoute),
+        rideRoster.CaptureOwnedInventory(rideAccount,1,rideRoute)!,1,0,rideItemCatalog);
+    Check(rideBrief[31]==6&&BinaryPrimitives.ReadUInt16LittleEndian(rideBrief.AsSpan(80))==activeRide.Handle&&
+        ZoneClassicRideCodec.PeerOn(rideRoute.Identity.Handle,activeRide.Handle).Payload.Length==4,
+        "original mode-six player brief carries the riding definition handle");
+    int hungerBefore=activeRide.Attributes.Hunger;
+    if(classicColl.HungerCost>0)
+    {
+        rideNow+=Math.Max(1,classicColl.HungerTickMs/100);rideWorld.Tick(rideNow);
+        _=rideSession.TickSkillScroll(rideSettings,rideNow);
+    }
+    ushort expectedHunger=(ushort)Math.Max(0,hungerBefore-classicColl.HungerCost);
+    Check(rideRoster.OwnedRide(rideAccount,1,rideRoute)!.Attributes.Hunger==expectedHunger,
+        "native hunger deadline reduces and clamps the actual mounted item");
+    Check(rideSession.TryHandleRideFeed(new FiestaPacket(0x2044,new[]{checked((byte)rideCell.Slot)}),rideSettings,out var badFeed)&&
+        badFeed.Any(p=>p.Opcode==0x2045)&&
+        rideSession.TryHandleRideFeed(new FiestaPacket(0x2044,new[]{checked((byte)foodCell.Slot)}),rideSettings,out var feedRide)&&
+        feedRide.Any(p=>p.Opcode==0x2046)&&
+        !rideRoster.CaptureOwnedInventory(rideAccount,1,rideRoute)!.Cells.Any(c=>c.ItemId==rideFood.Id)&&
+        rideRoster.OwnedRide(rideAccount,1,rideRoute)!.Attributes.Hunger==Math.Min(classicColl.MaxHunger,expectedHunger+classicColl.FeedGauge),
+        "only original feed consumes one owned food and raises the durable gauge");
+    var beforeLogout=rideRoster.OwnedRide(rideAccount,1,rideRoute)!.Attributes;
+    if(rideSession.Close()!=Outcome.Ok)throw new InvalidDataException("Riding close failed");
+    var rideReload=rideManager.Open(rideTickets.Issue(new WorldTransferIdentity(rideAccount,"ridefixture",1)),"ridefixture")!;
+    if(rideReload.Select(0,out var rideReloadRoute)!=Outcome.Ok||rideReloadRoute is null)
+        throw new InvalidDataException("Riding reload failed");
+    rideRoute=rideReloadRoute.Value;
+    _=rideReload.PrepareZoneLoadAck();
+    Check(rideReload.MarkZoneLoadSent(rideRoute)&&rideReload.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>()))&&
+        rideRoster.OwnedRide(rideAccount,1,rideRoute)?.Attributes==beforeLogout&&
+        rideReload.SyncClassicRide().Any(p=>p.Opcode==0x203F),
+        "mounted state, hunger and lifetime survive reconnect and initial projection");
+    Check(rideReload.TryHandleSkillScrollUse(rideRequest,rideSettings,rideNow,out var rideOff)&&
+        rideOff.Any(p=>p.Opcode==0x2042)&&rideRoster.OwnedRide(rideAccount,1,rideRoute) is null&&
+        rideWorld.MovementSpeed(rideRoute)==CharacterMovementSpeed.Normal&&
+        !rideWorld.AttackRestricted(rideRoute)&&
+        rideRoster.CaptureOwnedInventory(rideAccount,1,rideRoute)!.Cells.Single(c=>c.ItemId==classicItem.Id).Riding?.DuringRide==false,
+        "classic dismount restores ordinary mode, speed, combat and inventory access");
+    Check(rideRoster.MoveOwnedBagStack(rideAccount,1,rideRoute,rideCell.Slot,47)==Outcome.Ok&&rideReload.Close()==Outcome.Ok,
+        "dismounted classic ride can be relocated without losing persistent attributes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 386) throw new InvalidOperationException("Unexpected check count");
+    if (count != 396) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

@@ -153,6 +153,11 @@ public static partial class ZoneGameplayTransport
                 if (useNow < 0 || useNow < lastTick)
                     throw new InvalidOperationException("Invalid trusted gameplay clock.");
                 accepted = session.TryHandleSkillScrollUse(packet,inventorySettings,useNow,out reply);
+                if(reply.Any(p=>p.Opcode==0x2047))movement.StopForRideCast();
+                break;
+            case 0x2044:
+                if(inventorySettings is null)return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
+                accepted=session.TryHandleRideFeed(packet,inventorySettings,out reply);
                 break;
             case 0x3019:
                 accepted = session.TryHandleItemUseAbort(packet,out reply);
@@ -237,9 +242,6 @@ public static partial class ZoneGameplayTransport
         {
             if (inventorySettings is not null)
                 foreach (var response in session.SyncItemSight(sightRadius))
-                    await zone.WritePacketAsync(response, token);
-            if (portalSettings?.RevivePoint is not null)
-                foreach (var response in session.SyncDeathMenu())
                     await zone.WritePacketAsync(response, token);
             worldRead = world.ReadPacketAsync(token).AsTask();
             zoneRead = zone.ReadPacketAsync(token).AsTask();
@@ -360,6 +362,9 @@ public static partial class ZoneGameplayTransport
                         if(inventorySettings is not null)
                             foreach(var response in session.TickSkillScroll(inventorySettings,now))
                                 await zone.WritePacketAsync(response,token);
+            if (portalSettings?.RevivePoint is not null)
+                foreach (var response in session.SyncDeathMenu())
+                    await zone.WritePacketAsync(response, token);
                         foreach(var response in session.TickSoulStoneUse(portalSettings,now))
                             await zone.WritePacketAsync(response,token);
                         foreach(var response in session.TickObjectSkill(now))

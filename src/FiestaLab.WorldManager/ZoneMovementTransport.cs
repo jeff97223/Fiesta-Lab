@@ -24,6 +24,11 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         session.ZoneMovementSpeed() is {} speed&&(path.Running?speed.Run:speed.Walk)>0
             ?new(goal,path.Running,path.Running?speed.Run:speed.Walk):null;
     public bool IsMoving=>trajectory?.Destination.HasValue==true;
+    internal void StopForRideCast()
+    {
+        if(session.ZonePosition() is {} pos)trajectory=PlayerMovementTrajectory.At(pos);
+        history.Reset();
+    }
     public ZoneMovementCorrection? LastCorrection {get;private set;}
     public int? LastResyncAgeMilliseconds {get;private set;}
 
@@ -99,7 +104,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         }
         var current=trajectory is {} t&&t.Position==pos?t:PlayerMovementTrajectory.At(pos);
         trajectory=current.Begin(pos,goal,running);
-        reply=session.InterruptNormalAttackForMovement().Concat(session.InterruptUnlaunchedSkill()).ToArray();
+        reply=session.InterruptNormalAttackForMovement().Concat(session.InterruptUnlaunchedSkill()).Concat(session.InterruptClassicRideCast()).ToArray();
         return true;
     }
 

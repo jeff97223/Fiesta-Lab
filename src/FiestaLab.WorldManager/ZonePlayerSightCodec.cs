@@ -36,13 +36,14 @@ public static class ZonePlayerSightCodec
         Encoding.ASCII.GetBytes(character.Name.AsSpan(),body.AsSpan(2,20));
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(22),(uint)state.Position.X);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(26),(uint)state.Position.Y);
-        body[30]=direction;body[31]=mode;body[32]=appearance.Class;
+        body[30]=direction;body[31]=state.RideHandle.HasValue?(byte)6:mode;body[32]=appearance.Class;
         body[33]=(byte)((appearance.Gender<<7)|(appearance.Class<<2)|appearance.Race);
         body[34]=appearance.Hair;body[35]=appearance.HairColor;body[36]=appearance.Face;
         // 20 u16 item IDs followed by 3 upgrade bytes in a 45-byte shape union.
         body.AsSpan(37,40).Fill(0xff);
         foreach(var cell in worn.Where(c=>PlainEquipmentLayout.AvatarIndex(c.Slot)>=0))
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(37+2*PlainEquipmentLayout.AvatarIndex(cell.Slot)),cell.ItemId);
+        if(state.RideHandle is ushort ride)BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(80),ride);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(82),ushort.MaxValue); // no polymorph
         body[84]=0xff; // no stop emoticon
         if(state.TbCurse is {} curse)

@@ -508,3 +508,5 @@ CI-full fine native mob clock and active travellers
 CI-full fine reinforced movement and pulse workload benchmark
 
 CI-full classic riding persistent item and native lifecycle tables
+
+CI-full classic riding active lifecycle, persistence and peer projection

@@ -95,6 +95,10 @@ public sealed class ZonePlayerSightProjection
             {
                 ushort handle=candidate.Route.Identity.Handle;
                 if(!advertised.TryGetValue(handle,out var old) || old.Route!=candidate.Route) continue;
+                bool wasRiding=old.Record[31]==6,riding=candidate.Record[31]==6;
+                if(riding&&(!wasRiding||!old.Record.AsSpan(80,2).SequenceEqual(candidate.Record.AsSpan(80,2))))
+                    packets.Add(ZoneClassicRideCodec.PeerOn(handle,BinaryPrimitives.ReadUInt16LittleEndian(candidate.Record.AsSpan(80))));
+                else if(wasRiding&&!riding)packets.Add(ZoneClassicRideCodec.PeerOff(handle));
                 var from=Point(old.Record);var to=Point(candidate.Record);
                 if(candidate.Motion is {} motion&&motion.Goal!=to)
                 {

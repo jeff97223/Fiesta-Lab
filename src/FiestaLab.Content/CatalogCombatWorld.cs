@@ -44,10 +44,11 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
     public IReadOnlyDictionary<ushort,ushort>? Empowerments {get;init;}
     public long? Money { get; init; }
+    public ushort? RideHandle {get;init;}
 }
 
 // Single trusted owner. Factory constructs fresh, optionally populated maps on demand.
-public sealed class CatalogCombatWorld
+public sealed partial class CatalogCombatWorld
 {
     private readonly Func<int, CatalogCombatMap> factory;
     private readonly HashSet<int> registered = new();
@@ -486,6 +487,7 @@ public sealed class CatalogCombatWorld
             TbCurseRemainingTicks = CurrentTbCurse(route.CharacterId) is {} curse ? curse.ExpiresAt-NowTenths : 0,
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
             Empowerments=empowerments.TryGetValue(route.CharacterId,out var emp)?new Dictionary<ushort,ushort>(emp):null,
+            RideHandle=MountedRide(route)?.Handle,
             Money=money.TryGetValue(route.CharacterId,out long balance)?balance:null
         };
     }
@@ -537,6 +539,7 @@ public sealed class CatalogCombatWorld
         OutsideTick();
         if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
             return Outcome.Missing;
+        if(RideSlotLocked(route,source)||RideSlotLocked(route,destination))return Outcome.Blocked;
         var next = inventory.MoveBagStack(source, destination);
         if (next is null) return Outcome.Invalid;
         inventories[route.CharacterId] = next;
@@ -550,6 +553,7 @@ public sealed class CatalogCombatWorld
         if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inventory))return Outcome.Missing;
         var state=Capture(route).State;
         if(!state.Eligible||state.Hp<=0)return Outcome.Invalid;
+        if(RideSlotLocked(route,source)||RideSlotLocked(route,destination))return Outcome.Blocked;
         var result=inventory.PlanBagRelocation(source,destination,catalog,capacity,splitLot,out var next,out _);
         if(result!=Outcome.Ok||next is null)return result==Outcome.Ok?Outcome.Invalid:result;
         save(CaptureSnapshot(route) with {Inventory=next});
@@ -567,6 +571,8 @@ public sealed class CatalogCombatWorld
         if (state.Hp == 0 || !state.Eligible) return Outcome.Invalid;
         var next = change(inventory);
         if (next is null) return Outcome.Invalid;
+        if(classicRides.TryGetValue(route.CharacterId,out var ride)&&
+            !next.Cells.Contains(ride.Cell))return Outcome.Blocked;
         PersistEquipmentChange(route,inventory,next,catalog,save);
         return Outcome.Ok;
     }
@@ -765,6 +771,7 @@ public sealed class CatalogCombatWorld
         var state=Capture(route).State;
         if(!state.Eligible || state.Hp==0 || proceeds<=0 || proceeds>long.MaxValue-balance)
             return Outcome.Invalid;
+        if(RideSlotLocked(route,slot))return Outcome.Blocked;
         var next=inventory.ConsumeBagLot(slot,itemId,quantity);
         if(next is null) return Outcome.Invalid;
         long remaining=balance+proceeds;
@@ -1050,6 +1057,7 @@ public sealed class CatalogCombatWorld
         if (!exists) loaded.Add(snapshot.MapId, map);
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
+        RestoreClassicRide(snapshot.CharacterId,snapshot.MapId,snapshot.Hp>0);
         if(snapshot.LearnedSkills is { } known) learnedSkills.Add(snapshot.CharacterId,Array.AsReadOnly(known.ToArray()));
         if(snapshot.Empowerments is {Count:>0} allocations)empowerments.Add(snapshot.CharacterId,new(allocations));
         if(snapshot.Money is long balance) money.Add(snapshot.CharacterId,balance);
@@ -1086,6 +1094,7 @@ public sealed class CatalogCombatWorld
         if (!exists) loaded.Add(destinationId, destination);
         pendingMagic.Remove(route.CharacterId);
         routes[route.CharacterId] = new(route.CharacterId, destinationId, identity);
+        LinkClassicRide(route.CharacterId,destinationId);
         RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Link);
         prompts.Remove(route.CharacterId);
         return Outcome.Ok;
@@ -1119,6 +1128,7 @@ public sealed class CatalogCombatWorld
         if(result!=Outcome.Ok) return result;
         pendingMagic.Remove(route.CharacterId);
         routes[route.CharacterId]=new(route.CharacterId,destinationId,next);
+        ClearClassicRide(route.CharacterId);
         RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Death);
         if(destinationId!=route.MapId) RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Link);
         prompts.Remove(route.CharacterId);
@@ -1132,6 +1142,7 @@ public sealed class CatalogCombatWorld
         if (!loaded[route.MapId].Roster.Remove(route.Identity))
             throw new InvalidOperationException("Route invariant broken");
         routes.Remove(route.CharacterId);
+        classicRides.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
         learnedSkills.Remove(route.CharacterId);
         empowerments.Remove(route.CharacterId);
@@ -1161,12 +1172,14 @@ public sealed class CatalogCombatWorld
         playerStates.TryGetValue(route.CharacterId,out var states)&&states.MovementRestrictedAt(NowTenths);
 
     public bool AttackRestricted(CombatRoute route)=>Current(route)&&
-        playerStates.TryGetValue(route.CharacterId,out var states)&&states.AttackRestrictedAt(NowTenths);
+        (classicRides.ContainsKey(route.CharacterId)||playerStates.TryGetValue(route.CharacterId,out var states)&&states.AttackRestrictedAt(NowTenths));
 
     public CharacterMovementSpeed? MovementSpeed(CombatRoute route)
     {
         if(!Current(route))return null;
         var speed=loaded[route.MapId].BaseMovementSpeed??CharacterMovementSpeed.Normal;
+        if(MountedRide(route) is {} ride&&classicMounts?.RidingSpeed(ride.Definition.ItemIndex,ride.Attributes.Grade,speed) is {} mounted)
+            return ride.Attributes.Hunger==0?mounted with {Run=0}:mounted;
         return speed.WithRate(playerStates.TryGetValue(route.CharacterId,out var engine)?engine.MovementRateAt(NowTenths):1000);
     }
 

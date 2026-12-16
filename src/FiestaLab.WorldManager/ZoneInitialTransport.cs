@@ -33,7 +33,7 @@ public static class ZoneInitialTransport
                     return null;
                 var sight=session.BuildInitialSight(sightRadius,settings.ResolveMapName,settings.Catalog,settings.Mobs,diagnostic);
                 return equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh)
-                    .Concat(session.SyncOwnedCurse(initial:true)).ToArray();
+                    .Concat(session.SyncOwnedCurse(initial:true)).Concat(session.SyncClassicRide()).ToArray();
             },token);
             if(packets is null)return false;
             foreach(var packet in packets)await connection.WritePacketAsync(packet,token);
@@ -116,7 +116,7 @@ public static class ZoneInitialTransport
                     return null;
                 var sight=session.BuildInitialSight(sightRadius,resolveMap,npcs,mobs,diagnostic);
                 return equipment.Concat(sight).Concat(session.SyncPlayerSight(sightRadius)).Concat(movement).Concat(refresh)
-                    .Concat(session.SyncOwnedCurse(initial:true)).ToArray();
+                    .Concat(session.SyncOwnedCurse(initial:true)).Concat(session.SyncClassicRide()).ToArray();
             },token);
             if(packets is null)return false;
             phase = "FinalWrite";

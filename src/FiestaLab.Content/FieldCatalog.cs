@@ -16,6 +16,7 @@ public sealed record FieldDefinition(int Serial,string ClientMap,string SubFrom,
     public bool AllowsFriendlySkills {get;init;}
     public int CanItem {get;init;}
     public int CanStone {get;init;}
+    public int CanRide {get;init;}
     public bool AllowsSoulStone=>CanItem!=0 && CanStone!=0;
     public bool Unlayered => SubFrom=="-" && SubTo=="-";
     // Positive process-local ID. Never send this as an original protocol ID.
@@ -114,7 +115,7 @@ public sealed class FieldCatalog
                 r[33]!="" || r[49]!="" || r[51]!="")throw new InvalidDataException("Invalid Field identity or spacers");
             byName.TryGetValue(r[0],out var map);
             return new FieldDefinition(serial,r[0],r[1],r[2],r[4],N(r,5),x,y,N(r,8),r[23],
-                N(r,20),N(r,21),N(r,22),N(r,38),N(r,45),map){CanItem=N(r,37),CanStone=N(r,44),AllowsFriendlySkills=N(r,38)!=0&&N(r,11)<=1&&N(r,12)==0&&N(r,13)==0&&N(r,16)==0&&N(r,17)==0&&N(r,18)==0};
+                N(r,20),N(r,21),N(r,22),N(r,38),N(r,45),map){CanItem=N(r,37),CanStone=N(r,44),CanRide=N(r,43),AllowsFriendlySkills=N(r,38)!=0&&N(r,11)<=1&&N(r,12)==0&&N(r,13)==0&&N(r,16)==0&&N(r,17)==0&&N(r,18)==0};
         }).ToArray();
         if(definitions.Length==0)throw new InvalidDataException("No fields");
         return new(tables.ToArray(),definitions);

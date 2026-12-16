@@ -230,7 +230,6 @@ public static partial class ZoneGameplayTransport
                 // races the next subscriber's sight update and duplicates death.
                 // Victim-owned mob strikes still require their peer broadcast.
                 Broadcast(incoming.Where(p=>p.Opcode!=0x244A).ToArray());
-                if(portalSettings?.RevivePoint is not null)replies.AddRange(session.SyncDeathMenu());
                 if(!session.SupportsTimedMovement)
                 {
                     var moveReplies=movement.Tick();
@@ -238,6 +237,7 @@ public static partial class ZoneGameplayTransport
                     replies.AddRange(moveReplies);
                 }
                 if(inventorySettings is not null)replies.AddRange(session.TickSkillScroll(inventorySettings,now));
+                if(portalSettings?.RevivePoint is not null)replies.AddRange(session.SyncDeathMenu());
                 replies.AddRange(session.TickSoulStoneUse(portalSettings,now));
                 var skills=session.TickObjectSkill(now);
                 if(pendingTrace is {} trace&&skills.Count!=0)

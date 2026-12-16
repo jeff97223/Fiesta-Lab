@@ -668,6 +668,24 @@ public sealed class AccountCharacterRoster
         return true;
     }
 
+    public ClassicRideView? OwnedRide(long accountId,byte worldNumber,CombatRoute route)=>
+        CaptureOwned(accountId,worldNumber,route) is null?null:world.MountedRide(route);
+    public bool OwnedRideCasting(long accountId,byte worldNumber,CombatRoute route)=>
+        CaptureOwned(accountId,worldNumber,route) is not null&&world.RideCasting(route);
+    public ClassicRideChange StartOwnedRide(long accountId,byte worldNumber,CombatRoute route,ushort slot,int now)
+    {
+        if(CaptureOwned(accountId,worldNumber,route) is not {} state)return ClassicRideChange.Error(0x10c3);
+        var entry=entries.Single(c=>c.CharacterId==route.CharacterId);
+        if(entry.Appearance is not {} appearance)return ClassicRideChange.Error(0x10c3);
+        return world.StartClassicRide(route,slot,appearance.Class,state.ExperienceBand?.Level??state.Level??1,now,store.Save);
+    }
+    public ClassicRideChange TickOwnedRide(long accountId,byte worldNumber,CombatRoute route,int now)=>
+        CaptureOwned(accountId,worldNumber,route) is null?default:world.TickClassicRide(route,now,store.Save);
+    public ClassicRideChange FeedOwnedRide(long accountId,byte worldNumber,CombatRoute route,ushort slot)=>
+        CaptureOwned(accountId,worldNumber,route) is null?ClassicRideChange.Error(0x10c5):world.FeedClassicRide(route,slot,store.Save);
+    public bool CancelOwnedRideCast(long accountId,byte worldNumber,CombatRoute route)=>
+        CaptureOwned(accountId,worldNumber,route) is not null&&world.CancelClassicRideCast(route);
+
     public CharacterMovementSpeed? OwnedMovementSpeed(long accountId,byte worldNumber,CombatRoute route)
         =>CaptureOwned(accountId,worldNumber,route) is null?null:world.MovementSpeed(route);
 

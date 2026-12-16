@@ -1839,6 +1839,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells
                 .SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
             var item=cell is null?null:catalog.Find(cell.ItemId);
+            if(item?.ClassicRide is not null)
+            {
+                if(pendingScroll is not null||HasPendingSkill||normalAttackActive)
+                {reply=new[]{ZoneInventoryCodec.Ack(0x2041,0x10c3)};return true;}
+                var change=owner.Roster.StartOwnedRide(AccountId,WorldNumber,route,slot,nowTenths);
+                reply=ProjectRideChange(change,settings);
+                if(change.Kind==ClassicRideChangeKind.Casting)
+                    reply=new[]{ZoneSkillScrollCodec.Ack(0x700,item.Id,9)}.Concat(reply).ToArray();
+                return true;
+            }
+            if(owner.Roster.OwnedRideCasting(AccountId,WorldNumber,route))
+            {reply=new[]{ZoneSkillScrollCodec.Ack(0x70E,cell?.ItemId??ushort.MaxValue,box)};return true;}
             bool tableItem=item is {ItemClass:0,ItemUseSkill:"UsePotion" or "UseScroll"};
             var timing=tableItem?owner.Roster.TableConsumableTiming(item):owner.Roster.ScrollUseTiming;
             if(timing is null)
@@ -1866,11 +1878,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             reply=Array.Empty<FiestaPacket>();
             if(!IsZoneLoaded || packet.Opcode!=0x3019 || !packet.Payload.IsEmpty) return false;
             pendingScroll=null;
+            reply=InterruptClassicRideCast();
             return true;
         }
 
         public IReadOnlyList<FiestaPacket> TickSkillScroll(ZoneInventorySettings settings,int nowTenths)
         {
+            if(IsZoneLoaded&&selected is {} rideRoute)
+            {
+                var ride=owner.Roster.TickOwnedRide(AccountId,WorldNumber,rideRoute,nowTenths);
+                if(ride.Kind!=ClassicRideChangeKind.None)return ProjectRideChange(ride,settings);
+            }
             if(pendingScroll is not { } request || nowTenths<request.Due) return Array.Empty<FiestaPacket>();
             pendingScroll=null;
             if(!IsZoneLoaded || selected is not CombatRoute route || settings.Catalog is not { } catalog)
@@ -1920,6 +1938,47 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ZoneSkillScrollCodec.Ack(0x700,request.ItemId,9),ZoneSkillScrollCodec.Learned(learned)};
         }
 
+        public IReadOnlyList<FiestaPacket> SyncClassicRide()
+        {
+            if(!IsZoneLoaded||selected is not {} route||owner.Roster.OwnedRide(AccountId,WorldNumber,route) is not {} ride)return Array.Empty<FiestaPacket>();
+            return new[]{ZoneClassicRideCodec.On(ride.Handle),ZoneClassicRideCodec.Hunger(ride.Attributes.Hunger)};
+        }
+        internal IReadOnlyList<FiestaPacket> InterruptClassicRideCast()=>
+            selected is {} route&&owner.Roster.CancelOwnedRideCast(AccountId,WorldNumber,route)?new[]{ZoneClassicRideCodec.Free()}:Array.Empty<FiestaPacket>();
+        public bool TryHandleRideFeed(FiestaPacket packet,ZoneInventorySettings settings,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded||selected is not {} route||packet.Opcode!=0x2044||packet.Payload.Length!=1)return false;
+            var change=owner.Roster.FeedOwnedRide(AccountId,WorldNumber,route,packet.Payload.Span[0]);
+            reply=change.Kind==ClassicRideChangeKind.Error?new[]{ZoneInventoryCodec.Ack(0x2045,change.Code)}:ProjectRideChange(change,settings);
+            return true;
+        }
+        private IReadOnlyList<FiestaPacket> ProjectRideChange(ClassicRideChange change,ZoneInventorySettings settings)
+        {
+            var result=new List<FiestaPacket>();
+            switch(change.Kind)
+            {
+                case ClassicRideChangeKind.Error:result.Add(ZoneInventoryCodec.Ack(0x2041,change.Code));break;
+                case ClassicRideChangeKind.Casting:result.Add(ZoneClassicRideCodec.Cast(change.Code));break;
+                case ClassicRideChangeKind.Cancelled:result.Add(ZoneClassicRideCodec.Free());break;
+                case ClassicRideChangeKind.Mounted:
+                    stance=1;result.Add(ZoneClassicRideCodec.On(change.Handle));result.Add(ZoneClassicRideCodec.Free());break;
+                case ClassicRideChangeKind.Dismounted:stance=1;result.Add(ZoneClassicRideCodec.Off());break;
+                case ClassicRideChangeKind.Expired:
+                    if(change.Handle!=ushort.MaxValue){stance=1;result.Add(ZoneClassicRideCodec.Off());}break;
+            }
+            foreach(var delta in change.Deltas??Array.Empty<ClassicRideCellDelta>())
+            {
+                var address=new ZoneItemAddress(9,delta.Slot);
+                result.Add(ZoneInventoryCodec.Cell(address,address,delta.Cell,settings.Attributes)??throw new InvalidDataException("Invalid riding delta"));
+            }
+            if(change.Kind is ClassicRideChangeKind.Mounted or ClassicRideChangeKind.Hunger or ClassicRideChangeKind.Fed)
+                result.Add(ZoneClassicRideCodec.Hunger(change.Hunger));
+            if(change.Kind is ClassicRideChangeKind.Mounted or ClassicRideChangeKind.Dismounted or ClassicRideChangeKind.Hunger or ClassicRideChangeKind.Fed or ClassicRideChangeKind.Expired)
+                if(ZoneMovementSpeed() is {} speed&&ProjectMovementSpeed(speed) is {} speedPacket)result.Add(speedPacket);
+            return result.AsReadOnly();
+        }
+
         // NA2016 ACT: the client requests a stance, never a death/mount/rest state.
         // Keep existing P1 attack eligibility unchanged until real-client validation.
         public bool TryHandleJumpCommand(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
@@ -1946,7 +2005,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             byte requested = packet.Payload.Span[0];
             var state = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             // Semantic refusal is silent in the reference; do not terminate a loaded peer.
-            if (requested is not (1 or 2) || state is null || state.Value.State.Hp <= 0) return true;
+            if (requested is not (1 or 2) || state is null || state.Value.State.Hp <= 0 || state.Value.RideHandle.HasValue) return true;
             bool stop = requested == 1 && normalAttackActive;
             stance = requested;
             if (stance == 1) normalAttackActive = false;
