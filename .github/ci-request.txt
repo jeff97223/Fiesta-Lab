@@ -474,3 +474,5 @@ OBS-2b | full | structured gaps, summaries and safe console markers
 OBS-2c | full | actor skill decisions, trace propagation and authorized GM marker
 OBS-2d | full | TCP trace correlation and privacy acceptance checks
 OBS-2e | full | complete native client opcode enum index
+
+OBS-2f: connection.opened before admission; refused Zone TCP acceptance test

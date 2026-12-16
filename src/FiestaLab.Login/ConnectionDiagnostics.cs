@@ -8,12 +8,12 @@ namespace FiestaLab.Login;
 /// into Diagnostics. No observer is installed when diagnostics are absent.</summary>
 public static class ConnectionDiagnostics
 {
-    private sealed class State(DiagnosticCollector collector,DiagnosticComponent component,int localPort)
+    private sealed class State(DiagnosticCollector collector,DiagnosticComponent component,int localPort,Guid id)
     {
         internal readonly DiagnosticCollector Collector=collector;
         internal readonly DiagnosticComponent Component=component;
         internal readonly int Port=localPort;
-        internal readonly Guid Id=Guid.NewGuid();
+        internal readonly Guid Id=id;
         internal readonly object Gate=new();
         internal long Index;
         internal SessionBinding? Binding;
@@ -24,13 +24,20 @@ public static class ConnectionDiagnostics
     private sealed class TagHolder {internal PacketTag? Tag;}
     private static readonly ConditionalWeakTable<FiestaConnection,State> Connections=new();
     private static readonly ConditionalWeakTable<FiestaPacket,TagHolder> Tags=new();
+    public static Guid? Open(DiagnosticCollector? collector,DiagnosticComponent component,int localPort)
+    {
+        if(collector is null)return null;
+        var id=Guid.NewGuid();
+        collector.RecordConnectionOpened(component,id,localPort);
+        return id;
+    }
     public static void Attach(FiestaConnection connection,DiagnosticCollector? collector,DiagnosticComponent component,
-        int localPort,Guid? sessionId=null)
+        int localPort,Guid? sessionId=null,Guid? connectionId=null)
     {
         if(collector is null)return;
         if(!Connections.TryGetValue(connection,out var state))
         {
-            state=new(collector,component,localPort);
+            state=new(collector,component,localPort,connectionId??Open(collector,component,localPort)!.Value);
             Connections.Add(connection,state);
             var captured=state;
             connection.PacketObserved=(received,packet)=>

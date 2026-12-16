@@ -50,11 +50,12 @@ with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
             connected = False
             while time.monotonic() < deadline and p.poll() is None:
                 for run in root.iterdir():
-                    ports = [e["data"]["local_port"] for e in read_events(run)
-                             if e["message"] == "Listening" and e["component"] == "Login"]
-                    if ports:
-                        with socket.create_connection(("127.0.0.1", ports[-1]), timeout=2):
-                            pass
+                    ports = {e["component"]: e["data"]["local_port"] for e in read_events(run)
+                             if e["message"] == "Listening"}
+                    if {"Login", "Zone"} <= ports.keys():
+                        for service in ("Login", "Zone"):
+                            with socket.create_connection(("127.0.0.1", ports[service]), timeout=2):
+                                pass
                         p.stdin.write("&mark lag combat\n")
                         p.stdin.flush()
                         connected = True
@@ -76,6 +77,12 @@ with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
     assert {e["component"] for e in events if e["message"] == "Listening"} == {"Login", "WorldManager", "Zone"}
     messages = {e["message"] for e in events}
     assert {"LoginPeer.PeerAccepted", "LoginPeer.ProviderUnavailable", "LoginPeer.PeerFinished"} <= messages, messages
+    opened = [e for e in events if e["message"] == "connection.opened"]
+    assert {e["component"] for e in opened} == {"Login", "Zone"}, opened
+    assert len({e["connection_id"] for e in opened}) == 2, opened
+    listening = {e["component"]: e["data"]["local_port"] for e in events if e["message"] == "Listening"}
+    assert all(e["local_port"] == listening[e["component"]] for e in opened), opened
+    assert next(e for e in opened if e["component"] == "Zone")["session_id"] is None
     assert any(e["message"] == "incident.marker" and e["note"] == "lag combat" for e in events)
     assert (runs[0] / "run-summary.md").is_file() and (runs[0] / "unsupported.csv").is_file()
     assert "lag combat" in (runs[0] / "run-summary.md").read_text(encoding="utf-8")

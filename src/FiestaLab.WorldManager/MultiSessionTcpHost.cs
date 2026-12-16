@@ -24,10 +24,11 @@ public static class MultiSessionTcpHost
 
         async Task Login(TcpClient peer)
         {
+            var id=ConnectionDiagnostics.Open(collector,DiagnosticComponent.Login,listeners.LoginPort);
             using(peer)
             using(var connection=loginTransport(peer))
             {
-                ConnectionDiagnostics.Attach(connection,collector,DiagnosticComponent.Login,listeners.LoginPort,Guid.NewGuid());
+                ConnectionDiagnostics.Attach(connection,collector,DiagnosticComponent.Login,listeners.LoginPort,Guid.NewGuid(),id);
                 var provider=createLoginProvider();
                 if(provider is null)
                 {
@@ -39,16 +40,18 @@ public static class MultiSessionTcpHost
         }
         async Task World(TcpClient peer)
         {
+            var id=ConnectionDiagnostics.Open(collector,DiagnosticComponent.WorldManager,listeners.WorldPort);
             using(peer)
             using(var connection=worldTransport(peer))
             {
-                ConnectionDiagnostics.Attach(connection,collector,DiagnosticComponent.WorldManager,listeners.WorldPort);
+                ConnectionDiagnostics.Attach(connection,collector,DiagnosticComponent.WorldManager,listeners.WorldPort,connectionId:id);
                 await sessions.RunWorldAsync(connection,seed,broker.WaitAsync,gameplay,token,diagnostic,actors);
             }
         }
         async Task Zone(TcpClient peer)
         {
-            if(!await broker.RouteAsync(peer,token))
+            var id=ConnectionDiagnostics.Open(collector,DiagnosticComponent.Zone,listeners.ZonePort);
+            if(!await broker.RouteAsync(peer,token,id))
             {
                 WorldLobbyDiagnostic.Report(diagnostic,"ZonePeer: phase=Admission; event=PeerRejected");
                 peer.Dispose();
@@ -157,7 +160,7 @@ public static class MultiSessionTcpHost
                 await notify.WaitAsync(ct);
             }
         }
-        public async Task<bool> RouteAsync(TcpClient peer,CancellationToken ct)
+        public async Task<bool> RouteAsync(TcpClient peer,CancellationToken ct,Guid? connectionId)
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -190,7 +193,7 @@ public static class MultiSessionTcpHost
                 {
                     if(!waiting.TryGetValue(pending.Identity,out var current)||!ReferenceEquals(current,pending))
                         return false;
-                    ConnectionDiagnostics.Attach(transport,collector,DiagnosticComponent.Zone,port,pending.SessionId);
+                    ConnectionDiagnostics.Attach(transport,collector,DiagnosticComponent.Zone,port,pending.SessionId,connectionId);
                     handedOff=pending.Completion.TrySetResult(transport);
                     Signal();
                     return handedOff;

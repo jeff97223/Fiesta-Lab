@@ -123,6 +123,13 @@ public sealed class DiagnosticCollector:IAsyncDisposable
         return Enqueue(item,DiagnosticCategory.Transport)?item.EventId:null;
     }
 
+    public void RecordConnectionOpened(DiagnosticComponent component,Guid connectionId,int localPort)
+    {
+        if(component is not (DiagnosticComponent.Login or DiagnosticComponent.WorldManager or DiagnosticComponent.Zone)||localPort is <1 or >65535)return;
+        _=Enqueue(Create(DiagnosticLevel.Info,DiagnosticCategory.Transport,component,"Accept","connection.opened")
+            with {ConnectionId=connectionId,LocalPort=localPort},DiagnosticCategory.Transport);
+    }
+
     public void RecordSessionBinding(DiagnosticComponent component,Guid connectionId,Guid sessionId,int localPort)
     {
         if(component is not (DiagnosticComponent.Login or DiagnosticComponent.WorldManager or DiagnosticComponent.Zone))return;
