@@ -1204,7 +1204,7 @@ try
     var spellMobs=MobCatalog.FromTables(Make("MobInfo",ic,spellInfo),
         Make("MobInfoServer",[..sc,"Men","MR"],spellServer));
     var spellWeapons=MobWeaponCatalog.FromTable(Table("MobWeapon",cols,Attack(0,"SpellFixture")),spellMobs);
-    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null, bool movementEnabled=false, uint? absoluteSize=null, IMobNavigation? fieldNavigation=null)
+    CatalogCombatWorld SpellWorld(int? targetHp = null, MapItemReward? itemDrop = null, bool movementEnabled=false, uint? absoluteSize=null, IMobNavigation? fieldNavigation=null,bool nativeMobMovement=false)
     {
         var localMobs=spellMobs;
         if(targetHp is int hp)
@@ -1228,7 +1228,7 @@ try
         var w=new CatalogCombatWorld(id=>{
             var map=new CatalogCombatMap(id,64,localMobs,spellWeapons,fieldNavigation??nav,(_,_,_)=>true,
                 _=>new PlayerAttackRules(50,5,1000),_=>new(1,1,1,2),_=>new(1,2,2),
-                (_,attack)=>new MobRuntimeRules(1,attack.Range,new(3,10,5),new(2,5),1,RespawnDelayTenths:10) { ItemDrop=itemDrop },500,
+                (_,attack)=>new MobRuntimeRules(1,attack.Range,nativeMobMovement?MobStepBudget.NativeSpeeds(33,127):new(3,10,5),new(2,5),1,RespawnDelayTenths:10) { ItemDrop=itemDrop },500,
                 playerStepBudget:movementEnabled ? _=>12 : null);
             if(fieldNavigation is null)map.Spawn(1,"SpellFixture",new(0,0));
             else
@@ -3500,6 +3500,45 @@ try
           System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(observed.Last(p=>p.Opcode==0x240E).Payload.Span)==
             mobSyncWorld.Capture(mobSyncRoute.Value).State.Hp &&
           mobSyncSession.Close()==Outcome.Ok,"frame replay does not repeat damage and reported HP equals authoritative HP");
+    // Same native trajectory seen by two independent loaded sessions.
+    var travelRoot=Path.Combine(root,"native-mob-travel");
+    var travelWorld=SpellWorld(nativeMobMovement:true);
+    var travelRoster=new AccountCharacterRoster(travelRoot,travelWorld,new JsonCombatCharacterStore(travelRoot),
+        xpBands,classStats:classCatalog,combatSkills:combatSkillCatalog);
+    var travelManager=new WorldSessions(transfers,travelRoster,1);
+    WorldSessions.Session TravelPeer(long account,int id,string name,PursuitPoint pos,out CombatRoute route)
+    {
+        if(travelRoster.Create(account,1,0,id,name,1,pos,42,mageAppearance,mageKit)!=Outcome.Ok)
+            throw new Exception("Missing travel fixture");
+        var peer=travelManager.Open(transfers.Issue(new WorldTransferIdentity(account,name,1)),name)!;
+        if(peer.Select(0,out var selected)!=Outcome.Ok||selected is null)throw new Exception("Missing travel route");
+        route=selected.Value;
+        _=peer.PrepareZoneLoadAck();
+        if(!peer.MarkZoneLoadSent(route)||!peer.CompleteZoneLoad(mapComplete))throw new Exception("Missing travel load");
+        return peer;
+    }
+    var travelA=TravelPeer(9931,193,"TravelAlpha",new(40,0),out var travelRoute);
+    var travelB=TravelPeer(9932,194,"TravelBeta",new(100,0),out _);
+    _=travelA.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
+    if(travelRoster.AttackOwned(9931,1,travelRoute,1,0).Outcome!=Outcome.Ok)throw new Exception("Missing travel aggro");
+    var travelFrame=travelWorld.Tick(0).Single(f=>f.MapId==1);
+    var travelPacketA=travelA.SyncMobSight(1000,travelFrame).Single(p=>p.Opcode is 0x2018 or 0x201A);
+    var travelPacketB=travelB.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs).Single(p=>p.Opcode is 0x2018 or 0x201A);
+    Check(travelPacketA.Opcode==travelPacketB.Opcode&&travelPacketA.Payload.Span.SequenceEqual(travelPacketB.Payload.Span)&&
+        BinaryPrimitives.ReadUInt16LittleEndian(travelPacketA.Payload.Span[18..]) is 33 or 127&&
+        BinaryPrimitives.ReadUInt32LittleEndian(travelPacketA.Payload.Span[10..])>
+            BinaryPrimitives.ReadUInt32LittleEndian(travelPacketA.Payload.Span[2..]),
+        "native mob trajectory and exact speed match for early and late observers");
+    var travelStopsA=new List<FiestaPacket>();var travelStopsB=new List<FiestaPacket>();
+    for(int tick=1;tick<=20;tick++)
+    {
+        var frame=travelWorld.Tick(tick).Single(f=>f.MapId==1);
+        travelStopsA.AddRange(travelA.SyncMobSight(1000,frame).Where(p=>p.Opcode==0x2013));
+        travelStopsB.AddRange(travelB.SyncMobSight(1000,frame).Where(p=>p.Opcode==0x2013));
+    }
+    Check(travelStopsA.Count>0&&travelStopsA.Count==travelStopsB.Count&&
+        travelStopsA.Zip(travelStopsB).All(pair=>pair.First.Payload.Span.SequenceEqual(pair.Second.Payload.Span))&&
+        travelA.Close()==Outcome.Ok&&travelB.Close()==Outcome.Ok,"native mob stops match across independent observers");
     // Real combat death followed by the ordinary empty revive request.
     var reviveRoot=Path.Combine(root,"revive-player");
     var reviveWorld=SpellWorld();
@@ -4443,7 +4482,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 586) throw new Exception("Unexpected check count");
+if (count != 588) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

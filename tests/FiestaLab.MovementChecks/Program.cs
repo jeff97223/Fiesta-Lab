@@ -57,6 +57,25 @@ var idleStart=nativeIdle.Step(1,P(0),D(PursuitAction.RunToward,100),0,nav).Posit
 _ = nativeIdle.Step(1,idleStart,D(PursuitAction.Idle,0),0,nav);
 Check(nativeIdle.Step(1,idleStart,D(PursuitAction.RunToward,100),0,nav).Position==P(24),"native idle discards fraction without movement credit");
 
+var diagonalNative=new MobMotion(MobStepBudget.NativeSpeeds(33,127));
+var diagonalPos=P(0);
+for(int i=0;i<10;i++)diagonalPos=diagonalNative.Step(1,diagonalPos,D(PursuitAction.RunToward,1000,1000),0,nav).Position;
+Check(diagonalPos==P(89,89)&&diagonalNative.Travel is {Origin:{X:0,Y:0},Destination:{X:1000,Y:1000},Speed:127,Running:true},
+    "native diagonal accumulates elapsed motion from stable origin");
+var nativeBlocked=new MobMotion(MobStepBudget.NativeSpeeds(33,127));
+Check(nativeBlocked.Step(1,P(0),D(PursuitAction.RunToward,100),0,new WallNavigation(50)).Blocked&&nativeBlocked.Travel is null,
+    "native full leg must be validated before announcement");
+var nativeArrival=new MobMotion(MobStepBudget.NativeSpeeds(33,127));
+Check(nativeArrival.Step(1,P(0),D(PursuitAction.RunToward,7),0,nav).Position==P(7)&&nativeArrival.Travel is null,
+    "native arrival closes the leg without overshoot");
+var nativeSlow=new MobMotion(MobStepBudget.NativeSpeeds(1,1));
+var nativeSlowPos=P(0);
+for(int i=0;i<10;i++)nativeSlowPos=nativeSlow.Step(1,nativeSlowPos,D(PursuitAction.RunToward,10),0,nav).Position;
+Check(nativeSlowPos==P(1)&&nativeSlow.Travel is {Speed:1},"native sub-unit ticks retain the active leg");
+var nativeTurn=new MobMotion(MobStepBudget.NativeSpeeds(33,127));
+var nativeTurnPos=nativeTurn.Step(1,P(0),D(PursuitAction.RunToward,100),0,nav).Position;
+Check(nativeTurn.Step(1,nativeTurnPos,D(PursuitAction.RunToward,12,100),0,nav).Position==P(12,12)&&
+    nativeTurn.Travel is {Origin:{X:12,Y:0},Destination:{X:12,Y:100}},"redirect starts at actual authoritative position");
 var selector = new EmuZoneTargeting();
 MapTargetIndex I(params TargetCandidate[] c) => new(1, 64, c);
 TargetCandidate C(TargetIdentity id, int x, int map = 1, bool alive = true) => new(id, map, x, 0, alive, true);
@@ -94,7 +113,7 @@ for (int t = 3; t <= 5; t++) returning.Tick(I(C(a, 100)), selector, nav, 0, t);
 Check(returning.Position == P(0), "return reaches home");
 Check(returning.Tick(I(C(a, 100)), selector, nav, 0, 6).Decision.Action == PursuitAction.Idle, "arrival closes return phase");
 Console.WriteLine($"{count} mob movement checks passed");
-if (count != 34) throw new Exception("Unexpected check count");
+if (count != 39) throw new Exception("Unexpected check count");
 
 sealed class OpenNavigation : IMobNavigation
 {

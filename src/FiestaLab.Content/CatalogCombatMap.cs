@@ -19,6 +19,8 @@ public readonly record struct VisibleMob(int RuntimeId, int DefinitionId, Pursui
     public IReadOnlyList<ActiveAbnormalState> States {get;init;}=Array.Empty<ActiveAbnormalState>();
     public int StateClock {get;init;}
     public ReinforcedMovement? ForcedMotion {get;init;}
+    public bool UsesNativeTravel {get;init;}
+    public MobTravel? Travel {get;init;}
     public ActiveAbnormalState? State(int index)=>States.Where(x=>x.StateIndex==index).Select(x=>(ActiveAbnormalState?)x).FirstOrDefault();
 }
 public sealed record MobSpawnFailure(int Id,string GroupIndex,string MobName,int Attempts);
@@ -347,7 +349,8 @@ public sealed class CatalogCombatMap
             var states=activeStates.TryGetValue(id,out var registry)?registry.At(nowTenths):Array.Empty<ActiveAbnormalState>();
             result.Add(new VisibleMob(id,slot.Definition.Id,position)
                 {Level=slot.Definition.Level,Health=health,States=states,StateClock=nowTenths,
-                    ForcedMotion=slot.Actor.ReinforcedAt((long)nowTenths*100)});
+                    ForcedMotion=slot.Actor.ReinforcedAt((long)nowTenths*100),
+                    UsesNativeTravel=slot.Actor.UsesNativeTravel,Travel=slot.Actor.Travel});
         }
         return result.AsReadOnly();
     }

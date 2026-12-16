@@ -39,6 +39,8 @@ public interface IMobFairBudgetNavigation : IMobBudgetNavigation
     void SetActor(int mapId, int mobId);
 }
 public readonly record struct MobMotionResult(PursuitPoint Position, bool Blocked);
+// One collision-validated leg, shared by simulation and all observers.
+public readonly record struct MobTravel(PursuitPoint Origin,PursuitPoint Destination,ushort Speed,bool Running);
 public sealed class MobMotion
 {
     private const int Limit = 1_000_000;
@@ -53,6 +55,13 @@ public sealed class MobMotion
     private int speedRemainder, previousSpeedRate=1000;
     private PursuitAction previousSpeedAction;
     private const int RetrySteps = 5;
+    public bool UsesNativeTravel=>budget.NativeUnitsPerSecond;
+    public MobTravel? Travel {get;private set;}
+    private PursuitPoint travelGoal,travelLast;
+    private int travelStop,travelMap;
+    private long travelElapsed;
+    private IMobNavigation? travelNavigation;
+    private void ClearTravel(){Travel=null;travelElapsed=0;travelNavigation=null;}
     public MobMotion(MobStepBudget budget)
     {
         if (budget.NativeUnitsPerSecond)
@@ -65,7 +74,7 @@ public sealed class MobMotion
         this.budget = budget;
     }
     // Do not resume a cached detour or fractional travel after forced motion.
-    public void ResetPath(){route=null;routeNavigation=null;waypoint=retry=speedRemainder=0;previousSpeedRate=1000;}
+    public void ResetPath(){route=null;routeNavigation=null;waypoint=retry=speedRemainder=0;previousSpeedRate=1000;ClearTravel();}
     private static void Validate(PursuitPoint p)
     {
         if (p.X is < -Limit or > Limit || p.Y is < -Limit or > Limit)
@@ -85,22 +94,19 @@ public sealed class MobMotion
             PursuitAction.ReturnHome => budget.Return,
             _ => 0
         };
-        if (baseSpeed == 0) { route = null; retry = 0; speedRemainder=0; return new(from, false); }
+        if (baseSpeed == 0) { route = null; retry = 0; speedRemainder=0; ClearTravel(); return new(from, false); }
         // Keep fractional units on consecutive steps at the same rate/action.
         // No accumulated movement during idle or after a rate change.
-        if(previousSpeedRate!=speedRatePermille||previousSpeedAction!=decision.Action) speedRemainder=0;
+        if(previousSpeedRate!=speedRatePermille||previousSpeedAction!=decision.Action) {speedRemainder=0;ClearTravel();}
         previousSpeedRate=speedRatePermille;previousSpeedAction=decision.Action;
         int speed;
         if(budget.NativeUnitsPerSecond)
         {
             // Zone.c so_WalkSpeed/so_RunSpeed first apply the rate to the
-            // original speed. Convert that integer speed to 100ms steps,
-            // carrying only a fractional unit, never missed whole ticks.
+            // original speed. A validated leg advances by elapsed 100ms
+            // intervals from its origin, avoiding per-axis truncation drift.
             // Saturate at the positive native short limit instead of wrapping.
-            long effective=Math.Min(short.MaxValue,(long)baseSpeed*speedRatePermille/1000);
-            long scaled=effective+speedRemainder;
-            speed=(int)(scaled/10);
-            speedRemainder=(int)(scaled%10);
+            speed=(int)Math.Min(short.MaxValue,(long)baseSpeed*speedRatePermille/1000);
         }
         else
         {
@@ -108,7 +114,7 @@ public sealed class MobMotion
             speed=(int)Math.Min(Limit,scaled/1000);
             speedRemainder=(int)(scaled%1000);
         }
-        if(speed==0)return new(from,false);
+        if(speed==0){ClearTravel();return new(from,false);}
         var dest = decision.Destination ?? throw new ArgumentException("Movement requires a destination");
         Validate(dest);
         int stop = decision.Action == PursuitAction.ReturnHome ? 0 : attackRange;
@@ -127,7 +133,7 @@ public sealed class MobMotion
         if (retry > 0) retry--;
         long gx = (long)dest.X - from.X, gy = (long)dest.Y - from.Y;
         if (gx * gx + gy * gy <= (long)stop * stop)
-        { route = null; return new(from, false); }
+        { route = null; ClearTravel(); return new(from, false); }
         if (route is not null)
         {
             while (waypoint < route.Count && from == route[waypoint]) waypoint++;
@@ -160,10 +166,11 @@ public sealed class MobMotion
         if (detour.Blocked) route = null;
         return detour;
     }
-    private static MobMotionResult Move(int mapId, PursuitPoint from, PursuitPoint dest,
+    private MobMotionResult Move(int mapId, PursuitPoint from, PursuitPoint dest,
         int speed, int stop, IMobNavigation navigation)
     {
         Validate(dest);
+        if(UsesNativeTravel)return MoveNative(mapId,from,dest,(ushort)speed,stop,navigation);
         long dx = (long)dest.X - from.X, dy = (long)dest.Y - from.Y;
         double distance = Math.Sqrt(dx * dx + dy * dy);
         if (distance <= stop) return new(from, false);
@@ -178,6 +185,45 @@ public sealed class MobMotion
         }
         var to = new PursuitPoint(from.X + sx, from.Y + sy);
         return navigation.CanTraverse(mapId, from, to) ? new(to, false) : new(from, true);
+    }
+
+    private MobMotionResult MoveNative(int mapId,PursuitPoint from,PursuitPoint goal,
+        ushort speed,int stop,IMobNavigation navigation)
+    {
+        bool running=previousSpeedAction is PursuitAction.RunToward or PursuitAction.ReturnHome;
+        if(Travel is not {} leg||travelGoal!=goal||travelStop!=stop||travelLast!=from||
+            travelMap!=mapId||!ReferenceEquals(travelNavigation,navigation)||leg.Speed!=speed||leg.Running!=running)
+        {
+            ClearTravel();
+            long dx=(long)goal.X-from.X,dy=(long)goal.Y-from.Y;
+            double distance=Math.Sqrt(dx*dx+dy*dy);
+            if(distance<=stop)return new(from,false);
+            double length=Math.Min(distance,Math.Ceiling(distance-stop));
+            int x=(int)(dx*length/distance),y=(int)(dy*length/distance);
+            if(x==0&&y==0)
+            {
+                if(Math.Abs(dx)>=Math.Abs(dy))x=Math.Sign(dx);
+                else y=Math.Sign(dy);
+            }
+            // Avoid floating-point truncation just before an exact waypoint.
+            var end=length>=distance?goal:new PursuitPoint(from.X+x,from.Y+y);
+            // Never announce an unvalidated segment. The existing bounded
+            // pathfinder can supply a detour if this direct leg is blocked.
+            if(!navigation.CanTraverse(mapId,from,end))return new(from,true);
+            leg=new(from,end,speed,running);
+            Travel=leg;travelGoal=goal;travelStop=stop;travelMap=mapId;
+            travelNavigation=navigation;travelElapsed=0;
+        }
+        long vx=(long)leg.Destination.X-leg.Origin.X,vy=(long)leg.Destination.Y-leg.Origin.Y;
+        double total=Math.Sqrt(vx*vx+vy*vy);
+        travelElapsed+=100;
+        double travelled=(double)leg.Speed*travelElapsed/1000;
+        var next=travelled>=total?leg.Destination:new PursuitPoint(
+            leg.Origin.X+(int)(vx*travelled/total),leg.Origin.Y+(int)(vy*travelled/total));
+        if(!navigation.CanTraverse(mapId,from,next)){ClearTravel();return new(from,true);}
+        travelLast=next;
+        if(next==leg.Destination)ClearTravel();
+        return new(next,false);
     }
 }
 
@@ -219,6 +265,8 @@ public sealed class MobActor
     internal ushort NextHpOrder()=>hpOrder=unchecked((ushort)(hpOrder+1));
     public int MapId => mapId;
     public int AttackRange => attackRange;
+    public bool UsesNativeTravel=>motion.UsesNativeTravel;
+    public MobTravel? Travel=>reinforced is null?motion.Travel:null;
     public PursuitPoint Position { get; private set; }
     public TargetIdentity? CurrentTarget => aggro.CurrentTarget;
     public bool LastSightQueried => aggro.LastSightQueried;

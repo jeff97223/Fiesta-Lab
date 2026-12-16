@@ -610,16 +610,26 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (diagnostic is not null && ZonePosition() is PursuitPoint origin &&
                 resolveMap(route.MapId) is string mapName)
                 ZoneSightDiagnostics.Report(mapName, origin, radius, catalog, packets, handles.ResolveNpc, diagnostic);
-            var activeForced=mobs.Where(m=>m.ForcedMotion.HasValue).ToArray();
-            if(activeForced.Length==0)return packets;
+            if(!mobs.Any(m=>m.ForcedMotion.HasValue||m.Travel.HasValue))return packets;
             var withMotion=packets.ToList();
-            foreach(var mob in activeForced)
-                if(handles.Mob(mob.RuntimeId) is ushort handle&&mob.ForcedMotion is {} plan)
-                {
-                    withMotion.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,plan));
-                    forcedMobs.Add(mob.RuntimeId);
-                }
+            foreach(var mob in mobs)
+                AppendMobTravel(withMotion,mob,handles.Mob(mob.RuntimeId));
             return withMotion.AsReadOnly();
+        }
+
+        private void AppendMobTravel(List<FiestaPacket> packets,VisibleMob mob,ushort? wireHandle)
+        {
+            if(wireHandle is not ushort handle)return;
+            if(mob.ForcedMotion is {} forced)
+            {
+                packets.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,forced));
+                forcedMobs.Add(mob.RuntimeId);movingMobs.Remove(mob.RuntimeId);
+            }
+            else if(mob.Travel is {} travel)
+            {
+                packets.Add(ZoneMobMotionCodec.Move(handle,mob.Position,travel.Destination,travel.Running,travel.Speed));
+                movingMobs.Add(mob.RuntimeId);
+            }
         }
 
         // Differential view. Initial sight was already sent by ZoneInitialTransport.
@@ -667,11 +677,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 respawned.Contains(m.RuntimeId)).ToArray();
             packets.AddRange(ZoneSightCodec.EncodeMobs(additions,route.Identity.Handle,handles.Mob));
             foreach(var mob in additions)
-                if(mob.ForcedMotion is {} forced&&handles.Mob(mob.RuntimeId) is ushort handle)
-                {
-                    packets.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,forced));
-                    forcedMobs.Add(mob.RuntimeId);
-                }
+                AppendMobTravel(packets,mob,handles.Mob(mob.RuntimeId));
             var motion = frame?.Mobs.ToDictionary(m=>m.MobId);
             foreach (var mob in current)
             {
@@ -701,6 +707,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 if(forcedMobs.Remove(mob.RuntimeId))
                 {
                     packets.Add(ZoneMobMotionCodec.Stop(handle,mob.Position));
+                    if(!mob.UsesNativeTravel||mob.Travel is null)continue;
+                }
+                if(mob.UsesNativeTravel)
+                {
+                    if(mob.Travel is {} travel)
+                    {
+                        if(!movingMobs.Contains(mob.RuntimeId)||old.Travel!=travel)
+                            AppendMobTravel(packets,mob,handle);
+                    }
+                    else if(movingMobs.Remove(mob.RuntimeId)||old.Position!=mob.Position)
+                        packets.Add(ZoneMobMotionCodec.Stop(handle,mob.Position));
                     continue;
                 }
                 if (old.Position != mob.Position)
