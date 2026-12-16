@@ -238,7 +238,7 @@ public static partial class ZoneGameplayTransport
                     pendingTrace=null;
                 }
                 replies.AddRange(skills);Broadcast(skills);
-                _=session.TickNormalAttack(sightRadius,now,session.NormalAttackSpeed(inventorySettings?.Catalog)??attackSpeedMs,out var attacks);
+                _=session.TickNormalAttack(sightRadius,now,session.NormalAttackSpeed(inventorySettings?.Catalog)??attackSpeedMs,out var attacks,movement.IsMoving);
                 replies.AddRange(attacks);Broadcast(attacks);
                 replies.AddRange(session.SyncMobSight(sightRadius));
                 if(inventorySettings is not null)replies.AddRange(session.SyncItemSight(sightRadius));

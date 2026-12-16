@@ -99,7 +99,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         }
         var current=trajectory is {} t&&t.Position==pos?t:PlayerMovementTrajectory.At(pos);
         trajectory=current.Begin(pos,goal,running);
-        reply=session.InterruptUnlaunchedSkill();
+        reply=session.InterruptNormalAttackForMovement().Concat(session.InterruptUnlaunchedSkill()).ToArray();
         return true;
     }
 

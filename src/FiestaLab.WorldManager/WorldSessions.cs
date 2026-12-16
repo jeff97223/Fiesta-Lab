@@ -1171,7 +1171,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             ? ResolveVisibleMob(handle, radius) : null;
 
         // Start/stop commands carry no target or client clock. A trusted host drives the attack tick.
-        public bool TryHandleNormalAttackCommand(FiestaPacket packet, int radius)
+        private bool CanAttackWhileMoving=>owner.Roster.EquipmentCatalog is {} catalog&&selected is CombatRoute route&&
+            owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route) is {} inventory&&catalog.CanAttackWhileMoving(inventory);
+
+        internal IReadOnlyList<FiestaPacket> InterruptNormalAttackForMovement()
+        {
+            if(!normalAttackActive||CanAttackWhileMoving)return Array.Empty<FiestaPacket>();
+            normalAttackActive=false;
+            return new[]{ZoneNormalAttackCodec.EncodeStop(Handle)};
+        }
+
+        public bool TryHandleNormalAttackCommand(FiestaPacket packet, int radius,bool moving=false)
         {
             if (!IsZoneLoaded || !packet.Payload.IsEmpty) return false;
             if (packet.Opcode == 0x2432)
@@ -1180,7 +1190,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 return true;
             }
             if (packet.Opcode != 0x242B) return false;
-            if (ZoneAttackRestricted || ResolveSelectedMob(radius) is null)
+            if (ZoneAttackRestricted || moving&&!CanAttackWhileMoving || ResolveSelectedMob(radius) is null)
             {
                 normalAttackActive = false;
                 return true;
@@ -1225,11 +1235,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         // Wire-facing overload: only a successful server tick yields damage packets.
         // Animation duration is a trusted host profile, not a client input or cooldown override.
         public PlayerAttackAttempt TickNormalAttack(int radius, int nowTenths, ushort attackSpeedMs,
-            out IReadOnlyList<FiestaPacket> reply)
+            out IReadOnlyList<FiestaPacket> reply,bool moving=false)
         {
             reply = Array.Empty<FiestaPacket>();
             if (attackSpeedMs == 0) return new(Outcome.Invalid, null);
-            if(normalAttackActive&&ZoneAttackRestricted)
+            if(normalAttackActive&&(ZoneAttackRestricted||moving&&!CanAttackWhileMoving))
             {
                 normalAttackActive=false;
                 reply=new[]{ZoneNormalAttackCodec.EncodeStop(Handle)};
@@ -1262,11 +1272,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         }
 
         public bool TryHandleNormalAttackCommand(FiestaPacket packet, int radius,
-            out IReadOnlyList<FiestaPacket> reply)
+            out IReadOnlyList<FiestaPacket> reply,bool moving=false)
         {
             reply = Array.Empty<FiestaPacket>();
-            if (!TryHandleNormalAttackCommand(packet, radius)) return false;
-            if (packet.Opcode == 0x2432 || packet.Opcode==0x242B&&ZoneAttackRestricted)
+            if (!TryHandleNormalAttackCommand(packet, radius,moving)) return false;
+            if (packet.Opcode == 0x2432 || packet.Opcode==0x242B&&(ZoneAttackRestricted||moving&&!CanAttackWhileMoving))
                 reply = Array.AsReadOnly(new[] { ZoneNormalAttackCodec.EncodeStop(Handle) });
             return true;
         }

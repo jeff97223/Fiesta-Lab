@@ -3735,6 +3735,22 @@ try
     Check(initialSession.TryHandleNormalAttackCommand(stopAttack,10000) &&
           initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing,
           "stop cancels normal attack");
+    var meleeMotion=new ZoneMovementTransport(initialSession);
+    var meleeOrigin=initialSession.ZonePosition()!.Value;
+    byte[] meleePath=new byte[16];
+    BinaryPrimitives.WriteUInt32LittleEndian(meleePath,(uint)meleeOrigin.X);
+    BinaryPrimitives.WriteUInt32LittleEndian(meleePath.AsSpan(4),(uint)meleeOrigin.Y);
+    BinaryPrimitives.WriteUInt32LittleEndian(meleePath.AsSpan(8),(uint)(meleeOrigin.X+1));
+    BinaryPrimitives.WriteUInt32LittleEndian(meleePath.AsSpan(12),(uint)meleeOrigin.Y);
+    Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000)&&
+        meleeMotion.TryHandle(new FiestaPacket(0x2019,meleePath),out var movementCease)&&
+        movementCease.Single().Opcode==0x243D&&meleeMotion.IsMoving&&
+        initialSession.ZonePosition()==meleeOrigin&&initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing,
+        "moving without native MovingShot cuts normal attack before movement step");
+    Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000,out var movingAttack,moving:meleeMotion.IsMoving)&&
+        movingAttack.Single().Opcode==0x243D&&initialSession.TickNormalAttack(10000,0).Outcome==Outcome.Missing&&
+        meleeMotion.TryHandle(new FiestaPacket(0x2012,meleePath[..8]),out _)&&!meleeMotion.IsMoving,
+        "moving start cannot rearm unsupported normal attack; stop permits fresh start");
     Check(initialSession.TryHandleNormalAttackCommand(startAttack,10000) &&
           initialSession.TryHandleTargetRequest(new FiestaLibReloaded.Networking.FiestaPacket(0x2408,Array.Empty<byte>()),10000,out var untarget) &&
           untarget.Count==1 && untarget[0].Opcode==0x243D &&
@@ -4427,7 +4443,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 584) throw new Exception("Unexpected check count");
+if (count != 586) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

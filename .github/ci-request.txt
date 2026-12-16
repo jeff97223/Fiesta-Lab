@@ -488,3 +488,5 @@ Movement | full | native haste and entangle actions, immediate cast cut at traje
 Movement | full | validate unsigned speed assertion correction
 
 Movement | full | native stun flags and attack launch restrictions
+
+Movement | full | native WeaponAttrib MovingShot and normal attack cancellation

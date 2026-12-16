@@ -190,7 +190,7 @@ public static partial class ZoneGameplayTransport
                 break;
             case 0x242B:
             case 0x2432:
-                accepted = session.TryHandleNormalAttackCommand(packet, sightRadius, out reply);
+                accepted = session.TryHandleNormalAttackCommand(packet, sightRadius, out reply,movement.IsMoving);
                 break;
             default:
                 if (!ZoneSecondaryRequests.IsIgnorable(packet))
@@ -365,7 +365,7 @@ public static partial class ZoneGameplayTransport
                         foreach(var response in session.TickObjectSkill(now))
                             await zone.WritePacketAsync(response,token);
                         _ = session.TickNormalAttack(sightRadius, now,
-                            session.NormalAttackSpeed(inventorySettings?.Catalog) ?? attackSpeedMs, out var replies);
+                            session.NormalAttackSpeed(inventorySettings?.Catalog) ?? attackSpeedMs, out var replies,movement.IsMoving);
                         foreach (var response in replies)
                             await zone.WritePacketAsync(response, token);
                         if (combatFrames is not null)

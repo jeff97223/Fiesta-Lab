@@ -23,6 +23,7 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? Aim { get; init; }
     public int? Evasion { get; init; }
     public int? AttackSpeed { get; init; }
+    public int? WeaponType { get; init; }
     public int? MaxLot { get; init; }
     public int? ItemType { get; init; }
     public long? BuyPrice { get; init; }
@@ -41,6 +42,9 @@ public sealed class InventoryItemCatalog
     private readonly Dictionary<string, InventoryItemDefinition> byIndex;
     private IReadOnlyDictionary<int,bool>? npcSalePermissions;
     private IReadOnlyDictionary<int,bool>? dropPermissions;
+    private IReadOnlyDictionary<int,bool>? movingShotProfiles;
+    public int WeaponAttributeCount=>movingShotProfiles?.Count??0;
+    public int MovingShotTypeCount=>movingShotProfiles?.Values.Count(v=>v)??0;
     public ItemUseEffectCatalog? UseEffects { get; private set; }
     public NativeEquipmentRules? EquipmentRules { get; private set; }
     public NativeBraceletUpgradeCatalog? BraceletUpgrades { get; private set; }
@@ -109,6 +113,33 @@ public sealed class InventoryItemCatalog
 
     // Zone.c so_ply_WeaponSpeedSet chooses slot 12 before slot 10 and
     // uses ItemInfo.AtkSpeed; the original bare-hand default is 1000 ms.
+    // Zone.c 478720–478797 joins ItemInfo.WeaponType to WeaponAttrib,
+    // and 165818 ORs the flags of active worn equipment.
+    public static IReadOnlyDictionary<int,bool> ReadMovingShotProfiles(TableEntry table)
+    {
+        if(table.Schema.TableName!="WeaponAttrib"||table.Schema.SourceFormat!="shn")
+            throw new InvalidDataException("Unexpected weapon attribute table");
+        var profiles=new Dictionary<int,bool>();
+        foreach(var row in table.Rows)
+        {
+            int type=MobCatalog.Number(row,"WeaponType"),moving=MobCatalog.Number(row,"IsUsableInMoving");
+            if(type<0||moving is not (0 or 1)||!profiles.TryAdd(type,moving==1))
+                throw new InvalidDataException("Invalid weapon movement attribute");
+        }
+        if(profiles.Count==0)throw new InvalidDataException("Empty weapon attribute table");
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<int,bool>(profiles);
+    }
+
+    public bool CanAttackWhileMoving(CharacterInventory inventory)
+    {
+        if(movingShotProfiles is null)return false;
+        var right=inventory.Cells.SingleOrDefault(c=>c.Box==8&&c.Slot==12);
+        bool skipLeft=right is not null&&EquipmentRules?.Profile(right.ItemId) is int profile&&
+            EquipmentRules.Flag(profile,10)==2;
+        return inventory.Cells.Any(c=>c.Box==8&&!(skipLeft&&c.Slot==10)&&
+            Find(c.ItemId)?.WeaponType is int type&&movingShotProfiles.GetValueOrDefault(type));
+    }
+
     public ushort NormalAttackIntervalMs(CharacterInventory inventory)
     {
         foreach(var cell in inventory.Cells.Where(c=>c.Box==8 && c.Slot is 10 or 12)
@@ -137,7 +168,8 @@ public sealed class InventoryItemCatalog
             if (tables.Count != 1) throw new InvalidDataException("Expected one item table");
             return tables[0];
         }
-        var catalog=FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"));
+        var catalog=FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"),
+            File.Exists(Path.Combine(directory,"WeaponAttrib.shn"))?await Read("WeaponAttrib"):null);
         if(File.Exists(Path.Combine(directory,"BelongTypeInfo.shn")))
         {
             var authority=await Read("BelongTypeInfo");
@@ -156,7 +188,7 @@ public sealed class InventoryItemCatalog
         return catalog;
     }
 
-    public static InventoryItemCatalog FromTables(TableEntry itemTable, TableEntry matrix, TableEntry classTable)
+    public static InventoryItemCatalog FromTables(TableEntry itemTable, TableEntry matrix, TableEntry classTable,TableEntry? weaponAttributes=null)
     {
         if (itemTable.Schema.TableName != "ItemInfo" || matrix.Schema.TableName != "UseClassTypeInfo" ||
             classTable.Schema.TableName != "ClassName" ||
@@ -212,7 +244,7 @@ public sealed class InventoryItemCatalog
                 BasicUpgradeIndex=ReadOptional("BasicUpInx"),
                 MinMagic = ReadOptional("MinMA"), MaxMagic = ReadOptional("MaxMA"),
                 MagicArmour = ReadOptional("MR"), MagicAim = ReadOptional("MH"), MagicEvasion = ReadOptional("MB"),
-                Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),
+                Aim=ReadOptional("TH"), Evasion=ReadOptional("TB"), AttackSpeed=ReadOptional("AtkSpeed"),WeaponType=ReadOptional("WeaponType"),
                 MaxLot=ReadOptional("MaxLot"),ItemType=ReadOptional("Type"),
                 BuyPrice=ReadPrice("BuyPrice"),BuyDemandLevel=ReadOptional("BuyDemandLv"),
                 SellPrice=ReadPrice("SellPrice"),BelongType=ReadOptional("BT_Inx"),
@@ -222,6 +254,6 @@ public sealed class InventoryItemCatalog
         }
         foreach (ushort id in ambiguous) items.Remove(id);
         if (items.Count == 0) throw new InvalidDataException("Empty item catalogue");
-        return new(items, allowed, classes, ambiguous);
+        return new(items, allowed, classes, ambiguous){movingShotProfiles=weaponAttributes is null?null:ReadMovingShotProfiles(weaponAttributes)};
     }
 }

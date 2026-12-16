@@ -160,3 +160,6 @@ fetch("474652e25d5cee43405bbc280cd5689c9ca164c3 303 MobKillAble.shn")
 fetch("f5bc48941f476362d34afa1abef4d2d8b1edd739 24933 MoverMain.shn")
 fetch("8fc72d084bd44fd9b1a8bb2f386e9e43d4791f45 962 MoverUpgradeEffect.shn")
 fetch("5ad18f6d2504d870d8f897fc41873a09ac8f2767 132 RareMoverSubRate.shn")
+
+# Native normal-attack movement capability, server-only.
+fetch("625788a26527e55d0c7ba51db3557d2975519dac 598 WeaponAttrib.shn")

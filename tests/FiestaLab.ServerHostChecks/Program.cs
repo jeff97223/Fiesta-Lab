@@ -150,6 +150,26 @@ try
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
         9110,9011,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var rt = two.Runtime;
+    var nativeWeaponItems=rt.Data.InventoryItems??throw new InvalidDataException("Missing original items");
+    Check(nativeWeaponItems.WeaponAttributeCount==14&&nativeWeaponItems.MovingShotTypeCount==0,
+        "all fourteen original WeaponAttrib profiles prohibit normal attacks in motion");
+    var movingParser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
+    async Task<Fiesta.Collab.Core.Models.TableEntry> MovingTable(string name)=>
+        (await movingParser.ReadAsync(Path.Combine(dataDirectory,name+".shn"))).Single();
+    var movingItemsTable=await MovingTable("ItemInfo");
+    var movingMatrix=await MovingTable("UseClassTypeInfo");
+    var movingClass=await MovingTable("ClassName");
+    var movingAttrib=await MovingTable("WeaponAttrib");
+    var movingWeapon=Enumerable.Range(0,ushort.MaxValue).Select(i=>nativeWeaponItems.Find((ushort)i))
+        .First(i=>i is {ItemClass:5,EquipCode:12,WeaponType:>0}&&
+            movingAttrib.Rows.Any(r=>Convert.ToInt32(r["WeaponType"])==i.WeaponType))!;
+    var movingBag=new CharacterInventory(new[]{new CharacterItemCell(8,12,movingWeapon.Id,1)});
+    var unwornMovingBag=new CharacterInventory(new[]{new CharacterItemCell(9,0,movingWeapon.Id,1)});
+    movingAttrib.Rows.Single(r=>Convert.ToInt32(r["WeaponType"])==movingWeapon.WeaponType)["IsUsableInMoving"]=(byte)1;
+    var alteredMovingCatalog=InventoryItemCatalog.FromTables(movingItemsTable,movingMatrix,movingClass,movingAttrib);
+    Check(!nativeWeaponItems.CanAttackWhileMoving(movingBag)&&alteredMovingCatalog.CanAttackWhileMoving(movingBag)&&
+        !alteredMovingCatalog.CanAttackWhileMoving(unwornMovingBag),
+        "only worn equipment with enabled native WeaponAttrib profile grants MovingShot");
     var mountMovement=rt.Data.MountMovement??throw new InvalidDataException("Missing native mount movement catalog");
     Check(mountMovement.RidingCount==2&&mountMovement.MoverCount==461&&mountMovement.GradeCount==6,
         "all original riding, mover and upgrade speed records loaded");
@@ -1676,7 +1696,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 369) throw new InvalidOperationException("Unexpected check count");
+    if (count != 371) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
