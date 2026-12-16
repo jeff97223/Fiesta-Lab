@@ -486,3 +486,5 @@ Movement | full | idempotent stops, bounded dense history and fresh TCP latency 
 Movement | full | native haste and entangle actions, immediate cast cut at trajectory admission
 
 Movement | full | validate unsigned speed assertion correction
+
+Movement | full | native stun flags and attack launch restrictions

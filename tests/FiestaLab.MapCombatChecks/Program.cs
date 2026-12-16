@@ -149,8 +149,25 @@ Check(field.SelectPlayerFieldTargets(a,new(900,900),2,5,10,_=>true) is {Count:0}
     field.SelectPlayerFieldTargets(b,center,2,50,10,_=>true)==null&&
     field.CheckPlayerFieldSkill(a,center,3,142,OpenField)==Outcome.Ok,
     "valid empty field is distinct from missing caster; swing deadline unchanged by multiple impacts");
+// A restricted monster remains targetable; committed hits retain their
+// existing deadline, but no fresh attack is launched until release.
+var stunned=Map(7);
+stunned.Roster.Add(a,10,0,1000);
+stunned.AddMob(1,Actor(7),new(2,5),new ConstantDamage(25),maxHp:100,impactPolicy:MobImpactPolicy.QueuedCommitted);
+stunned.ObserveDamage(1,a,10,1000,0);
+Check(stunned.Tick(0).Mobs.Single().Result.Event==MobStrikeEvent.Started&&
+    stunned.SetMobAttackRestricted(1,true),
+    "stun may follow an already launched queued attack");
+Check(stunned.Tick(2).Mobs.Single().Result.AppliedDamage==25&&
+    stunned.Tick(5).Mobs.Single().Result.Event==MobStrikeEvent.None&&
+    stunned.Roster.Hp(a)==975&&stunned.Health(1).Alive,
+    "stun preserves committed impact but prevents new monster launches");
+Check(stunned.SetMobAttackRestricted(1,false)&&
+    stunned.Tick(6).Mobs.Single().Result.Event==MobStrikeEvent.Started&&
+    stunned.Tick(8).Mobs.Single().Result.AppliedDamage==25&&stunned.Roster.Hp(a)==950,
+    "stun expiration allows future attacks without replaying missed swings");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 35) throw new Exception("Unexpected check count");
+if (count != 38) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {

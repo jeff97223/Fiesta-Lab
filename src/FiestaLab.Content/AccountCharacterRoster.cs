@@ -626,6 +626,9 @@ public sealed class AccountCharacterRoster
     public CharacterMovementSpeed? OwnedMovementSpeed(long accountId,byte worldNumber,CombatRoute route)
         =>CaptureOwned(accountId,worldNumber,route) is null?null:world.MovementSpeed(route);
 
+    public bool OwnedAttackRestricted(long accountId,byte worldNumber,CombatRoute route)=>
+        CaptureOwned(accountId,worldNumber,route) is not null&&world.AttackRestricted(route);
+
     public bool OwnedMovementRestricted(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.MovementRestricted(route);
 

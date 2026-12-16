@@ -51,7 +51,7 @@ public sealed class CatalogCombatMap
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
     private readonly Dictionary<int, Slot> instances = new();
     private readonly Dictionary<int,AbnormalStateEngine> activeStates=new();
-    private readonly Dictionary<int,(int Move,int Attack)> appliedRates=new();
+    private readonly Dictionary<int,(int Move,int Attack,bool CannotAttack)> appliedRates=new();
     private int normalAttackTick;
     private int StateArgument(int id,int action,int now)=>activeStates.TryGetValue(id,out var states)?states.Sum(action,now):0;
     private PhysicalDefenseProfile EffectiveDefense(int id,int now)
@@ -70,8 +70,10 @@ public sealed class CatalogCombatMap
         var state=activeStates.GetValueOrDefault(id);
         int movement=state is null?1000:state.MovementRestrictedAt(now)?0:state.MovementRateAt(now);
         int rate=(int)Math.Min(10000L,1000L+StateArgument(id,21,now));
-        if(appliedRates.GetValueOrDefault(id,(1000,1000))==(movement,rate))return;
+        bool cannotAttack=state?.AttackRestrictedAt(now)==true;
+        if(appliedRates.GetValueOrDefault(id,(1000,1000,false))==(movement,rate,cannotAttack))return;
         slot.Actor.SetAbnormalMoveRate(movement);
+        map.SetMobAttackRestricted(id,cannotAttack);
         var timing=slot.Rules.Timing;
         if(useDataAttackTiming)
             timing=slot.Weapon.HitType==1
@@ -81,8 +83,8 @@ public sealed class CatalogCombatMap
             timing=new MobStrikeTiming((int)((long)timing.WindupTenths*rate/1000),
                 (int)((long)timing.PeriodTenths*rate/1000));
         map.SetMobStrikeTiming(id,timing);
-        if(movement==1000&&rate==1000)appliedRates.Remove(id);
-        else appliedRates[id]=(movement,rate);
+        if(movement==1000&&rate==1000&&!cannotAttack)appliedRates.Remove(id);
+        else appliedRates[id]=(movement,rate,cannotAttack);
     }
     private readonly SortedSet<(long Due, int Id)> respawns = new();
     private readonly Dictionary<int, long> dueById = new();

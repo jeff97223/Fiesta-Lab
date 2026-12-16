@@ -195,6 +195,8 @@ public sealed class MobStrikeActor
     private readonly record struct QueuedHit(TargetIdentity Victim, long Admission, long Due, MobStrikeResolution Resolution);
     private PriorityQueue<QueuedHit,(long Due,long LaunchOrder)>? queued;
     private long launchOrder;
+    private bool attackRestricted;
+    public void SetAttackRestricted(bool restricted)=>attackRestricted=restricted;
     public int PendingCount => impactPolicy == MobImpactPolicy.QueuedCommitted ? queued?.Count ?? 0 : pending is null ? 0 : 1;
     internal bool IsQuiescent => PendingCount == 0 && actor.IsQuiescent;
     public MobStrikeActor(MobActor actor, MobStrikeTiming timing, IMobStrikeDamage damage, MobImpactPolicy impactPolicy = MobImpactPolicy.Revalidate)
@@ -229,7 +231,7 @@ public sealed class MobStrikeActor
         var motion = actor.Tick(index, selector, navigation, facing, nowTenths, alive);
         bool CanHit(TargetIdentity id)
         {
-            if (!alive || motion.Decision.Action != PursuitAction.AttackInRange || motion.Decision.Target != id ||
+            if (!alive || attackRestricted || motion.Decision.Action != PursuitAction.AttackInRange || motion.Decision.Target != id ||
                 roster.Find(id) is not TargetCandidate c || !c.Alive || !c.Eligible) return false;
             long dx = (long)c.X - motion.Position.X, dy = (long)c.Y - motion.Position.Y;
             return dx * dx + dy * dy <= (long)actor.AttackRange * actor.AttackRange &&

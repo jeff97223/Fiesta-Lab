@@ -871,6 +871,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
 
         internal PeerMovementIntent? MovementIntent {get;set;}
+        internal bool ZoneAttackRestricted=>IsZoneLoaded&&selected is CombatRoute route&&
+            owner.Roster.OwnedAttackRestricted(AccountId,WorldNumber,route);
         internal bool ZoneMovementRestricted=>IsZoneLoaded&&selected is CombatRoute route&&
             owner.Roster.OwnedMovementRestricted(AccountId,WorldNumber,route);
         internal bool CanStopZoneAt(PursuitPoint reported)=>IsZoneLoaded&&selected is CombatRoute route&&
@@ -1178,7 +1180,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 return true;
             }
             if (packet.Opcode != 0x242B) return false;
-            if (ResolveSelectedMob(radius) is null)
+            if (ZoneAttackRestricted || ResolveSelectedMob(radius) is null)
             {
                 normalAttackActive = false;
                 return true;
@@ -1194,6 +1196,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         public PlayerAttackAttempt TickNormalAttack(int radius, int nowTenths)
         {
+            if(ZoneAttackRestricted)
+            {
+                normalAttackActive=false;
+                return new(Outcome.Blocked,null);
+            }
             if (!normalAttackActive || selected is not CombatRoute route ||
                 ResolveSelectedMob(radius) is not int mobId)
             {
@@ -1222,6 +1229,12 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             reply = Array.Empty<FiestaPacket>();
             if (attackSpeedMs == 0) return new(Outcome.Invalid, null);
+            if(normalAttackActive&&ZoneAttackRestricted)
+            {
+                normalAttackActive=false;
+                reply=new[]{ZoneNormalAttackCodec.EncodeStop(Handle)};
+                return new(Outcome.Blocked,null);
+            }
             ushort? target = selectedTarget;
             var before = selected is CombatRoute initialRoute
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, initialRoute) : null;
@@ -1253,7 +1266,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             reply = Array.Empty<FiestaPacket>();
             if (!TryHandleNormalAttackCommand(packet, radius)) return false;
-            if (packet.Opcode == 0x2432)
+            if (packet.Opcode == 0x2432 || packet.Opcode==0x242B&&ZoneAttackRestricted)
                 reply = Array.AsReadOnly(new[] { ZoneNormalAttackCodec.EncodeStop(Handle) });
             return true;
         }

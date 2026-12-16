@@ -53,16 +53,21 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
             p.SubState.KeepTimeMs<100||p.SubState.Actions.Count!=4)return null;
         var actions=p.SubState.Actions.Where(a=>a!=default).ToArray();
         if(actions.Length==0||actions.Select(a=>a.Index).Distinct().Count()!=actions.Length)return null;
+        // Ordinary stun / ground-strike actor: the two flag actions have zero
+        // arguments. Mesmerize (SubDispelIndex 9) is not inferred from them;
+        // its separate hit/release lifecycle needs its own implementation.
+        bool stun=(p.SubState.Type is 21 or 96)&&p.State.SubDispelIndex!=9&&actions.Length==2&&
+            actions.Any(a=>a.Index==19&&a.Argument==0)&&actions.Any(a=>a.Index==25&&a.Argument==0);
         foreach(var a in actions)
         {
             // Validate native argument representation, not the originating skill.
             bool supported=a.Index switch
             {
-                // Zone.h SubAbstateAction: 19 is the no-move flag, not
-                // a numeric rate. Type 23 is ordinary entangle, not stun
-                // (21/96) or forced movement (49). Other actor families
-                // retain their admission checks until implemented.
-                19=>p.SubState.Type==23&&a.Argument==0&&actions.Length==1,
+                // Zone.c 8420–8445 / 8496: Type 21/96 switches the
+                // movement restriction to cannotmove_stun, 25 sets
+                // cannotattack. Ordinary entangle (23) is movement-only.
+                19=>stun||p.SubState.Type==23&&a.Argument==0&&actions.Length==1,
+                25=>stun,
                 20=>(p.SubState.Type is 19 or 38)&&a.Argument is >0 and <=int.MaxValue,
                 21=>a.Argument<=9000,
                 26=>a.Argument is >=100 and <=int.MaxValue,
@@ -138,7 +143,9 @@ public sealed class AbnormalStateEngine
     // NOMOVE is a presence flag: its original argument is normally zero.
     public int MovementRateAt(long now)=>(int)Math.Clamp(1000L+Sum(20,now)-Sum(88,now),0L,int.MaxValue);
     public bool MovementRestrictedAt(long now)=>active.Values.Any(e=>now<e.State.ExpiresAt&&
-        e.State.Profile.SubState.Type==23&&e.State.Profile.SubState.Actions.Any(a=>a.Index==19));
+        e.State.Profile.SubState.Actions.Any(a=>a.Index==19));
+    public bool AttackRestrictedAt(long now)=>active.Values.Any(e=>now<e.State.ExpiresAt&&
+        e.State.Profile.SubState.Actions.Any(a=>a.Index==25));
     public int Sum(int action,long now)=>(int)Math.Min(int.MaxValue,
         active.Values.Where(e=>now<e.State.ExpiresAt).Sum(e=>(long)e.State.Argument(action)));
     public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)

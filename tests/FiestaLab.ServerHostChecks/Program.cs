@@ -482,8 +482,24 @@ try
         "haste expiration leaves native slow active");
     motionEffectWorld.Tick(20);
     Check(motionEffectWorld.MovementSpeed(motionEffectRoute)==CharacterMovementSpeed.Normal&&
+        !motionEffectWorld.AttackRestricted(motionEffectRoute),
+        "slow expiration restores original movement without attack restriction");
+    var nativeStun=AbnormalEffectProfile.Resolve(states,"StaBattleBlowStun",1,1000,true)
+        ??throw new InvalidDataException("Missing native Battle Blow stun");
+    Check(nativeStun.SubState.Type==21&&!nativeStun.IsBeneficial&&
+        nativeStun.SubState.Actions.Any(a=>a.Index==25&&a.Argument==0)&&
+        AbnormalEffectProfile.Resolve(states,"StaMesmerize",1,1000,true) is null,
+        "ordinary stun is a flag pair; separate mesmerize lifecycle is not inferred");
+    Check(motionEffectWorld.TryApplyPlayerState(motionEffectRoute,nativeStun,default,0,durationOverrideTenths:5)&&
+        motionEffectWorld.MovementRestricted(motionEffectRoute)&&motionEffectWorld.AttackRestricted(motionEffectRoute)&&
+        motionEffectWorld.Attack(motionEffectRoute,1,20).Outcome==Outcome.Blocked&&
+        !motionEffectWorld.CanBeginPlayerPath(motionEffectRoute,new(8,0)),
+        "original stun blocks attack and movement in the world before target resolution");
+    motionEffectWorld.Tick(25);
+    Check(!motionEffectWorld.AttackRestricted(motionEffectRoute)&&!motionEffectWorld.MovementRestricted(motionEffectRoute)&&
+        motionEffectWorld.CanBeginPlayerPath(motionEffectRoute,new(8,0))&&
         motionEffectSessions.Disconnect(motionEffectRoute)==Outcome.Ok,
-        "slow expiration restores original movement and ordinary disconnect");
+        "stun expiration releases both restrictions and preserves normal session lifecycle");
     // Editable in-memory copies of the original SHN rows. Exercise each native
     // actor independently of the particular skill or state name.
     var healParser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
@@ -1660,7 +1676,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 366) throw new InvalidOperationException("Unexpected check count");
+    if (count != 369) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

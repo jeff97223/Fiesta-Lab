@@ -159,6 +159,16 @@ public sealed class MapCombatSimulation
         entry.Strike.SetTiming(timing);
         return true;
     }
+    // A restriction blocks launches without changing target eligibility or
+    // deleting committed impact deadlines.
+    public bool SetMobAttackRestricted(int id,bool restricted)
+    {
+        OutsideTick();
+        if(!mobs.TryGetValue(id,out var entry)||!entry.Health.Alive)return false;
+        entry.Strike.SetAttackRestricted(restricted);
+        settledEmpty=false;
+        return true;
+    }
     // Removal cancels future processing. A respawn must supply a fresh actor.
     public bool RemoveMob(int id)
     {

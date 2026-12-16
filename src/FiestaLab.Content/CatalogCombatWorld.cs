@@ -299,6 +299,8 @@ public sealed class CatalogCombatWorld
         var engine=playerStates.GetValueOrDefault(route.CharacterId)??new AbnormalStateEngine();
         if(!engine.TryApply(expected,caster,NowTenths,extraKeepTimeMs,durationOverrideTenths,nativeDefaultDuration))return false;
         playerStates[route.CharacterId]=engine;
+        // A stun cuts preparation, never a hit already launched.
+        if(engine.AttackRestrictedAt(NowTenths))CancelMagic(route);
         RefreshResourceBonus(route);
         return true;
     }
@@ -1034,6 +1036,9 @@ public sealed class CatalogCombatWorld
     public bool MovementRestricted(CombatRoute route)=>Current(route)&&
         playerStates.TryGetValue(route.CharacterId,out var states)&&states.MovementRestrictedAt(NowTenths);
 
+    public bool AttackRestricted(CombatRoute route)=>Current(route)&&
+        playerStates.TryGetValue(route.CharacterId,out var states)&&states.AttackRestrictedAt(NowTenths);
+
     public CharacterMovementSpeed? MovementSpeed(CombatRoute route)
     {
         if(!Current(route))return null;
@@ -1148,6 +1153,7 @@ public sealed class CatalogCombatWorld
         if (!Current(route)) return new(Outcome.Missing, null);
         if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent)
             return new(Outcome.Invalid, null);
+        if(AttackRestricted(route))return new(Outcome.Blocked,null);
         if(pendingMagic.TryGetValue(route.CharacterId,out var cast) && !cast.Launched) return new(Outcome.Cooldown,null);
         var result = loaded[route.MapId].Attack(route.Identity, mobId, nowTenths);
         if (result.Outcome == Outcome.Ok) lastEvent = nowTenths;
@@ -1220,7 +1226,7 @@ public sealed class CatalogCombatWorld
         bool targetValid=cast.FieldCenter.HasValue || (cast.SupportTarget is {} target
             ?Current(target)&&target.MapId==route.MapId&&map.CheckSupport(route.Identity,target.Identity,nowTenths,cast.Skill,cast.SightRadius,false)==Outcome.Ok
             :ReferenceEquals(map.SkillTargetToken(cast.MobId),cast.Target)&&map.Health(cast.MobId).Alive);
-        if(Capture(route).State.Hp==0 || !targetValid)
+        if(Capture(route).State.Hp==0 || !targetValid || !cast.Launched&&AttackRestricted(route))
         {
             pendingMagic.Remove(route.CharacterId);
             return new PlayerAttackAttempt(Outcome.Missing,null);
@@ -1243,6 +1249,7 @@ public sealed class CatalogCombatWorld
             (delays.GetValueOrDefault(skill.Id)>nowTenths ||
              (skill.CooldownGroup != 0 && delays.GetValueOrDefault(groupKey)>nowTenths)))
             return new(Outcome.Cooldown,null);
+        if(AttackRestricted(route))return new(Outcome.Blocked,null);
         if(pendingMagic.ContainsKey(route.CharacterId)) return new(Outcome.Cooldown,null);
         if(skill.CastTimeMs>0 && moving) return new(Outcome.Cooldown,null);
         if(skill.IsSupport!=supportTarget.HasValue||
@@ -1281,6 +1288,7 @@ public sealed class CatalogCombatWorld
     {
         var route=cast.Route;
         var skill=cast.Skill;
+        if(AttackRestricted(route))return new(Outcome.Blocked,null);
         if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<skill.Sp)
             return new(Outcome.Invalid,null);
         var map=loaded[route.MapId];
