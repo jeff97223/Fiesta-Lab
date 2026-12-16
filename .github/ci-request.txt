@@ -528,3 +528,5 @@ CI-full native classic riding food item use and shared durable UseSkill cooldown
 CI-full isolated permitted mount drop roundtrip and expiry coverage
 
 CI-full native player reinforced motion, authoritative clock and peer projection
+
+CI-full native SBI dynamic door masks and live navigation checks

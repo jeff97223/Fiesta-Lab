@@ -2240,6 +2240,9 @@ try
         !forceCaster.MarkZoneLoadSent(forcedCasterRoute)||!forceCaster.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
         throw new InvalidDataException("Forced movement fixture map load failed");
     var playerForceTransport=new ZoneMovementTransport(forceVictim);
+    bool offScopeDoorRejected=false;
+    try{playerForceWorld.SetMapDoor(901,"TestGate",false);}catch(InvalidOperationException){offScopeDoorRejected=true;}
+    Check(offScopeDoorRejected,"dynamic door cannot mutate outside owning map actor");
     playerForceWorld.InMap(901,()=>
     {
         playerForceWorld.AdvanceMobMovement(901,0);playerForceWorld.TickMap(901,0,true);
@@ -2279,13 +2282,16 @@ try
             secondForce.Plan.Origin==forcedAt25&&playerForceTransport.AdvanceTo(25).Any(p=>p.Opcode==0x2069)&&
             forceCaster.SyncPlayerSight(1000).Any(p=>p.Opcode==0x2069),
             "replacement force begins at current authoritative point and announces a distinct revision");
-        playerForceNav.Block=true;
+        Check(playerForceWorld.MapDoorNames(901).SequenceEqual(new[]{"TestGate"})&&
+            !playerForceWorld.SetMapDoor(901,"Unknown",false)&&playerForceWorld.SetMapDoor(901,"TestGate",false)&&
+            playerForceWorld.MapDoorOpen(901,"TestGate")==false,"owning map changes dynamic obstacle through trusted navigation capability");
         playerForceWorld.AdvanceMobMovement(901,50);
         Check(playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is null&&
             playerForceWorld.Capture(forcedVictimRoute).Position==forcedAt25&&
             playerForceTransport.AdvanceTo(50).Any(p=>p.Opcode==0x2013)&&forceCaster.SyncPlayerSight(1000).Any(p=>p.Opcode==0x2013),
             "dynamic obstruction aborts force without penetrating obstacle and stops both projections");
-        playerForceNav.Block=false;
+        Check(playerForceWorld.SetMapDoor(901,"TestGate",true)&&playerForceWorld.MapDoorOpen(901,"TestGate")==true,
+            "trusted reopening releases dynamic obstacle");
         playerForceWorld.AdvanceMobMovement(901,2000);playerForceWorld.TickMap(901,20,true);
         Check(playerForceWorld.TryApplyPlayerState(forcedVictimRoute,playerPull,forcedCasterRoute.Identity,0)&&
             playerForceWorld.Capture(forcedVictimRoute).ForcedMotion is {} pullPlan&&!pullPlan.Plan.Backward&&
@@ -2320,7 +2326,7 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 437) throw new InvalidOperationException("Unexpected check count");
+    if (count != 440) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -4035,8 +4041,13 @@ sealed class MagicCheckNavigation:IMobNavigation
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>true;
 }
 
-sealed class SwitchableForcedNavigation:IMobNavigation
+sealed class SwitchableForcedNavigation:IMapDoorNavigation
 {
     public bool Block {get;set;}
+    public IReadOnlyList<string> DoorNames=>new[]{"TestGate"};
+    public bool? DoorOpen(int mapId,string name)=>mapId==901&&name=="TestGate"?!Block:null;
+    public bool SetDoor(int mapId,string name,bool open)
+    {if(mapId!=901||name!="TestGate")return false;Block=!open;return true;}
+    public void CloseAllDoors(int mapId){if(mapId==901)Block=true;}
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>!Block||from==to;
 }

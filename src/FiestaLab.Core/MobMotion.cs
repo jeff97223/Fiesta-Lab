@@ -19,6 +19,14 @@ public interface IMobNavigation
     // Must validate the entire segment, including its end. False means no movement this tick.
     bool CanTraverse(int mapId, PursuitPoint from, PursuitPoint to);
 }
+// Native server-side dynamic obstacle capability. Not exposed as a client command.
+public interface IMapDoorNavigation : IMobNavigation
+{
+    IReadOnlyList<string> DoorNames {get;}
+    bool? DoorOpen(int mapId,string name);
+    bool SetDoor(int mapId,string name,bool open);
+    void CloseAllDoors(int mapId);
+}
 // Optional capability: return ordered, traversable waypoints ending at destination, or null.
 public interface IMobPathNavigation : IMobNavigation
 {

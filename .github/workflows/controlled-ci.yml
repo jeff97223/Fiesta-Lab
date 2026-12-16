@@ -131,6 +131,8 @@ jobs:
           World/Field.txt e2bba06526b734cb7a7293cdb0bae13a9ff3581e
           BlockInfo/RouN.shbd ae2c57d7a6cc2dc4f58ce42c470a7503ce5fbfbc
           BlockInfo/RouCos01.shbd 767a78d8b0643b07823533542ba9984056916448
+          BlockInfo/Eld.shbd 5c5f58b6b76cabba583a50cf9400a604eb41ef1f
+          BlockInfo/Eld.sbi ac7f07e38d26f3cc933f2f7185e0892612425ac6
           MobRegen/RouN.txt 1782b057afb4867a8d9e385b0dc0e5b1c016abdb
           MobRegen/RouCos01.txt 88f22adc7428f11a624c7859e2854084dfedf23f
           ItemInfo.shn 1f42d888874f83e8c44141189b4c7e43121ecd5c
@@ -143,7 +145,7 @@ jobs:
           EOF
           dotnet run --project tests/FiestaLab.FieldPopulationChecks/FiestaLab.FieldPopulationChecks.csproj -c Release -- --roumen "$root"
       - name: Block navigation checks
-        run: dotnet run --project tests/FiestaLab.BlockNavigationChecks/FiestaLab.BlockNavigationChecks.csproj -c Release
+        run: dotnet run --project tests/FiestaLab.BlockNavigationChecks/FiestaLab.BlockNavigationChecks.csproj -c Release -- --doors .upstream/roumen-fields/BlockInfo/Eld.shbd .upstream/roumen-fields/BlockInfo/Eld.sbi
       - name: Navigable population checks
         run: dotnet run --project tests/FiestaLab.NavigablePopulationChecks/FiestaLab.NavigablePopulationChecks.csproj -c Release
       - name: Mob pathfinding checks

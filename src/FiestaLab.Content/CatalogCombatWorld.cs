@@ -458,6 +458,31 @@ public sealed partial class CatalogCombatWorld
     public int PlayerCount => routes.Count;
     public int ActiveMapCount => loaded.Values.Count(m => m.Roster.Count != 0);
     public bool IsLoaded(int id) => loaded.ContainsKey(id);
+    // Native door changes are server/script actions serialized by the map owner.
+    // No arbitrary client opcode or portal action can toggle these masks.
+    public bool SetMapDoor(int mapId,string name,bool open)
+    {
+        OutsideTick();
+        if(ScopeMap!=mapId)throw new InvalidOperationException("Door mutation requires owning map scope");
+        return loaded.TryGetValue(mapId,out var map)&&map.SetDoor(name,open);
+    }
+    public bool? MapDoorOpen(int mapId,string name)
+    {
+        if(ScopeMap!=mapId)throw new InvalidOperationException("Door query requires owning map scope");
+        return loaded.TryGetValue(mapId,out var map)?map.DoorOpen(name):null;
+    }
+    public IReadOnlyList<string> MapDoorNames(int mapId)
+    {
+        if(ScopeMap!=mapId)throw new InvalidOperationException("Door query requires owning map scope");
+        return loaded.TryGetValue(mapId,out var map)?map.DoorNames:Array.Empty<string>();
+    }
+    public bool ResetMapDoors(int mapId)
+    {
+        OutsideTick();
+        if(ScopeMap!=mapId)throw new InvalidOperationException("Door reset requires owning map scope");
+        if(!loaded.TryGetValue(mapId,out var map))return false;
+        map.CloseAllDoors();return true;
+    }
     public bool IsRegistered(int id) => registered.Contains(id);
     public int LastTickTenths => lastTick;
     internal int NowTenths => Math.Max(0, Math.Max(lastTick, lastEvent));

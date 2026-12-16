@@ -98,6 +98,10 @@ public sealed class CatalogCombatMap
     public int MobCount => map.MobCount;
     public int DropCount => map.DropCount;
     public MapCombatRoster Roster => map.Roster;
+    internal bool SetDoor(string name,bool open)=>navigation is IMapDoorNavigation doors&&doors.SetDoor(MapId,name,open);
+    internal bool? DoorOpen(string name)=>navigation is IMapDoorNavigation doors?doors.DoorOpen(MapId,name):null;
+    internal IReadOnlyList<string> DoorNames=>navigation is IMapDoorNavigation doors?doors.DoorNames:Array.Empty<string>();
+    internal void CloseAllDoors(){if(navigation is IMapDoorNavigation doors)doors.CloseAllDoors(MapId);}
 
     public CatalogCombatMap(int mapId, int bucketSize, MobCatalog mobs, MobWeaponCatalog weapons,
         IMobNavigation navigation, Func<int, PursuitPoint, PursuitPoint, bool> visible,

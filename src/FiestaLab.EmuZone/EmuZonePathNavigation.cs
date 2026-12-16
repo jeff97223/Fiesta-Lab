@@ -2,9 +2,9 @@ using FiestaLab.Core;
 
 namespace FiestaLab.EmuZone;
 
-// Opt-in A* on M018's packed static movement grid. No full-map node allocation.
+// Opt-in A* on M018's packed movement grid, including native door updates. No full-map node allocation.
 // Four-connected tile graph, deterministic tie breaks, no diagonal corner shortcuts.
-public sealed class EmuZonePathNavigation : IMobFairBudgetNavigation
+public sealed class EmuZonePathNavigation : IMobFairBudgetNavigation,IMapDoorNavigation
 {
     private readonly EmuZoneBlockNavigation terrain;
     public int MaxExpanded { get; }
@@ -60,6 +60,10 @@ public sealed class EmuZonePathNavigation : IMobFairBudgetNavigation
         if (MaxFrameExpanded < maxExpanded || MaxFrameExpanded > 1_000_000)
             throw new ArgumentOutOfRangeException(nameof(maxFrameExpanded));
     }
+    public IReadOnlyList<string> DoorNames=>terrain.DoorNames;
+    public bool? DoorOpen(int mapId,string name)=>terrain.DoorOpen(mapId,name);
+    public bool SetDoor(int mapId,string name,bool open)=>terrain.SetDoor(mapId,name,open);
+    public void CloseAllDoors(int mapId)=>terrain.CloseAllDoors(mapId);
     public bool CanTraverse(int mapId, PursuitPoint from, PursuitPoint to) =>
         terrain.CanTraverse(mapId, from, to);
 

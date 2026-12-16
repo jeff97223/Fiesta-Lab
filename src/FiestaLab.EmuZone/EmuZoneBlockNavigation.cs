@@ -5,19 +5,28 @@ using FiestaLab.Core;
 namespace FiestaLab.EmuZone;
 
 // Pinned upstream server point-test, strict bitmap envelope, conservative segment traversal.
-public sealed class EmuZoneBlockNavigation : IMobNavigation
+public sealed class EmuZoneBlockNavigation : IMapDoorNavigation
 {
     private const int CoordinateLimit=1_000_000, TileLimit=160_000, MaxBitmapBytes=64*1024*1024;
     private readonly MapBlockInformation blocks;
+    private readonly NativeDoorMasks? doors;
+    public IReadOnlyList<string> DoorNames=>doors?.Names??Array.Empty<string>();
+    public bool? DoorOpen(int mapId,string name)=>mapId==MapId?doors?.IsOpen(name):null;
+    public bool SetDoor(int mapId,string name,bool open)=>mapId==MapId&&doors?.Apply(name,open,blocks.MoveBlockBuffer)==true;
+    public void CloseAllDoors(int mapId)
+    {
+        if(mapId!=MapId)throw new ArgumentException("Wrong door map",nameof(mapId));
+        doors?.CloseAll(blocks.MoveBlockBuffer);
+    }
     public int MapId {get;}
     public int WidthTiles => blocks.BlockXSize;
     public int HeightTiles => blocks.BlockYSize;
     public bool HasAttackBitmap => blocks.AttackBlockBuffer is not null;
     public long BitmapBytes => blocks.MoveBlockBuffer.LongLength+(blocks.AttackBlockBuffer?.LongLength??0);
-    private EmuZoneBlockNavigation(int mapId,MapBlockInformation blocks)
-    { MapId=mapId;this.blocks=blocks; }
+    private EmuZoneBlockNavigation(int mapId,MapBlockInformation blocks,NativeDoorMasks? doors)
+    { MapId=mapId;this.blocks=blocks;this.doors=doors;CloseAllDoors(mapId); }
 
-    public static EmuZoneBlockNavigation Load(int mapId,string movePath,string? attackPath=null)
+    public static EmuZoneBlockNavigation Load(int mapId,string movePath,string? attackPath=null,string? doorPath=null)
     {
         if(mapId<=0)throw new ArgumentOutOfRangeException(nameof(mapId));
         var move=Read(movePath);
@@ -32,7 +41,7 @@ public sealed class EmuZoneBlockNavigation : IMobNavigation
         return new(mapId,new MapBlockInformation
         {
             XByte=move.Stride,BlockYSize=move.Rows,MoveBlockBuffer=move.Bits,AttackBlockBuffer=attack
-        });
+        },doorPath is null?null:NativeDoorMasks.Load(doorPath,move.Stride,move.Rows));
     }
     private static (int Stride,int Rows,byte[] Bits) Read(string path)
     {

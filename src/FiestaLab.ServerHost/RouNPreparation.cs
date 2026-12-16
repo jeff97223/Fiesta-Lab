@@ -40,7 +40,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         EmuZoneBlockNavigation LoadGrid(int id,string name)
         {
             string attack=Path.Combine(root,"BlockInfo",name+".shab");
-            return EmuZoneBlockNavigation.Load(id,Path.Combine(root,"BlockInfo",name+".shbd"),File.Exists(attack)?attack:null);
+            string doors=Path.Combine(root,"BlockInfo",name+".sbi");
+            return EmuZoneBlockNavigation.Load(id,Path.Combine(root,"BlockInfo",name+".shbd"),File.Exists(attack)?attack:null,
+                File.Exists(doors)?doors:null);
         }
         var nav = LoadGrid(town,"RouN");
         byte[]? Attributes(InitialItemCell cell) => data.InventoryItems is { } items
