@@ -31,6 +31,9 @@ public sealed record InventoryItemDefinition(ushort Id, string IndexName, int It
     public int? BelongType { get; init; }
     public int? BuyDemandLevel { get; init; }
     public string? ItemUseSkill { get; init; }
+    public RidingMovementDefinition? ClassicRide {get;init;}
+    public bool BindOnRide {get;init;}
+    public RidingItemAttributes? NewRidingAttributes=>ClassicRide?.Classic is {} rules?new(rules.InitialHunger):null;
 }
 
 public sealed class InventoryItemCatalog
@@ -42,6 +45,17 @@ public sealed class InventoryItemCatalog
     private readonly Dictionary<string, InventoryItemDefinition> byIndex;
     private IReadOnlyDictionary<int,bool>? npcSalePermissions;
     private IReadOnlyDictionary<int,bool>? dropPermissions;
+    private IReadOnlyDictionary<int,bool>? putOnBinding;
+    public void ConfigureClassicRiding(MountMovementCatalog? mounts)
+    {
+        if(mounts is null)return;
+        foreach(var ride in mounts.ClassicRides)
+            if(FindByIndex(ride.ItemIndex) is {ItemClass:23,MaxLot:1} item)
+            {
+                var updated=item with {ClassicRide=ride,BindOnRide=item.BelongType is int bt&&putOnBinding?.GetValueOrDefault(bt)==true};
+                items[item.Id]=updated;byIndex[item.IndexName]=updated;
+            }
+    }
     private IReadOnlyDictionary<int,bool>? movingShotProfiles;
     public int WeaponAttributeCount=>movingShotProfiles?.Count??0;
     public int MovingShotTypeCount=>movingShotProfiles?.Values.Count(v=>v)??0;
@@ -175,6 +189,7 @@ public sealed class InventoryItemCatalog
             var authority=await Read("BelongTypeInfo");
             catalog.npcSalePermissions=ReadNpcSalePermissions(authority);
             catalog.dropPermissions=ReadDropPermissions(authority);
+            catalog.putOnBinding=authority.Rows.ToDictionary(row=>MobCatalog.Number(row,"BT_Inx"),row=>MobCatalog.Number(row,"PutOnBelonged")!=0);
         }
         if(File.Exists(Path.Combine(directory,"ItemServerEquipTypeInfo.shn")))
             catalog.EquipmentRules=NativeEquipmentRules.FromTables(catalog,

@@ -4,7 +4,11 @@ namespace FiestaLab.Content;
 
 // Persistent item identity by occupied cell, independent of packet attribute layouts.
 // Box/slot values follow the existing starter projection. Lots are not synthetic loot tokens.
-public sealed record CharacterItemCell(byte Box, ushort Slot, ushort ItemId, int Lot);
+public sealed record CharacterItemCell(byte Box, ushort Slot, ushort ItemId, int Lot)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RidingItemAttributes? Riding {get;init;}
+}
 public sealed record EquipmentDisplacement(CharacterItemCell Worn,CharacterItemCell Bag);
 
 // Only item attributes that the current persistent plain model and Zone codecs
@@ -30,7 +34,7 @@ public static class PlainMerchantItem
     public static bool IsSingle(InventoryItemDefinition item) =>
         IsQuantity(item)&&item.MaxLot==1 ||
         item.ItemClass==11 && item.ItemType==1 && item.MaxLot==1 ||
-        PlainEquipmentLayout.CanWear(item);
+        PlainEquipmentLayout.CanWear(item)||item.ClassicRide?.Classic is not null&&item.MaxLot==1;
     public static bool CanBuy(InventoryItemDefinition item,uint lot) =>
         item.BuyPrice is >0 && item.BuyDemandLevel is >=0 && lot>0 &&
         (IsStack(item) || IsSingle(item) && lot==1);
@@ -45,7 +49,8 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
     {
         if (Cells is null || Cells.Any(c => c is null || c.Box is not (8 or 9) ||
             c.Slot > 1023 || c.ItemId == ushort.MaxValue || c.Lot <= 0 ||
-            (c.Box == 8 && c.Lot != 1)) ||
+            (c.Box == 8 && c.Lot != 1)||c.Riding is {} ride&&(c.Box!=9||c.Lot!=1||!ride.IsValid)) ||
+            Cells.Count(c=>c.Riding?.DuringRide==true)>1 ||
             Cells.Select(c => (c.Box, c.Slot)).Distinct().Count() != Cells.Count)
             throw new InvalidDataException("Invalid persistent inventory");
     }
@@ -185,7 +190,7 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
                 return Outcome.Ok;
             }
         }
-        next=AddDrop(new MapItemReward(item.Id,quantity),capacity);
+        next=AddDrop(new MapItemReward(item.Id,quantity),capacity,item.NewRidingAttributes);
         if(next is null) return Outcome.Full;
         acquired=next.Cells.Single(c=>!Cells.Any(old=>old.Box==c.Box && old.Slot==c.Slot));
         return Outcome.Ok;
@@ -216,7 +221,8 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
                 return Outcome.Ok;
             }
         }
-        next=AddDrop(item,capacity);
+        if(definition.ClassicRide?.Classic is not null&&item.Lot!=1)return Outcome.Invalid;
+        next=AddDrop(item,capacity,definition.NewRidingAttributes);
         if(next is null)return Outcome.Full;
         acquired=next.Cells.Single(c=>!Cells.Any(old=>old.Box==c.Box&&old.Slot==c.Slot));
         return Outcome.Ok;
@@ -224,13 +230,13 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
 
     // Allocate a new cell only; the merchant and pickup paths choose their
     // own merge policy before using this primitive. GM grants are unchanged.
-    internal CharacterInventory? AddDrop(MapItemReward item, int bagCapacity)
+    internal CharacterInventory? AddDrop(MapItemReward item, int bagCapacity,RidingItemAttributes? riding=null)
     {
         if (!item.IsValid || bagCapacity is < 1 or > 1024) return null;
         var occupied = Cells.Where(c => c.Box == 9).Select(c => (int)c.Slot).ToHashSet();
         for (int slot = 0; slot < bagCapacity; slot++)
             if (!occupied.Contains(slot))
-                return new CharacterInventory(Cells.Append(new CharacterItemCell(9, (ushort)slot, item.ItemId, item.Lot)).ToArray()).Copy();
+                return new CharacterInventory(Cells.Append(new CharacterItemCell(9, (ushort)slot, item.ItemId, item.Lot){Riding=riding}).ToArray()).Copy();
         return null;
     }
 
@@ -246,6 +252,7 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         var item=Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==source);
         var other=Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==destination);
         if(item is null)return Outcome.Missing;
+        if(item.Riding?.DuringRide==true||other?.Riding?.DuringRide==true)return Outcome.Invalid;
         var def=catalog?.Find(item.ItemId);
         bool stack=def is not null&&PlainMerchantItem.IsStack(def);
         int maximum=def?.MaxLot??0;

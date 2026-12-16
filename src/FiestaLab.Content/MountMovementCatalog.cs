@@ -8,7 +8,10 @@ namespace FiestaLab.Content;
 // The original legacy Ride and independent Mover entities use distinct
 // speed formulas. This catalogue is the speed authority for both, not a
 // substitute for summoning, boarding, hunger, occupancy or item ownership.
-public sealed record RidingMovementDefinition(int Handle,string ItemIndex,ushort WalkPermille,ushort RunPermille);
+public sealed record RidingMovementDefinition(int Handle,string ItemIndex,ushort WalkPermille,ushort RunPermille)
+{
+    public ClassicRidingRules? Classic {get;init;}
+}
 public sealed record MoverMovementDefinition(int Id,string Index,ushort WalkPermille,ushort RunPermille);
 
 public sealed class MountMovementCatalog
@@ -16,13 +19,16 @@ public sealed class MountMovementCatalog
     private readonly Dictionary<string,RidingMovementDefinition> rides;
     private readonly Dictionary<string,MoverMovementDefinition> movers;
     private readonly ushort[] upgradeBonuses;
+    private readonly RidingGradeTiming[] gradeTiming;
     private MountMovementCatalog(Dictionary<string,RidingMovementDefinition> rides,
-        Dictionary<string,MoverMovementDefinition> movers,ushort[] upgradeBonuses)
-    {this.rides=rides;this.movers=movers;this.upgradeBonuses=upgradeBonuses;}
+        Dictionary<string,MoverMovementDefinition> movers,ushort[] upgradeBonuses,RidingGradeTiming[] gradeTiming)
+    {this.rides=rides;this.movers=movers;this.upgradeBonuses=upgradeBonuses;this.gradeTiming=gradeTiming;}
 
     public int RidingCount=>rides.Count;
     public int MoverCount=>movers.Count;
     public int GradeCount=>upgradeBonuses.Length;
+    public IReadOnlyList<RidingMovementDefinition> ClassicRides=>rides.Values.Where(r=>r.Classic is not null).ToArray();
+    public RidingGradeTiming Timing(byte grade)=>grade<gradeTiming.Length?gradeTiming[grade]:default;
     public RidingMovementDefinition? Riding(string index)=>rides.GetValueOrDefault(index);
     public MoverMovementDefinition? Mover(string index)=>movers.GetValueOrDefault(index);
     public ushort UpgradeBonus(byte grade)=>grade<upgradeBonuses.Length?upgradeBonuses[grade]:(ushort)0;
@@ -62,6 +68,22 @@ public sealed class MountMovementCatalog
             throw new InvalidDataException("Invalid mount word "+column);
     }
 
+    // The exported headers use InitHgauge; accept capitalization only,
+    // never substitute a guessed numeric field.
+    private static string? Column(Dictionary<string,object?> row,string name)=>
+        row.Keys.SingleOrDefault(k=>k.Equals(name,StringComparison.OrdinalIgnoreCase));
+    private static ClassicRidingRules? Classic(Dictionary<string,object?> row)
+    {
+        string[] fields=["UseTime","FeedType","FeedGauge","HGauge","InitHgauge","Tick","UGauge","CastingTime","CoolTime"];
+        var cols=fields.Select(f=>Column(row,f)).ToArray();
+        if(cols.All(c=>c is null))return null; // older speed-only isolated fixtures
+        if(cols.Any(c=>c is null))throw new InvalidDataException("Incomplete legacy Riding lifecycle fields");
+        var rules=new ClassicRidingRules(Word(row,cols[0]!),Key(row,cols[1]!),Word(row,cols[2]!),
+            Word(row,cols[3]!),Word(row,cols[4]!),Word(row,cols[5]!),Word(row,cols[6]!),
+            Word(row,cols[7]!),MobCatalog.Number(row,cols[8]!));
+        if(!rules.IsValid)throw new InvalidDataException("Invalid legacy Riding lifecycle");
+        return rules;
+    }
     public static MountMovementCatalog FromTables(TableEntry? riding,TableEntry? mover,TableEntry? upgrades,TableEntry? grades)
     {
         var rides=new Dictionary<string,RidingMovementDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -73,7 +95,7 @@ public sealed class MountMovementCatalog
             foreach(var row in riding.Rows)
             {
                 int handle=Word(row,"Handle");string index=Key(row,"ItemID");
-                if(!handles.Add(handle)||!rides.TryAdd(index,new(handle,index,Word(row,"FootSpeed"),Word(row,"RunSpeed"))))
+                if(!handles.Add(handle)||!rides.TryAdd(index,new(handle,index,Word(row,"FootSpeed"),Word(row,"RunSpeed")){Classic=Classic(row)}))
                     throw new InvalidDataException("Duplicate Riding definition");
             }
         }
@@ -89,14 +111,17 @@ public sealed class MountMovementCatalog
         }
         if((upgrades is null)!=(grades is null))throw new InvalidDataException("Incomplete native mount grade tables");
         ushort[] bonuses=[];
+        RidingGradeTiming[] timing=[];
         if(upgrades is not null&&grades is not null)
         {
             if(upgrades.Schema.TableName!="MoverUpgradeEffect"||grades.Schema.TableName!="RareMoverSubRate"||
                 upgrades.Rows.Count!=grades.Rows.Count||upgrades.Rows.Count is <1 or >256)
                 throw new InvalidDataException("Invalid native mount grade count");
             bonuses=upgrades.Rows.Select(row=>Word(row,"RunSpeed")).ToArray();
+            timing=upgrades.Rows.Select(row=>new RidingGradeTiming(Column(row,"CastingTime") is {} cast?Word(row,cast):(ushort)0,
+                Column(row,"CastingCoolTime") is {} cool?Word(row,cool):(ushort)0)).ToArray();
         }
-        return new(rides,movers,bonuses);
+        return new(rides,movers,bonuses,timing);
     }
 
     public static async Task<MountMovementCatalog?> LoadIfPresentAsync(string folder)

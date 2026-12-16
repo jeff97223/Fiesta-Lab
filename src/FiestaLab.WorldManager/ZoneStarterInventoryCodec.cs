@@ -4,7 +4,10 @@ using FiestaLibReloaded.Networking;
 
 namespace FiestaLab.WorldManager;
 
-public sealed record InitialItemCell(byte Box, ushort Slot, ushort ItemId, int Lot);
+public sealed record InitialItemCell(byte Box, ushort Slot, ushort ItemId, int Lot)
+{
+    public RidingItemAttributes? Riding {get;init;}
+}
 
 // NA2016 0x1047 envelope, independently written from the reviewed wire layout.
 // The live session projects the authoritative inventory, not the creation kit.
@@ -43,7 +46,7 @@ public static class ZoneStarterInventoryCodec
             c.Slot > 1023 || c.ItemId == ushort.MaxValue || c.Lot <= 0 || (c.Box == 8 && c.Lot != 1)) ||
             inventory.Cells.Select(c => (c.Box, c.Slot)).Distinct().Count() != inventory.Cells.Count)
             throw new InvalidDataException("Invalid authoritative inventory cells");
-        var cells = inventory.Cells.Select(c => new InitialItemCell(c.Box, c.Slot, c.ItemId, c.Lot)).ToArray();
+        var cells = inventory.Cells.Select(c => new InitialItemCell(c.Box, c.Slot, c.ItemId, c.Lot){Riding=c.Riding}).ToArray();
         var packets = new List<FiestaPacket>();
         foreach (byte box in new byte[] { 9, 8, 12, 15 })
         {

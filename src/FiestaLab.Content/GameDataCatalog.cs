@@ -100,10 +100,12 @@ public sealed class GameDataCatalog
                 mobs.ResistanceProfiles is null ? null : abnormalStates) : null;
         var abnormalStatePolicies=File.Exists(At("AbStateSaveTypeInfo.shn"))
             ? await AbnormalStateSavePolicies.LoadAsync(root) : null;
+        var mounts=await MountMovementCatalog.LoadIfPresentAsync(root);
+        inventoryItems?.ConfigureClassicRiding(mounts);
         return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,
             File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates,abnormalStatePolicies,
             File.Exists(xpPath)?CharacterMovementSpeed.Parse(await File.ReadAllTextAsync(xpPath)):null,
-            await MountMovementCatalog.LoadIfPresentAsync(root));
+            mounts);
     }
 }
 

@@ -1420,7 +1420,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             {reply=Refuse(0x303);return true;}
             var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells.SingleOrDefault(
                 c=>c.Box==address.Box&&c.Slot==address.Slot);
-            if(cell is null||lot==0||lot>(uint)cell.Lot||settings.Catalog is not {} catalog||
+            if(cell is null||cell.Riding is not null||lot==0||lot>(uint)cell.Lot||settings.Catalog is not {} catalog||
                 catalog.Find(cell.ItemId) is not {MaxLot:>0} def||lot>(uint)def.MaxLot.Value)
             {reply=Refuse(0x303);return true;}
             if(!catalog.CanDrop(cell.ItemId))
@@ -2321,7 +2321,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             if (slot < 0) return "InventoryFull";
             var address = new ZoneItemAddress(9, (ushort)slot);
             var delta = ZoneInventoryCodec.Cell(address, address,
-                new CharacterItemCell(9, (ushort)slot, itemId, count), settings.Attributes);
+                new CharacterItemCell(9, (ushort)slot, itemId, count){Riding=def.NewRidingAttributes}, settings.Attributes);
             if (delta is null) return "UnsupportedItemType";
             var result = owner.Roster.GrantLaboratoryItem(AccountId, WorldNumber, route,
                 itemId, count, catalog, settings.BagCapacity);

@@ -269,7 +269,8 @@ public sealed class AccountCharacterRoster
         if (CaptureOwned(accountId, worldNumber, route) is null) return Outcome.Missing;
         if (catalog.Find(itemId) is not { MaxLot: > 0 } def ||
             count <= 0 || count > def.MaxLot.Value || capacity is < 1 or > 1024) return Outcome.Invalid;
-        return world.GrantLaboratoryItem(route, itemId, count, capacity, store.Save);
+        if(def.ItemClass==23&&(def.NewRidingAttributes is null||count!=1))return Outcome.Invalid;
+        return world.GrantLaboratoryItem(route, itemId, count, capacity, store.Save,def.NewRidingAttributes);
     }
 
     public Outcome TeleportLaboratory(long accountId, byte worldNumber, CombatRoute route,
@@ -429,7 +430,7 @@ public sealed class AccountCharacterRoster
     {
         if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
         var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
-        if(cell is null || requestedLot==0 ||
+        if(cell is null || cell.Riding?.DuringRide==true||requestedLot==0 ||
             catalog.Find(cell.ItemId) is not {SellPrice:>0} item ||
             !catalog.CanNpcSell(cell.ItemId) || !PlainMerchantItem.CanSell(item,cell.Lot))
             return Outcome.Invalid;

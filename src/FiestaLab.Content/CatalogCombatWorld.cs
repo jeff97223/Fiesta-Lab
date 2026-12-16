@@ -712,7 +712,7 @@ public sealed class CatalogCombatWorld
         OutsideTick();
         if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inventory))return Outcome.Missing;
         var cell=inventory.Cells.SingleOrDefault(c=>c.Box==expected.Box&&c.Slot==expected.Slot);
-        if(cell!=expected||quantity<=0||quantity>expected.Lot||!catalog.CanDrop(expected.ItemId))
+        if(cell!=expected||cell?.Riding is not null||quantity<=0||quantity>expected.Lot||!catalog.CanDrop(expected.ItemId))
             return Outcome.Invalid;
         if(expected.Box==8&&(!PlainEquipmentLayout.IsSlot(expected.Slot)||quantity!=1))return Outcome.Invalid;
         var next=new CharacterInventory(quantity==expected.Lot?inventory.Cells.Where(c=>c!=expected).ToArray():
@@ -726,14 +726,14 @@ public sealed class CatalogCombatWorld
 
     // Trusted laboratory grant: durable inventory snapshot before publish.
     internal Outcome GrantLaboratoryItem(CombatRoute route, ushort itemId, int count, int capacity,
-        Action<CombatCharacterSnapshot> save)
+        Action<CombatCharacterSnapshot> save,RidingItemAttributes? riding=null)
     {
         OutsideTick();
         if (!Current(route) || !inventories.TryGetValue(route.CharacterId, out var inventory))
             return Outcome.Missing;
         var state = Capture(route).State;
         if (!state.Eligible || state.Hp == 0) return Outcome.Invalid;
-        var next = inventory.AddDrop(new MapItemReward(itemId, count), capacity);
+        var next = inventory.AddDrop(new MapItemReward(itemId, count), capacity,riding);
         if (next is null) return Outcome.Full;
         save(CaptureSnapshot(route) with { Inventory = next });
         inventories[route.CharacterId] = next;

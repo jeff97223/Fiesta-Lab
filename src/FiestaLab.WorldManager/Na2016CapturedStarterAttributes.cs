@@ -45,6 +45,10 @@ public static class Na2016PlainStarterAttributes
     public static byte[]? Resolve(InventoryItemCatalog catalog, InitialItemCell cell)
     {
         ArgumentNullException.ThrowIfNull(catalog);
+        if(catalog.Find(cell.ItemId) is {ItemClass:23} ride)
+            return cell.Box==9&&cell.Lot==1&&ride.ClassicRide?.Classic is not null&&
+                (cell.Riding??ride.NewRidingAttributes) is {IsValid:true} state?state.Encode():null;
+        if(cell.Riding is not null)return null;
         return catalog.Find(cell.ItemId) is { } item
             ? ((item.ItemClass is 4 or 6 or 7 or 8 or 38 && !PlainEquipmentLayout.CanWear(item))||
                 (item.ItemClass==38&&catalog.BraceletBase(item.Id) is null)

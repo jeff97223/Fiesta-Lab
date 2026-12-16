@@ -176,6 +176,37 @@ try
     Check(mountMovement.RidingSpeed("Coll",0,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(36,165)&&
         mountMovement.RidingSpeed("Claude",0,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(36,419),
         "original legacy mounted walk/run speed formulas");
+    var classicColl=mountMovement.Riding("Coll")?.Classic??throw new InvalidDataException("Missing native legacy lifecycle");
+    var classicClaude=mountMovement.Riding("Claude")?.Classic??throw new InvalidDataException("Missing native legacy lifecycle");
+    var classicItem=rt.Data.InventoryItems!.FindByIndex("Coll")??throw new InvalidDataException("Missing native Coll item");
+    Check(classicColl.IsValid&&classicClaude.IsValid&&classicItem.ClassicRide?.Classic==classicColl&&
+        classicItem.NewRidingAttributes?.Hunger==classicColl.InitialHunger&&
+        rt.Data.InventoryItems.FindByIndex(classicColl.FeedIndex) is not null,
+        "original legacy mount lifecycle, initialization and feed joined from native data");
+    var rideTime=new DateTimeOffset(2026,12,15,12,30,0,TimeSpan.Zero);
+    var ridingAttr=new RidingItemAttributes(123,Bound:true,Hp:123456,RareFailCount:5,Grade:2,RideNumber:7,DuringRide:true)
+        .StartLifetime(4,rideTime);
+    var rideBytes=ridingAttr.Encode();
+    Check(rideBytes.Length==19&&BinaryPrimitives.ReadUInt16LittleEndian(rideBytes)==123&&
+        BinaryPrimitives.ReadUInt32LittleEndian(rideBytes.AsSpan(2))==RidingItemAttributes.EncodeTime(rideTime.AddHours(4))&&
+        BinaryPrimitives.ReadUInt16LittleEndian(rideBytes.AsSpan(6))==0x8007&&
+        BinaryPrimitives.ReadUInt32LittleEndian(rideBytes.AsSpan(8))==1&&
+        BinaryPrimitives.ReadUInt32LittleEndian(rideBytes.AsSpan(12))==123456&&
+        BinaryPrimitives.ReadUInt16LittleEndian(rideBytes.AsSpan(16))==5&&rideBytes[18]==2,
+        "native packed riding item attribute encodes all 19 bytes");
+    Check(!ridingAttr.IsExpired(rideTime)&&ridingAttr.IsExpired(rideTime.AddHours(4))&&
+        ridingAttr.StartLifetime(99,rideTime)==ridingAttr&&new RidingItemAttributes(0).StartLifetime(0,rideTime).DeleteTime==RidingItemAttributes.PermanentTime&&
+        ridingAttr.ChangeHunger(-200,200).Hunger==0&&ridingAttr.ChangeHunger(200,200).Hunger==200,
+        "legacy lifetime starts once, expires at original hour and hunger is clamped");
+    var mountCell=new InitialItemCell(9,3,classicItem.Id,1){Riding=ridingAttr};
+    Check(Na2016PlainStarterAttributes.Resolve(rt.Data.InventoryItems,mountCell)!.SequenceEqual(rideBytes)&&
+        Na2016PlainStarterAttributes.Resolve(rt.Data.InventoryItems,mountCell with {Lot=2}) is null,
+        "legacy mount attribute projection uses the actual instance instead of a lot or fresh default");
+    var riderInventory=new CharacterInventory(new[]{new CharacterItemCell(9,3,classicItem.Id,1){Riding=ridingAttr with {DuringRide=false}}});
+    Check(riderInventory.PlanBagRelocation(3,4,rt.Data.InventoryItems,48,null,out var movedRide,out _)==Outcome.Ok&&
+        movedRide!.Cells.Single().Riding==riderInventory.Cells.Single().Riding&&
+        new CharacterInventory(new[]{riderInventory.Cells.Single() with {Riding=ridingAttr}}).PlanBagRelocation(3,4,rt.Data.InventoryItems,48,null,out _,out _)==Outcome.Invalid,
+        "legacy mount relocation preserves instance attributes and rejects moving a mounted cell");
     Check(mountMovement.MoverSpeed("M_Sidecar01",0,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(36,304)&&
         mountMovement.MoverSpeed("M_Sidecar01",1,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(42,330)&&
         mountMovement.MoverSpeed("M_Sidecar01",1,CharacterMovementSpeed.Normal,800,500)==new CharacterMovementSpeed(18,152)&&
@@ -1776,7 +1807,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 381) throw new InvalidOperationException("Unexpected check count");
+    if (count != 386) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
