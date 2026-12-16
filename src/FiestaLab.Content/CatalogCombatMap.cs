@@ -50,6 +50,7 @@ public sealed class CatalogCombatMap
     private readonly Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact;
     private readonly Action<TargetIdentity,AbnormalEffectProfile,int,int,PursuitPoint>? playerForcedStateImpact;
     private readonly Func<int>? mobSkillStatusRoll;
+    private readonly Func<int,int>? mobTacticDraw;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
@@ -88,6 +89,8 @@ public sealed class CatalogCombatMap
             timing=new MobStrikeTiming((int)((long)timing.WindupTenths*rate/1000),
                 (int)((long)timing.PeriodTenths*rate/1000));
         map.SetMobStrikeTiming(id,timing);
+        if(mobTacticDraw is not null&&slot.Actor.UsesNativeTravel&&useDataAttackTiming)
+            slot.Actor.SetNativeSwingTime(NativeSwing(slot.Weapon,rate));
         if(movement==1000&&rate==1000&&!cannotAttack)appliedRates.Remove(id);
         else appliedRates[id]=(movement,rate,cannotAttack);
     }
@@ -120,7 +123,8 @@ public sealed class CatalogCombatMap
         Func<int>? mobSkillStatusRoll=null,bool allowSupportSkills=true,bool allowFriendlyPeers=false,bool allowFieldSkills=true,
         Func<PursuitPoint,PursuitPoint,bool?>? fieldAttackLine=null,
         CharacterMovementSpeed? playerMovementSpeed=null,
-        Action<TargetIdentity,AbnormalEffectProfile,int,int,PursuitPoint>? playerForcedStateImpact=null)
+        Action<TargetIdentity,AbnormalEffectProfile,int,int,PursuitPoint>? playerForcedStateImpact=null,
+        Func<int,int>? mobTacticDraw=null)
     {
         AllowSupportSkills=allowSupportSkills;AllowFriendlyPeers=allowFriendlyPeers;
         this.allowFieldSkills=allowFieldSkills;this.fieldAttackLine=fieldAttackLine;
@@ -137,7 +141,7 @@ public sealed class CatalogCombatMap
             throw new ArgumentException("Curse impact requires catalogue, sink and RNG together");
         this.curseCatalog=curseCatalog;this.curseImpact=curseImpact;this.curseRoll=curseRoll;this.playerStateImpact=playerStateImpact;
         this.playerForcedStateImpact=playerForcedStateImpact;
-        this.mobSkillStatusRoll=mobSkillStatusRoll;
+        this.mobSkillStatusRoll=mobSkillStatusRoll;this.mobTacticDraw=mobTacticDraw;
         ArgumentNullException.ThrowIfNull(playerRules);
         this.playerAttack=playerAttack ?? throw new ArgumentNullException(nameof(playerAttack));
         if (rollPermille is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(rollPermille));
@@ -177,6 +181,7 @@ public sealed class CatalogCombatMap
         var strike = CreateStrike(id,mob,weapon,rules);
         var actor = new MobActor(MapId, position, mob.Targeting, mob.Pursuit,
             rules.Steps, rules.AttackRange, rules.InitialThreat);
+        ConfigureReposition(actor,weapon);
         if (!navigation.CanTraverse(MapId, position, position))
             throw new ArgumentException("Blocked spawn position");
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
@@ -185,6 +190,13 @@ public sealed class CatalogCombatMap
         instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
     }
 
+    private static int NativeSwing(MobAttackDefinition weapon,int rate)=>
+        (weapon.HitType==1?MobTimingProfiles.ComputeNormalMagical(weapon,rate):MobTimingProfiles.ComputeNormalPhysical(weapon,rate)).SwingTenths;
+    private void ConfigureReposition(MobActor actor,MobAttackDefinition weapon)
+    {
+        if(mobTacticDraw is {} draw&&actor.UsesNativeTravel&&useDataAttackTiming)
+            actor.ConfigureNativeReposition(draw,(from,to)=>FieldAttackLine(from,to)==true,NativeSwing(weapon,1000));
+    }
     private IMobStrikeDamage CreateStrike(int runtimeId,MobDefinition mob,MobAttackDefinition weapon,MobRuntimeRules rules)
     {
         if(weapon.HitType==1 && playerMagicDefense is not null)
@@ -481,6 +493,7 @@ public sealed class CatalogCombatMap
             var rules = slot.Rules;
             var actor = new MobActor(MapId, spawnPoint, slot.Definition.Targeting,
                 slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
+            ConfigureReposition(actor,slot.Weapon);
             var damage=CreateStrike(key.Id,slot.Definition,slot.Weapon,rules);
             map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing, impactPolicy);
             instances[key.Id] = slot with { Actor = actor };

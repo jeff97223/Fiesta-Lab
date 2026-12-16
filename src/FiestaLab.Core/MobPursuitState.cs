@@ -4,7 +4,7 @@ namespace FiestaLab.Core;
 public readonly record struct PursuitPoint(int X, int Y);
 public readonly record struct MobPursuitProfile(int FollowDistance, int WalkChaseDistance,
     int ResetCode, int ReturnCode);
-public enum PursuitAction { Idle, AttackInRange, WalkToward, RunToward, ReturnHome, StopChase }
+public enum PursuitAction { Idle, AttackInRange, WalkToward, RunToward, ReturnHome, StopChase, Reposition }
 public readonly record struct PursuitDecision(PursuitAction Action, PursuitPoint? Destination, TargetIdentity? Target);
 
 // Decision-only state machine. Host supplies actual position, selected target and weapon range.

@@ -238,7 +238,7 @@ public sealed class MobStrikeActor
         ArgumentNullException.ThrowIfNull(visible);
         if (roster.MapId != actor.MapId || index.MapId != actor.MapId || nowTenths < 0)
             throw new ArgumentException("Invalid strike frame");
-        var motion = actor.Tick(index, selector, navigation, facing, nowTenths, alive,fineMobMovement);
+        var motion = actor.Tick(index, selector, navigation, facing, nowTenths, alive,fineMobMovement,roster);
         bool CanHit(TargetIdentity id)
         {
             if (!alive || attackRestricted || motion.Decision.Action != PursuitAction.AttackInRange || motion.Decision.Target != id ||
@@ -268,6 +268,7 @@ public sealed class MobStrikeActor
             if (!valid)
             {
                 pending = null;
+                actor.CancelReposition(victim);
                 return new(motion, MobStrikeEvent.Cancelled, victim, 0);
             }
             return nowTenths >= due ? Impact(victim) : new(motion, MobStrikeEvent.None, victim, 0);
@@ -279,6 +280,7 @@ public sealed class MobStrikeActor
             pendingDamage = Resolve(id);
             pendingAdmission = roster.Admission(id);
         }
+        if(roster.Find(id) is {} normalVictim)actor.ObserveNormalSwing(normalVictim,nowTenths,timing.WindupTenths);
         pending = id;
         due = (long)nowTenths + timing.WindupTenths;
         nextStart = (long)nowTenths + timing.PeriodTenths;
@@ -313,7 +315,7 @@ public sealed class MobStrikeActor
             queued.Dequeue();
             if (!alive || roster.Find(hit.Victim) is not TargetCandidate current ||
                 !current.Alive || !current.Eligible || roster.Admission(hit.Victim) != hit.Admission)
-                Record(MobStrikeEvent.Cancelled, hit.Victim);
+            {actor.CancelReposition(hit.Victim);Record(MobStrikeEvent.Cancelled, hit.Victim);}
             else
                 Record(MobStrikeEvent.Impact,hit.Victim,ApplyImpact(roster,hit.Victim,hit.Resolution.Damage,nowTenths),hit.Resolution.ShieldBlocked);
         }
@@ -326,6 +328,7 @@ public sealed class MobStrikeActor
             motion.Decision.Target is TargetIdentity id && canLaunch(id))
         {
             var value=Resolve(id);
+            if(roster.Find(id) is {} normalVictim)actor.ObserveNormalSwing(normalVictim,nowTenths,timing.WindupTenths);
             nextStart = (long)nowTenths + timing.PeriodTenths;
             if (timing.WindupTenths == 0)
                 Record(MobStrikeEvent.Impact,id,ApplyImpact(roster,id,value.Damage,nowTenths),value.ShieldBlocked);

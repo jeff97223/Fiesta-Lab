@@ -114,6 +114,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         // Independent status draws preserve existing hit/damage and loot sequences.
         var curseRandom=combatSeed is int curseSeed ? new Random(unchecked(curseSeed^0x5a17c9e3)) : Random.Shared;
         var skillStatusRandom=combatSeed is int statusSeed ? new Random(unchecked(statusSeed^0x31a62c7d)) : Random.Shared;
+        var tacticRandom=combatSeed is int tacticSeed?new Random(unchecked(tacticSeed^0x214cb853)):Random.Shared;
         int Draw(Random rng,int limit){if(ReferenceEquals(rng,Random.Shared))return rng.Next(limit);lock(rng)return rng.Next(limit);}
         CatalogCombatWorld? combatWorld=null;
         AccountCharacterRoster? roster = null;
@@ -185,7 +186,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             var navigation = new EmuZonePathNavigation(grid);
             bool enableCurse=EnableNormalMagic(field) && data.AbnormalStates is not null && data.AbnormalStatePolicies is not null;
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,navigation,grid.CanTraverse,
-                Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
+                Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,checked(weapon.Range+NativeFieldSkillRange.PlayerBodySize),
                     MobStepBudget.NativeSpeeds(
                         mob.WalkSpeed ?? throw new InvalidDataException("Missing native WalkSpeed: "+mob.Name),
                         mob.RunSpeed ?? throw new InvalidDataException("Missing native RunSpeed: "+mob.Name)),
@@ -204,6 +205,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 curseRoll:enableCurse?()=>Draw(curseRandom,1000):null,
                 mobSkillStatusRoll:data.Mobs.ResistanceProfiles is not null && data.AbnormalStates is not null
                     ?()=>Draw(skillStatusRandom,1000):null,
+                mobTacticDraw:limit=>Draw(tacticRandom,limit),
                 allowSupportSkills:field.CanSkill!=0,allowFriendlyPeers:field.AllowsFriendlySkills,
                 allowFieldSkills:field.CanSkill!=0,fieldAttackLine:(from,to)=>grid.NativeAttackLine(field.RuntimeId,from,to));
         },portalPlan,selected,(field,plan,result)=>

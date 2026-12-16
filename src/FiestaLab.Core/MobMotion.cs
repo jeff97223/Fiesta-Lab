@@ -99,7 +99,7 @@ public sealed class MobMotion
         int baseSpeed = decision.Action switch
         {
             PursuitAction.WalkToward => budget.Walk,
-            PursuitAction.RunToward => budget.Run,
+            PursuitAction.RunToward or PursuitAction.Reposition => budget.Run,
             PursuitAction.ReturnHome => budget.Return,
             _ => 0
         };
@@ -126,8 +126,9 @@ public sealed class MobMotion
         if(speed==0){ClearTravel();return new(from,false);}
         var dest = decision.Destination ?? throw new ArgumentException("Movement requires a destination");
         Validate(dest);
-        int stop = decision.Action == PursuitAction.ReturnHome ? 0 : attackRange;
-        if (navigation is not IMobPathNavigation planner)
+        int stop = decision.Action is PursuitAction.ReturnHome or PursuitAction.Reposition ? 0 : attackRange;
+        // Native BackStep/AvoidOverlap checks a straight leg, not a detour.
+        if (decision.Action==PursuitAction.Reposition||navigation is not IMobPathNavigation planner)
         {
             route = null; routeNavigation = null; retry = 0;
             return Move(mapId, from, dest, speed, stop, navigation,elapsedMilliseconds);
@@ -199,7 +200,7 @@ public sealed class MobMotion
     private MobMotionResult MoveNative(int mapId,PursuitPoint from,PursuitPoint goal,
         ushort speed,int stop,IMobNavigation navigation,int elapsedMilliseconds)
     {
-        bool running=previousSpeedAction is PursuitAction.RunToward or PursuitAction.ReturnHome;
+        bool running=previousSpeedAction is PursuitAction.RunToward or PursuitAction.ReturnHome or PursuitAction.Reposition;
         if(Travel is not {} leg||travelGoal!=goal||travelStop!=stop||travelLast!=from||
             travelMap!=mapId||!ReferenceEquals(travelNavigation,navigation)||leg.Speed!=speed||leg.Running!=running)
         {
@@ -268,6 +269,33 @@ public sealed class MobActor
     private int abnormalMoveRate=1000;
     private bool fineMovement,fineForced;
     private int reinforcedElapsed;
+    private Func<int,int>? tacticDraw;
+    private Func<PursuitPoint,PursuitPoint,bool>? tacticAttackLine;
+    private int swingTenths;
+    private sealed record Retreat(TargetIdentity Target,long Due,PursuitPoint? Goal=null,PursuitPoint? TargetPosition=null);
+    private Retreat? retreat;
+    public bool HasReposition=>retreat?.Goal.HasValue==true;
+    // Opt-in native host policy; the deterministic legacy fixture remains unchanged.
+    public void ConfigureNativeReposition(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool> attackLine,int swingTimeTenths)
+    {
+        if(!UsesNativeTravel||swingTimeTenths<0)throw new ArgumentException("Invalid native reposition profile");
+        tacticDraw=draw??throw new ArgumentNullException(nameof(draw));
+        tacticAttackLine=attackLine??throw new ArgumentNullException(nameof(attackLine));
+        swingTenths=swingTimeTenths;
+    }
+    public void SetNativeSwingTime(int ticks)
+    {if(ticks<0)throw new ArgumentOutOfRangeException(nameof(ticks));swingTenths=ticks;}
+    private void ClearRetreat(){if(retreat?.Goal.HasValue==true)motion.ResetPath();retreat=null;}
+    internal void ObserveNormalSwing(TargetCandidate target,int now,int hitTenths)
+    {
+        if(tacticDraw is null||retreat is not null||reinforced.HasValue||abnormalMoveRate==0||
+            !target.Alive||!target.Eligible||!NativeMobReposition.Eligible(Position,new(target.X,target.Y),attackRange))return;
+        if(NativeMobReposition.Draw(tacticDraw,5)!=0)return;
+        // The native action follows swing completion. The map drains hits
+        // after movement planning, so a hit due at the same tick wins first.
+        retreat=new(target.Id,(long)now+Math.Max(swingTenths,hitTenths+1));
+    }
+    internal void CancelReposition(TargetIdentity target){if(retreat?.Target==target)ClearRetreat();}
     internal bool HasFineTravel=>reinforced.HasValue?fineForced:fineMovement&&motion.Travel.HasValue;
     internal bool AdvanceFineTravel(IMobNavigation navigation,int elapsedMilliseconds)
     {
@@ -284,6 +312,7 @@ public sealed class MobActor
         if(!fineMovement||motion.Travel is null)return false;
         var result=motion.AdvanceTravel(mapId,Position,navigation,elapsedMilliseconds);
         Position=result.Position;
+        if(result.Blocked&&retreat?.Goal.HasValue==true)ClearRetreat();
         return motion.Travel.HasValue;
     }
     private ReinforcedMovement? reinforced;
@@ -293,12 +322,13 @@ public sealed class MobActor
     {
         if(plan.Origin!=Position||plan.Origin==plan.Destination||plan.Speed==0||
             plan.DurationMilliseconds<=0||plan.StartedAtMilliseconds<(long)lastTick*100)return false;
-        reinforced=plan;fineForced=useFineClock;reinforcedElapsed=0;motion.ResetPath();return true;
+        ClearRetreat();reinforced=plan;fineForced=useFineClock;reinforcedElapsed=0;motion.ResetPath();return true;
     }
-    public void CancelReinforcedMovement(){reinforced=null;fineForced=false;reinforcedElapsed=0;motion.ResetPath();}
+    public void CancelReinforcedMovement(){ClearRetreat();reinforced=null;fineForced=false;reinforcedElapsed=0;motion.ResetPath();}
     public void SetAbnormalMoveRate(int rate)
     {
         if(rate<0)throw new ArgumentOutOfRangeException(nameof(rate));
+        if(rate==0)ClearRetreat();
         if(fineMovement&&abnormalMoveRate!=rate)motion.ResetPath();
         abnormalMoveRate=rate;
     }
@@ -313,7 +343,7 @@ public sealed class MobActor
     public PursuitPoint Position { get; private set; }
     public TargetIdentity? CurrentTarget => aggro.CurrentTarget;
     public bool LastSightQueried => aggro.LastSightQueried;
-    internal bool IsQuiescent => reinforced is null && aggro.Count == 0 && aggro.CurrentTarget is null && !pursuit.Returning;
+    internal bool IsQuiescent => reinforced is null && retreat is null && aggro.Count == 0 && aggro.CurrentTarget is null && !pursuit.Returning;
     public IReadOnlyList<AggroEntry> Hate => aggro.Snapshot();
 
     public MobActor(int mapId, PursuitPoint spawn, MobTargetingProfile targeting,
@@ -348,7 +378,7 @@ public sealed class MobActor
         pursuit.ObserveHit(Position);
     }
     public MobActorTick Tick(MapTargetIndex index, IMobTargeting selector, IMobNavigation navigation,
-        int facing, int nowTenths, bool alive = true,bool useFineMovement=false)
+        int facing, int nowTenths, bool alive = true,bool useFineMovement=false,MapCombatRoster? liveRoster=null)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(selector);
@@ -378,9 +408,32 @@ public sealed class MobActor
         var candidate = target.Target is TargetIdentity id ? index.Find(id) : null;
         var decision = pursuit.Decide(Position, candidate, attackRange, alive);
         if(!alive||slow is {} expired&&nowTenths>=expired.ExpiresAt)slow=null;
-        var step = motion.Step(mapId, Position, decision, attackRange, navigation,
-            Math.Max(0,abnormalMoveRate-(slow?.ReductionPermille??0)),fineMovement?0:100);
+        int rate=Math.Max(0,abnormalMoveRate-(slow?.ReductionPermille??0));
+        if(retreat is {} reserved)
+        {
+            TargetCandidate? live=liveRoster is null?candidate:liveRoster.Find(reserved.Target);
+            if(!alive||rate==0||pursuit.Returning||candidate?.Id!=reserved.Target||
+                live is not {Alive:true,Eligible:true} victim)ClearRetreat();
+            else if(nowTenths>=reserved.Due)
+            {
+                var center=new PursuitPoint(victim.X,victim.Y);
+                if(reserved.Goal is null)
+                {
+                    if(NativeMobReposition.Plan(mapId,Position,center,attackRange,navigation,tacticAttackLine!,tacticDraw!) is {} goal)
+                        retreat=reserved=reserved with {Goal=goal,TargetPosition=center};
+                    else ClearRetreat();
+                }
+                // Native InChase replans when the target's intended endpoint
+                // changes. P1 has the current authoritative target position.
+                if(retreat is not null&&reserved.Goal is {} destination&&
+                    reserved.TargetPosition==center&&destination!=Position)
+                    decision=new(PursuitAction.Reposition,destination,reserved.Target);
+                else ClearRetreat();
+            }
+        }
+        var step = motion.Step(mapId, Position, decision, attackRange, navigation,rate,fineMovement?0:100);
         Position = step.Position;
+        if(decision.Action==PursuitAction.Reposition&&step.Blocked)ClearRetreat();
         lastTick = nowTenths;
         return new(decision, Position, step.Blocked);
     }

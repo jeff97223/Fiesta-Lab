@@ -112,8 +112,76 @@ var equalDue=Overlap(8);
 Check(equalDue.Events.Where(e=>e.Event==MobStrikeEvent.Impact).Select(e=>e.AppliedDamage).SequenceEqual(new[]{1,4})&&
     equalDue.Events.Last().Event==MobStrikeEvent.Started,
     "equal deadlines retain original launch order and resolve before new launch");
+// Native close-target retreat: reserve at launch, wait for the full
+// swing, then run to 80% of the effective attack radius.
+var retreatRoster=new MapCombatRoster(1);retreatRoster.Add(a,110,100,10000);
+MobActor RetreatActor(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool>? line=null)
+{
+    var m=new MobActor(1,new(100,100),new(0,500,500,20000),new(1500,30,0,1),
+        MobStepBudget.NativeSpeeds(40,100),100,1);
+    m.ObserveDamage(a,1,1000,0);
+    m.ConfigureNativeReposition(draw,line??((_,_)=>true),4);
+    return m;
+}
+int retreatRolls=0;
+var retreatActor=RetreatActor(limit=>{retreatRolls++;return 0;});
+var retreatStrike=new MobStrikeActor(retreatActor,new(2,6),new SequenceDamage(),MobImpactPolicy.QueuedCommitted);
+MobStrikeTick RetreatTick(int t)=>retreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,Visible,0,t);
+Check(RetreatTick(0).Event==MobStrikeEvent.Started&&retreatRolls==1&&retreatActor.Position==new PursuitPoint(100,100),
+    "normal close swing reserves exactly one native one-in-five draw");
+Check(RetreatTick(1).Motion.Position==new PursuitPoint(100,100)&&RetreatTick(2).Event==MobStrikeEvent.Impact&&
+    RetreatTick(3).Motion.Position==new PursuitPoint(100,100)&&!retreatActor.HasReposition,
+    "retreat waits through hit and full swing without moving prematurely");
+var retreatFirst=RetreatTick(4);
+Check(retreatFirst.Motion.Decision.Action==PursuitAction.Reposition&&retreatFirst.Motion.Decision.Destination==new PursuitPoint(30,100)&&
+    retreatActor.Position==new PursuitPoint(90,100)&&retreatActor.Travel is {Running:true},
+    "native radial retreat runs toward eighty percent of effective attack range");
+for(int tick=5;tick<=10;tick++)RetreatTick(tick);
+Check(retreatActor.Position==new PursuitPoint(30,100)&&retreatActor.Travel is null&&retreatRoster.Hp(a)==9999,
+    "retreat completes exact endpoint without extra launches during travel");
+Check(RetreatTick(11).Event==MobStrikeEvent.Started&&!retreatActor.HasReposition&&retreatRolls==1,
+    "ordinary attack resumes at valid distance without another close roll");
+Check(!NativeMobReposition.Eligible(new(100,100),new(125,100),100)&&
+    !NativeMobReposition.Eligible(new(100,100),new(250,100),1000)&&
+    NativeMobReposition.Eligible(new(100,100),new(249,100),1000),
+    "close threshold is strict quarter range capped at 150");
+int fallbackRolls=0;
+var fallback=NativeMobReposition.Plan(1,new(100,100),new(110,100),100,nav,
+    (_,to)=>to.X!=30,limit=>{fallbackRolls++;return 0;});
+Check(fallback==new PursuitPoint(110,180)&&fallbackRolls==1,
+    "blocked radial retreat uses one native 64-slot random ring fallback");
+Check(NativeMobReposition.Plan(1,new(110,100),new(110,100),100,nav,(_,_)=>true,_=>0)==new PursuitPoint(110,180),
+    "exact overlap falls back to native ring instead of dividing by zero");
+Check(NativeMobReposition.Plan(1,new(100,100),new(110,100),100,nav,(_,_)=>false,_=>0) is null,
+    "blocked attack cells reject both retreat and fallback");
+var failRetreat=RetreatActor(_=>1);
+var failRetreatStrike=new MobStrikeActor(failRetreat,new(2,6),new SequenceDamage(),MobImpactPolicy.QueuedCommitted);
+MobStrikeTick FailRetreatTick(int t)=>failRetreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,Visible,0,t);
+FailRetreatTick(0);FailRetreatTick(2);
+Check(FailRetreatTick(4).Motion.Decision.Action==PursuitAction.AttackInRange&&failRetreat.Position==new PursuitPoint(100,100),
+    "four nonzero chance outcomes do not manufacture retreat");
+var rootRetreat=RetreatActor(_=>0);
+var rootRetreatStrike=new MobStrikeActor(rootRetreat,new(2,6),new SequenceDamage(),MobImpactPolicy.QueuedCommitted);
+MobStrikeTick RootRetreatTick(int t)=>rootRetreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,Visible,0,t);
+RootRetreatTick(0);rootRetreat.SetAbnormalMoveRate(0);RootRetreatTick(2);
+Check(RootRetreatTick(4).Motion.Position==new PursuitPoint(100,100)&&!rootRetreat.HasReposition,
+    "movement restriction cancels reserved retreat but preserves committed impact");
+var movingRetreat=RetreatActor(_=>0);
+var movingRetreatStrike=new MobStrikeActor(movingRetreat,new(2,6),new SequenceDamage(),MobImpactPolicy.QueuedCommitted);
+MobStrikeTick MovingRetreatTick(int t)=>movingRetreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,Visible,0,t);
+MovingRetreatTick(0);MovingRetreatTick(2);MovingRetreatTick(4);
+retreatRoster.Move(a,120,100);
+Check(MovingRetreatTick(5).Motion.Decision.Action!=PursuitAction.Reposition&&!movingRetreat.HasReposition,
+    "target movement invalidates active retreat and returns to ordinary targeting");
+var forceRetreat=RetreatActor(_=>0);
+var forceRetreatStrike=new MobStrikeActor(forceRetreat,new(2,6),new SequenceDamage(),MobImpactPolicy.QueuedCommitted);
+retreatRoster.Move(a,110,100);
+forceRetreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,Visible,0,0);
+Check(forceRetreat.BeginReinforcedMovement(new(new(100,100),new(90,100),100,true,0,100))&&
+    forceRetreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,Visible,0,1).Motion.Position==new PursuitPoint(90,100)&&
+    !forceRetreat.HasReposition,"reinforced movement supersedes ordinary reserved retreat");
 Console.WriteLine($"{count} mob strike checks passed");
-if (count != 38) throw new Exception("Unexpected check count");
+if (count != 51) throw new Exception("Unexpected check count");
 
 sealed class OpenNavigation : IMobNavigation
 {
