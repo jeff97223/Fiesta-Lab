@@ -89,6 +89,7 @@ public sealed class CatalogCombatWorld
     private sealed class MapClock
     {
         public int Tick=-1, Event=-1;
+        public long MobMovementMilliseconds=-1;
         public bool Ticking;
     }
     private readonly MapClock legacyClock=new();
@@ -142,7 +143,19 @@ public sealed class CatalogCombatWorld
         }
         return frame with {PeriodicHits=Array.AsReadOnly(hits)};
     }
-    public MapCombatTick TickMap(int mapId,int nowTenths)
+    // Same actor scope as combat; monotonic elapsed time, bounded catch-up.
+    // No advancement on a duplicate or out-of-order clock reading.
+    public bool AdvanceMobMovement(int mapId,long nowMilliseconds)
+    {
+        if(ScopeMap!=mapId||nowMilliseconds<0)throw new ArgumentException("Invalid mob movement clock/scope");
+        OutsideTick();
+        long previous=Clock.MobMovementMilliseconds;
+        if(nowMilliseconds<=previous)return false;
+        Clock.MobMovementMilliseconds=nowMilliseconds;
+        if(previous<0)return false;
+        return loaded[mapId].AdvanceMobMovement((int)Math.Min(250,nowMilliseconds-previous));
+    }
+    public MapCombatTick TickMap(int mapId,int nowTenths,bool fineMobMovement=false)
     {
         if(ScopeMap!=mapId)throw new InvalidOperationException("Map tick requires its actor scope");
         OutsideTick();
@@ -154,7 +167,7 @@ public sealed class CatalogCombatWorld
         {
             var pulses=AdvancePlayerStates(mapId,nowTenths);
             var map=loaded[mapId];
-            result=map.Tick(nowTenths) with {PlayerPeriodicHits=pulses};
+            result=map.Tick(nowTenths,fineMobMovement) with {PlayerPeriodicHits=pulses};
             foreach(var route in routes.Values.Where(r=>r.MapId==mapId))
                 if(playerStates.ContainsKey(route.CharacterId)&&map.Roster.Hp(route.Identity)==0)
                     RetainTbCurse(route.CharacterId,AbnormalStateSaveReason.Death);

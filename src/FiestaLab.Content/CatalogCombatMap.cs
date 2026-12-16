@@ -357,12 +357,13 @@ public sealed class CatalogCombatMap
 
     // Advance combat first (including sleep clock), then process only due spawn timers.
     // Newly spawned actors become eligible for their first AI tick on the next cycle.
-    public MapCombatTick Tick(int nowTenths)
+    internal bool AdvanceMobMovement(int elapsedMilliseconds)=>map.AdvanceMobMovement(elapsedMilliseconds);
+    public MapCombatTick Tick(int nowTenths,bool fineMobMovement=false)
     {
         // Expired modifiers no longer affect launches in this frame.
         foreach(int id in activeStates.Keys.Order().ToArray())
             if(map.Health(id).Alive)UpdateRates(id,nowTenths);
-        var result = map.Tick(nowTenths);
+        var result = map.Tick(nowTenths,fineMobMovement);
         List<MobPeriodicHit>? pulses=null;
         foreach(var (id,registry) in activeStates.OrderBy(p=>p.Key).ToArray())
         {

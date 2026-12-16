@@ -14,7 +14,7 @@ public sealed class MapActorRuntime : IAsyncDisposable
 {
     private sealed record Work(Action Execute,Action Cancel);
     private sealed record Subscriber(Action<int,MapCombatTick> Tick,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? PeerCombat,
-        Action<int,long>? Movement,Action<CombatRoute>? MovementChanged);
+        Action<int,long>? Movement,Action<CombatRoute>? MovementChanged,Action<int>? MobMotionChanged);
     private static long nextDiagnosticEpoch;
     private sealed class Actor(int id)
     {
@@ -63,7 +63,7 @@ public sealed class MapActorRuntime : IAsyncDisposable
         {
             if(ct.IsCancellationRequested){completion.TrySetCanceled(ct);return;}
             if(stop.IsCancellationRequested){completion.TrySetCanceled(stop.Token);return;}
-            try{completion.TrySetResult(Execute(actor,operation,destinationMap));}
+            try{completion.TrySetResult(Execute(actor,operation,destinationMap,advanceMobClock:true));}
             catch(Exception e){completion.TrySetException(e);}
         },()=>completion.TrySetCanceled()),ct);
         // Once accepted, observe completion even on cancellation: caller must
@@ -73,14 +73,14 @@ public sealed class MapActorRuntime : IAsyncDisposable
 
     public async ValueTask<IAsyncDisposable> SubscribeAsync(int mapId,Action<int,MapCombatTick> tick,
         CancellationToken ct,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? peerCombat=null,
-        Action<int,long>? movement=null,Action<CombatRoute>? movementChanged=null)
+        Action<int,long>? movement=null,Action<CombatRoute>? movementChanged=null,Action<int>? mobMotionChanged=null)
     {
         ArgumentNullException.ThrowIfNull(tick);
         var actor=actors[mapId];
         long id=await InvokeAsync(mapId,()=>
         {
             long key=checked(++actor.NextSubscriber);
-            actor.Subscribers.Add(key,new(tick,peerCombat,movement,movementChanged));
+            actor.Subscribers.Add(key,new(tick,peerCombat,movement,movementChanged,mobMotionChanged));
             return key;
         },ct);
         return new Subscription(this,mapId,id);
@@ -101,8 +101,13 @@ public sealed class MapActorRuntime : IAsyncDisposable
         }
     }
 
-    private T Execute<T>(Actor actor,Func<T> operation,Func<int?>? destinationMap)
+    private T Execute<T>(Actor actor,Func<T> operation,Func<int?>? destinationMap,bool advanceMobClock=false)
     {
+        T Run()
+        {
+            if(advanceMobClock)AdvanceMobClock(actor,epoch.ElapsedMilliseconds);
+            return operation();
+        }
         Actor? destination=null;
         if(destinationMap is not null)
         {
@@ -114,13 +119,13 @@ public sealed class MapActorRuntime : IAsyncDisposable
         }
         if(destination is null)
         {
-            lock(actor.Gate)return world.InMap(actor.Id,operation);
+            lock(actor.Gate)return world.InMap(actor.Id,Run);
         }
         // Two-map transfer is a single synchronous transaction, ordered by map
         // ID. Other maps remain independent; no global tick or simulation lock.
         var first=actor.Id<destination.Id?actor:destination;
         var second=ReferenceEquals(first,actor)?destination:actor;
-        lock(first.Gate)lock(second.Gate)return world.InMap(actor.Id,operation);
+        lock(first.Gate)lock(second.Gate)return world.InMap(actor.Id,Run);
     }
 
     // Called only inside the source actor command/tick, never by a reader.
@@ -136,9 +141,14 @@ public sealed class MapActorRuntime : IAsyncDisposable
             subscriber.MovementChanged?.Invoke(source);
     }
 
+    private void AdvanceMobClock(Actor actor,long nowMilliseconds)
+    {
+        if(world.AdvanceMobMovement(actor.Id,nowMilliseconds))
+            foreach(var subscriber in actor.Subscribers.Values.ToArray())subscriber.MobMotionChanged?.Invoke(actor.Id);
+    }
     private void TickCore(Actor actor,int now)
     {
-        var frame=world.TickMap(actor.Id,now);
+        var frame=world.TickMap(actor.Id,now,fineMobMovement:true);
         Volatile.Write(ref actor.Now,now);
         foreach(var subscriber in actor.Subscribers.Values.ToArray())subscriber.Tick(now,frame);
         afterTick?.Invoke(actor.Id);
@@ -152,6 +162,7 @@ public sealed class MapActorRuntime : IAsyncDisposable
             // the map snapshot. No socket writes inside the actor.
             foreach(var subscriber in actor.Subscribers.Values.ToArray())
                 subscriber.Movement?.Invoke(actor.Id,nowMilliseconds);
+            AdvanceMobClock(actor,nowMilliseconds);
             int now=checked((int)(nowMilliseconds/100));
             if(initial||now>actor.Now)TickCore(actor,now);
             return true;

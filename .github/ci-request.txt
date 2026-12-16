@@ -502,3 +502,5 @@ CI-full reinforced field center correction
 Movement | full | native per-mob walk/run speeds and fractional 100ms distance
 
 CI-full native mob trajectories and shared sight projection
+
+CI-full fine native mob clock and active travellers

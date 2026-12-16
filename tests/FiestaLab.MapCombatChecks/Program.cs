@@ -191,8 +191,42 @@ Check(forcedActor.BeginReinforcedMovement(force)&&
     forcedMap.Tick(10).Mobs.Single().Result.Motion.Position==force.Destination&&
     forcedActor.ReinforcedAt(1000)==null&&forcedMap.Roster.Hp(a)==1000,
     "reinforced actor owns one trajectory and suppresses AI swings until arrival");
+// Independent fine movement clock. AI and strike deadlines remain tenths.
+var fine=Map(9);
+fine.Roster.Add(a,100,0,1000);
+MobActor FineActor()=>new(9,new(0,0),new(0,100,500,20000),new(1500,30,0,1),
+    MobStepBudget.NativeSpeeds(33,127),10,1);
+var fineActor=FineActor();var stationary=FineActor();
+fine.AddMob(1,fineActor,new(0,5),damage);
+fine.AddMob(2,stationary,new(0,5),damage);
+fine.ObserveDamage(1,a,10,1000,0);
+var finePlan=fine.Tick(0,fineMobMovement:true);
+Check(fineActor.Position==new PursuitPoint(0,0)&&fineActor.Travel is {Speed:127}&&
+    fine.ActiveFineMobCount==1&&finePlan.IndexBuilds==1,"fine tick plans without future displacement or scheduling idle actors");
+Check(!fine.AdvanceMobMovement(25)&&fineActor.Position==new PursuitPoint(3,0)&&stationary.Position==new PursuitPoint(0,0),
+    "25ms pulse advances only active native leg");
+for(int i=0;i<3;i++)fine.AdvanceMobMovement(25);
+Check(fineActor.Position==new PursuitPoint(12,0)&&fine.Roster.Hp(a)==1000&&fine.ActiveFineMobCount==1,
+    "fine pulses conserve speed without launching attacks or building a new target index");
+fine.Tick(1,fineMobMovement:true);
+Check(fineActor.Position==new PursuitPoint(12,0),"combat tick does not double advance the movement clock");
+fineActor.SetAbnormalMoveRate(0);
+Check(fine.AdvanceMobMovement(25)&&fineActor.Position==new PursuitPoint(12,0)&&fine.ActiveFineMobCount==0,
+    "movement restriction closes active leg before another fine step");
+fineActor.SetAbnormalMoveRate(1000);
+fine.Tick(2,fineMobMovement:true);
+Check(fineActor.Travel is {Origin:{X:12,Y:0}}&&fine.ActiveFineMobCount==1,"released actor starts new leg with no blocked-time credit");
+Check(fine.RemoveMob(1)&&fine.ActiveFineMobCount==0&&!fine.AdvanceMobMovement(25),"removed mob cannot survive in fine schedule");
+var shortFine=Map(9);shortFine.Roster.Add(a,12,0,1000);
+var shortActor=FineActor();shortFine.AddMob(1,shortActor,new(0,5),damage);
+shortFine.ObserveDamage(1,a,10,1000,0);
+shortFine.Tick(0,fineMobMovement:true);
+Check(shortActor.Travel is {Destination:{X:2,Y:0}}&&shortActor.Position==new PursuitPoint(0,0),
+    "short leg is announced even when shorter than a combat tick");
+Check(shortFine.AdvanceMobMovement(100)&&shortActor.Position==new PursuitPoint(2,0)&&
+    shortFine.ActiveFineMobCount==0&&shortFine.Roster.Hp(a)==1000,"short leg stops exactly without launching a swing");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 42) throw new Exception("Unexpected check count");
+if (count != 51) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {

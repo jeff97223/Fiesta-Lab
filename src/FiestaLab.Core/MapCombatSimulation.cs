@@ -80,6 +80,23 @@ public sealed class MapCombatSimulation
 {
     private readonly SortedDictionary<int, (MobActor Actor, MobStrikeActor Strike, int Facing, MapMobHealth Health, MapMobReward Reward)> mobs = new();
     private readonly HashSet<MobActor> owned = new();
+    // Fine pulses visit only live actors with an announced native leg.
+    private readonly HashSet<int> fineTravellers=new();
+    public int ActiveFineMobCount=>fineTravellers.Count;
+    public bool AdvanceMobMovement(int elapsedMilliseconds)
+    {
+        OutsideTick();
+        if(elapsedMilliseconds is <0 or >250)throw new ArgumentOutOfRangeException(nameof(elapsedMilliseconds));
+        if(elapsedMilliseconds==0||fineTravellers.Count==0)return false;
+        bool ended=false;
+        fineTravellers.RemoveWhere(id=>
+        {
+            if(!mobs.TryGetValue(id,out var entry)||!entry.Health.Alive)return true;
+            if(entry.Actor.AdvanceOrdinaryTravel(navigation,elapsedMilliseconds))return false;
+            ended=true;return true;
+        });
+        return ended;
+    }
     private readonly Dictionary<long, MapLootDrop> drops = new();
     private long lastDropId;
     private readonly Func<ushort, MapDropLifetime>? itemLifetime;
@@ -147,6 +164,7 @@ public sealed class MapCombatSimulation
             throw new ArgumentException("Replacement requires a dead mob and a fresh local actor");
         var strike = new MobStrikeActor(actor, timing, damage, impactPolicy);
         mobs[id] = (actor, strike, facing, new(old.Health.MaxHp, old.Health.MaxHp), old.Reward);
+        fineTravellers.Remove(id);
         owned.Remove(old.Actor);
         owned.Add(actor);
         settledEmpty = false;
@@ -175,6 +193,7 @@ public sealed class MapCombatSimulation
     {
         OutsideTick();
         if (!mobs.Remove(id, out var entry)) return false;
+        fineTravellers.Remove(id);
         owned.Remove(entry.Actor);
         settledEmpty = false;
         return true;
@@ -597,7 +616,7 @@ public sealed class MapCombatSimulation
         return RemoveDrop(dropId);
     }
 
-    public MapCombatTick Tick(int nowTenths)
+    public MapCombatTick Tick(int nowTenths,bool fineMobMovement=false)
     {
         OutsideTick();
         if (nowTenths < 0 || nowTenths <= lastTick || nowTenths < lastEvent)
@@ -605,6 +624,7 @@ public sealed class MapCombatSimulation
         lastTick = nowTenths;
         AdvanceDrops(nowTenths);
         LastPathFrame = default;
+        fineTravellers.Clear();
         if (mobs.Count == 0)
             return new(MapId, nowTenths, 0, 0, Array.Empty<MapMobTick>());
         // A previous real tick must have drained all combat state. A connected player
@@ -626,7 +646,8 @@ public sealed class MapCombatSimulation
             {
                 if (bounded is IMobFairBudgetNavigation fair) fair.SetActor(MapId, id);
                 results[i++] = new(id, entry.Strike.Tick(Roster, index, selector, navigation,
-                    visible, entry.Facing, nowTenths, entry.Health.Alive));
+                    visible, entry.Facing, nowTenths, entry.Health.Alive,fineMobMovement));
+                if(fineMobMovement&&entry.Health.Alive&&entry.Actor.Travel.HasValue)fineTravellers.Add(id);
                 if (canSleep && !entry.Strike.IsQuiescent) canSleep = false;
             }
             settledEmpty = canSleep;

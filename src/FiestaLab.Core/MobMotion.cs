@@ -81,12 +81,13 @@ public sealed class MobMotion
             throw new ArgumentException("Invalid world coordinate");
     }
     public MobMotionResult Step(int mapId, PursuitPoint from, PursuitDecision decision,
-        int attackRange, IMobNavigation navigation, int speedRatePermille=1000)
+        int attackRange, IMobNavigation navigation, int speedRatePermille=1000,int elapsedMilliseconds=100)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         Validate(from);
         if (mapId <= 0 || attackRange is < 0 or > Limit) throw new ArgumentException("Invalid motion frame");
         if(speedRatePermille<0)throw new ArgumentOutOfRangeException(nameof(speedRatePermille));
+        if(elapsedMilliseconds is <0 or >250)throw new ArgumentOutOfRangeException(nameof(elapsedMilliseconds));
         int baseSpeed = decision.Action switch
         {
             PursuitAction.WalkToward => budget.Walk,
@@ -121,7 +122,7 @@ public sealed class MobMotion
         if (navigation is not IMobPathNavigation planner)
         {
             route = null; routeNavigation = null; retry = 0;
-            return Move(mapId, from, dest, speed, stop, navigation);
+            return Move(mapId, from, dest, speed, stop, navigation,elapsedMilliseconds);
         }
         if (!ReferenceEquals(routeNavigation, planner) || routeMap != mapId)
         {
@@ -140,12 +141,12 @@ public sealed class MobMotion
             if (waypoint < route.Count)
             {
                 var step = Move(mapId, from, route[waypoint], speed,
-                    waypoint == route.Count - 1 ? stop : 0, navigation);
+                    waypoint == route.Count - 1 ? stop : 0, navigation,elapsedMilliseconds);
                 if (!step.Blocked) return step;
             }
             route = null;
         }
-        var direct = Move(mapId, from, dest, speed, stop, navigation);
+        var direct = Move(mapId, from, dest, speed, stop, navigation,elapsedMilliseconds);
         if (!direct.Blocked || retry > 0) return direct;
         if (planner is IMobBudgetNavigation bounded)
         {
@@ -162,15 +163,15 @@ public sealed class MobMotion
         while (waypoint < route.Count && from == route[waypoint]) waypoint++;
         if (waypoint == route.Count) { route = null; return direct; }
         var detour = Move(mapId, from, route[waypoint], speed,
-            waypoint == route.Count - 1 ? stop : 0, navigation);
+            waypoint == route.Count - 1 ? stop : 0, navigation,elapsedMilliseconds);
         if (detour.Blocked) route = null;
         return detour;
     }
     private MobMotionResult Move(int mapId, PursuitPoint from, PursuitPoint dest,
-        int speed, int stop, IMobNavigation navigation)
+        int speed, int stop, IMobNavigation navigation,int elapsedMilliseconds)
     {
         Validate(dest);
-        if(UsesNativeTravel)return MoveNative(mapId,from,dest,(ushort)speed,stop,navigation);
+        if(UsesNativeTravel)return MoveNative(mapId,from,dest,(ushort)speed,stop,navigation,elapsedMilliseconds);
         long dx = (long)dest.X - from.X, dy = (long)dest.Y - from.Y;
         double distance = Math.Sqrt(dx * dx + dy * dy);
         if (distance <= stop) return new(from, false);
@@ -188,7 +189,7 @@ public sealed class MobMotion
     }
 
     private MobMotionResult MoveNative(int mapId,PursuitPoint from,PursuitPoint goal,
-        ushort speed,int stop,IMobNavigation navigation)
+        ushort speed,int stop,IMobNavigation navigation,int elapsedMilliseconds)
     {
         bool running=previousSpeedAction is PursuitAction.RunToward or PursuitAction.ReturnHome;
         if(Travel is not {} leg||travelGoal!=goal||travelStop!=stop||travelLast!=from||
@@ -212,15 +213,27 @@ public sealed class MobMotion
             if(!navigation.CanTraverse(mapId,from,end))return new(from,true);
             leg=new(from,end,speed,running);
             Travel=leg;travelGoal=goal;travelStop=stop;travelMap=mapId;
-            travelNavigation=navigation;travelElapsed=0;
+            travelNavigation=navigation;travelElapsed=0;travelLast=from;
         }
+        return AdvanceTravel(mapId,from,navigation,elapsedMilliseconds);
+    }
+
+    // Only advance an already validated leg. No targeting or path search in
+    // the fine clock, and no movement credit for a stopped/arrived actor.
+    public MobMotionResult AdvanceTravel(int mapId,PursuitPoint from,IMobNavigation navigation,int elapsedMilliseconds)
+    {
+        if(elapsedMilliseconds is <0 or >250)throw new ArgumentOutOfRangeException(nameof(elapsedMilliseconds));
+        if(Travel is not {} leg)return new(from,false);
+        if(travelLast!=from||travelMap!=mapId||!ReferenceEquals(travelNavigation,navigation))
+        {ClearTravel();return new(from,true);}
+        if(elapsedMilliseconds==0)return new(from,false);
         long vx=(long)leg.Destination.X-leg.Origin.X,vy=(long)leg.Destination.Y-leg.Origin.Y;
         double total=Math.Sqrt(vx*vx+vy*vy);
-        travelElapsed+=100;
+        travelElapsed+=elapsedMilliseconds;
         double travelled=(double)leg.Speed*travelElapsed/1000;
         var next=travelled>=total?leg.Destination:new PursuitPoint(
             leg.Origin.X+(int)(vx*travelled/total),leg.Origin.Y+(int)(vy*travelled/total));
-        if(!navigation.CanTraverse(mapId,from,next)){ClearTravel();return new(from,true);}
+        if(next!=from&&!navigation.CanTraverse(mapId,from,next)){ClearTravel();return new(from,true);}
         travelLast=next;
         if(next==leg.Destination)ClearTravel();
         return new(next,false);
@@ -232,7 +245,8 @@ public readonly record struct MobActorTick(PursuitDecision Decision, PursuitPoin
 public readonly record struct ActiveMobSlow(int StateIndex,uint Strength,int ReductionPermille,long StartedAt,long ExpiresAt);
 
 // First integrated, single-owner actor slice. Each call is one simulation tick.
-// Each ordinary movement step represents 100ms for native speed profiles.
+// Standalone ticks advance 100ms; live map actors plan native travel without
+// advancing it, then use the independent monotonic movement pulse.
 public sealed class MobActor
 {
     private readonly int mapId;
@@ -244,6 +258,14 @@ public sealed class MobActor
     private int lastTick = -1;
     private ActiveMobSlow? slow;
     private int abnormalMoveRate=1000;
+    private bool fineMovement;
+    internal bool AdvanceOrdinaryTravel(IMobNavigation navigation,int elapsedMilliseconds)
+    {
+        if(!fineMovement||reinforced.HasValue||motion.Travel is null)return false;
+        var result=motion.AdvanceTravel(mapId,Position,navigation,elapsedMilliseconds);
+        Position=result.Position;
+        return motion.Travel.HasValue;
+    }
     private ReinforcedMovement? reinforced;
     public ReinforcedMovement? ReinforcedAt(long nowMilliseconds)=>reinforced is {} plan&&
         nowMilliseconds<plan.EndMilliseconds?plan:null;
@@ -257,6 +279,7 @@ public sealed class MobActor
     public void SetAbnormalMoveRate(int rate)
     {
         if(rate<0)throw new ArgumentOutOfRangeException(nameof(rate));
+        if(fineMovement&&abnormalMoveRate!=rate)motion.ResetPath();
         abnormalMoveRate=rate;
     }
     // Native ShineMobileObject::so_mobile_GetHPChangeOrder increments a WORD.
@@ -293,6 +316,7 @@ public sealed class MobActor
             durationTenths<=0||nowTenths<0||nowTenths<lastTick)throw new ArgumentException("Invalid mob slow");
         if(SlowAt(nowTenths) is {} previous &&
             (previous.StateIndex!=stateIndex||previous.Strength>strength))return false;
+        if(fineMovement&&slow?.ReductionPermille!=reductionPermille)motion.ResetPath();
         slow=new(stateIndex,strength,reductionPermille,nowTenths,(long)nowTenths+durationTenths);
         return true;
     }
@@ -304,14 +328,15 @@ public sealed class MobActor
         pursuit.ObserveHit(Position);
     }
     public MobActorTick Tick(MapTargetIndex index, IMobTargeting selector, IMobNavigation navigation,
-        int facing, int nowTenths, bool alive = true)
+        int facing, int nowTenths, bool alive = true,bool useFineMovement=false)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(selector);
         ArgumentNullException.ThrowIfNull(navigation);
         if (nowTenths <= lastTick) throw new ArgumentException("Only one movement step per increasing tick");
         if (index.MapId != mapId) throw new ArgumentException("Wrong map");
-        if(!alive)reinforced=null;
+        fineMovement=useFineMovement&&UsesNativeTravel;
+        if(!alive){reinforced=null;motion.ResetPath();}
         if(reinforced is {} plan)
         {
             long nowMilliseconds=(long)nowTenths*100;
@@ -329,7 +354,7 @@ public sealed class MobActor
         var decision = pursuit.Decide(Position, candidate, attackRange, alive);
         if(!alive||slow is {} expired&&nowTenths>=expired.ExpiresAt)slow=null;
         var step = motion.Step(mapId, Position, decision, attackRange, navigation,
-            Math.Max(0,abnormalMoveRate-(slow?.ReductionPermille??0)));
+            Math.Max(0,abnormalMoveRate-(slow?.ReductionPermille??0)),fineMovement?0:100);
         Position = step.Position;
         lastTick = nowTenths;
         return new(decision, Position, step.Blocked);

@@ -231,14 +231,14 @@ public sealed class MobStrikeActor
 
     public MobStrikeTick Tick(MapCombatRoster roster, MapTargetIndex index, IMobTargeting selector,
         IMobNavigation navigation, Func<int, PursuitPoint, PursuitPoint, bool> visible,
-        int facing, int nowTenths, bool alive = true)
+        int facing, int nowTenths, bool alive = true,bool fineMobMovement=false)
     {
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(visible);
         if (roster.MapId != actor.MapId || index.MapId != actor.MapId || nowTenths < 0)
             throw new ArgumentException("Invalid strike frame");
-        var motion = actor.Tick(index, selector, navigation, facing, nowTenths, alive);
+        var motion = actor.Tick(index, selector, navigation, facing, nowTenths, alive,fineMobMovement);
         bool CanHit(TargetIdentity id)
         {
             if (!alive || attackRestricted || motion.Decision.Action != PursuitAction.AttackInRange || motion.Decision.Target != id ||

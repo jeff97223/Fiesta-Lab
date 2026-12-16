@@ -206,6 +206,16 @@ public static partial class ZoneGameplayTransport
             catch(Exception e) when(e is not OutOfMemoryException)
             {packetDiagnostic?.Invoke("MapGameplay: movement failure="+e.GetType().Name);lifetime.Cancel();}
         }
+        void OnMobMotionChanged(int id)
+        {
+            try
+            {
+                if(!token.IsCancellationRequested&&session.CurrentMapId==id&&session.IsZoneLoaded)
+                    Queue(session.SyncMobSight(sightRadius));
+            }
+            catch(Exception e) when(e is not OutOfMemoryException)
+            {packetDiagnostic?.Invoke("MapGameplay: mob motion projection failure="+e.GetType().Name);lifetime.Cancel();}
+        }
         void OnTick(int now,MapCombatTick frame)
         {
             try
@@ -301,7 +311,7 @@ public static partial class ZoneGameplayTransport
         {
             int id=session.CurrentMapId;
             if(collector is not null)ConnectionDiagnostics.SetMap(zone,id,actors.DiagnosticEpoch(id),actors.NowTenths(id));
-            subscription=await actors.SubscribeAsync(id,OnTick,token,OnPeerCombat,OnMovementPulse,OnPeerMovementChanged);
+            subscription=await actors.SubscribeAsync(id,OnTick,token,OnPeerCombat,OnMovementPulse,OnPeerMovementChanged,OnMobMotionChanged);
         }
         try
         {
