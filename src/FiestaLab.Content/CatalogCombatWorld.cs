@@ -1276,7 +1276,9 @@ public sealed class CatalogCombatWorld
             var map=loaded[route.MapId];
             // sbe_BlastLocate 310957–310967: pay once on first impact even
             // when the live scanner returns zero eligible targets.
-            var targets=map.SelectFieldMagicTargets(route.Identity,fieldCenter,nowTenths,cast.Skill,cast.FieldTargets);
+            int inRadius=0,eligible=0;
+            var targets=map.SelectFieldMagicTargets(route.Identity,fieldCenter,nowTenths,cast.Skill,cast.FieldTargets,
+                (inside,allowed)=>{inRadius=inside;eligible=allowed;});
             if(targets is null)return new(Outcome.Missing,null);
             spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
             lastEvent=nowTenths;
@@ -1288,7 +1290,8 @@ public sealed class CatalogCombatWorld
                     throw new InvalidOperationException("Validated field target failed impact");
                 hits.Add(new(id,hit));
             }
-            return new PlayerAttackAttempt(Outcome.Ok,null){FieldHits=hits.AsReadOnly()};
+            return new PlayerAttackAttempt(Outcome.Ok,null){FieldHits=hits.AsReadOnly(),
+                Observation=new(cast.Skill.Sp,hits.Count,inRadius,eligible)};
         }
         if(cast.SupportTarget is {} target)
         {
@@ -1324,7 +1327,8 @@ public sealed class CatalogCombatWorld
             lastEvent=nowTenths;
             var primary=ApplySupport(target);
             return new(Outcome.Ok,recipients.Count==1?primary:primary with
-                {AdditionalSupportHits=recipients.Skip(1).Select(ApplySupport).ToArray()});
+                {AdditionalSupportHits=recipients.Skip(1).Select(ApplySupport).ToArray()})
+                {Observation=new(cast.Skill.Sp,recipients.Count)};
 
             PlayerHitResult ApplySupport(CombatRoute recipient)
             {
@@ -1354,6 +1358,7 @@ public sealed class CatalogCombatWorld
             // Zone.c sbe_BlastObject consumes on first valid impact, not at shift.
             spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
             lastEvent=nowTenths;
+            result=result with {Observation=new(cast.Skill.Sp,1)};
         }
         return result;
     }

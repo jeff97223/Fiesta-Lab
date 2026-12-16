@@ -61,6 +61,8 @@ public sealed class CombatSkillCatalog
 
     private Dictionary<ushort,(int Class,int Hands,int Type)> WeaponTypes {get;init;}=new();
     private Dictionary<ushort,ushort> RankRoots {get;init;}=new();
+    private HashSet<ushort> SourceIds {get;init;}=new();
+    public bool HasSourceSkill(ushort id)=>SourceIds.Contains(id);
     public ushort RankRoot(ushort skillId)=>RankRoots.GetValueOrDefault(skillId,skillId);
     public SkillEmpowerment TotalEmpowerment(ushort id,IReadOnlyDictionary<ushort,ushort>? points)
     {
@@ -279,6 +281,7 @@ public sealed class CombatSkillCatalog
         return new(definitions,allows,powers,physicalPowers)
         {
             WeaponTypes=weaponTypes,RankRoots=roots,SourceCount=active.Rows.Count,
+            SourceIds=activeRows.Keys.Where(id=>id is >=0 and <65535).Select(id=>(ushort)id).ToHashSet(),
             ScrollUseTiming=ReadUseTiming("UseSkill"),
             PotionUseTiming=ReadUseTiming("UsePotion")
         };

@@ -20,7 +20,7 @@ internal static class ZoneLaboratoryCommands
 
     internal static string? TryHandle(FiestaPacket packet, WorldSessions.Session session,
         long? authorizedAccountId, ZoneInventorySettings? inventory, ZonePortalSettings? portals,
-        out IReadOnlyList<FiestaPacket> reply, out ZonePortalTransition? transition)
+        out IReadOnlyList<FiestaPacket> reply, out ZonePortalTransition? transition,Action<string>? mark=null)
     {
         reply = Array.Empty<FiestaPacket>();
         transition = null;
@@ -34,10 +34,17 @@ internal static class ZoneLaboratoryCommands
         if (words.Length == 0) return null;
         bool make = words[0].Equals("&makeitem", StringComparison.OrdinalIgnoreCase);
         bool link = words[0].Equals("&linkto", StringComparison.OrdinalIgnoreCase);
-        if (!make && !link) return "DroppedCommand; reason=UnknownCommand";
+        bool marker=words[0].Equals("&mark",StringComparison.OrdinalIgnoreCase);
+        if (!make && !link && !marker) return "DroppedCommand; reason=UnknownCommand";
         if (!session.IsZoneLoaded || authorizedAccountId != session.AccountId)
             return "LaboratoryCommandDenied; reason=NotAuthorized";
 
+        if(marker)
+        {
+            if(mark is null)return "LaboratoryCommandRejected; reason=Unavailable";
+            mark(string.Join(" ",words.Skip(1)));
+            return "IncidentMarked";
+        }
         if (make)
         {
             int count = 1;

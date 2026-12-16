@@ -24,7 +24,8 @@ public static partial class ZoneGameplayTransport
     private static ZoneStep HandleZonePacket(FiestaPacket packet,WorldSessions.Session session,
         ZoneMovementTransport movement,ZonePortalTransport? portals,int sightRadius,
         ZonePortalSettings? portalSettings,ZoneInventorySettings? inventorySettings,
-        Func<int> serverNowTenths,int lastTick,long? laboratoryAccountId,Action<string>? packetDiagnostic)
+        Func<int> serverNowTenths,int lastTick,long? laboratoryAccountId,Action<string>? packetDiagnostic,
+        Action<string>? mark=null)
     {
         IReadOnlyList<FiestaPacket> reply;
         bool accepted;
@@ -66,7 +67,7 @@ public static partial class ZoneGameplayTransport
                 break;
             case 0x2001:
                 var chatDisposition = ZoneLaboratoryCommands.TryHandle(packet, session,
-                    laboratoryAccountId, inventorySettings, portalSettings, out reply, out transition)
+                    laboratoryAccountId, inventorySettings, portalSettings, out reply, out transition,mark)
                     ?? ZoneChatTransport.Handle(packet, session.Handle, out reply);
                 packetDiagnostic?.Invoke($"ZoneGameplay: event=Chat; disposition={chatDisposition}");
                 accepted = true;

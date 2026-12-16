@@ -539,6 +539,9 @@ public sealed class AccountCharacterRoster
             items?.FindByIndex("SkillReloadbundleOne")?.Id,store.Save,out remaining);
     }
 
+    // Distinguish an unsupported source row from a legitimate invalid request.
+    public int SkillAvailability(ushort skillId)=>combatSkills is null?-1:
+        combatSkills.Find(skillId) is not null?2:combatSkills.HasSourceSkill(skillId)?1:0;
     public bool IsFieldSkill(ushort skillId)=>combatSkills?.Find(skillId)?.IsFieldArea==true;
     public bool IsSupportSkill(ushort skillId)=>combatSkills?.Find(skillId)?.IsSupport==true;
 

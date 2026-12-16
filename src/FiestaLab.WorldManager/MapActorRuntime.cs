@@ -14,8 +14,10 @@ public sealed class MapActorRuntime : IAsyncDisposable
 {
     private sealed record Work(Action Execute,Action Cancel);
     private sealed record Subscriber(Action<int,MapCombatTick> Tick,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? PeerCombat);
+    private static long nextDiagnosticEpoch;
     private sealed class Actor(int id)
     {
+        public readonly long DiagnosticEpoch=Interlocked.Increment(ref nextDiagnosticEpoch);
         public readonly int Id=id;
         public readonly object Gate=new();
         public readonly Channel<Work> Commands=Channel.CreateBounded<Work>(
@@ -45,6 +47,7 @@ public sealed class MapActorRuntime : IAsyncDisposable
         foreach(var actor in ordered)actor.Loop=Task.Run(()=>RunAsync(actor));
     }
 
+    public long DiagnosticEpoch(int mapId)=>actors[mapId].DiagnosticEpoch;
     public int NowTenths(int mapId)=>Volatile.Read(ref actors[mapId].Now);
 
     public async ValueTask<T> InvokeAsync<T>(int mapId,Func<T> operation,CancellationToken ct,

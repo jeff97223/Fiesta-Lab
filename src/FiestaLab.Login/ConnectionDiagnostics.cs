@@ -14,12 +14,16 @@ public static class ConnectionDiagnostics
         internal readonly DiagnosticComponent Component=component;
         internal readonly int Port=localPort;
         internal readonly Guid Id=Guid.NewGuid();
+        internal readonly object Gate=new();
         internal long Index;
-        // Atomic reference publication (Guid itself is wider than a machine word).
         internal SessionBinding? Binding;
+        internal DiagnosticContext? Map;
     }
     private sealed record SessionBinding(Guid Id);
+    public sealed record PacketTag(DiagnosticContext Context,IReadOnlyDictionary<string,object?>? Data);
+    private sealed class TagHolder {internal PacketTag? Tag;}
     private static readonly ConditionalWeakTable<FiestaConnection,State> Connections=new();
+    private static readonly ConditionalWeakTable<FiestaPacket,TagHolder> Tags=new();
     public static void Attach(FiestaConnection connection,DiagnosticCollector? collector,DiagnosticComponent component,
         int localPort,Guid? sessionId=null)
     {
@@ -31,15 +35,50 @@ public static class ConnectionDiagnostics
             var captured=state;
             connection.PacketObserved=(received,packet)=>
             {
-                var binding=Volatile.Read(ref captured.Binding);
-                captured.Collector.RecordPacket(captured.Component,captured.Id,binding?.Id,captured.Port,
-                    Interlocked.Increment(ref captured.Index),received,packet.Opcode,packet.Payload.Length);
+                // Both directions can complete concurrently. Serialize only
+                // this tiny metadata publication per socket, no I/O/wait on queue.
+                lock(captured.Gate)
+                {
+                    var binding=Volatile.Read(ref captured.Binding);
+                    var current=Volatile.Read(ref captured.Map);
+                    var tag=received?null:GetTag(packet);
+                    var context=tag?.Context??current;
+                    Guid? trace=received?Guid.NewGuid():context?.TraceId;
+                    var eventId=captured.Collector.RecordPacket(captured.Component,captured.Id,binding?.Id,captured.Port,
+                        ++captured.Index,received,packet.Opcode,packet.Payload.Length,trace,context?.ParentEventId,
+                        context?.MapId,context?.MapEpoch,tag?.Data);
+                    if(received)Tag(packet,new(new(captured.Id,binding?.Id,captured.Port,trace,eventId,
+                        current?.MapId,current?.MapEpoch,current?.MapTick),null));
+                }
             };
         }
         if(sessionId is Guid id)BindSession(connection,id);
     }
     public static Guid? SessionId(FiestaConnection connection)=>
         Connections.TryGetValue(connection,out var state)?Volatile.Read(ref state.Binding)?.Id:null;
+    public static DiagnosticCollector? Collector(FiestaConnection connection)=>
+        Connections.TryGetValue(connection,out var state)?state.Collector:null;
+    public static DiagnosticContext Context(FiestaConnection connection,FiestaPacket? request=null)
+    {
+        var tag=request is null?null:GetTag(request);
+        if(!Connections.TryGetValue(connection,out var state))return tag?.Context??new();
+        var current=Volatile.Read(ref state.Map);
+        return new(state.Id,Volatile.Read(ref state.Binding)?.Id,state.Port,tag?.Context.TraceId,
+            tag?.Context.ParentEventId,current?.MapId,current?.MapEpoch,current?.MapTick);
+    }
+    public static void SetMap(FiestaConnection connection,int mapId,long epoch,int tick)
+    {
+        if(Connections.TryGetValue(connection,out var state))
+            Volatile.Write(ref state.Map,new DiagnosticContext(MapId:mapId,MapEpoch:epoch,MapTick:tick));
+    }
+    public static PacketTag? GetTag(FiestaPacket packet)=>
+        Tags.TryGetValue(packet,out var holder)?Volatile.Read(ref holder.Tag):null;
+    public static void Tag(FiestaPacket packet,PacketTag tag)=>Volatile.Write(ref Tags.GetOrCreateValue(packet).Tag,tag);
+    public static FiestaPacket CopyTag(FiestaPacket source,FiestaPacket target)
+    {
+        if(GetTag(source) is {} tag)Tag(target,tag);
+        return target;
+    }
     public static void BindSession(FiestaConnection connection,Guid sessionId)
     {
         if(!Connections.TryGetValue(connection,out var state))return;

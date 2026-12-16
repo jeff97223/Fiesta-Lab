@@ -437,14 +437,14 @@ public sealed class CatalogCombatMap
             Math.Max(1,skill.SwingTimeMs/100),FieldAttackLine);
     }
 
-    internal IReadOnlyList<int>? SelectFieldMagicTargets(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill,Func<int,bool>? visibleTarget=null)
+    internal IReadOnlyList<int>? SelectFieldMagicTargets(TargetIdentity attacker,PursuitPoint center,int now,InstantMagicSkill skill,Func<int,bool>? visibleTarget=null,Action<int,int>? observeCounts=null)
     {
         if(!allowFieldSkills||skill.FirstTarget!=SkillTargetKind.Spot||skill.LastTarget!=SkillTargetKind.Enemy)return null;
         return map.SelectPlayerFieldTargets(attacker,center,now,skill.AreaRadius,skill.TargetNumber,id=>
             instances.TryGetValue(id,out var slot)&&slot.Definition.Fightable&&slot.Definition.KillPermission is {User:true}&&
             slot.Definition.PlayerSide is 0 or 3&&visibleTarget?.Invoke(id)!=false&&
             (skill.IsPhysical||slot.Definition.MentalPower.HasValue&&slot.Definition.MagicResistance.HasValue)&&
-            (skill.Effects.Count==0||slot.Definition.Resistance.HasValue&&mobSkillStatusRoll is not null));
+            (skill.Effects.Count==0||slot.Definition.Resistance.HasValue&&mobSkillStatusRoll is not null),observeCounts);
     }
 
     internal object? SkillTargetToken(int id) => instances.TryGetValue(id,out var slot) ? slot.Actor : null;

@@ -303,7 +303,7 @@ public sealed class MapCombatSimulation
     // No target snapshot is retained across ticks; a valid empty area is distinct
     // from an absent caster. Eligibility is a trusted gameplay capability filter.
     public IReadOnlyList<int>? SelectPlayerFieldTargets(TargetIdentity attacker,PursuitPoint center,
-        int now,int radius,int limit,Func<int,bool> eligible)
+        int now,int radius,int limit,Func<int,bool> eligible,Action<int,int>? observeCounts=null)
     {
         OutsideTick();
         if(now<0||now<lastTick||now<lastEvent||radius is <=0 or >1_000_000||
@@ -315,10 +315,19 @@ public sealed class MapCombatSimulation
             long dx=(long)point.X-center.X,dy=(long)point.Y-center.Y;
             return dx*dx+dy*dy;
         }
-        return mobs.Where(k=>k.Value.Health.Alive)
+        int inRadius=0,eligibleCount=0;
+        var selected=mobs.Where(k=>k.Value.Health.Alive)
             .Select(k=>(Id:k.Key,DistanceSquared:Distance(k.Value.Actor.Position)))
-            .Where(k=>k.DistanceSquared<=radiusSquared&&eligible(k.Id))
+            .Where(k=>
+            {
+                if(k.DistanceSquared>radiusSquared)return false;
+                inRadius++;
+                if(!eligible(k.Id))return false;
+                eligibleCount++;return true;
+            })
             .OrderBy(k=>k.DistanceSquared).ThenBy(k=>k.Id).Take(limit).Select(k=>k.Id).ToArray();
+        observeCounts?.Invoke(inRadius,eligibleCount);
+        return selected;
     }
 
     public Outcome CheckPlayerSkill(TargetIdentity attacker, int mobId, int nowTenths,

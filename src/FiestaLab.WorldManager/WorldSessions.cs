@@ -125,6 +125,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool normalAttackActive;
         private ZoneObjectSkillRequest? pendingSkillRequest;
         private ZoneFieldSkillRequest? pendingFieldSkillRequest;
+        internal SkillImpactObservation? LastSkillObservation {get;private set;}
+        internal ushort DiagnosticSkillSequence=>skillSequence;
+        internal bool HasDiagnosticPendingSkill=>HasPendingSkill;
+        internal int DiagnosticSkillAvailability(ushort id)=>owner.Roster.SkillAvailability(id);
         private bool HasPendingSkill=>pendingSkillRequest.HasValue||pendingFieldSkillRequest.HasValue;
         private sealed record OpenMerchant(CombatRoute Route,NpcPlacement Npc,PursuitPoint Origin);
         private OpenMerchant? openMerchant;
@@ -1816,6 +1820,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public bool TryHandleObjectSkillCommand(FiestaPacket packet, int radius, int nowTenths,
             out IReadOnlyList<FiestaPacket> reply,bool moving=false)
         {
+            LastSkillObservation=null;
             reply = Array.Empty<FiestaPacket>();
             if (!IsZoneLoaded || selected is not CombatRoute route || radius <= 0 ||
                 nowTenths < 0 || !ZoneMagicSkillCodec.TryReadRequest(packet, out var request))
@@ -1844,6 +1849,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var before = owner.Roster.CaptureOwned(AccountId, WorldNumber, route);
             var result = owner.Roster.CastOwnedSkill(AccountId, WorldNumber, route,
                 request.SkillId, mobId, nowTenths,moving,supportTarget,radius,VisibleRecipients);
+            LastSkillObservation=result.Observation;
             IEnumerable<CombatRoute> VisibleRecipients()
             {
                 var visible=CapturePlayerSight(radius).Select(p=>p.Route).ToHashSet();
@@ -1883,6 +1889,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public bool TryHandleFieldSkillCommand(FiestaPacket packet,int radius,int nowTenths,
             out IReadOnlyList<FiestaPacket> reply,bool moving=false)
         {
+            LastSkillObservation=null;
             reply=Array.Empty<FiestaPacket>();
             if(!IsZoneLoaded||selected is not CombatRoute route||radius<=0||nowTenths<0||
                 !ZoneMagicSkillCodec.TryReadFieldRequest(packet,out var request))return false;
@@ -1894,6 +1901,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var result=owner.Roster.CastOwnedSkill(AccountId,WorldNumber,route,request.SkillId,0,nowTenths,
                 moving,sightRadius:radius,fieldCenter:new((int)request.X,(int)request.Y),
                 fieldTargets:id=>advertisedMobs.ContainsKey(id));
+            LastSkillObservation=result.Observation;
             if(result.Outcome!=Outcome.Ok)
             {
                 ushort error=result.Outcome switch
@@ -1913,11 +1921,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
 
         public IReadOnlyList<FiestaPacket> TickObjectSkill(int nowTenths)
         {
+            LastSkillObservation=null;
             if(pendingFieldSkillRequest is {} fieldRequest&&selected is CombatRoute fieldRoute)
             {
                 var fieldBefore=owner.Roster.CaptureOwned(AccountId,WorldNumber,fieldRoute);
                 var fieldResult=owner.Roster.CompleteOwnedSkill(AccountId,WorldNumber,fieldRoute,nowTenths);
                 if(fieldResult is null)return Array.Empty<FiestaPacket>();
+                LastSkillObservation=fieldResult.Value.Observation;
                 var packets=new List<FiestaPacket>();
                 if(fieldResult.Value.SkillLaunched)packets.Add(ZoneMagicSkillCodec.EncodeBlast(Handle,fieldRequest.SkillId,skillSequence));
                 if(fieldResult.Value.Outcome==Outcome.Ok&&fieldResult.Value.FieldHits is null&&fieldResult.Value.SkillLaunched)
@@ -1933,6 +1943,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var before=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
             var result=owner.Roster.CompleteOwnedSkill(AccountId,WorldNumber,route,nowTenths);
             if(result is null) return Array.Empty<FiestaPacket>();
+            LastSkillObservation=result.Value.Observation;
             if(result.Value is {Outcome:Outcome.Ok,Hit:null,SkillLaunched:true})
                 return new[]{ZoneMagicSkillCodec.EncodeBlast(Handle,request.SkillId,skillSequence)};
             pendingSkillRequest=null;

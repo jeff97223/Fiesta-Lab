@@ -1,4 +1,7 @@
 using System.Threading.Channels;
+using System.Buffers.Binary;
+using FiestaLab.Diagnostics;
+using FiestaLab.Login;
 using FiestaLab.Core;
 using FiestaLab.Content;
 using FiestaLibReloaded.Networking;
@@ -29,6 +32,96 @@ public static partial class ZoneGameplayTransport
         var portals=portalSettings is null?null:new ZonePortalTransport(session,portalSettings);
         Task<FiestaPacket>? worldRead=null,zoneRead=null;
         IAsyncDisposable? subscription=null;
+        var collector=ConnectionDiagnostics.Collector(zone);
+        DiagnosticContext? pendingTrace=null;
+        ushort pendingDiagnosticSkill=0;
+        DiagnosticContext At(FiestaPacket? packet,int now)
+        {
+            int id=session.CurrentMapId;
+            return ConnectionDiagnostics.Context(zone,packet) with {MapId=id,MapEpoch=actors.DiagnosticEpoch(id),MapTick=now};
+        }
+        Dictionary<string,object?> SkillData(int now,ushort skillId)
+            =>new(){{"map_tick",now},{"caster_handle",session.Handle},{"skill_id",skillId},
+                {"skill_sequence",session.DiagnosticSkillSequence}};
+        DiagnosticContext WithDecision(DiagnosticContext context,DiagnosticDecision decision,ushort skillId,int now,
+            DiagnosticGap? gap=null,DiagnosticReason? reason=null,ushort? opcode=null,
+            IReadOnlyDictionary<string,object?>? fields=null)
+        {
+            var data=SkillData(now,skillId);
+            if(fields is not null)foreach(var pair in fields)data[pair.Key]=pair.Value;
+            Guid? id=collector?.RecordDecision(decision,DiagnosticComponent.Zone,context,gap,reason,opcode,data);
+            return context with {ParentEventId=id??context.ParentEventId};
+        }
+        void TagReplies(IReadOnlyList<FiestaPacket> packets,DiagnosticContext context,ushort skillId,int now)
+        {
+            if(collector is null)return;
+            var data=SkillData(now,skillId);
+            foreach(var packet in packets)ConnectionDiagnostics.Tag(packet,new(context,data));
+        }
+        void ObserveSkillReplies(IReadOnlyList<FiestaPacket> packets,DiagnosticContext context,ushort skillId,int now)
+        {
+            if(collector is null)return;
+            var launch=packets.Any(p=>p.Opcode==0x2457)?WithDecision(context,DiagnosticDecision.SkillLaunched,skillId,now,opcode:0x2457):context;
+            var impact=launch;
+            if(session.LastSkillObservation is {} observation)
+            {
+                var data=new Dictionary<string,object?>{{"sp_cost",observation.SpCost},{"targets_selected",observation.Selected}};
+                if(observation.InRadius is int inside){data["targets_in_radius"]=inside;data["targets_excluded"]=inside-observation.Selected;}
+                if(observation.Eligible is int eligible)data["targets_eligible"]=eligible;
+                impact=WithDecision(launch,DiagnosticDecision.SkillImpact,skillId,now,opcode:0x2452,fields:data);
+            }
+            else if(packets.Any(p=>p.Opcode==0x2438))
+                impact=WithDecision(launch,DiagnosticDecision.SkillCancelled,skillId,now,reason:DiagnosticReason.Cancelled,opcode:0x2438);
+            var dataForPackets=SkillData(now,skillId);
+            foreach(var packet in packets)
+                ConnectionDiagnostics.Tag(packet,new(packet.Opcode is 0x2450 or 0x244E?context:
+                    packet.Opcode==0x2457?launch:impact,dataForPackets));
+            pendingTrace=session.HasDiagnosticPendingSkill?launch:null;
+        }
+        void ObserveRequest(FiestaPacket packet,ZoneStep step,DiagnosticContext context,int now)
+        {
+            if(collector is null)return;
+            if(packet.Opcode is 0x2440 or 0x2441)
+            {
+                ushort skillId=packet.Payload.Length>=2?BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span):(ushort)0;
+                var failure=step.Replies.FirstOrDefault(p=>p.Opcode==0x2434);
+                if(step.End is not null||failure is not null)
+                {
+                    int availability=session.DiagnosticSkillAvailability(skillId);
+                    ushort error=failure is not null&&failure.Payload.Length>=2?BinaryPrimitives.ReadUInt16LittleEndian(failure.Payload.Span):(ushort)0;
+                    var gap=step.End is not null?DiagnosticGap.RULE_REJECTED:availability switch
+                    {-1=>DiagnosticGap.MISSING_DATA,1=>DiagnosticGap.PARTIAL_SUPPORT,_=>DiagnosticGap.RULE_REJECTED};
+                    var reason=step.End is not null?DiagnosticReason.InvalidShape:gap==DiagnosticGap.PARTIAL_SUPPORT?
+                        DiagnosticReason.UnsupportedSkill:error switch {0xFC8=>DiagnosticReason.Cooldown,
+                            0xFCA=>DiagnosticReason.OutOfRange,0xFCB=>DiagnosticReason.InvalidTarget,_=>DiagnosticReason.CastRefused};
+                    var rejected=WithDecision(context,DiagnosticDecision.SkillRejected,skillId,now,gap,reason,packet.Opcode,
+                        new Dictionary<string,object?>{{"cast_error",error}});
+                    TagReplies(step.Replies,rejected,skillId,now);
+                    return;
+                }
+                var accepted=WithDecision(context,DiagnosticDecision.SkillAccepted,skillId,now,opcode:packet.Opcode);
+                pendingDiagnosticSkill=skillId;
+                ObserveSkillReplies(step.Replies,accepted,skillId,now);
+                return;
+            }
+            if(step.End is {End:GameplayTransportEnd.UnsupportedZonePacket})
+                collector.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,
+                    NativeOpcodeNames.Find(packet.Opcode) is null?DiagnosticGap.UNKNOWN_OPCODE:DiagnosticGap.KNOWN_UNIMPLEMENTED,
+                    DiagnosticReason.NoHandler,packet.Opcode,new Dictionary<string,object?>{{"map_tick",now}});
+            else if(step.End is {End:GameplayTransportEnd.InvalidZoneCommand})
+                collector.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,
+                    DiagnosticGap.RULE_REJECTED,DiagnosticReason.InvalidShape,packet.Opcode);
+            else if(packet.Opcode is 0x0804 or 0x0805)
+                collector.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,
+                    DiagnosticGap.INTENTIONAL_IGNORE,opcode:packet.Opcode);
+            if(pendingTrace is {} pending&&!session.HasDiagnosticPendingSkill)
+            {
+                var cancelled=WithDecision(pending with {MapTick=now},DiagnosticDecision.SkillCancelled,pendingDiagnosticSkill,now,
+                    reason:DiagnosticReason.Cancelled);
+                TagReplies(step.Replies.Where(p=>p.Opcode==0x2438).ToArray(),cancelled,pendingDiagnosticSkill,now);
+                pendingTrace=null;
+            }
+        }
         void Queue(IEnumerable<FiestaPacket> packets)
         {
             var batch=packets.ToArray();
@@ -58,7 +151,7 @@ public static partial class ZoneGameplayTransport
             if(session.CurrentRoute is not {} route)return;
             var shared=replies.Where(p=>p.Opcode is 0x2447 or 0x2448 or 0x244A or 0x243D or
                 0x2450 or 0x2457 or 0x2452 or 0x2451 or 0x2438 or 0x2025)
-                .Select(p=>p.Opcode==0x2450?ZoneMagicSkillCodec.ProjectPeerFieldStart(p,route.Identity.Handle):p).ToArray();
+                .Select(p=>p.Opcode==0x2450?ConnectionDiagnostics.CopyTag(p,ZoneMagicSkillCodec.ProjectPeerFieldStart(p,route.Identity.Handle)):p).ToArray();
             if(shared.Length!=0)actors.PublishCombat(route,shared);
         }
         void OnTick(int now,MapCombatTick frame)
@@ -66,6 +159,7 @@ public static partial class ZoneGameplayTransport
             try
             {
                 if(token.IsCancellationRequested||session.CurrentMapId!=frame.MapId||!session.IsZoneLoaded)return;
+                if(collector is not null)ConnectionDiagnostics.SetMap(zone,frame.MapId,actors.DiagnosticEpoch(frame.MapId),now);
                 var replies=new List<FiestaPacket>();
                 var incoming=session.SyncMobSight(sightRadius,frame);
                 replies.AddRange(incoming);
@@ -79,6 +173,13 @@ public static partial class ZoneGameplayTransport
                 if(inventorySettings is not null)replies.AddRange(session.TickSkillScroll(inventorySettings,now));
                 replies.AddRange(session.TickSoulStoneUse(portalSettings,now));
                 var skills=session.TickObjectSkill(now);
+                if(pendingTrace is {} trace&&skills.Count!=0)
+                    ObserveSkillReplies(skills,trace with {MapTick=now},pendingDiagnosticSkill,now);
+                else if(pendingTrace is {} cancelledTrace&&!session.HasDiagnosticPendingSkill)
+                {
+                    WithDecision(cancelledTrace with {MapTick=now},DiagnosticDecision.SkillCancelled,pendingDiagnosticSkill,now,reason:DiagnosticReason.Cancelled);
+                    pendingTrace=null;
+                }
                 replies.AddRange(skills);Broadcast(skills);
                 _=session.TickNormalAttack(sightRadius,now,session.NormalAttackSpeed(inventorySettings?.Catalog)??attackSpeedMs,out var attacks);
                 replies.AddRange(attacks);Broadcast(attacks);
@@ -95,8 +196,43 @@ public static partial class ZoneGameplayTransport
         {
             try
             {
-                if(session.CurrentMapId==source.MapId&&source.Identity.Handle!=session.Handle&&session.CanObservePeer(source,sightRadius))
-                    Queue(session.ProjectPeerCombat(source,replies));
+                if(session.CurrentMapId!=source.MapId||source.Identity.Handle==session.Handle)return;
+                bool visible=session.CanObservePeer(source,sightRadius);
+                var projected=visible?session.ProjectPeerCombat(source,replies):Array.Empty<FiestaPacket>();
+                if(collector is not null)
+                {
+                    var tagged=replies.Where(p=>p.Opcode is 0x2451 or 0x2457 or 0x2452 or 0x244E)
+                        .Where(p=>ConnectionDiagnostics.GetTag(p) is not null).ToArray();
+                    if(tagged.Length>0)
+                    {
+                        var outputPackets=projected.ToArray();
+                        foreach(var original in tagged)
+                        {
+                            var tag=ConnectionDiagnostics.GetTag(original)!;
+                            int index=Array.FindIndex(outputPackets,p=>p.Opcode==original.Opcode);
+                            int originalCount=original.Opcode==0x2452&&original.Payload.Length>=5?original.Payload.Span[4]:0;
+                            int projectedCount=index>=0&&original.Opcode==0x2452&&outputPackets[index].Payload.Length>=5?
+                                outputPackets[index].Payload.Span[4]:0;
+                            int now=actors.NowTenths(source.MapId);
+                            var context=At(null,now) with {TraceId=tag.Context.TraceId,ParentEventId=tag.Context.ParentEventId};
+                            var data=new Dictionary<string,object?>{{"map_tick",now},{"caster_handle",source.Identity.Handle},
+                                {"observer_handle",session.Handle},{"targets_selected",projectedCount},{"targets_excluded",originalCount-projectedCount}};
+                            Guid? parent=collector.RecordDecision(DiagnosticDecision.SkillProjection,DiagnosticComponent.Zone,context,
+                                reason:index<0?DiagnosticReason.NotVisible:null,opcode:original.Opcode,data:data);
+                            if(index>=0)
+                            {
+                                // The same packet object may be sent to multiple
+                                // viewers. Create only a metadata wrapper, not a byte copy.
+                                var p=outputPackets[index];
+                                var copy=new FiestaPacket(p.Opcode,p.Payload);
+                                ConnectionDiagnostics.Tag(copy,new(context with {ParentEventId=parent??context.ParentEventId},data));
+                                outputPackets[index]=copy;
+                            }
+                        }
+                        projected=outputPackets;
+                    }
+                }
+                if(visible)Queue(projected);
             }
             catch(Exception e) when(e is not OutOfMemoryException)
             {packetDiagnostic?.Invoke("MapGameplay: peer projection failure="+e.GetType().Name);lifetime.Cancel();}
@@ -104,6 +240,7 @@ public static partial class ZoneGameplayTransport
         async Task SubscribeAsync()
         {
             int id=session.CurrentMapId;
+            if(collector is not null)ConnectionDiagnostics.SetMap(zone,id,actors.DiagnosticEpoch(id),actors.NowTenths(id));
             subscription=await actors.SubscribeAsync(id,OnTick,token,OnPeerCombat);
         }
         try
@@ -140,7 +277,15 @@ public static partial class ZoneGameplayTransport
                         WorldCharacterOptions.DiagnoseGameplay(packet,packetDiagnostic);
                         return new WorldStep(null,reply);
                     },token);
-                    if(step.End is not null)return step.End;
+                    if(step.End is not null)
+                    {
+                        if(step.End.End==GameplayTransportEnd.UnsupportedWorldPacket)
+                            collector?.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.WorldManager,
+                                ConnectionDiagnostics.Context(world,packet),
+                                NativeOpcodeNames.Find(packet.Opcode) is null?DiagnosticGap.UNKNOWN_OPCODE:DiagnosticGap.KNOWN_UNIMPLEMENTED,
+                                DiagnosticReason.NoHandler,packet.Opcode);
+                        return step.End;
+                    }
                     if(step.Reply is not null)await world.WritePacketAsync(step.Reply,token);
                     worldRead=world.ReadPacketAsync(token).AsTask();
                 }
@@ -152,8 +297,11 @@ public static partial class ZoneGameplayTransport
                     var step=await actors.InvokeAsync(sourceMap,()=>
                     {
                         int now=actors.NowTenths(sourceMap);
+                        var context=collector is null?null:At(packet,now);
                         var result=HandleZonePacket(packet,session,movement,portals,sightRadius,portalSettings,
-                            inventorySettings,()=>now,now,laboratoryAccountId,packetDiagnostic);
+                            inventorySettings,()=>now,now,laboratoryAccountId,packetDiagnostic,
+                            collector is null?null:note=>collector.Mark(note,DiagnosticComponent.Zone,context));
+                        if(context is not null)ObserveRequest(packet,result,context,now);
                         if(result.End is not null)return result;
                         Queue(result.Replies);Broadcast(result.Replies);
                         if(result.Transition is null)
@@ -188,6 +336,9 @@ public static partial class ZoneGameplayTransport
                             if(replacement is null||ReferenceEquals(replacement,zone)||ReferenceEquals(replacement,initialZone)||ReferenceEquals(replacement,world))
                                 return new(GameplayTransportEnd.CrossZoneUnavailable);
                             zone=replacement;
+                            // A cross-zone provider may return an already instrumented
+                            // transport. Its true port is not inferred from the old peer.
+                            ConnectionDiagnostics.BindSession(zone,session.DiagnosticSessionId);
                             if(worldRead.IsCompleted)return new(GameplayTransportEnd.ConnectionClosed);
                             var entry=await zone.ReadPacketAsync(handoff.Token);
                             if(!await actors.InvokeAsync(transition.Route.MapId,()=>session.ValidateTransferredZoneEntry(transition.Route,entry,cross.Integrity),token))
