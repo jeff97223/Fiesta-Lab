@@ -125,6 +125,33 @@ try
         r.GetProperty("outcome").GetString()=="LaboratoryCommandRejected"&&
         r.GetProperty("reason_code").GetString()=="ItemNotFound"),
         "known laboratory chat decision survives without the chat or command argument");
-    Console.WriteLine($"{count} OBS-1 diagnostics checks passed");
+    var observe=DiagnosticCollector.Start(DiagnosticComponent.ServerHost,new(Path.Combine(root.FullName,"obs2"),StopTimeout:TimeSpan.FromSeconds(5)));
+    var connectionId=Guid.NewGuid();var sessionId=Guid.NewGuid();var traceId=Guid.NewGuid();
+    observe.RecordSessionBinding(DiagnosticComponent.Zone,connectionId,sessionId,9011);
+    var parent=observe.RecordPacket(DiagnosticComponent.Zone,connectionId,sessionId,9011,1,true,0x2441,10,traceId);
+    var context=new DiagnosticContext(connectionId,sessionId,9011,traceId,parent,149,1,7);
+    observe.RecordDecision(DiagnosticDecision.SkillRejected,DiagnosticComponent.Zone,context,DiagnosticGap.RULE_REJECTED,
+        DiagnosticReason.CastRefused,0x2441,new Dictionary<string,object?>{{"map_tick",7},{"caster_handle",8000}});
+    observe.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,DiagnosticGap.UNKNOWN_OPCODE,
+        DiagnosticReason.NoHandler,0xFFFF);
+    observe.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,DiagnosticGap.UNKNOWN_OPCODE,
+        DiagnosticReason.NoHandler,0xFFFF);
+    observe.TryMarkConsole("&mark lag combat "+password+"\r\n"+ticket);
+    await observe.DisposeAsync();
+    var obs=Read(observe.RunDirectory);
+    Check(obs.Single(r=>r.GetProperty("message").GetString()=="packet.received").GetProperty("opcode_name").GetString()=="NC_BAT_SKILLBASH_FLD_CAST_REQ"&&
+        obs.Single(r=>r.GetProperty("message").GetString()=="skill.rejected").GetProperty("parent_event_id").GetGuid()==parent,
+        "canonical packet has native name and decision parent");
+    string summary=File.ReadAllText(Path.Combine(observe.RunDirectory,"run-summary.md"));
+    string csv=File.ReadAllText(Path.Combine(observe.RunDirectory,"unsupported.csv"));
+    Check(summary.Contains("RULE_REJECTED",StringComparison.Ordinal)&&summary.Contains("UNKNOWN_OPCODE",StringComparison.Ordinal)&&
+        summary.Contains("lag combat",StringComparison.Ordinal)&&csv.Contains("UNKNOWN_OPCODE",StringComparison.Ordinal)&&
+        csv.Split('\n').Count(l=>l.Contains("UNKNOWN_OPCODE",StringComparison.Ordinal))==1&&
+        !csv.Contains("RULE_REJECTED",StringComparison.Ordinal)&&!summary.Contains(password,StringComparison.Ordinal)&&
+        !summary.Contains(ticket,StringComparison.Ordinal),"summaries distinguish rule refusals and aggregate gaps; marker note is filtered");
+    Check(obs.Single(r=>r.GetProperty("message").GetString()=="incident.marker").GetProperty("level").GetString()=="Warning"&&
+        File.ReadAllText(Path.Combine(observe.RunDirectory,"errors_0001.log")).Contains("incident.marker",StringComparison.Ordinal),
+        "incident marker is a warning in the error view");
+    Console.WriteLine($"{count} OBS diagnostics checks passed");
 }
 finally {root.Delete(recursive:true);}

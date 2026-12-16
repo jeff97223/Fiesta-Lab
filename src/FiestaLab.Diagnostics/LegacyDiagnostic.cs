@@ -41,7 +41,7 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
         "NotLoaded","Denied","Unsupported","OutOfRange","Cooldown","Ok"};
     private static readonly HashSet<string> ChatDispositions=new(StringComparer.Ordinal)
     {"DroppedMalformed","DroppedEmpty","DroppedCommand","DroppedItemLinks","LocalChatSent",
-        "LaboratoryCommandDenied","LaboratoryCommandRejected","LaboratoryItemGranted","LaboratoryLinkStarted"};
+        "LaboratoryCommandDenied","LaboratoryCommandRejected","LaboratoryItemGranted","LaboratoryLinkStarted","IncidentMarked"};
     internal static string? SafeOutcome(string? value)=>value is not null&&Outcomes.Contains(value)?value:null;
     internal static LegacyDiagnostic Redacted(DiagnosticComponent component)=>new(component,
         DiagnosticCategory.Diagnostics,DiagnosticLevel.Diagnostic,"Unspecified","legacy.redacted");
@@ -60,12 +60,12 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
         var component=prefix switch
         {
             "LoginSelection" or "LoginHost" or "LoginPeer"=>DiagnosticComponent.Login,
-            "WorldEntry" or "WorldLobby" or "WorldGameplay" or "WorldPeer" or "GameSession"=>DiagnosticComponent.WorldManager,
+            "WorldEntry" or "WorldLobby" or "WorldGameplay" or "WorldPeer" or "GameSession" or "WorldLoading"=>DiagnosticComponent.WorldManager,
             "ZoneEntry" or "ZoneInitialLoad" or "ZoneGameplay" or "ZonePeer"=>DiagnosticComponent.Zone,
             _=>fallback
         };
         if(prefix is not ("LoginSelection" or "LoginHost" or "LoginPeer" or "WorldEntry" or "WorldLobby" or
-            "WorldGameplay" or "WorldPeer" or "GameSession" or "ZoneEntry" or "ZoneInitialLoad" or "ZoneGameplay" or "ZonePeer"))
+            "WorldGameplay" or "WorldPeer" or "GameSession" or "WorldLoading" or "ZoneEntry" or "ZoneInitialLoad" or "ZoneGameplay" or "ZonePeer"))
             return redacted;
         var category=prefix is "LoginSelection" or "LoginHost" or "LoginPeer" or "ZoneEntry" or "ZonePeer"
             ?DiagnosticCategory.Admission:prefix is "WorldGameplay" or "ZoneGameplay"?DiagnosticCategory.Gameplay:DiagnosticCategory.Transport;

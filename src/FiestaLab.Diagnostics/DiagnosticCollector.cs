@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
@@ -34,6 +35,8 @@ public sealed class DiagnosticCollector:IAsyncDisposable
     private readonly long start=Stopwatch.GetTimestamp();
     private readonly long[] dropped=new long[Enum.GetValues<DiagnosticCategory>().Length];
     private long written,sequence;
+    private readonly RunSummary summary=new();
+    private readonly string build=RunSummary.SafeBuild(Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
     private int stopping,degraded,activeEnqueues;
     internal Task Completion=>worker;
     public Guid RunId {get;}=Guid.NewGuid();
@@ -94,8 +97,13 @@ public sealed class DiagnosticCollector:IAsyncDisposable
     public void ReportLegacy(string message)
     {
         var safe=LegacyDiagnostic.Parse(message,host);
+        var gap=safe.Message.EndsWith(".UnsupportedPacketIgnored",StringComparison.Ordinal)?DiagnosticGap.KNOWN_UNIMPLEMENTED:
+            safe.Message.EndsWith(".UnsupportedWorldPacketIgnored",StringComparison.Ordinal)||
+            safe.Message.EndsWith(".OptionWriteConsumed",StringComparison.Ordinal)?DiagnosticGap.INTENTIONAL_IGNORE:
+            safe.Message is "actor.tick_failed" or "actor.peer_projection_failed"?DiagnosticGap.IMPLEMENTATION_ERROR:(DiagnosticGap?)null;
         _=Enqueue(Create(safe.Level,safe.Category,safe.Component,safe.Phase,safe.Message,
-            opcode:safe.Opcode,length:safe.Length,outcome:safe.Outcome,reason:safe.Reason,data:safe.Data),safe.Category);
+            opcode:safe.Opcode,length:safe.Length,outcome:safe.Outcome,reason:safe.Reason,data:safe.Data) with
+            {GapKind=gap?.ToString(),OpcodeName=safe.Opcode.HasValue?NativeOpcodeNames.Find(safe.Opcode.Value):null},safe.Category);
     }
 
     // Metadata-only boundary: no packet body, account name or ticket argument.
@@ -108,7 +116,8 @@ public sealed class DiagnosticCollector:IAsyncDisposable
         var item=Create(DiagnosticLevel.Diagnostic,DiagnosticCategory.Transport,component,"Framing",
             received?"packet.received":"packet.write_completed",opcode:opcode,length:payloadLength,mapId:mapId,
             data:DiagnosticPrivacy.Filter(data)) with {ConnectionId=connectionId,SessionId=sessionId,LocalPort=localPort,
-                PacketIndex=packetIndex,TraceId=traceId,ParentEventId=parentEventId};
+                PacketIndex=packetIndex,TraceId=traceId,ParentEventId=parentEventId,MapEpoch=mapEpoch,
+                OpcodeName=NativeOpcodeNames.Find(opcode)};
         return Enqueue(item,DiagnosticCategory.Transport)?item.EventId:null;
     }
 
@@ -117,6 +126,50 @@ public sealed class DiagnosticCollector:IAsyncDisposable
         if(component is not (DiagnosticComponent.Login or DiagnosticComponent.WorldManager or DiagnosticComponent.Zone))return;
         _=Enqueue(Create(DiagnosticLevel.Info,DiagnosticCategory.Transport,component,"Admission","connection.session_bound")
             with {ConnectionId=connectionId,SessionId=sessionId,LocalPort=localPort},DiagnosticCategory.Transport);
+    }
+
+    public Guid? RecordDecision(DiagnosticDecision decision,DiagnosticComponent component,DiagnosticContext context,
+        DiagnosticGap? gap=null,DiagnosticReason? reason=null,ushort? opcode=null,
+        IReadOnlyDictionary<string,object?>? data=null)
+    {
+        if(!Enum.IsDefined(decision)||!Enum.IsDefined(component)||gap is {} g&&!Enum.IsDefined(g)||
+            reason is {} r&&!Enum.IsDefined(r))return null;
+        var category=decision is DiagnosticDecision.ProtocolGap?DiagnosticCategory.Transport:DiagnosticCategory.Gameplay;
+        var item=Create(gap==DiagnosticGap.IMPLEMENTATION_ERROR?DiagnosticLevel.Error:gap.HasValue?DiagnosticLevel.Warning:
+            DiagnosticLevel.Diagnostic,category,component,context.MapId.HasValue?"Gameplay":"Dispatch",decision switch
+            {
+                DiagnosticDecision.SkillAccepted=>"skill.accepted",DiagnosticDecision.SkillRejected=>"skill.rejected",
+                DiagnosticDecision.SkillImpact=>"skill.impact",DiagnosticDecision.SkillLaunched=>"skill.launched",
+                DiagnosticDecision.SkillCancelled=>"skill.cancelled",DiagnosticDecision.SkillProjection=>"skill.projection",
+                _=>"protocol.gap"
+            },opcode:opcode,outcome:decision is DiagnosticDecision.SkillRejected?"Rejected":
+                decision is DiagnosticDecision.SkillAccepted or DiagnosticDecision.SkillImpact?"Accepted":null,
+            reason:reason?.ToString(),mapId:context.MapId,data:DiagnosticPrivacy.Filter(data)) with
+            {ConnectionId=context.ConnectionId,SessionId=context.SessionId,LocalPort=context.LocalPort,
+                MapEpoch=context.MapEpoch,TraceId=context.TraceId,ParentEventId=context.ParentEventId,
+                GapKind=gap?.ToString(),OpcodeName=opcode.HasValue?NativeOpcodeNames.Find(opcode.Value):null};
+        return Enqueue(item,category)?item.EventId:null;
+    }
+
+    public bool Mark(string note,DiagnosticComponent component,DiagnosticContext? context=null)
+    {
+        if(!Enum.IsDefined(component))return false;
+        context??=new();
+        var data=new Dictionary<string,object?>();
+        if(context.MapTick is int tick)data["map_tick"]=tick;
+        var item=Create(DiagnosticLevel.Warning,DiagnosticCategory.Diagnostics,component,
+            context.MapId.HasValue?"Gameplay":"Operator","incident.marker",mapId:context.MapId,data:DiagnosticPrivacy.Filter(data))
+            with {ConnectionId=context.ConnectionId,SessionId=context.SessionId,LocalPort=context.LocalPort,
+                MapEpoch=context.MapEpoch,TraceId=context.TraceId,ParentEventId=context.ParentEventId,
+                Note=IncidentNote.Sanitize(note)};
+        return Enqueue(item,DiagnosticCategory.Diagnostics);
+    }
+
+    public bool TryMarkConsole(string? input)
+    {
+        if(input is null||!(input.Equals("&mark",StringComparison.OrdinalIgnoreCase)||
+            input.StartsWith("&mark ",StringComparison.OrdinalIgnoreCase)))return false;
+        return Mark(input.Length>5?input[5..]:"",host);
     }
 
     private DiagnosticEvent Create(DiagnosticLevel level,DiagnosticCategory category,DiagnosticComponent component,
@@ -180,6 +233,10 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     if(e.LocalPort is int port)line+=" local_port="+port.ToString(CultureInfo.InvariantCulture);
                     if(e.PacketIndex is long index)line+=" packet_index="+index.ToString(CultureInfo.InvariantCulture);
                     if(e.TraceId is Guid trace)line+=" trace_id="+trace.ToString("N");
+                    if(e.ParentEventId is Guid parent)line+=" parent_event_id="+parent.ToString("N");
+                    if(e.OpcodeName is {} name)line+=" opcode_name="+name;
+                    if(e.GapKind is {} gap)line+=" gap="+gap;
+                    if(e.Note is {} note)line+=" note="+note;
                     if(e.Opcode is ushort op)line+=$" opcode=0x{op:X4}";
                     if(e.PayloadLength is int len)line+=" length="+len.ToString(CultureInfo.InvariantCulture);
                     if(e.Outcome is {} outcome)line+=" outcome="+outcome;
@@ -190,6 +247,7 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     await server.WriteLineAsync(line,ct);
                     if(e.Level is DiagnosticLevel.Warning or DiagnosticLevel.Error)await errors.WriteLineAsync(line,ct);
                     Interlocked.Increment(ref written);inFlight=null;
+                    summary.Observe(e);
                     // Legacy console echo is opt-in and happens here, never on a socket/actor.
                     if(e.Level==DiagnosticLevel.Error||
                         options.EchoLegacy&&e.Category!=DiagnosticCategory.Lifecycle.ToString())
@@ -226,7 +284,8 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                 await Flush();
             }
             ct.ThrowIfCancellationRequested();
-            // The marker is written only after successful drain and disposal of all files.
+            await summary.WriteAsync(RunDirectory,RunId,build,Stopwatch.GetElapsedTime(start),WrittenEventsCount,DroppedEventsCount,ct);
+            // The marker is written only after successful drain and disposal of all files and summaries.
             string pendingMarker=Path.Combine(RunDirectory,".completed.tmp");
             await File.WriteAllTextAsync(pendingMarker,"completed\n",ct);
             ct.ThrowIfCancellationRequested();

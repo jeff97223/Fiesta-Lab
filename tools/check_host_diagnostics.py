@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
     root = Path(temp)
     env = dict(os.environ, FIESTALAB_LOG_DIR=str(root), FIESTALAB_LOGIN_DIAGNOSTICS="0")
     with subprocess.Popen([server, "--check-play-host", shine], env=env, text=True, errors="replace",
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
         try:
             deadline = time.monotonic() + 60
             connected = False
@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
                     if ports:
                         with socket.create_connection(("127.0.0.1", ports[-1]), timeout=2):
                             pass
+                        p.stdin.write("&mark lag combat\n")
+                        p.stdin.flush()
                         connected = True
                         break
                 if connected:
@@ -74,7 +76,10 @@ with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
     assert {e["component"] for e in events if e["message"] == "Listening"} == {"Login", "WorldManager", "Zone"}
     messages = {e["message"] for e in events}
     assert {"LoginPeer.PeerAccepted", "LoginPeer.ProviderUnavailable", "LoginPeer.PeerFinished"} <= messages, messages
-    print("PASS automatic ServerHost logs, actual local peer lifecycle and graceful listener stop")
+    assert any(e["message"] == "incident.marker" and e["note"] == "lag combat" for e in events)
+    assert (runs[0] / "run-summary.md").is_file() and (runs[0] / "unsupported.csv").is_file()
+    assert "lag combat" in (runs[0] / "run-summary.md").read_text(encoding="utf-8")
+    print("PASS automatic ServerHost logs, console marker, summary and graceful listener stop")
 
     # Verify the default path without any required logging environment variable.
     env.pop("FIESTALAB_LOG_DIR")

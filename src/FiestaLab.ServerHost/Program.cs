@@ -262,6 +262,17 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
     var login = new LoginSession(new LoginVersionGate("10022024000000"), accounts, loginDiagnostic);
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+    // ReadLine can block on console input; never run it on a map actor or
+    // require its completion for Ctrl+C. Process exit terminates the reader.
+    _=Task.Run(()=>
+    {
+        try
+        {
+            while(!stop.IsCancellationRequested&&Console.ReadLine() is {} line)
+                if(!stop.IsCancellationRequested)diagnostics.TryMarkConsole(line);
+        }
+        catch(Exception ex) when(ex is IOException or ObjectDisposedException){}
+    });
 
     Console.WriteLine("Demarrage Fiesta Lab ServerHost en local (127.0.0.1) :");
     Console.WriteLine("  - Cartes       : "+string.Join(" / ",preparation.PreparedMaps));

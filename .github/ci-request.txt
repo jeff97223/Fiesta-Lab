@@ -470,3 +470,4 @@ OBS-1 | full | diagnostics collector, hosts, retention, privacy and checks
 OBS-1 | full | harden stop accounting and real local host lifecycle check
 OBS-1 | full | fix ushort listener port compilation and atomic completed marker
 OBS-2a | full | canonical transport metadata and session binding
+OBS-2b | full | structured gaps, summaries and safe console markers
