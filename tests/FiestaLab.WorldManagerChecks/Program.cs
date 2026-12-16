@@ -3330,6 +3330,20 @@ try
         "explicit wire abort sends cast-cut without damage");
     Check(wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,10,out var timedSecond) &&
         timedSecond.Count==1 && timedSecond[0].Opcode==0x244E,"wire incantation can restart after abort");
+    var wireTimedMotion=new ZoneMovementTransport(wireTimed);
+    byte[] timedMoveBody=new byte[16];
+    BinaryPrimitives.WriteUInt32LittleEndian(timedMoveBody,10);
+    BinaryPrimitives.WriteUInt32LittleEndian(timedMoveBody.AsSpan(8),11);
+    Check(wireTimedMotion.TryHandle(new FiestaPacket(0x2019,timedMoveBody),out var immediateCastCut)&&
+        immediateCastCut.Single().Opcode==0x2438&&wireTimedMotion.IsMoving&&
+        wireTimed.ZonePosition()==new PursuitPoint(10,0)&&
+        wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp&&
+        wireTimed.TickObjectSkill(10).Count==0,
+        "accepted trajectory cuts unlaunched incantation before the first integer movement step");
+    Check(wireTimedMotion.TryHandle(new FiestaPacket(0x2012,timedMoveBody[..8]),out var timedStop)&&timedStop.Count==0&&
+        !wireTimedMotion.IsMoving&&wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,10,out var afterImmediateCut)&&
+        afterImmediateCut.Single().Opcode==0x244E,
+        "stationary stop permits a fresh incantation without extra movement or SP");
     wireTimedWorld.Tick(11);
     Check(wireTimed.MoveZoneStep(new(11,0))==Outcome.Ok &&
         wireTimed.TickObjectSkill(11).Single().Opcode==0x2438 &&
@@ -4413,7 +4427,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 582) throw new Exception("Unexpected check count");
+if (count != 584) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -871,6 +871,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
 
         internal PeerMovementIntent? MovementIntent {get;set;}
+        internal bool ZoneMovementRestricted=>IsZoneLoaded&&selected is CombatRoute route&&
+            owner.Roster.OwnedMovementRestricted(AccountId,WorldNumber,route);
         internal bool CanStopZoneAt(PursuitPoint reported)=>IsZoneLoaded&&selected is CombatRoute route&&
             owner.Roster.CanStopOwnedAt(AccountId,WorldNumber,route,reported);
         internal bool CanBeginZonePath(PursuitPoint goal)=>IsZoneLoaded&&selected is CombatRoute route&&
@@ -1986,12 +1988,19 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             reply=Array.Empty<FiestaPacket>();
             if(!IsZoneLoaded || selected is not CombatRoute route || packet.Opcode!=0x2437 || !packet.Payload.IsEmpty)
                 return false;
-            if(owner.Roster.CancelOwnedSkill(AccountId,WorldNumber,route))
-            {
-                pendingSkillRequest=null;pendingFieldSkillRequest=null;
-                reply=new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
-            }
+            reply=InterruptUnlaunchedSkill();
             return true;
+        }
+
+        // Movement admission interrupts preparation immediately. Waiting for
+        // the first rounded XY step can let a cast launch in the meantime.
+        // CancelOwnedSkill already preserves an independently launched hit.
+        internal IReadOnlyList<FiestaPacket> InterruptUnlaunchedSkill()
+        {
+            if(!IsZoneLoaded||selected is not CombatRoute route||
+                !owner.Roster.CancelOwnedSkill(AccountId,WorldNumber,route))return Array.Empty<FiestaPacket>();
+            pendingSkillRequest=null;pendingFieldSkillRequest=null;
+            return new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
         }
 
         private IReadOnlyList<FiestaPacket> BuildFieldSkillResult(CombatRoute route,CombatCharacterState? before,

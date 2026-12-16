@@ -40,7 +40,7 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
     // Positive parameter and recovery capabilities; negative stat, slow and
     // damage actors must never be treated as friendly buffs.
     public bool IsBeneficial=>PlayerTarget&&SubState.Actions.Where(a=>a!=default).All(a=>
-        a.Index is 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 37 or 39 or 46 or 119||
+        a.Index is 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 20 or 37 or 39 or 46 or 119||
         (SubState.Type is 29 or 41 or 66&&a.Index is 26 or 30 or 47 or 82));
     public static AbnormalEffectProfile? Resolve(AbnormalStateCatalog catalog,string name,uint strength,int proc,bool playerTarget=false)
     {
@@ -58,6 +58,12 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
             // Validate native argument representation, not the originating skill.
             bool supported=a.Index switch
             {
+                // Zone.h SubAbstateAction: 19 is the no-move flag, not
+                // a numeric rate. Type 23 is ordinary entangle, not stun
+                // (21/96) or forced movement (49). Other actor families
+                // retain their admission checks until implemented.
+                19=>p.SubState.Type==23&&a.Argument==0&&actions.Length==1,
+                20=>(p.SubState.Type is 19 or 38)&&a.Argument is >0 and <=int.MaxValue,
                 21=>a.Argument<=9000,
                 26=>a.Argument is >=100 and <=int.MaxValue,
                 27=>a.Argument is >=1 and <=ushort.MaxValue,
@@ -127,6 +133,12 @@ public sealed class AbnormalStateEngine
     public IReadOnlyList<ActiveAbnormalState> At(long now)=>active.Values.Where(e=>now<e.State.ExpiresAt)
         .OrderBy(e=>e.State.StateIndex).Select(e=>e.State).ToArray();
     public AbnormalParameterLayers ParameterLayersAt(long now)=>AbnormalParameterLayers.FromStates(At(now));
+
+    // The native parameter rate starts at 1000, with additive contributions.
+    // NOMOVE is a presence flag: its original argument is normally zero.
+    public int MovementRateAt(long now)=>(int)Math.Clamp(1000L+Sum(20,now)-Sum(88,now),0L,int.MaxValue);
+    public bool MovementRestrictedAt(long now)=>active.Values.Any(e=>now<e.State.ExpiresAt&&
+        e.State.Profile.SubState.Type==23&&e.State.Profile.SubState.Actions.Any(a=>a.Index==19));
     public int Sum(int action,long now)=>(int)Math.Min(int.MaxValue,
         active.Values.Where(e=>now<e.State.ExpiresAt).Sum(e=>(long)e.State.Argument(action)));
     public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)

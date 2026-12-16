@@ -58,7 +58,7 @@ public sealed class MobMotion
         ArgumentNullException.ThrowIfNull(navigation);
         Validate(from);
         if (mapId <= 0 || attackRange is < 0 or > Limit) throw new ArgumentException("Invalid motion frame");
-        if(speedRatePermille is <0 or >1000)throw new ArgumentOutOfRangeException(nameof(speedRatePermille));
+        if(speedRatePermille<0)throw new ArgumentOutOfRangeException(nameof(speedRatePermille));
         int baseSpeed = decision.Action switch
         {
             PursuitAction.WalkToward => budget.Walk,
@@ -71,9 +71,9 @@ public sealed class MobMotion
         // No accumulated movement during idle or after a rate change.
         if(previousSpeedRate!=speedRatePermille||previousSpeedAction!=decision.Action) speedRemainder=0;
         previousSpeedRate=speedRatePermille;previousSpeedAction=decision.Action;
-        int scaled=baseSpeed*speedRatePermille+speedRemainder;
-        int speed=scaled/1000;
-        speedRemainder=scaled%1000;
+        long scaled=(long)baseSpeed*speedRatePermille+speedRemainder;
+        int speed=(int)Math.Min(Limit,scaled/1000);
+        speedRemainder=(int)(scaled%1000);
         if(speed==0)return new(from,false);
         var dest = decision.Destination ?? throw new ArgumentException("Movement requires a destination");
         Validate(dest);
@@ -166,7 +166,7 @@ public sealed class MobActor
     private int abnormalMoveRate=1000;
     public void SetAbnormalMoveRate(int rate)
     {
-        if(rate is <0 or >1000)throw new ArgumentOutOfRangeException(nameof(rate));
+        if(rate<0)throw new ArgumentOutOfRangeException(nameof(rate));
         abnormalMoveRate=rate;
     }
     // Native ShineMobileObject::so_mobile_GetHPChangeOrder increments a WORD.

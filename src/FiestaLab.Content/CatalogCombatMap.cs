@@ -67,7 +67,8 @@ public sealed class CatalogCombatMap
     private void UpdateRates(int id,int now)
     {
         var slot=instances[id];
-        int movement=Math.Max(0,1000-StateArgument(id,88,now));
+        var state=activeStates.GetValueOrDefault(id);
+        int movement=state is null?1000:state.MovementRestrictedAt(now)?0:state.MovementRateAt(now);
         int rate=(int)Math.Min(10000L,1000L+StateArgument(id,21,now));
         if(appliedRates.GetValueOrDefault(id,(1000,1000))==(movement,rate))return;
         slot.Actor.SetAbnormalMoveRate(movement);

@@ -20,7 +20,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
     private readonly MovementLatencyEstimate latency=new();
     public void ObserveLatency(MovementLatency sample,long sampledAt)=>latency.Observe(sample,sampledAt);
     public int HistoryWindowMilliseconds=>lastTimestamp is long now?latency.HistoryWindowMilliseconds(now):PlayerMovementHistory.WindowMilliseconds;
-    internal PeerMovementIntent? PeerIntent=>trajectory is {} path&&path.Destination is {} goal&&goal!=path.Position&&
+    internal PeerMovementIntent? PeerIntent=>!session.ZoneMovementRestricted&&trajectory is {} path&&path.Destination is {} goal&&goal!=path.Position&&
         session.ZoneMovementSpeed() is {} speed&&(path.Running?speed.Run:speed.Walk)>0
             ?new(goal,path.Running,path.Running?speed.Run:speed.Walk):null;
     public bool IsMoving=>trajectory?.Destination.HasValue==true;
@@ -85,7 +85,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
             return true;
         }
         bool running=packet.Opcode is 0x2005 or 0x2019;
-        if(session.ZoneMovementSpeed() is {} speed&&(running?speed.Run:speed.Walk)==0)
+        if(session.ZoneMovementRestricted||session.ZoneMovementSpeed() is {} speed&&(running?speed.Run:speed.Walk)==0)
         {
             reply=new[]{Correct(pos,DiagnosticReason.MovementDisabled,start,goal)};
             return true;
@@ -99,6 +99,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         }
         var current=trajectory is {} t&&t.Position==pos?t:PlayerMovementTrajectory.At(pos);
         trajectory=current.Begin(pos,goal,running);
+        reply=session.InterruptUnlaunchedSkill();
         return true;
     }
 
@@ -132,6 +133,14 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
             trajectory=current;
         }
         if(now is long timestamp)history.Record(timestamp-elapsed,pos);
+        // Keep native speed projection separate from the entangle flag.
+        // Stop an existing trajectory even if no whole coordinate is due.
+        if(current.Destination is {} restrictedGoal&&session.ZoneMovementRestricted)
+        {
+            replies.Add(Correct(pos,DiagnosticReason.MovementDisabled,null,restrictedGoal));
+            if(now is long restrictedTime)history.Record(restrictedTime,pos);
+            return replies;
+        }
         while(elapsed>0&&current.Destination is PursuitPoint goal)
         {
             if((current.Running?speed.Run:speed.Walk)==0)

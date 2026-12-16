@@ -248,8 +248,16 @@ Check(!timed.CanStopPlayerAt(tr,new(110,100))&&timed.CanStopPlayerAt(tr,new(107,
     !timed.CanStopPlayerAt(tr,new(2000000,100))&&timed.Capture(tr).Position==new PursuitPoint(106,100),
     "stop endpoint validation checks the cell without relocating the server character");
 nav.BlockedCell=null;
+Check(speed.WithRate(1150)==new CharacterMovementSpeed(37,146)&&speed.WithRate(0)==new CharacterMovementSpeed(0,0)&&
+    speed.WithRate(int.MaxValue)==new CharacterMovementSpeed(byte.MaxValue,short.MaxValue),
+    "movement acceleration, zero rate and native representation saturation");
+var fastMobMotion=new MobMotion(new MobStepBudget(3,10,5));
+var fastMobDecision=new PursuitDecision(PursuitAction.RunToward,new PursuitPoint(100,0),null);
+Check(fastMobMotion.Step(1,new(0,0),fastMobDecision,0,nav,1500).Position==new PursuitPoint(15,0)&&
+    fastMobMotion.Step(1,new(15,0),fastMobDecision,0,nav,0).Position==new PursuitPoint(15,0),
+    "same movement rate mechanics allow monster haste and immobilization");
 Console.WriteLine($"{count} player movement checks passed");
-if(count!=54)throw new Exception("Unexpected check count");
+if(count!=56)throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -9,13 +9,18 @@ public readonly record struct CharacterMovementSpeed(ushort Walk, ushort Run)
 {
     public static CharacterMovementSpeed Normal => new(33,127);
 
-    // Zone.c so_WalkSpeed/so_RunSpeed apply the parameter multiplier / 1000.
-    // The currently implemented action 88 is a reduction, not a haste.
-    public CharacterMovementSpeed WithSlow(int reductionPermille)
+    // Zone.c aeo_ParameterEnchant adds 20 and subtracts 88 from
+    // the same per-mille rate. Saturate at representable native speeds
+    // instead of allowing an overflow to wrap an extreme modifier.
+    public CharacterMovementSpeed WithRate(int ratePermille)
     {
-        long rate=Math.Clamp(1000L-reductionPermille,0L,1000L);
-        return new((ushort)(Walk*rate/1000),(ushort)(Run*rate/1000));
+        long rate=Math.Max(0,ratePermille);
+        return new((ushort)Math.Min(byte.MaxValue,Walk*rate/1000),
+            (ushort)Math.Min(short.MaxValue,Run*rate/1000));
     }
+
+    public CharacterMovementSpeed WithSlow(int reductionPermille)=>
+        WithRate((int)Math.Clamp(1000L-reductionPermille,0L,1000L));
 
     // One 100 ms movement step. Independent rounding of two consecutive XY
     // projections can add at most sqrt(2) units; this envelope is not a speed

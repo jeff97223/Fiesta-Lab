@@ -446,6 +446,44 @@ try
     Check(slowSnapshot.AbnormalStates!.Single(s=>s.Profile.StateId==playerSlow.StateId).ExpiresAt-slowSnapshot.StateClock==109,
         "native default duration reaches authoritative player state snapshot");
 
+    // Real native haste and entangle rows, not skill-name-specific code.
+    var nativeHaste=AbnormalEffectProfile.Resolve(states,"StaNorMSScroll",3,1000,true)
+        ??throw new InvalidDataException("Missing native speed scroll profile");
+    var nativeRoot=AbnormalEffectProfile.Resolve(states,"StaMarloneEntangle",1,1000,true)
+        ??throw new InvalidDataException("Missing native entangle profile");
+    Check(nativeHaste.IsBeneficial&&nativeHaste.Argument(20)==150&&!nativeRoot.IsBeneficial&&
+        nativeRoot.SubState.Actions.Any(a=>a.Index==19&&a.Argument==0),
+        "native haste and zero-argument entangle have distinct executable action semantics");
+    var motionEffectWorld=CurseTestWorld();
+    var motionEffectStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"movement-effects"));
+    var motionEffectSessions=new CombatCharacterSessions(motionEffectWorld,motionEffectStore);
+    if(motionEffectSessions.Create(1,901,new(5,0),100)!=Outcome.Ok||motionEffectSessions.Connect(1,1)!=Outcome.Ok)
+        throw new InvalidDataException("Movement effect fixture admission failed");
+    var motionEffectRoute=motionEffectWorld.RouteOf(1)!.Value;
+    motionEffectWorld.Tick(0);
+    Check(motionEffectWorld.TryApplyPlayerState(motionEffectRoute,nativeHaste,default,0,durationOverrideTenths:10)&&
+        motionEffectWorld.MovementSpeed(motionEffectRoute)==new CharacterMovementSpeed(37,146)&&
+        motionEffectWorld.TryApplyPlayerState(motionEffectRoute,playerSlow,default,0,durationOverrideTenths:20)&&
+        motionEffectWorld.MovementSpeed(motionEffectRoute)==CharacterMovementSpeed.Normal,
+        "native haste and slow add and subtract from the same authoritative movement rate");
+    Check(motionEffectWorld.TryApplyPlayerState(motionEffectRoute,nativeRoot,default,0,durationOverrideTenths:5)&&
+        motionEffectWorld.MovementRestricted(motionEffectRoute)&&
+        !motionEffectWorld.CanBeginPlayerPath(motionEffectRoute,new(8,0))&&
+        motionEffectWorld.MovementSpeed(motionEffectRoute)==CharacterMovementSpeed.Normal&&
+        motionEffectWorld.Capture(motionEffectRoute).Position==new PursuitPoint(5,0),
+        "entangle blocks movement without replacing speed fields or relocating player");
+    motionEffectWorld.Tick(5);
+    Check(!motionEffectWorld.MovementRestricted(motionEffectRoute)&&
+        motionEffectWorld.CanBeginPlayerPath(motionEffectRoute,new(8,0))&&
+        motionEffectWorld.MovementSpeed(motionEffectRoute)==CharacterMovementSpeed.Normal,
+        "entangle expiry releases movement without clearing other active modifiers");
+    motionEffectWorld.Tick(10);
+    Check(motionEffectWorld.MovementSpeed(motionEffectRoute)==new CharacterMovementSpeed(28,107),
+        "haste expiration leaves native slow active");
+    motionEffectWorld.Tick(20);
+    Check(motionEffectWorld.MovementSpeed(motionEffectRoute)==CharacterMovementSpeed.Normal&&
+        motionEffectSessions.Disconnect(motionEffectRoute)==Outcome.Ok,
+        "slow expiration restores original movement and ordinary disconnect");
     // Editable in-memory copies of the original SHN rows. Exercise each native
     // actor independently of the particular skill or state name.
     var healParser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
@@ -1622,7 +1660,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 360) throw new InvalidOperationException("Unexpected check count");
+    if (count != 366) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

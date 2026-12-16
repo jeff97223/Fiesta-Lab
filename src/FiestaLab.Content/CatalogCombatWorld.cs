@@ -1027,15 +1027,18 @@ public sealed class CatalogCombatWorld
         loaded[route.MapId].CanStopPlayerAt(route.Identity,reported);
 
     public bool CanBeginPlayerPath(CombatRoute route,PursuitPoint goal)=>Current(route)&&OwnsCurrentScope(route)&&
-        loaded[route.MapId].CanBeginPlayerPath(route.Identity,goal);
+        !MovementRestricted(route)&&loaded[route.MapId].CanBeginPlayerPath(route.Identity,goal);
 
     public bool SupportsTimedMovement(CombatRoute route)=>Current(route)&&loaded[route.MapId].BaseMovementSpeed.HasValue;
+
+    public bool MovementRestricted(CombatRoute route)=>Current(route)&&
+        playerStates.TryGetValue(route.CharacterId,out var states)&&states.MovementRestrictedAt(NowTenths);
 
     public CharacterMovementSpeed? MovementSpeed(CombatRoute route)
     {
         if(!Current(route))return null;
         var speed=loaded[route.MapId].BaseMovementSpeed??CharacterMovementSpeed.Normal;
-        return speed.WithSlow(playerStates.TryGetValue(route.CharacterId,out var engine)?engine.Sum(88,NowTenths):0);
+        return speed.WithRate(playerStates.TryGetValue(route.CharacterId,out var engine)?engine.MovementRateAt(NowTenths):1000);
     }
 
     // Host invokes on the current simulation cycle. No accumulation of unused steps.
@@ -1047,6 +1050,7 @@ public sealed class CatalogCombatWorld
         if (lastTick < 0 || lastEvent > lastTick) return Outcome.Invalid;
         if (lastMove.TryGetValue(route.CharacterId, out int previous) && previous == lastTick)
             return Outcome.Cooldown;
+        if(MovementRestricted(route))return Outcome.Blocked;
         var map=loaded[route.MapId];
         var result = map.TryMove(route.Identity,target,map.BaseMovementSpeed.HasValue?MovementSpeed(route):null);
         if (result == Outcome.Ok)
@@ -1067,6 +1071,7 @@ public sealed class CatalogCombatWorld
         if(!Current(route))return Outcome.Missing;
         if(ScopeMap!=route.MapId||lastTick<0||lastEvent>lastTick||
             elapsedMilliseconds is <1 or >100||!SupportsTimedMovement(route))return Outcome.Invalid;
+        if(MovementRestricted(route))return Outcome.Blocked;
         var result=loaded[route.MapId].TryMove(route.Identity,target,MovementSpeed(route),elapsedMilliseconds,running);
         if(result==Outcome.Ok)
         {
