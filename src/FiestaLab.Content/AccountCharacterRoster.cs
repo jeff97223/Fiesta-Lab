@@ -672,12 +672,12 @@ public sealed class AccountCharacterRoster
         CaptureOwned(accountId,worldNumber,route) is null?null:world.MountedRide(route);
     public bool OwnedRideCasting(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.RideCasting(route);
-    public ClassicRideChange StartOwnedRide(long accountId,byte worldNumber,CombatRoute route,ushort slot,int now)
+    public ClassicRideChange StartOwnedRide(long accountId,byte worldNumber,CombatRoute route,ushort slot,int now,byte mode=1)
     {
         if(CaptureOwned(accountId,worldNumber,route) is not {} state)return ClassicRideChange.Error(0x10c3);
         var entry=entries.Single(c=>c.CharacterId==route.CharacterId);
         if(entry.Appearance is not {} appearance)return ClassicRideChange.Error(0x10c3);
-        return world.StartClassicRide(route,slot,appearance.Class,state.ExperienceBand?.Level??state.Level??1,now,store.Save);
+        return world.StartClassicRide(route,slot,appearance.Class,state.ExperienceBand?.Level??state.Level??1,now,store.Save,mode);
     }
     public ClassicRideChange TickOwnedRide(long accountId,byte worldNumber,CombatRoute route,int now)=>
         CaptureOwned(accountId,worldNumber,route) is null?default:world.TickClassicRide(route,now,store.Save);

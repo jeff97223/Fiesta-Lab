@@ -20,15 +20,17 @@ public sealed class MountMovementCatalog
     private readonly Dictionary<string,MoverMovementDefinition> movers;
     private readonly ushort[] upgradeBonuses;
     private readonly RidingGradeTiming[] gradeTiming;
+    private readonly RidingGradeEffect[] gradeEffects;
     private MountMovementCatalog(Dictionary<string,RidingMovementDefinition> rides,
-        Dictionary<string,MoverMovementDefinition> movers,ushort[] upgradeBonuses,RidingGradeTiming[] gradeTiming)
-    {this.rides=rides;this.movers=movers;this.upgradeBonuses=upgradeBonuses;this.gradeTiming=gradeTiming;}
+        Dictionary<string,MoverMovementDefinition> movers,ushort[] upgradeBonuses,RidingGradeTiming[] gradeTiming,RidingGradeEffect[] gradeEffects)
+    {this.rides=rides;this.movers=movers;this.upgradeBonuses=upgradeBonuses;this.gradeTiming=gradeTiming;this.gradeEffects=gradeEffects;}
 
     public int RidingCount=>rides.Count;
     public int MoverCount=>movers.Count;
     public int GradeCount=>upgradeBonuses.Length;
     public IReadOnlyList<RidingMovementDefinition> ClassicRides=>rides.Values.Where(r=>r.Classic is not null).ToArray();
     public RidingGradeTiming Timing(byte grade)=>grade<gradeTiming.Length?gradeTiming[grade]:default;
+    public RidingGradeEffect GradeEffect(byte grade)=>grade<gradeEffects.Length?gradeEffects[grade]:default;
     public RidingMovementDefinition? Riding(string index)=>rides.GetValueOrDefault(index);
     public MoverMovementDefinition? Mover(string index)=>movers.GetValueOrDefault(index);
     public ushort UpgradeBonus(byte grade)=>grade<upgradeBonuses.Length?upgradeBonuses[grade]:(ushort)0;
@@ -112,6 +114,7 @@ public sealed class MountMovementCatalog
         if((upgrades is null)!=(grades is null))throw new InvalidDataException("Incomplete native mount grade tables");
         ushort[] bonuses=[];
         RidingGradeTiming[] timing=[];
+        RidingGradeEffect[] effects=[];
         if(upgrades is not null&&grades is not null)
         {
             if(upgrades.Schema.TableName!="MoverUpgradeEffect"||grades.Schema.TableName!="RareMoverSubRate"||
@@ -120,8 +123,19 @@ public sealed class MountMovementCatalog
             bonuses=upgrades.Rows.Select(row=>Word(row,"RunSpeed")).ToArray();
             timing=upgrades.Rows.Select(row=>new RidingGradeTiming(Column(row,"CastingTime") is {} cast?Word(row,cast):(ushort)0,
                 Column(row,"CastingCoolTime") is {} cool?Word(row,cool):(ushort)0)).ToArray();
+            effects=upgrades.Rows.Select(row=>
+            {
+                string[] fields=["HPSPRecoveryTick","HPSPRecovery","AbStateIDX","Strength"];
+                var cols=fields.Select(field=>Column(row,field)).ToArray();
+                if(cols.All(c=>c is null))return default(RidingGradeEffect);
+                if(cols.Any(c=>c is null))throw new InvalidDataException("Incomplete native mount grade effects");
+                string state=Key(row,cols[2]!);
+                uint strength=Word(row,cols[3]!);
+                if(strength>byte.MaxValue)throw new InvalidDataException("Invalid mount effect strength");
+                return new RidingGradeEffect(Word(row,cols[0]!),Word(row,cols[1]!),state=="-"?null:state,strength);
+            }).ToArray();
         }
-        return new(rides,movers,bonuses,timing);
+        return new(rides,movers,bonuses,timing,effects);
     }
 
     public static async Task<MountMovementCatalog?> LoadIfPresentAsync(string folder)

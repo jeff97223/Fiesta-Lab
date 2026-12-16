@@ -1,7 +1,7 @@
 using FiestaLab.Core;
 namespace FiestaLab.Content;
 
-public enum ClassicRideChangeKind { None,Error,Casting,Cancelled,Mounted,Dismounted,Hunger,Fed,Expired }
+public enum ClassicRideChangeKind { None,Error,Casting,Cancelled,Mounted,Dismounted,Hunger,Fed,Expired,Recovery }
 public readonly record struct ClassicRideCellDelta(ushort Slot,CharacterItemCell? Cell);
 public readonly record struct ClassicRideChange(ClassicRideChangeKind Kind,ushort Code=0,ushort Handle=ushort.MaxValue,
     ushort Hunger=0,IReadOnlyList<ClassicRideCellDelta>? Deltas=null)
@@ -14,7 +14,7 @@ public sealed record ClassicRideView(ushort Handle,RidingMovementDefinition Defi
 // complete inventory snapshot before replacing its live value.
 public sealed partial class CatalogCombatWorld
 {
-    private sealed record ClassicRideActivity(CharacterItemCell Cell,RidingMovementDefinition Definition,bool Mounted,long Due);
+    private sealed record ClassicRideActivity(CharacterItemCell Cell,RidingMovementDefinition Definition,bool Mounted,long Due,long RecoveryDue=long.MaxValue);
     private readonly ConcurrentIndex<int,ClassicRideActivity> classicRides=new();
     private MountMovementCatalog? classicMounts;
     private InventoryItemCatalog? classicItems;
@@ -41,14 +41,15 @@ public sealed partial class CatalogCombatWorld
     internal bool CancelClassicRideCast(CombatRoute route)=>RideCasting(route)&&classicRides.Remove(route.CharacterId);
 
     internal ClassicRideChange StartClassicRide(CombatRoute route,ushort slot,int characterClass,int level,int now,
-        Action<CombatCharacterSnapshot> save)
+        Action<CombatCharacterSnapshot> save,byte mode=1)
     {
         OutsideTick();
         if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inv))return ClassicRideChange.Error(0x10c3);
         if(classicRides.TryGetValue(route.CharacterId,out var existing))
             return existing.Mounted?EndClassicRide(route,existing,inv,save,false):ClassicRideChange.Error(0x10c4);
         var state=Capture(route).State;
-        if(!state.Eligible||state.Hp<=0||MovementRestricted(route)||AttackRestricted(route)||pendingMagic.ContainsKey(route.CharacterId))
+        if(!state.Eligible||state.Hp<=0||MovementRestricted(route)||AttackRestricted(route)||pendingMagic.ContainsKey(route.CharacterId)||
+            !ClassicRideCastGate.Allows(mode,now,skillSwingDeadlines.GetValueOrDefault(route.CharacterId)))
             return ClassicRideChange.Error(0x10c3);
         if(classicField?.Invoke(route.MapId)!=true)return ClassicRideChange.Error(0x10c8);
         if(classicUse is not {} use||learnedSkills.GetValueOrDefault(route.CharacterId)?.Contains(use.Id)!=true)
@@ -84,9 +85,9 @@ public sealed partial class CatalogCombatWorld
         if(attr.IsExpired(classicUtc()))return EndClassicRide(route,ride,inv,save,true);
         if(!state.Eligible||state.Hp<=0||classicField?.Invoke(route.MapId)!=true)
             return EndClassicRide(route,ride,inv,save,false);
-        if(now<ride.Due)return default;
         if(!ride.Mounted)
         {
+            if(now<ride.Due)return default;
             if(MovementRestricted(route)||playerStates.TryGetValue(route.CharacterId,out var engine)&&engine.AttackRestrictedAt(NowTenths)||
                 classicUse is not {} use||!PotionCooldownAvailable(route,use.Id,now))
             {classicRides.Remove(route.CharacterId);return new(ClassicRideChangeKind.Cancelled);}
@@ -100,21 +101,42 @@ public sealed partial class CatalogCombatWorld
             save(CaptureSnapshot(route) with {Inventory=next,SkillCooldowns=remaining});
             inventories[route.CharacterId]=next;
             skillCooldowns[route.CharacterId]=remaining.ToDictionary(k=>k.Key,k=>k.Value+now);
-            classicRides[route.CharacterId]=ride with {Cell=cell,Mounted=true,Due=HungerDue(rules,now)};
+            // HorseOn initializes recovery only in the initial lifetime branch.
+            long recoveryDue=attr.DeleteTime==0?classicMounts?.GradeEffect(attr.Grade).RecoveryDue(now)??long.MaxValue:long.MaxValue;
+            classicRides[route.CharacterId]=ride with {Cell=cell,Mounted=true,Due=HungerDue(rules,now),RecoveryDue=recoveryDue};
             return new(ClassicRideChangeKind.Mounted,Handle:checked((ushort)ride.Definition.Handle),Hunger:mounted.Hunger,
                 Deltas:new[]{new ClassicRideCellDelta(cell.Slot,cell)});
         }
-        var hungry=attr.ChangeHunger(-rules.HungerCost,rules.MaxHunger);
+        bool hungerDue=now>=ride.Due,recoveryDueNow=now>=ride.RecoveryDue;
+        if(!hungerDue&&!recoveryDueNow)return default;
+        var hungry=hungerDue?attr.ChangeHunger(-rules.HungerCost,rules.MaxHunger):attr;
         var changed=ride.Cell with {Riding=hungry};
-        if(changed!=ride.Cell)
+        var grade=classicMounts?.GradeEffect(attr.Grade)??default;
+        var hp=state.Hp;
+        CharacterSpirit? spirit=spirits.TryGetValue(route.CharacterId,out var currentSp)?currentSp:null;
+        var nextSp=spirit;
+        if(recoveryDueNow)
         {
-            var next=ReplaceRideCell(inv,ride.Cell,changed);
-            save(CaptureSnapshot(route) with {Inventory=next});
-            inventories[route.CharacterId]=next;
+            hp=grade.Recover(state.Hp,state.MaxHp);
+            if(spirit is {} sp)nextSp=sp with {Current=grade.Recover(sp.Current,sp.Maximum)};
         }
-        classicRides[route.CharacterId]=ride with {Cell=changed,Due=HungerDue(rules,now)};
-        return new(ClassicRideChangeKind.Hunger,Hunger:hungry.Hunger,
-            Deltas:changed!=ride.Cell?new[]{new ClassicRideCellDelta(changed.Slot,changed)}:null);
+        bool recovered=hp!=state.Hp||nextSp!=spirit;
+        if(changed!=ride.Cell||recovered)
+        {
+            var next=changed!=ride.Cell?ReplaceRideCell(inv,ride.Cell,changed):inv;
+            save(CaptureSnapshot(route) with {Inventory=next,Hp=hp,Spirit=nextSp});
+            inventories[route.CharacterId]=next;
+            if(recovered)
+            {
+                loaded[route.MapId].Roster.RestoreLivingHealth(route.Identity,hp);
+                if(nextSp is {} recoveredSp)spirits[route.CharacterId]=recoveredSp;
+            }
+        }
+        classicRides[route.CharacterId]=ride with {Cell=changed,
+            Due=hungerDue?HungerDue(rules,now):ride.Due,
+            RecoveryDue=recoveryDueNow?grade.RecoveryDue(now):ride.RecoveryDue};
+        return new(hungerDue?ClassicRideChangeKind.Hunger:recovered?ClassicRideChangeKind.Recovery:ClassicRideChangeKind.None,
+            Hunger:hungry.Hunger,Deltas:changed!=ride.Cell?new[]{new ClassicRideCellDelta(changed.Slot,changed)}:null);
     }
 
     private ClassicRideChange EndClassicRide(CombatRoute route,ClassicRideActivity ride,CharacterInventory inv,
@@ -123,12 +145,61 @@ public sealed partial class CatalogCombatWorld
         if(!ride.Mounted&&!expired){classicRides.Remove(route.CharacterId);return new(ClassicRideChangeKind.Cancelled);}
         CharacterItemCell? cell=expired?null:ride.Cell with {Riding=ride.Cell.Riding! with {DuringRide=false}};
         var next=ReplaceRideCell(inv,ride.Cell,cell);
-        save(CaptureSnapshot(route) with {Inventory=next});
-        inventories[route.CharacterId]=next;
+        SaveClassicDismount(route,ride,next,save);
         classicRides.Remove(route.CharacterId);
         return new(expired?ClassicRideChangeKind.Expired:ClassicRideChangeKind.Dismounted,
             Code:expired&&!ride.Mounted?(ushort)1:(ushort)0,Handle:ride.Mounted?checked((ushort)ride.Definition.Handle):ushort.MaxValue,
             Deltas:new[]{new ClassicRideCellDelta(ride.Cell.Slot,cell)});
+    }
+
+    // The grade's abnormal state is applied on dismount, not while riding.
+    // Preflight and persist the state/inventory as a single transaction.
+    private void SaveClassicDismount(CombatRoute route,ClassicRideActivity ride,CharacterInventory next,
+        Action<CombatCharacterSnapshot> save)
+    {
+        int id=route.CharacterId,now=NowTenths;
+        var snapshot=CaptureSnapshot(route) with {Inventory=next};
+        var effect=classicMounts?.GradeEffect(ride.Cell.Riding!.Grade)??default;
+        AbnormalStateEngine? planned=null;
+        if(ride.Mounted&&snapshot.Hp>0&&effect.DismountState is {} name&&curseCatalog is not null&&cursePolicies is not null)
+        {
+            var profile=AbnormalEffectProfile.Resolve(curseCatalog,name,effect.DismountStrength,1000,true)
+                ??FlatTbCurseProfile.ResolveResistibleEffect(curseCatalog,name,effect.DismountStrength,1000)?.Effect;
+            if(profile is not null&&cursePolicies.Find(profile.Definition.SaveType) is not null&&
+                (!AbnormalParameterLayers.FromActions(profile.SubState.Actions).ChangesResourceMaximums||
+                    resourceClassStats?.Invoke(id,levels.GetValueOrDefault(id,(byte)1)) is not null))
+            {
+                var copy=playerStates.GetValueOrDefault(id)?.Copy()??new AbnormalStateEngine();
+                if(copy.TryApply(profile,route.Identity,now,nativeDefaultDuration:true))
+                {
+                    var bonus=CalculateResourceBonus(id,levels.GetValueOrDefault(id,(byte)1),next,
+                        snapshot.FreeStats,copy.ParameterLayersAt(now),snapshot.Spirit.HasValue);
+                    int maxHp=Math.Max(1,checked(snapshot.MaxHp-snapshot.ResourceBonus.Hp+bonus.Hp));
+                    var sp=snapshot.Spirit;
+                    if(sp is {} current)
+                    {
+                        int maxSp=Math.Max(1,checked(current.Maximum-snapshot.ResourceBonus.Sp+bonus.Sp));
+                        sp=new CharacterSpirit(Math.Min(current.Current,maxSp),maxSp);
+                    }
+                    var saved=copy.Capture(now,RequireCursePolicies(),AbnormalStateSaveReason.Logoff,true);
+                    var tb=ProjectTb(copy.At(now).FirstOrDefault(s=>s.Argument(90)>0));
+                    SavedTbCurse? savedTb=tb is {} curse&&RequireCursePolicies().Find(curse.SaveType)?.Logoff==true
+                        ?new SavedTbCurse(curse.StateId,curse.Strength,now-curse.StartedAt,curse.ExpiresAt-now):null;
+                    snapshot=snapshot with {Hp=Math.Min(snapshot.Hp,maxHp),MaxHp=maxHp,Spirit=sp,
+                        ResourceBonus=bonus,AbnormalStates=saved,TbCurse=savedTb};
+                    planned=copy;
+                }
+            }
+        }
+        save(snapshot);
+        inventories[id]=next;
+        if(planned is not null)
+        {
+            playerStates[id]=planned;
+            PublishResourceBonus(id,snapshot.ResourceBonus);
+            loaded[route.MapId].Roster.SetLivingHealthAndMaximum(route.Identity,snapshot.Hp,snapshot.MaxHp);
+            if(snapshot.Spirit is {} sp)spirits[id]=sp;
+        }
     }
 
     internal ClassicRideChange FeedClassicRide(CombatRoute route,ushort slot,Action<CombatCharacterSnapshot> save)

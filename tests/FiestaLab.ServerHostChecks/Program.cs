@@ -1935,8 +1935,94 @@ try
         !hungryWalk.Any(p=>p.Opcode==0x201B)&&hungryRideMovement.IsMoving&&
         hungryRideSession.Close()==Outcome.Ok,
         "hungry classic ride refuses a run command but accepts a walk on the same path");
+    var originalRideGradeTable=await MovingTable("MoverUpgradeEffect");
+    Check(Enumerable.Range(0,mountMovement.GradeCount).All(grade=>
+    {
+        var row=originalRideGradeTable.Rows[grade];
+        var effect=mountMovement.GradeEffect((byte)grade);
+        string name=Convert.ToString(row["AbStateIDX"])!;
+        return effect.RecoveryTickMs==Convert.ToInt32(row["HPSPRecoveryTick"])&&
+            effect.RecoveryPermille==Convert.ToInt32(row["HPSPRecovery"])&&
+            effect.DismountState==(name=="-"?null:name)&&effect.DismountStrength==Convert.ToInt32(row["Strength"]);
+    }),"all native upgrade grade recovery and dismount state records joined");
+    var recoveryFormula=new RidingGradeEffect(1000,100,null,0);
+    Check(recoveryFormula.RecoveryDue(50)==61&&recoveryFormula.Recover(10,100)==20&&
+        recoveryFormula.Recover(99,100)==100&&recoveryFormula.Recover(100,100)==100&&
+        default(RidingGradeEffect).RecoveryDue(0)==long.MaxValue,
+        "native recovery uses strict tick deadline, maximum-based permille and capped resources");
+    Check(ClassicRideCastGate.Allows(1,99,100)&&!ClassicRideCastGate.Allows(2,99,100)&&
+        ClassicRideCastGate.Allows(2,100,100)&&!ClassicRideCastGate.Allows(3,100,100),
+        "native ride mode gate honors exact skill swing deadline only in combat mode");
+    // Isolated fixture alters one grade to exercise a positive recovery and
+    // executable dismount state. The original catalogue remains unchanged.
+    var effectRideTable=await MovingTable("Riding");
+    var effectRideGrades=await MovingTable("RareMoverSubRate");
+    var effectRideRow=originalRideGradeTable.Rows[0];
+    effectRideRow["HPSPRecoveryTick"]=(ushort)1000;
+    effectRideRow["HPSPRecovery"]=(ushort)100;
+    effectRideRow["AbStateIDX"]="StaBestLowMSScroll";
+    effectRideRow["Strength"]=(byte)1;
+    var effectMounts=MountMovementCatalog.FromTables(effectRideTable,null,originalRideGradeTable,effectRideGrades);
+    var effectRideWorld=new CatalogCombatWorld(CurseTestMap);
+    effectRideWorld.ConfigureTbCurses(states,savePolicies);
+    effectRideWorld.ConfigureClassicRiding(effectMounts,rideItemCatalog,rideUse,m=>m==901,()=>rideCalendar);
+    effectRideWorld.Register(901);
+    var effectRideFolder=Path.Combine(temporary.FullName,"classic-ride-effects");
+    var effectRideStore=new JsonCombatCharacterStore(effectRideFolder);
+    var effectRideRoster=new AccountCharacterRoster(effectRideFolder,effectRideWorld,effectRideStore,rt.Data.Experience,
+        classStats:rt.Data.ClassStats,combatSkills:rt.Data.CombatSkills,parameterItems:rideItemCatalog,freeStatCatalog:rt.Data.FreeStats);
+    if(effectRideRoster.Create(rideAccount,1,0,rideCharacter,"RideEffects",901,new(20,20),start.Hp,look,kit,0)!=Outcome.Ok)
+        throw new InvalidDataException("Ride effect fixture create failed");
+    var effectRideSaved=effectRideStore.Load(rideCharacter)!;
+    effectRideStore.Save(effectRideSaved with {Level=rideLevel,Experience=rt.Data.Experience!.At(rideLevel).PreviousExperience,
+        Hp=1,MaxHp=rideStats.MaxHp,Spirit=new CharacterSpirit(0,rideStats.MaxSp),
+        LearnedSkills=(effectRideSaved.LearnedSkills??kit.SkillIds).Append(rideUse.Id).Distinct().ToArray()});
+    var effectRideTickets=new WorldTransferStore();
+    var effectRideManager=new WorldSessions(effectRideTickets,effectRideRoster,1);
+    var effectRideSession=effectRideManager.Open(effectRideTickets.Issue(new WorldTransferIdentity(rideAccount,"rideeffects",1)),"rideeffects")!;
+    if(effectRideSession.Select(0,out var effectRideRouteValue)!=Outcome.Ok||effectRideRouteValue is null)
+        throw new InvalidDataException("Ride effect fixture admission failed");
+    var effectRideRoute=effectRideRouteValue.Value;
+    _=effectRideSession.PrepareZoneLoadAck();
+    if(!effectRideSession.MarkZoneLoadSent(effectRideRoute)||!effectRideSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Ride effect fixture load failed");
+    if(effectRideRoster.GrantLaboratoryItem(rideAccount,1,effectRideRoute,classicItem.Id,1,rideItemCatalog,48)!=Outcome.Ok)
+        throw new InvalidDataException("Ride effect fixture grant failed");
+    var effectRideSlot=effectRideRoster.CaptureOwnedInventory(rideAccount,1,effectRideRoute)!.Cells.Single(c=>c.ItemId==classicItem.Id).Slot;
+    var effectRideUse=new FiestaPacket(0x3015,new[]{checked((byte)effectRideSlot),(byte)9});
+    effectRideWorld.Tick(0);
+    if(!effectRideSession.TryHandleSkillScrollUse(effectRideUse,rideSettings,0,out var effectRideCast)||!effectRideCast.Any(p=>p.Opcode==0x2047))
+        throw new InvalidDataException("Ride effect fixture cast failed");
+    int effectRideNow=effectMounts.Timing(0).Cast(classicColl.CastMs)/100;
+    if(effectRideNow>0)effectRideWorld.Tick(effectRideNow);
+    _=effectRideSession.TickSkillScroll(rideSettings,effectRideNow);
+    if(effectRideRoster.OwnedRide(rideAccount,1,effectRideRoute) is null)
+        throw new InvalidDataException("Ride effect fixture failed to mount");
+    var initialRideResources=effectRideWorld.Capture(effectRideRoute);
+    effectRideWorld.Tick(effectRideNow+10);
+    _=effectRideSession.TickSkillScroll(rideSettings,effectRideNow+10);
+    Check(effectRideWorld.Capture(effectRideRoute).State.Hp==initialRideResources.State.Hp&&
+        effectRideWorld.Capture(effectRideRoute).Spirit==initialRideResources.Spirit,
+        "grade recovery does not fire at exact native interval boundary");
+    effectRideWorld.Tick(effectRideNow+11);
+    var gradeRecoveryPackets=effectRideSession.TickSkillScroll(rideSettings,effectRideNow+11);
+    var recoveredRideResources=effectRideWorld.Capture(effectRideRoute);
+    int expectedRideHp=recoveryFormula.Recover(initialRideResources.State.Hp,initialRideResources.State.MaxHp);
+    var initialRideSp=initialRideResources.Spirit!.Value;
+    int expectedRideSp=recoveryFormula.Recover(initialRideSp.Current,initialRideSp.Maximum);
+    var durableRideResources=effectRideStore.Load(rideCharacter)!;
+    Check(recoveredRideResources.State.Hp==expectedRideHp&&recoveredRideResources.Spirit?.Current==expectedRideSp&&
+        durableRideResources.Hp==expectedRideHp&&durableRideResources.Spirit?.Current==expectedRideSp&&
+        gradeRecoveryPackets.Any(p=>p.Opcode==0x240E)&&gradeRecoveryPackets.Any(p=>p.Opcode==0x240F),
+        "grade recovery commits HP and SP together and emits resource projection");
+    Check(effectRideSession.TryHandleSkillScrollUse(effectRideUse,rideSettings,effectRideNow+11,out var gradeRideOff)&&
+        gradeRideOff.Any(p=>p.Opcode==0x2042)&&
+        effectRideWorld.Capture(effectRideRoute).AbnormalStates?.Any(s=>s.Profile.Definition.Name=="StaBestLowMSScroll")==true&&
+        effectRideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==classicItem.Id).Riding?.DuringRide==false,
+        "dismount applies grade's abnormal state through the existing executable registry");
+    Check(effectRideSession.Close()==Outcome.Ok,"grade effect fixture checkpoints and closes");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 398) throw new InvalidOperationException("Unexpected check count");
+    if (count != 405) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

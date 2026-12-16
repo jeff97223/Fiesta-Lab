@@ -72,6 +72,7 @@ public sealed partial class CatalogCombatWorld
     private AbnormalStateSavePolicies? cursePolicies;
     private readonly ConcurrentIndex<int, Dictionary<int,long>> skillCooldowns = new();
     private readonly ConcurrentIndex<int, int> lastMove = new();
+    private readonly ConcurrentIndex<int,long> skillSwingDeadlines=new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
         CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false,CombatRoute? SupportTarget=null,int SightRadius=0,Func<IEnumerable<CombatRoute>>? AreaPeers=null,PursuitPoint? FieldCenter=null,int? CasterBodySize=null,Func<int,bool>? FieldTargets=null);
     private readonly ConcurrentIndex<int,PendingMagic> pendingMagic = new();
@@ -1143,6 +1144,7 @@ public sealed partial class CatalogCombatWorld
             throw new InvalidOperationException("Route invariant broken");
         routes.Remove(route.CharacterId);
         classicRides.Remove(route.CharacterId);
+        skillSwingDeadlines.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
         learnedSkills.Remove(route.CharacterId);
         empowerments.Remove(route.CharacterId);
@@ -1446,6 +1448,8 @@ public sealed partial class CatalogCombatWorld
         if(skill.CooldownGroup!=0 && skill.GroupCooldownMs>0)
             delays[65536+skill.CooldownGroup]=(long)nowTenths+(skill.GroupCooldownMs+99L)/100;
         lastEvent=nowTenths;
+        // Zone.c 44101 stores the native skill swing deadline.
+        skillSwingDeadlines[route.CharacterId]=(long)nowTenths+skill.SwingTimeMs/100;
         // Zone.c 41926 + 44151: floor(HitTime/100) minus two ticks, ordinary
         // single target without RandomTargetNumber. Clamp past-due to current tick.
         long hitDelay=Math.Max(0,skill.HitTimeMs/100-2);

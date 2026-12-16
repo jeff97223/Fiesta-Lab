@@ -58,3 +58,20 @@ public readonly record struct RidingGradeTiming(ushort CastReduction,ushort Cool
     public int Cast(int milliseconds)=>Math.Max(0,milliseconds-(int)((long)milliseconds*CastReduction/1000));
     public int Cooldown(int milliseconds)=>Math.Max(0,milliseconds-(int)((long)milliseconds*CooldownReduction/1000));
 }
+
+// Native sp_MoverUpgradeEffect_ON: strict deadline, percentage of each
+// maximum, not the current resource or a flat number of HP/SP.
+public readonly record struct RidingGradeEffect(ushort RecoveryTickMs,ushort RecoveryPermille,
+    string? DismountState,uint DismountStrength)
+{
+    public long RecoveryDue(int now)=>RecoveryPermille==0?long.MaxValue:(long)now+RecoveryTickMs/100+1;
+    public int Recover(int current,int maximum)=>
+        (int)Math.Min(maximum,(long)current+(long)maximum*RecoveryPermille/1000);
+}
+public static class ClassicRideCastGate
+{
+    // UseItemRide::uib_CanUseItem: ordinary mode 1, or combat mode 2
+    // once the skill swing deadline has elapsed.
+    public static bool Allows(byte mode,int now,long swingDeadline)=>
+        mode==1||mode==2&&now>=swingDeadline;
+}

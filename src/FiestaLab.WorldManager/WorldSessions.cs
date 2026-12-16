@@ -1843,14 +1843,23 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var item=cell is null?null:catalog.Find(cell.ItemId);
             if(item?.ClassicRide is not null)
             {
-                if(pendingScroll is not null||HasPendingSkill||normalAttackActive)
+                if(pendingScroll is not null||HasPendingSkill)
                 {reply=new[]{ZoneInventoryCodec.Ack(0x2041,0x10c3)};return true;}
-                var change=owner.Roster.StartOwnedRide(AccountId,WorldNumber,route,slot,nowTenths);
-                reply=ProjectRideChange(change,settings);
+                var before=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+                var change=owner.Roster.StartOwnedRide(AccountId,WorldNumber,route,slot,nowTenths,stance);
+                var ridePackets=ProjectRideChange(change,settings).ToList();
                 if(change.Kind==ClassicRideChangeKind.Casting)
-                    reply=new[]{ZoneSkillScrollCodec.Ack(0x700,item.Id,9)}.Concat(reply).ToArray();
+                {
+                    if(normalAttackActive){normalAttackActive=false;ridePackets.Insert(0,ZoneNormalAttackCodec.EncodeStop(Handle));}
+                    ridePackets.Insert(0,ZoneSkillScrollCodec.Ack(0x700,item.Id,9));
+                }
                 else if(change.Kind==ClassicRideChangeKind.Dismounted)
-                    reply=reply.Concat(new[]{ZoneSkillScrollCodec.Ack(0x700,item.Id,9)}).ToArray();
+                {
+                    ridePackets.Add(ZoneSkillScrollCodec.Ack(0x700,item.Id,9));
+                    ridePackets.AddRange(SyncOwnedCurse());
+                    AppendEquipmentResourceChanges(ridePackets,route,before);
+                }
+                reply=ridePackets.AsReadOnly();
                 return true;
             }
             if(owner.Roster.OwnedRideCasting(AccountId,WorldNumber,route))
@@ -1890,8 +1899,16 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         {
             if(IsZoneLoaded&&selected is {} rideRoute)
             {
+                var before=owner.Roster.CaptureOwned(AccountId,WorldNumber,rideRoute);
                 var ride=owner.Roster.TickOwnedRide(AccountId,WorldNumber,rideRoute,nowTenths);
-                if(ride.Kind!=ClassicRideChangeKind.None)return ProjectRideChange(ride,settings);
+                if(ride.Kind!=ClassicRideChangeKind.None)
+                {
+                    var ridePackets=ProjectRideChange(ride,settings).ToList();
+                    if(ride.Kind is ClassicRideChangeKind.Dismounted or ClassicRideChangeKind.Expired)
+                        ridePackets.AddRange(SyncOwnedCurse());
+                    AppendEquipmentResourceChanges(ridePackets,rideRoute,before);
+                    return ridePackets.AsReadOnly();
+                }
             }
             if(pendingScroll is not { } request || nowTenths<request.Due) return Array.Empty<FiestaPacket>();
             pendingScroll=null;
@@ -2018,9 +2035,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             BinaryPrimitives.WriteUInt16LittleEndian(body, Handle);
             body[2] = stance;
             var mode = new FiestaPacket(0x2009, body);
-            reply = stop
-                ? Array.AsReadOnly(new[] { ZoneNormalAttackCodec.EncodeStop(Handle), mode })
-                : Array.AsReadOnly(new[] { mode });
+            var cancelRide=InterruptClassicRideCast();
+            reply = cancelRide.Concat(stop
+                ? new[] { ZoneNormalAttackCodec.EncodeStop(Handle), mode }
+                : new[] { mode }).ToArray();
             return true;
         }
 
