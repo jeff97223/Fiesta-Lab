@@ -16,7 +16,7 @@ public sealed record GameplayTransportResult(GameplayTransportEnd End, ushort? O
 /// No admission, authentication or additional combat rules are implemented here.</summary>
 public static partial class ZoneGameplayTransport
 {
-    private sealed record ZoneStep(GameplayTransportResult? End,IReadOnlyList<FiestaPacket> Replies,ZonePortalTransition? Transition)
+    private sealed record ZoneStep(GameplayTransportResult? End,IReadOnlyList<FiestaPacket> Replies,ZonePortalTransition? Transition,bool Deferred=false)
     {
         public static ZoneStep Failed(GameplayTransportEnd end,ushort opcode)=>new(new(end,opcode),Array.Empty<FiestaPacket>(),null);
     }
@@ -198,6 +198,13 @@ public static partial class ZoneGameplayTransport
                 accepted = session.TryHandleNormalAttackCommand(packet, sightRadius, out reply,movement.IsMoving);
                 break;
             default:
+                if(ZoneSecondaryRequests.IsDeferredGameplayOpcode(packet.Opcode))
+                {
+                    if(!packet.Payload.IsEmpty)
+                        return ZoneStep.Failed(GameplayTransportEnd.InvalidZoneCommand,packet.Opcode);
+                    packetDiagnostic?.Invoke($"ZoneGameplay: event=KnownGameplayRequestDeferred; opcode=0x{packet.Opcode:X4}; length=0");
+                    return new(null,Array.Empty<FiestaPacket>(),null,Deferred:true);
+                }
                 if (!ZoneSecondaryRequests.IsIgnorable(packet))
                     return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                 // Explicitly unsupported secondary UI: no domain call,

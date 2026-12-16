@@ -12,14 +12,14 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
     EmuZoneBlockNavigation Navigation, MobRegenPlan Population)
 {
     public int? ForestMapId { get; init; }
-    public IReadOnlyList<string> PreparedMaps { get; init; } = new[]{"RouN"};
+    public IReadOnlyList<string> PreparedMaps { get; init; } = Array.Empty<string>();
     public ZonePortalSettings? Portals { get; init; }
     public IReadOnlyDictionary<int, NavigablePopulationResult> PlacementReports { get; init; }
         = new Dictionary<int, NavigablePopulationResult>();
 
     public static async Task<RouNPreparation> LoadAsync(string directory,
         string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null, int? dropSeed = null,
-        int autosaveIntervalTenths = 300, bool includeAdjacent = false)
+        int autosaveIntervalTenths = 300, bool includeAdjacent = false, string? mapSelection = null)
     {
         if (worldPort == 0 || zonePort == 0 || worldPort == zonePort)
             throw new ArgumentException("Distinct nonzero service ports required");
@@ -28,8 +28,12 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var movementSpeed=data.MovementSpeed??(includeForest?
             throw new InvalidDataException("Missing original ChrCommon movement speeds"):CharacterMovementSpeed.Normal);
         var integrity = ZoneDataIntegrity.Load(root);
-        int town = data.Fields.ResolveOrdinary("RouN") ??
-            throw new InvalidDataException("No ordinary RouN field");
+        var startMap = data.Characters.Defaults.Starts.OrderBy(s=>s.Class)
+            .Select(s=>s.Map).FirstOrDefault(name=>data.Fields.ResolveOrdinary(name).HasValue)
+            ?? throw new InvalidDataException("No ordinary character start field");
+        if(!startMap.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_'))
+            throw new InvalidDataException("Invalid ordinary starter field name");
+        int town = data.Fields.ResolveOrdinary(startMap)!.Value;
         // Owner decision 2026-12-14: use the same normal-magic support on every prepared field.
         // Profile validation still distinguishes unsupported effects from ordinary magic.
         bool EnableNormalMagic(FieldDefinition _) => true;
@@ -44,7 +48,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return EmuZoneBlockNavigation.Load(id,Path.Combine(root,"BlockInfo",name+".shbd"),File.Exists(attack)?attack:null,
                 File.Exists(doors)?doors:null);
         }
-        var nav = LoadGrid(town,"RouN");
+        var nav = LoadGrid(town,startMap);
         byte[]? Attributes(InitialItemCell cell) => data.InventoryItems is { } items
             ? Na2016PlainStarterAttributes.Resolve(items, cell)
             : Na2016PlainStarterAttributes.Resolve(data.Characters, cell);
@@ -53,7 +57,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         {
             // Preserve the established one-map diagnostic.
             if (population.DeclaredPopulation != 0 || population.Exclusions.Count != 0)
-                throw new InvalidDataException("RouN population needs an explicit combat configuration");
+                throw new InvalidDataException("Starter field population needs an explicit combat configuration");
             var single = new CatalogCombatWorld(id =>
             {
                 if (id != town) throw new InvalidOperationException("Unregistered starter field");
@@ -69,40 +73,61 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             single.Register(town);
             return new(ServerRuntime.Compose(data, integrity, single, persistenceDirectory,
                 new LoginWorld(1, "FiestaLab", 6), worldPort,
-                id => id == town ? zonePort : null, Attributes, 10000, autosaveIntervalTenths), town, nav, population);
+                id => id == town ? zonePort : null, Attributes, 10000, autosaveIntervalTenths), town, nav, population) { PreparedMaps=new[]{startMap} };
         }
 
-        int forest = data.Fields.ResolveOrdinary("RouCos01") ??
-            throw new InvalidDataException("No ordinary RouCos01 field");
         var itemsCatalog = data.InventoryItems ?? throw new InvalidDataException("Missing original item/class tables");
         var classCatalog = data.ClassStats ?? throw new InvalidDataException("Missing original class parameter tables");
         if (data.Experience is null || data.CombatSkills is null ||
             data.Characters.Defaults.Starts.Where(s=>s.Level==1).Any(s=>classCatalog.Find(s.Class,1) is null))
             throw new InvalidDataException("Missing starter combat/class data");
         var drops = await MonsterDropCatalog.LoadAsync(root, itemsCatalog);
-        var grids = new Dictionary<int, EmuZoneBlockNavigation> {
-            [town] = nav,
-            [forest] = LoadGrid(forest,"RouCos01")
-        };
+        var grids = new Dictionary<int, EmuZoneBlockNavigation> { [town] = nav };
         var portalPlan = data.Fields.PlanPortals(data.Npcs, 100, 30);
-        var selected=new HashSet<int>{town,forest};
-        if(includeAdjacent)
+        var available=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        var ordinaryIds=data.Fields.Ordinary.Select(f=>f.RuntimeId).ToHashSet();
+        foreach(var f in data.Fields.Fields.Where(f=>!ordinaryIds.Contains(f.RuntimeId)))
+            Console.WriteLine($"{f.ClientMap}: skipped (non-ordinary field or missing unique MapInfo binding)");
+        foreach(var table in data.Fields.Tables.Where(t=>!t.Name.Equals("FieldList",StringComparison.OrdinalIgnoreCase)))
+            if(table.Rows.Count>0)
+                Console.WriteLine($"{table.Name}: skipped {table.Rows.Count} non-ordinary entries");
+        foreach(var b in source.Bindings)
         {
-            // Explicit P1 extension only, derived from real directed links.
-            // A partial local dataset must retain the working two-map profile.
-            foreach(string name in new[]{"RouCos02","EchoCave"})
+            string name=b.Field.ClientMap;
+            // Do not turn the field name into an unbounded or relative path.
+            if(!name.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_') ||
+                b.Filename is null||!File.Exists(Path.Combine(root,"BlockInfo",name+".shbd")))
             {
-                if(data.Fields.ResolveOrdinary(name) is not int id ||
-                    !source.Bindings.Any(b=>b.Field.RuntimeId==id && b.Filename is not null) ||
-                    !File.Exists(Path.Combine(root,"BlockInfo",name+".shbd")) ||
-                    !portalPlan.Portals.Any(p=>p.SourceMapId==forest && p.DestinationMapId==id))
-                {
-                    Console.WriteLine($"{name}: not registered (missing original field, link or map files)");
-                    continue;
-                }
-                selected.Add(id);
+                Console.WriteLine($"{name}: skipped (invalid name or missing native regeneration/collision data)");
+                continue;
             }
+            available.Add(name,b.Field.RuntimeId);
         }
+
+        HashSet<int> selected;
+        int? DirectNeighbour(HashSet<int> ids) => portalPlan.Portals
+            .Where(p=>p.SourceMapId==town&&ids.Contains(p.DestinationMapId))
+            .OrderByDescending(p=>portalPlan.Portals.Any(back=>back.SourceMapId==p.DestinationMapId&&back.DestinationMapId==town))
+            .ThenBy(p=>p.DestinationMapId).ThenBy(p=>p.Id).Select(p=>(int?)p.DestinationMapId).FirstOrDefault();
+        if(mapSelection is not null)
+        {
+            selected=new HashSet<int>();
+            foreach(string name in mapSelection.Split(',',StringSplitOptions.TrimEntries))
+                if(!available.TryGetValue(name,out int id)||!selected.Add(id))
+                    throw new ArgumentException("Configured map selection contains an unknown, unavailable or duplicate name.");
+            if(!selected.Contains(town))
+                throw new ArgumentException("Configured map selection must include the character start field.");
+        }
+        else if(includeAdjacent)
+            selected=available.Values.ToHashSet();
+        else
+        {
+            selected=new HashSet<int>{town};
+            if(DirectNeighbour(available.Values.ToHashSet()) is int adjacent)
+                selected.Add(adjacent);
+        }
+        if(!selected.Contains(town)) throw new InvalidDataException("Starter field lacks required map data.");
+        int? forest=DirectNeighbour(selected);
         var preparedNames=Array.AsReadOnly(data.Fields.Ordinary.Where(f=>selected.Contains(f.RuntimeId))
             .OrderBy(f=>f.RuntimeId).Select(f=>f.ClientMap).ToArray());
         var reports = new Dictionary<int, NavigablePopulationResult>();

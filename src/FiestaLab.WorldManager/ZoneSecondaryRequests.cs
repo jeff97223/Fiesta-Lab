@@ -24,6 +24,13 @@ internal static class ZoneSecondaryRequests
         return true;
     }
 
+    // A name in the opcode index is not evidence of direction, valid
+    // payload or allowed phase. Defer only these reviewed empty Zone requests.
+    // Zone.c 230472–230571: inventory sort has no request fields, 304B result.
+    // Fiesta.c 128490–128501: client 2027 length 2 including opcode.
+    // Zone.c 69627–69775: enter tent is a real state change. No fake success.
+    internal static bool IsDeferredGameplayOpcode(ushort opcode) => opcode is 0x304A or 0x2027;
+
     // Only explicitly identified client UI requests with exact native shapes.
     // These are dropped, not acknowledged as completed; no fake data or actions.
     internal static bool IsIgnorable(FiestaPacket packet) => packet.Opcode switch
@@ -31,7 +38,6 @@ internal static class ZoneSecondaryRequests
         0x201C => packet.Payload.Length == 2, // NC_ACT_NPCMENUOPEN_REQ: mobid
         // Recognized but not yet implemented inventory operations. Consume
         // only the native request shape, without acknowledgement or mutation.
-        0x3010 => packet.Payload.Length == 2, // NC_ITEM_RINGEQUIP_REQ: slot, equip
         0x301C => packet.Payload.Length == 8, // NC_ITEM_DEPOSIT_REQ: cen
         0x301E => packet.Payload.Length == 8, // NC_ITEM_WITHDRAW_REQ: cen
         0x3020 => packet.Payload.Length == 2, // NC_ITEM_CHARGEDINVENOPEN_REQ: page

@@ -111,6 +111,10 @@ try
     privacy.Emit(DiagnosticSignal.Listening,DiagnosticComponent.Login,mutable,outcome:key);mutable["count"]=999;
     privacy.ReportLegacy("LoginSelection: phase=Authentication; end=AccountRejected");
     privacy.ReportLegacy("ZoneGameplay: event=Chat; disposition=LaboratoryCommandRejected; reason=ItemNotFound");
+    privacy.ReportLegacy("ZoneInitialLoad: phase=FinalWrite; end=Completed");
+    privacy.ReportLegacy("ZoneGameplay: event=Chat; disposition=LaboratoryItemGranted");
+    privacy.ReportLegacy("ZoneGameplay: event=Chat; disposition=LaboratoryLinkStarted");
+    privacy.ReportLegacy("ZoneGameplay: event=KnownGameplayRequestDeferred; opcode=0x304A; length=0");
     await privacy.DisposeAsync();
     var all=string.Join("\n",Directory.GetFiles(privacy.RunDirectory).Select(File.ReadAllText));
     Check(!all.Contains(password,StringComparison.Ordinal)&&!all.Contains(ticket,StringComparison.Ordinal)&&!all.Contains(key,StringComparison.Ordinal)&&
@@ -125,6 +129,11 @@ try
         r.GetProperty("outcome").GetString()=="LaboratoryCommandRejected"&&
         r.GetProperty("reason_code").GetString()=="ItemNotFound"),
         "known laboratory chat decision survives without the chat or command argument");
+    Check(safeRecords.Any(r=>r.GetProperty("message").GetString()=="ZoneInitialLoad.ended")&&
+        safeRecords.Any(r=>r.GetProperty("outcome").GetString()=="LaboratoryItemGranted")&&
+        safeRecords.Any(r=>r.GetProperty("outcome").GetString()=="LaboratoryLinkStarted")&&
+        safeRecords.Any(r=>r.GetProperty("message").GetString()=="ZoneGameplay.KnownGameplayRequestDeferred"),
+        "Zone load, structured laboratory confirmations and nonfatal gameplay gap retain only allowlisted metadata");
     Check(NativeOpcodeNames.Count==2814&&NativeOpcodeNames.Find(0x7004)=="NC_CHAR_OPTION_GET_SHORTCUTSIZE_REQ"&&
         NativeOpcodeNames.Find(0x7C06)=="NC_PRISON_GET_REQ"&&NativeOpcodeNames.Find(0xFFFF) is null,
         "native opcode index contains 2814 exact client enum values");

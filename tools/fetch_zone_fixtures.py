@@ -9,12 +9,12 @@ ROOT = Path(".upstream/na2016-fixture")
 BASE = "https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/"
 MANIFEST = Path("tests/FiestaLab.WorldManagerChecks/na2016-zone-files.txt")
 
-def fetch(row):
+def fetch(row, root=ROOT):
     digest, size_text, name = row.split()
     size = int(size_text)
-    if not re.fullmatch(r"[a-zA-Z0-9_]+(?:/[a-zA-Z0-9_]+)?\.(?:shn|txt)", name) or not re.fullmatch(r"[0-9a-f]{40}", digest) or not 36 < size <= 16*1024*1024:
+    if not re.fullmatch(r"[a-zA-Z0-9_]+(?:/[a-zA-Z0-9_]+)?\.(?:shn|txt|shbd)", name) or not re.fullmatch(r"[0-9a-f]{40}", digest) or not 36 < size <= 16*1024*1024:
         raise ValueError("Invalid fixture manifest")
-    path = ROOT / name
+    path = root / name
     if path.exists():
         data = path.read_bytes()
     else:
@@ -81,6 +81,7 @@ fetch("1731750c104dc32c5bd196c6258625af63d622bb 576 BelongTypeInfo.shn")
 print("Reviewed native item sale authority verified")
 
 # Server-only consumable effects, independent of the client checksum contract.
+fetch("09753c755f0f3bc49950fa8d0630034c475a8d5e 1193 World/ItemUseFunction.txt")
 fetch("654387af63062b0663c0bb065d0329a15e22daca 21676 ItemUseEffect.shn")
 print("Reviewed native item use effects verified")
 
@@ -163,3 +164,9 @@ fetch("5ad18f6d2504d870d8f897fc41873a09ac8f2767 132 RareMoverSubRate.shn")
 
 # Native normal-attack movement capability, server-only.
 fetch("625788a26527e55d0c7ba51db3557d2975519dac 598 WeaponAttrib.shn")
+
+# Independent map-discovery fixture: do not expand the historical four-map package
+# checks, nor the native 49-file checksum contract.
+EXTRA_MAP = ROOT.with_name("na2016-extra-map")
+fetch("6d0d8629e1475918b66158d029273b5cebc3f5f3 22703 MobRegen/RouCos03.txt", EXTRA_MAP)
+fetch("5c7b89fc409351e4b37096ca485409e786b0d952 2097160 BlockInfo/RouCos03.shbd", EXTRA_MAP)

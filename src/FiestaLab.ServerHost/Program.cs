@@ -42,6 +42,7 @@ if (args.Length != 2 || args[0] is not ("--check-roun" or "--check-world" or "--
     Console.WriteLine("Diagnostic deux cartes : FiestaLab.ServerHost --check-world <dossier 9Data/Shine>");
     Console.WriteLine("Diagnostic donnees du mode jeu : FiestaLab.ServerHost --check-play-data <dossier 9Data/Shine>");
     Console.WriteLine("Mode serveur    : FiestaLab.ServerHost --play <dossier 9Data/Shine>");
+    Console.WriteLine("Option : FIESTALAB_MAPS=carte1,carte2 pour limiter le mode serveur.");
     return 2;
 }
 
@@ -214,7 +215,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
     {
 
     diagnostics.Emit(DiagnosticSignal.PreparationStarted,DiagnosticComponent.ServerHost);
-    Console.WriteLine("Chargement des donnees de Roumen et des cartes voisines...");
+    Console.WriteLine("Chargement du registre des cartes ordinaires...");
     int autosaveInterval;
     try
     {
@@ -228,7 +229,7 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
         return 2;
     }
     var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011,
-        includeForest: true, autosaveIntervalTenths: autosaveInterval, includeAdjacent: true);
+        includeForest: true, autosaveIntervalTenths: autosaveInterval, includeAdjacent: true,mapSelection:Environment.GetEnvironmentVariable("FIESTALAB_MAPS"));
     var runtime = preparation.Runtime;
     diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost,
         new Dictionary<string,object?>{{"map_count",preparation.PreparedMaps.Count},{"autosave_seconds",autosaveInterval/10}});

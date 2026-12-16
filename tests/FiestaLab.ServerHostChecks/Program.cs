@@ -976,15 +976,47 @@ try
         hednisTab.All(o=>o.IndexName!="Mining"),
         "original HednisSkillGrunt Tab08 selects Joker skills, not shadowed alchemy block");
     int forest = two.ForestMapId ?? throw new Exception("Missing forest");
-    Check(rt.World.RegisteredCount==4 && rt.World.LoadedCount==0 && two.Portals is not null &&
+    var adjacentNames=new[]{"RouCos02","EchoCave"};
+    Check(rt.World.LoadedCount==0 && two.Portals is not null &&
           rt.Settings.ResolveMapId("RouCos01")==forest && rt.Settings.ResolveZonePort(forest)==9011,
           "executable preparation registers real forest lazily on the same Zone");
-    var adjacentNames=new[]{"RouCos02","EchoCave"};
-    Check(two.PreparedMaps.ToHashSet().SetEquals(new[]{"RouN","RouCos01","RouCos02","EchoCave"}) &&
-        adjacentNames.All(n=>rt.Settings.ResolveMapId(n) is int mid && rt.Settings.ResolveZonePort(mid)==9011 &&
-            !rt.World.IsLoaded(mid)) &&
-        rt.Settings.ResolveMapId("RouCos03") is null,
-        "reviewed adjacent maps registered but not loaded; other maps remain unavailable");
+    var dataMaps=rt.Data.Fields.Ordinary.Where(f=>
+        File.Exists(Path.Combine(dataDirectory,"BlockInfo",f.ClientMap+".shbd"))&&
+        File.Exists(Path.Combine(dataDirectory,"MobRegen",f.ClientMap+".txt")))
+        .Select(f=>f.ClientMap).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    Check(two.PreparedMaps.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(dataMaps) &&
+        rt.World.RegisteredCount==dataMaps.Count &&
+        adjacentNames.All(n=>rt.Settings.ResolveMapId(n) is int mid &&
+            rt.Settings.ResolveZonePort(mid)==9011 && !rt.World.IsLoaded(mid)),
+        "original additional fields are registered by data dependency, not eagerly loaded");
+    var restricted=await RouNPreparation.LoadAsync(dataDirectory,Path.Combine(temporary.FullName,"restricted-maps"),
+        9110,9011,includeForest:true,includeAdjacent:true,mapSelection:"RouN,EchoCave");
+    Check(restricted.PreparedMaps.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(new[]{"RouN","EchoCave"}) &&
+        restricted.Runtime.World.RegisteredCount==2 && restricted.Runtime.World.LoadedCount==0,
+        "explicit map subset respects operator choices without loading population");
+    // Overlay one untouched original map on a private copy; keep the existing
+    // four-map topology fixture intact for its independently pinned assertions.
+    var extendedData=Path.Combine(temporary.FullName,"fifth-map-data");
+    foreach(var filename in Directory.EnumerateFiles(dataDirectory,"*",SearchOption.AllDirectories))
+    {
+        var copy=Path.Combine(extendedData,Path.GetRelativePath(dataDirectory,filename));
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        File.Copy(filename,copy);
+    }
+    var extraRoot=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dataDirectory))!,"na2016-extra-map");
+    foreach(string file in new[]{"MobRegen/RouCos03.txt","BlockInfo/RouCos03.shbd"})
+        File.Copy(Path.Combine(extraRoot,file),Path.Combine(extendedData,file),overwrite:true);
+    var extended=await RouNPreparation.LoadAsync(extendedData,Path.Combine(temporary.FullName,"fifth-map-save"),
+        9110,9011,includeForest:true,includeAdjacent:true);
+    int fifth=extended.Runtime.Settings.ResolveMapId("RouCos03") ??
+        throw new InvalidOperationException("The fifth native field was not registered");
+    bool lazyBeforeWarmup=!extended.Runtime.World.IsLoaded(fifth);
+    extended.Runtime.World.PrepareRegisteredMaps();
+    Check(extended.Runtime.Settings.ResolveZonePort(fifth)==9011 &&
+        extended.Runtime.World.RegisteredCount==rt.World.RegisteredCount+1 &&
+        lazyBeforeWarmup && extended.Runtime.World.IsLoaded(fifth) &&
+        extended.PlacementReports.ContainsKey(fifth),
+        "a fifth original map outside the historical profile registers and warms from data alone");
     Check(two.Portals?.RevivePoint?.Invoke(two.MapId)==(two.MapId,new PursuitPoint(4700,5748)) &&
           two.Portals?.RevivePoint?.Invoke(forest)==(forest,new PursuitPoint(8839,13139)),
           "original FieldList regeneration points are used by both registered maps");
@@ -2330,7 +2362,7 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 440) throw new InvalidOperationException("Unexpected check count");
+    if (count != 444) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -2752,11 +2784,17 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             }
             await Send(za,0x2001,Chat("&mark lag combat "+passwordA));
             await Send(zb,0x2001,Chat("&mark bug "+passwordB));
+            await Send(za,0x304A,Array.Empty<byte>());
+            await Send(za,0x2027,Array.Empty<byte>());
             await Send(za,0x0804,Array.Empty<byte>());
             await Send(zb,0x0804,Array.Empty<byte>());
             await Task.WhenAll(Until(za,p=>p.Opcode==0x0805),Until(zb,p=>p.Opcode==0x0805));
             await Send(zb,0xFFFF,Array.Empty<byte>());
             try{while(true)_=await zb.ReadPacketAsync(ct);}
+            catch(IOException){}
+            // The same reviewed opcode with the wrong body stays fatal.
+            await Send(za,0x2027,new byte[]{0});
+            try{while(true)_=await za.ReadPacketAsync(ct);}
             catch(IOException){}
             telemetryReady=true;
             return;
@@ -3181,6 +3219,8 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         await Send(za,0x3010,new byte[2]);
         var invalidRing=await Until(za,p=>p.Opcode==0x3011);
         await Send(za,0x3020,new byte[2]);
+        await Send(za,0x304A,Array.Empty<byte>());
+        await Send(za,0x2027,Array.Empty<byte>());
         await Send(za,0x0804,Array.Empty<byte>());await Until(za,p=>p.Opcode==0x0805);
         Check(BinaryPrimitives.ReadUInt16LittleEndian(invalidRing.Payload.Span)==0x285&&
             !actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3010; length=2")&&
@@ -3188,6 +3228,10 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             !actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x300D; length=8")&&
             (await Bag(ownerA,idA)).Cells.SequenceEqual(swappedBag.Cells)&&failures.IsEmpty,
             "invalid ring request receives refusal; split and ring handling preserve actor gameplay and heartbeat");
+        Check(new[]{0x304A,0x2027}.All(op=>actorDiagnostics.Any(d=>
+            d==$"ZoneGameplay: event=KnownGameplayRequestDeferred; opcode=0x{op:X4}; length=0"))&&
+            failures.IsEmpty&&(await Bag(ownerA,idA)).Cells.SequenceEqual(swappedBag.Cells),
+            "native sort and pitch-tent gaps are nonfatal on the authenticated actor socket and do not mutate inventory");
         await Send(wa,0x0C18,new byte[]{1});await Send(wa,0x0C1F,new byte[]{0});
         await Expect(wa,0x0C14);await Send(wa,0x0C18,new byte[]{0});
         await Until(zb,p=>p.Opcode==0x1C0E&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==handleA);
@@ -3251,6 +3295,16 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
                     File.ReadAllText(Path.Combine(telemetry.RunDirectory,"unsupported.csv")).Contains("UNKNOWN_OPCODE",StringComparison.Ordinal)&&
                     !File.ReadAllText(Path.Combine(telemetry.RunDirectory,"unsupported.csv")).Contains("RULE_REJECTED",StringComparison.Ordinal),
                     "OBS rule rejection distinct from unknown opcode and only true gaps exported");
+                var deferred=events.Where(e=>S(e,"message")=="protocol.gap"&&
+                    S(e,"gap_kind")=="KNOWN_UNIMPLEMENTED"&&e.GetProperty("opcode").ValueKind==JsonValueKind.Number&&
+                    N(e,"opcode") is 0x304A or 0x2027).ToArray();
+                Check(deferred.Select(e=>N(e,"opcode")).Order().SequenceEqual(new[]{0x2027,0x304A})&&
+                    deferred.All(e=>S(e,"session_id")==S(accepted,"session_id"))&&
+                    events.Any(e=>S(e,"gap_kind")=="RULE_REJECTED"&&
+                        e.GetProperty("opcode").ValueKind==JsonValueKind.Number&&N(e,"opcode")==0x2027)&&
+                    !events.Any(e=>S(e,"gap_kind")=="INTENTIONAL_IGNORE"&&
+                        e.GetProperty("opcode").ValueKind==JsonValueKind.Number&&N(e,"opcode")==0x0804),
+                    "known empty gameplay requests preserve session with correlated gaps; invalid shape still closes and heartbeat request is not an ignore");
                 var marker=events.Single(e=>S(e,"message")=="incident.marker");
                 var text=string.Join("\n",Directory.GetFiles(telemetry.RunDirectory).Select(File.ReadAllText));
                 Check(S(marker,"session_id")==S(accepted,"session_id")&&N(marker,"map_id")==map&&D(marker,"map_tick")>=D(impact,"map_tick")&&

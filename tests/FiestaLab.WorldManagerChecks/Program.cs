@@ -333,6 +333,33 @@ try
           defaults.Skills.Any(s=>s.Class==16 && s.SkillId==6000),"actual class defaults and initial item/skill references");
     var starterCatalog=await CharacterStarterCatalog.LoadAsync(defaults,args[1]);
     var itemCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    Check(itemCatalog.Find(250) is { ItemClass: 5, AttackSpeed: > 0 } cadenceWeapon &&
+        itemCatalog.NormalAttackIntervalMs(new CharacterInventory([])) == 1000 &&
+        itemCatalog.NormalAttackIntervalMs(new CharacterInventory([new(8, 10, 250, 1)])) == cadenceWeapon.AttackSpeed &&
+        itemCatalog.NormalAttackIntervalMs(new CharacterInventory([new(8, 10, 250, 1),new(8, 12, 46003, 1)])) == 1000 &&
+        itemCatalog.NormalAttackIntervalMs(new CharacterInventory([new(8, 12, 250, 1)])) == cadenceWeapon.AttackSpeed,
+        "native unarmed cadence and occupied right-hand selection");
+    var resetCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    var empowerResetCatalog=await InventoryItemCatalog.LoadAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    string resetTable=Path.GetTempFileName();
+    void BindReset(InventoryItemCatalog catalog,string nativeFunction)
+    {
+        File.WriteAllText(resetTable,
+            "#Table\tItemUseFunction\n#ColumnName\tItemIndex\tBroadCast\tUseFunction\n"+
+            $"#Record\tBestLowHpPotion\t0\t{nativeFunction}\n#End\n");
+        catalog.LoadResetFunctions(resetTable);
+    }
+    try
+    {
+        BindReset(resetCatalog,"StatClearStat");
+        BindReset(empowerResetCatalog,"StatClearEmpow");
+    }
+    finally {File.Delete(resetTable);}
+    if(resetCatalog.ResetFunction(3500)!=NativeItemReset.FreeStats||
+        empowerResetCatalog.ResetFunction(3500)!=NativeItemReset.Empowerment||
+        resetCatalog.ResetFunction(46003).HasValue)
+        throw new InvalidDataException("Native item reset function did not follow table aliases");
+
     Check(EmuZoneDamage.PlainShieldBlockPermille(0,100)==0&&
         EmuZoneDamage.PlainShieldBlockPermille(150,25)==175&&
         EmuZoneDamage.RollShieldBlock(175,()=>174)&&!EmuZoneDamage.RollShieldBlock(175,()=>175)&&
@@ -663,7 +690,10 @@ try
           "ordinary class kits and initial mage skill resolved");
     var plainSword=Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(8,12,250,1));
     Check(plainSword is {Length:65} && plainSword.SequenceEqual(
-          Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(8,12,250,1))!),
+          Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(8,12,250,1))!) &&
+          Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(9,0,46003,1))
+              ?.SequenceEqual(Na2016CapturedStarterAttributes.Resolve(new InitialItemCell(9,0,46003,1))!)==true &&
+          Na2016PlainStarterAttributes.Resolve(starterCatalog,new InitialItemCell(9,0,46003,2)) is null,
           "structured plain weapon attributes match all observed sword bytes");
     Check(new byte[]{1,6,11,16,21}.All(id=>{
         var kit=starterCatalog.Find(id)!;
@@ -1115,6 +1145,16 @@ try
         freeRoster.CaptureOwnedParameters(910,1,restoredFreeRoute!.Value) is {FreeRemaining:0,FreeStats:{Constitution:1,MentalPower:1},FreeEffects:{Hp:5,Sp:5}} &&
         freeRoster.Disconnect(910,1,restoredFreeRoute.Value)==Outcome.Ok,
         "free stat distribution and effects survive disconnect and reconnect");
+    if(freeRoster.Connect(910,1,0,95,out var nativeResetRoute)!=Outcome.Ok||
+        freeRoster.GrantLaboratoryItem(910,1,nativeResetRoute!.Value,3500,1,resetCatalog,96)!=Outcome.Ok)
+        throw new InvalidDataException("Unable to stage full stat reset fixture");
+    var nativeStatCell=freeRoster.CaptureOwnedInventory(910,1,nativeResetRoute.Value)!.Cells
+        .Single(c=>c.Box==9&&c.ItemId==3500);
+    if(freeRoster.ResetOwnedParameters(910,1,nativeResetRoute.Value,nativeStatCell.Slot,3500,resetCatalog,out var restoredPointBudget)!=0x700||
+        restoredPointBudget!=2||advancementStore.Load(91) is not {FreeStats.Spent:0,MaxHp:74}||
+        freeRoster.CaptureOwnedInventory(910,1,nativeResetRoute.Value)!.Cells.Any(c=>c.ItemId==3500)||
+        freeRoster.Disconnect(910,1,nativeResetRoute.Value)!=Outcome.Ok)
+        throw new InvalidDataException("Full stat reset did not consume the configured item and persist base maxima");
     var editedXp=CharacterExperienceCatalog.Parse("#table Common\n#record LevelLimit 3\n#table StatTable\n#columnname level NextExp\n#record 1 100\n#record 2 400\n#record 3 1000");
     var editedRoster=new AccountCharacterRoster(advancementRoot,World(),advancementStore,editedXp,classStats:classCatalog);
     Check(editedRoster.Connect(910,1,0,92,out var editedRoute)==Outcome.Ok &&
@@ -1322,6 +1362,15 @@ try
     Check(allocation==0x881&&fireStore.Load(306)!.Empowerments![6040]==1&&
         fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Empowerments![6040]==1,
         "empowerment allocation commits the learned rank and its durable snapshot");
+
+    if(fireRoster.GrantLaboratoryItem(986,1,fireRoute,3500,1,itemCatalog,96)!=Outcome.Ok)
+        throw new InvalidDataException("Unable to stage full empowerment reset fixture");
+    var nativeEmpowerCell=fireRoster.CaptureOwnedInventory(986,1,fireRoute)!.Cells
+        .First(c=>c.Box==9&&c.ItemId==3500);
+    if(fireRoster.ResetOwnedParameters(986,1,fireRoute,nativeEmpowerCell.Slot,3500,empowerResetCatalog,out _)!=0x700||
+        fireStore.Load(306)!.Empowerments is not null||
+        fireRoster.CaptureOwned(986,1,fireRoute)!.Value.Empowerments is not null)
+        throw new InvalidDataException("Full empowerment reset did not persist cleared allocations");
 
     // Real IceBolt data and an isolated owned mage, with two distinct
     // deterministic status draws at each valid authoritative impact.
@@ -4482,7 +4531,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 588) throw new Exception("Unexpected check count");
+if (count != 589) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -1,3 +1,4 @@
+using Fiesta.Emu.Zone.Data;
 using Fiesta.Collab.Core.Models;
 using Fiesta.Collab.Shn;
 using Fiesta.Collab.Shn.Crypto;
@@ -59,6 +60,27 @@ public sealed class InventoryItemCatalog
     private IReadOnlyDictionary<int,bool>? movingShotProfiles;
     public int WeaponAttributeCount=>movingShotProfiles?.Count??0;
     public int MovingShotTypeCount=>movingShotProfiles?.Values.Count(v=>v)??0;
+    private readonly Dictionary<ushort,NativeItemReset> itemResets=new();
+    public NativeItemReset? ResetFunction(ushort itemId)=>itemResets.TryGetValue(itemId,out var function)?function:null;
+    internal void LoadResetFunctions(string path)
+    {
+        if(new FileInfo(path).Length>1024*1024)throw new InvalidDataException("ItemUseFunction too large");
+        var table=ShineTable.ParseFile(path).Single(t=>t.Name.Equals("ItemUseFunction",StringComparison.OrdinalIgnoreCase));
+        foreach(var row in table.Rows)
+        {
+            var function=table.Get(row,"UseFunction") switch {
+                "StatClearStat"=>NativeItemReset.FreeStats,
+                "StatClearEmpow"=>NativeItemReset.Empowerment,
+                _=>(NativeItemReset?)null
+            };
+            if(function is null)continue;
+            var item=FindByIndex(table.Get(row,"ItemIndex"))??
+                throw new InvalidDataException("Unknown item in reset function table");
+            if(!itemResets.TryAdd(item.Id,function.Value))
+                throw new InvalidDataException("Duplicate reset function item");
+        }
+    }
+
     public ItemUseEffectCatalog? UseEffects { get; private set; }
     public NativeEquipmentRules? EquipmentRules { get; private set; }
     public NativeBraceletUpgradeCatalog? BraceletUpgrades { get; private set; }
@@ -160,13 +182,18 @@ public sealed class InventoryItemCatalog
             Find(c.ItemId)?.WeaponType is int type&&movingShotProfiles.GetValueOrDefault(type));
     }
 
+    // Zone.c 48589–48618, so_ply_WeaponSpeedSet: slot 12 wins whenever
+    // occupied; only an empty right-hand slot selects slot 10. The native
+    // bashinterval is in milliseconds (smo_ply_NextBashTime, 278355–278374).
+    private const ushort NativeUnarmedBashIntervalMs = 1000;
+
     public ushort NormalAttackIntervalMs(CharacterInventory inventory)
     {
-        foreach(var cell in inventory.Cells.Where(c=>c.Box==8 && c.Slot is 10 or 12)
-                     .OrderByDescending(c=>c.Slot))
-            if(Find(cell.ItemId) is {ItemClass:5,AttackSpeed: >0 and <=ushort.MaxValue} item)
-                return (ushort)item.AttackSpeed.Value;
-        return 1000;
+        var selected = inventory.Cells.SingleOrDefault(c => c.Box == 8 && c.Slot == 12)
+            ?? inventory.Cells.SingleOrDefault(c => c.Box == 8 && c.Slot == 10);
+        return selected is not null &&
+            Find(selected.ItemId) is { ItemClass: 5, AttackSpeed: >= 0 and <= ushort.MaxValue } weapon
+            ? (ushort)weapon.AttackSpeed.Value : NativeUnarmedBashIntervalMs;
     }
 
     public bool CanUse(ushort id,int classId,int level) =>
@@ -200,6 +227,8 @@ public sealed class InventoryItemCatalog
             catalog.GradeOptions=NativeGradeOptionCatalog.FromTable(await Read("GradeItemOption"));
         if(File.Exists(Path.Combine(directory,"ItemUseEffect.shn")))
             catalog.UseEffects=ItemUseEffectCatalog.FromTable(await Read("ItemUseEffect"));
+        var useFunctions=Path.Combine(directory,"World","ItemUseFunction.txt");
+        if(File.Exists(useFunctions))catalog.LoadResetFunctions(useFunctions);
         return catalog;
     }
 

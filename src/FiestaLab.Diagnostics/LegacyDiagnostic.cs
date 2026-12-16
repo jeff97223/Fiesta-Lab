@@ -23,7 +23,7 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
         "GameTimeSent","NoActiveCharacter","Connected","TransportReturned","DeadlineConfigured","Returned",
         "Started","UnsupportedWorldPacketIgnored","FriendPointAck","HeartbeatAck","HeartbeatConsumed",
         "LogoutReady","LogoutCancelled","Chat","RewardInventoryPageSent","UnsupportedPacketIgnored",
-        "PeerAccepted","PeerFinished","ProviderUnavailable","PeerRejected"
+        "PeerAccepted","PeerFinished","ProviderUnavailable","PeerRejected","KnownGameplayRequestDeferred"
     };
     private static readonly HashSet<string> Outcomes=new(StringComparer.Ordinal)
     {

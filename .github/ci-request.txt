@@ -542,3 +542,5 @@ CI-full native named breeder patrol routes
 CI-full native mob family breeder lifecycle and shared threat
 
 CI-full native data-driven adaptive mob regeneration and reload regression checks
+
+CI-full P1-26a authenticated gameplay continuity, map discovery and native reset data

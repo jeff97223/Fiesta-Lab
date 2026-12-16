@@ -586,6 +586,33 @@ public sealed class AccountCharacterRoster
             items?.FindByIndex("SkillReloadbundleOne")?.Id,store.Save,out remaining);
     }
 
+    public ushort ResetOwnedParameters(long accountId, byte worldNumber, CombatRoute route,
+        ushort slot, ushort itemId, InventoryItemCatalog catalog, out byte remaining)
+    {
+        remaining=0;
+        var state=CaptureOwnedParameters(accountId,worldNumber,route);
+        if(state is not {} current||current.ClassStats is not {} stats||
+            !current.State.Eligible||current.State.Hp<=0||
+            CaptureOwnedInventory(accountId,worldNumber,route)?.Cells.Any(c=>c.Box==9&&c.Slot==slot&&c.ItemId==itemId)!=true)
+            return 0x702;
+        var entry=entries.Single(c=>c.CharacterId==route.CharacterId);
+        if(entry.Appearance is not {} appearance||!catalog.CanUse(itemId,appearance.Class,stats.Level))return 0x709;
+        var function=catalog.ResetFunction(itemId);
+        if(function==NativeItemReset.FreeStats&&freeStatCatalog is not null&&
+            freeStatCatalog.Budget(appearance.Class,stats.Level) is int budget)
+        {
+            if(world.CommitFreeStats(route,default,freeStatCatalog.Effects(default),stats,slot,itemId,store.Save,
+                current.EquipmentParameters??default)!=Outcome.Ok)return 0x702;
+            remaining=(byte)Math.Clamp(budget,0,255);return 0x700;
+        }
+        if(function==NativeItemReset.Empowerment)
+        {
+            if(world.ResetEmpowerments(route,slot,itemId,store.Save)!=Outcome.Ok)return 0x702;
+            remaining=(byte)Math.Clamp(stats.SkillPowerPoints,0,255);return 0x700;
+        }
+        return 0x70D;
+    }
+
     // Distinguish an unsupported source row from a legitimate invalid request.
     public int SkillAvailability(ushort skillId)=>combatSkills is null?-1:
         combatSkills.Find(skillId) is not null?2:combatSkills.HasSourceSkill(skillId)?1:0;

@@ -1858,6 +1858,28 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells
                 .SingleOrDefault(c=>c.Box==9 && c.Slot==slot);
             var item=cell is null?null:catalog.Find(cell.ItemId);
+            if(item is not null&&catalog.ResetFunction(item.Id) is {} reset)
+            {
+                if(pendingScroll is not null||HasPendingSkill||HasPendingItemDrop||
+                    owner.Roster.OwnedRideCasting(AccountId,WorldNumber,route))
+                {reply=new[]{ZoneSkillScrollCodec.Ack(0x70E,item.Id,box)};return true;}
+                var address=new ZoneItemAddress(9,slot);
+                var delta=ZoneInventoryCodec.Cell(address,address,
+                    cell!.Lot==1?null:cell with {Lot=cell.Lot-1},settings.Attributes);
+                if(delta is null){reply=new[]{ZoneSkillScrollCodec.Ack(0x702,item.Id,box)};return true;}
+                ushort resetCode=owner.Roster.ResetOwnedParameters(AccountId,WorldNumber,route,slot,item.Id,catalog,out var remaining);
+                if(resetCode!=0x700){reply=new[]{ZoneSkillScrollCodec.Ack(resetCode,item.Id,box)};return true;}
+                var packets=new List<FiestaPacket>{delta,
+                    new(reset==NativeItemReset.FreeStats?(ushort)0x900C:(ushort)0x900D,new[]{remaining}),
+                    ZoneSkillScrollCodec.Ack(0x700,item.Id,box)};
+                if(reset==NativeItemReset.FreeStats)
+                {
+                    var character=ListCharacters().Single(c=>c.CharacterId==route.CharacterId);
+                    var state=owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route)!.Value;
+                    packets.AddRange(ZoneMapLoadCodec.EncodeInitialRefresh(character,state).Where(p=>p.Opcode!=0x245F));
+                }
+                reply=packets.AsReadOnly();return true;
+            }
             if(item?.ClassicRide is not null)
             {
                 if(pendingScroll is not null||HasPendingSkill||HasPendingItemDrop)

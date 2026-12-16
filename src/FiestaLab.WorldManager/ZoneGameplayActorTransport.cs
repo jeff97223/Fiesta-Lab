@@ -130,7 +130,11 @@ public static partial class ZoneGameplayTransport
             else if(step.End is {End:GameplayTransportEnd.InvalidZoneCommand})
                 collector.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,
                     DiagnosticGap.RULE_REJECTED,DiagnosticReason.InvalidShape,packet.Opcode);
-            else if(packet.Opcode is 0x0804 or 0x0805)
+            else if(step.Deferred)
+                collector.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,
+                    DiagnosticGap.KNOWN_UNIMPLEMENTED,DiagnosticReason.NoHandler,packet.Opcode,
+                    new Dictionary<string,object?>{{"map_tick",now}});
+            else if(packet.Opcode==0x0805)
                 collector.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,
                     DiagnosticGap.INTENTIONAL_IGNORE,opcode:packet.Opcode);
             if(pendingTrace is {} pending&&!session.HasDiagnosticPendingSkill)

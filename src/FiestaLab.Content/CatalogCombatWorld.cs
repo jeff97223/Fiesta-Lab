@@ -1029,6 +1029,21 @@ public sealed partial class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    internal Outcome ResetEmpowerments(CombatRoute route, ushort slot, ushort itemId,
+        Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route))return Outcome.Missing;
+        var state=Capture(route);
+        if(!state.State.Eligible||state.State.Hp<=0)return Outcome.Invalid;
+        var inventory=CaptureInventory(route)?.ConsumeBagItem(slot,itemId);
+        if(inventory is null)return Outcome.Invalid;
+        save(CaptureSnapshot(route) with {Empowerments=null,Inventory=inventory});
+        empowerments.Remove(route.CharacterId);
+        inventories[route.CharacterId]=inventory;
+        return Outcome.Ok;
+    }
+
     // Advancement is explicit and monotonic; editing the XP table alone never changes a saved level.
     internal Outcome CommitFreeStats(CombatRoute route, CharacterFreeStats next, FreeStatEffects effects,
         CharacterClassStats natural, ushort? consumeSlot, ushort itemId, Action<CombatCharacterSnapshot> save,
