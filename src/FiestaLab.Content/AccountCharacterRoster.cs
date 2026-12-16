@@ -62,7 +62,7 @@ public sealed class AccountCharacterRoster
     public AccountCharacterRoster(string directory, CatalogCombatWorld world, ICombatCharacterStore store,
         CharacterExperienceCatalog? experience = null, int? experienceCeiling = null,
         CharacterClassCatalog? classStats = null, CombatSkillCatalog? combatSkills = null,
-        InventoryItemCatalog? parameterItems = null, CharacterFreeStatCatalog? freeStatCatalog = null)
+        InventoryItemCatalog? parameterItems = null, CharacterFreeStatCatalog? freeStatCatalog = null, StarterSkillCatalog? passiveSkills = null)
     {
         this.world = world;
         this.store = store;
@@ -81,7 +81,7 @@ public sealed class AccountCharacterRoster
         if(experience is not null)world.ConfigurePeriodicRewardProgression(AdvancePeriodicReward);
         if(classStats is not null)world.ConfigureResourceParameters((id,level)=>
             entries.SingleOrDefault(c=>c.CharacterId==id)?.Appearance is {} appearance
-                ?classStats.Find(appearance.Class,level):null,parameterItems,freeStatCatalog);
+                ?classStats.Find(appearance.Class,level):null,parameterItems,freeStatCatalog,passiveSkills);
     }
 
     private static bool Valid(OwnedCharacter? entry) =>

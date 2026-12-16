@@ -40,6 +40,24 @@ try
     var parser = new ShnDataProvider(new ShnCrypto(), NullLogger<ShnDataProvider>.Instance);
     await parser.WriteAsync(Path.Combine(root, "MobInfo.shn"), [Make("MobInfo", ic, a, b, n)]);
     await parser.WriteAsync(Path.Combine(root, "MobInfoServer.shn"), [Make("MobInfoServer", sc, y, z, x)]);
+    string activePath=Path.Combine(root,"ActiveSkill.shn"),passivePath=Path.Combine(root,"PassiveSkill.shn");
+    Dictionary<string,object?> Passive(uint id,string name,uint amount)=>
+        new(){["ID"]=id,["InxName"]=name,["MaxSP"]=amount};
+    var shared=Passive(11,"SharedTypedFixture",900);
+    var first=Passive(21,"LowerFixture",100);
+    var last=Passive(24,"HigherFixture",200);
+    await parser.WriteAsync(activePath,[Make("ActiveSkill",["ID","MaxSP"],shared)]);
+    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP"],last,shared,first)]);
+    var initialPassives=await StarterSkillCatalog.LoadAsync(activePath,passivePath);
+    Check(initialPassives.PassiveMaxSp(new ushort[]{24,11,21})==200&&
+        initialPassives.PassiveMaxSp(new ushort[]{11})==0,
+        "SHN MaxSP follows native learned ID order and does not infer a passive from an overlapping ID");
+    last["MaxSP"]=325u;
+    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP"],last,shared,first)]);
+    var reloadedPassives=await StarterSkillCatalog.LoadAsync(activePath,passivePath);
+    Check(reloadedPassives.PassiveMaxSp(new ushort[]{21,24})==325&&
+        initialPassives.PassiveMaxSp(new ushort[]{21,24})==200,
+        "the same loader and engine use an edited passive SHN without recompilation");
     var catalog = await MobCatalog.LoadAsync(root);
     Check(catalog.Count == 3, "two synthetic SHN tables imported");
     Check(catalog.Get("FixtureWeak").Targeting == new MobTargetingProfile(0, 100, 500, 20000), "targeting parameters imported from SHN");
@@ -128,4 +146,4 @@ try
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine($"{count} SHN mob integration checks passed");
-if (count != 40) throw new Exception("Unexpected check count");
+if (count != 42) throw new Exception("Unexpected check count");

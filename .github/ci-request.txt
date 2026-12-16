@@ -546,3 +546,5 @@ CI-full native data-driven adaptive mob regeneration and reload regression check
 CI-full P1-26a authenticated gameplay continuity, map discovery and native reset data
 
 CI-full P1-26a same-revision validation after fixing packaged host startup probe
+
+CI-full P1-26b native targeted Cure/Dispel, passive data and original recovery contract

@@ -4,8 +4,8 @@ using FiestaLibReloaded.Networking;
 
 namespace FiestaLab.WorldManager;
 
-// Initial P1 projection, not a skill execution engine. The nonempty passive
-// list is a candidate layout inferred from the related FiestaLib passive packet.
+// Native Zone.c so_charpassivedata (62398–62402): 103E, ushort count,
+// then count ushort passive IDs. The native length includes the two-byte opcode.
 public static class ZoneStarterSkillsCodec
 {
     public static IReadOnlyList<FiestaPacket> Encode(OwnedCharacter character,

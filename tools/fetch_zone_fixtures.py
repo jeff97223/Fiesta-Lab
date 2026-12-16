@@ -170,3 +170,11 @@ fetch("625788a26527e55d0c7ba51db3557d2975519dac 598 WeaponAttrib.shn")
 EXTRA_MAP = ROOT.with_name("na2016-extra-map")
 fetch("6d0d8629e1475918b66158d029273b5cebc3f5f3 22703 MobRegen/RouCos03.txt", EXTRA_MAP)
 fetch("5c7b89fc409351e4b37096ca485409e786b0d952 2097160 BlockInfo/RouCos03.shbd", EXTRA_MAP)
+
+# Native passive triggers, server-only; used to distinguish conditional
+# abnormal-state entries from the implemented permanent MaxSP projection.
+fetch("29640121d9795fb9b03aba2c881d3fa3d3d15c34 1500 PSkillSetAbstate.shn")
+
+# Advanced classes used by the native Cure/Dispel TCP fixture.
+fetch("744e2147ffd02251cde218653c2ef55f25d2f896 22117 World/ParamHighClericServer.txt")
+fetch("58ccac4512a3393a0a6dcfa054744a52a45a1716 22073 World/ParamWizMageServer.txt")

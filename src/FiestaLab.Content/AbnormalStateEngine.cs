@@ -154,6 +154,14 @@ public sealed class AbnormalStateEngine
     }
     public IReadOnlyList<ActiveAbnormalState> At(long now)=>active.Values.Where(e=>now<e.State.ExpiresAt)
         .OrderBy(e=>e.State.StateIndex).Select(e=>e.State).ToArray();
+    internal int RemoveBySkill(SkillStateRemoval removal,long now)
+    {
+        var matches=active.Values.Select(e=>e.State).Where(s=>now<s.ExpiresAt&&removal.Matches(s.Profile.Definition))
+            .OrderBy(s=>s.StartedAt).ThenBy(s=>s.StateIndex);
+        var indices=(removal.All?matches:matches.Take(1)).Select(s=>s.StateIndex).ToArray();
+        foreach(int id in indices)active.Remove(id);
+        return indices.Length;
+    }
     public AbnormalParameterLayers ParameterLayersAt(long now)=>AbnormalParameterLayers.FromStates(At(now));
 
     // The native parameter rate starts at 1000, with additive contributions.

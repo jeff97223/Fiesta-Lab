@@ -36,3 +36,6 @@ Les décisions datées, clarifications et références antérieures sont conserv
 
 ### P1-26a — assainissement avant P2
 Continuité des requêtes Zone après admission, registre déclaratif de cartes ordinaires et projection d'objets par type natif. Mesurer séparément la continuité d'une session et l'implémentation réelle du tri, de la mini-maison ou d'autres fonctionnalités. Valider le lot sur une archive Windows de la même révision, puis avec NA2016 ; aucun passage en P2 à ce stade.
+
+### P1-26b — passifs et dissipation avant P2
+Suivre les données ActiveSkill et PassiveSkill et les capacités natives plutôt qu'une liste de compétences. Distinguer Cure/Dispel alliés vérifiés des variantes ennemies et conditionnelles restantes. Conserver un relevé des motifs de non-admission. Les relations PSkillSetAbstate sont conditionnelles, pas une liste de bonus permanents ; typer la possession et valider les producteurs/consommateurs avant d'étendre leur exécution. La récupération de mini-maison reste distincte et dépend de l'implémentation du mode natif ; ne pas simuler de récupération générale du personnage. Le client réel et le passage en P2 restent des décisions séparées.

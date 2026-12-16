@@ -195,36 +195,41 @@ public sealed partial class CatalogCombatWorld
 
     // Composition-only trusted catalogue callback. No client-supplied values.
     public void ConfigureResourceParameters(Func<int,byte,CharacterClassStats?> natural,
-        InventoryItemCatalog? items=null,CharacterFreeStatCatalog? free=null)
+        InventoryItemCatalog? items=null,CharacterFreeStatCatalog? free=null, StarterSkillCatalog? passiveSkills=null)
     {
         OutsideTick();
         ArgumentNullException.ThrowIfNull(natural);
         if(resourceClassStats is not null||routes.Count!=0)
             throw new InvalidOperationException("Resource parameters must be configured before admission");
-        resourceClassStats=natural;resourceItems=items;resourceFreeStats=free;
+        resourceClassStats=natural;resourceItems=items;resourceFreeStats=free;resourcePassiveSkills=passiveSkills;
     }
+
+    private StarterSkillCatalog? resourcePassiveSkills;
 
     private AbnormalParameterLayers ResourceLayers(int id)
         =>playerStates.TryGetValue(id,out var engine)?engine.ParameterLayersAt(NowTenths):default;
 
-    private static AbnormalResourceBonus CalculateResourceBonus(CharacterClassStats natural,
-        CharacterEquipmentParameters gear,FreeStatEffects free,AbnormalParameterLayers layers,bool hasSpirit)
+    private AbnormalResourceBonus CalculateResourceBonus(CharacterClassStats natural,
+        CharacterEquipmentParameters gear,FreeStatEffects free,AbnormalParameterLayers layers,bool hasSpirit, IReadOnlyList<ushort>? known)
     {
-        if(!layers.ChangesResourceMaximums)return default;
+        int passive=hasSpirit?resourcePassiveSkills?.PassiveMaxSp(known)??0:0;
+        if(!layers.ChangesResourceMaximums)return new(0,passive);
         var normal=gear.ResourceMaximums(natural,free);
         var effective=gear.ResourceMaximums(natural,free,layers);
-        return new(checked(effective.Hp-normal.Hp),hasSpirit?checked(effective.Sp-normal.Sp):0);
+        return new(checked(effective.Hp-normal.Hp),hasSpirit?checked(effective.Sp-normal.Sp+passive):0);
     }
 
     private AbnormalResourceBonus CalculateResourceBonus(int id,byte level,CharacterInventory? inventory,
-        CharacterFreeStats free,AbnormalParameterLayers layers,bool hasSpirit)
+        CharacterFreeStats free,AbnormalParameterLayers layers,bool hasSpirit, IReadOnlyList<ushort>? restoredSkills=null)
     {
-        if(!layers.ChangesResourceMaximums)return default;
+        var known=restoredSkills??learnedSkills.GetValueOrDefault(id);
+        if(!layers.ChangesResourceMaximums)
+            return new(0,hasSpirit?resourcePassiveSkills?.PassiveMaxSp(known)??0:0);
         var natural=resourceClassStats?.Invoke(id,level)
             ??throw new InvalidDataException("Missing natural parameters for resource-changing state");
         var gear=inventory is not null&&resourceItems is not null
             ?CharacterEquipmentParameters.FromInventory(inventory,resourceItems):default;
-        return CalculateResourceBonus(natural,gear,resourceFreeStats?.Effects(free)??default,layers,hasSpirit);
+        return CalculateResourceBonus(natural,gear,resourceFreeStats?.Effects(free)??default,layers,hasSpirit,known);
     }
 
     private void PublishResourceBonus(int id,AbnormalResourceBonus bonus)
@@ -1059,7 +1064,7 @@ public sealed partial class CatalogCombatWorld
             inventory=inventory?.ConsumeBagItem(slot,itemId);
             if(inventory is null)return Outcome.Invalid;
         }
-        var bonus=CalculateResourceBonus(natural,gear,effects,state.ParameterLayers,true);
+        var bonus=CalculateResourceBonus(natural,gear,effects,state.ParameterLayers,true,learnedSkills.GetValueOrDefault(route.CharacterId));
         int hpMax=checked(natural.MaxHp+effects.Hp+gear.GradeHp+bonus.Hp),
             spMax=Math.Max(1,checked(natural.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp));
         var nextSp=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
@@ -1083,7 +1088,7 @@ public sealed partial class CatalogCombatWorld
         if (stats is not null)
         {
             if (stats.Level != level) throw new InvalidDataException("Class parameter level mismatch");
-            var bonus=CalculateResourceBonus(stats,gear,effects,ResourceLayers(route.CharacterId),spirits.ContainsKey(route.CharacterId));
+            var bonus=CalculateResourceBonus(stats,gear,effects,ResourceLayers(route.CharacterId),spirits.ContainsKey(route.CharacterId),learnedSkills.GetValueOrDefault(route.CharacterId));
             loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, checked(stats.MaxHp+effects.Hp+gear.GradeHp+bonus.Hp));
             PublishResourceBonus(route.CharacterId,bonus);
             if (spirits.TryGetValue(route.CharacterId, out var spirit))
@@ -1134,7 +1139,7 @@ public sealed partial class CatalogCombatWorld
         // On restore remove that contribution, then apply only the states
         // actually retained by the native Logoff/Death policies.
         var restoredBonus=CalculateResourceBonus(snapshot.CharacterId,snapshot.Level??1,
-            snapshot.Inventory,snapshot.FreeStats,restoredStates?.ParameterLayersAt(NowTenths)??default,snapshot.Spirit.HasValue);
+            snapshot.Inventory,snapshot.FreeStats,restoredStates?.ParameterLayersAt(NowTenths)??default,snapshot.Spirit.HasValue,snapshot.LearnedSkills);
         if(snapshot.ResourceBonus!=restoredBonus)
         {
             int maximum=Math.Max(1,checked(snapshot.MaxHp-snapshot.ResourceBonus.Hp+restoredBonus.Hp));
@@ -1632,6 +1637,17 @@ public sealed partial class CatalogCombatWorld
             PlayerHitResult ApplySupport(CombatRoute recipient)
             {
                 SkillStatusOutcome status=SkillStatusOutcome.None;
+                if(cast.Skill.StateRemoval is {} removal)
+                {
+                    if(playerStates.TryGetValue(recipient.CharacterId,out var engine)&&
+                        engine.RemoveBySkill(removal,nowTenths)>0)
+                    {
+                        if(engine.At(nowTenths).Count==0)playerStates.Remove(recipient.CharacterId);
+                        RefreshResourceBonus(recipient);
+                    }
+                    // Native smo_Dispel marks enchant result even when no state matches.
+                    status|=SkillStatusOutcome.Applied;
+                }
                 var grade=resourceItems is not null&&inventories.TryGetValue(recipient.CharacterId,out var inv)
                     ?CharacterEquipmentParameters.FromInventory(inv,resourceItems).Grade:default;
                 foreach(var effect in cast.Skill.Effects)

@@ -63,7 +63,7 @@ public sealed class ServerRuntime
         var store = new JsonCombatCharacterStore(persistenceDirectory);
         var roster = new AccountCharacterRoster(persistenceDirectory, world,
             store, data.Experience, classStats: data.ClassStats, combatSkills: data.CombatSkills,
-            parameterItems: data.InventoryItems, freeStatCatalog: data.FreeStats);
+            parameterItems: data.InventoryItems, freeStatCatalog: data.FreeStats, passiveSkills: data.Skills);
         // Current serial host: one character write per advance, using the same store.
         var autosave = new CombatAutosave(world, store, autosaveIntervalTenths, maxCharactersPerAdvance: 1);
         var fieldNames = data.Fields.Ordinary.ToDictionary(f => f.RuntimeId, f => f.ClientMap);
@@ -80,10 +80,18 @@ public sealed class ServerRuntime
             if (appearance is null || kit is null || snapshot is null ||
                 snapshot.CharacterId != character.CharacterId ||
                 (data.Experience is null && snapshot.Experience != 0) ||
-                data.Characters.Defaults.Find(appearance.Class) is not { Level: 1 } start ||
                 MapName(snapshot.MapId) is not string map)
                 return null;
             var band = roster.ResolveExperience(snapshot.Experience, snapshot.Level);
+            // Existing owned characters can have a promoted class that is not
+            // offered by the creation table. Require its real saved level and
+            // native class row; the creation policy is unchanged.
+            var start = data.Characters.Defaults.Find(appearance.Class);
+            ushort level;
+            if(start is {Level:1})level=band?.Level??start.Level;
+            else if(band is {} promoted&&snapshot.Level==promoted.Level&&
+                data.ClassStats?.Find(appearance.Class,promoted.Level) is not null)level=promoted.Level;
+            else return null;
             var inventory = snapshot.Inventory ?? CharacterInventory.FromStarter(kit);
             var worn = inventory.Cells.Where(c => c.Box == 8).ToArray();
             if (worn.Count(c=>PlainEquipmentLayout.IsWeapon(c,data.InventoryItems))>1 ||
@@ -93,7 +101,7 @@ public sealed class ServerRuntime
                 equipment[PlainEquipmentLayout.AvatarIndex(cell.Slot)]=cell.ItemId;
             return new AvatarPresentation
             {
-                Level = band is CharacterExperienceBand b ? b.Level : start.Level, LoginMap = map, Gender = appearance.Gender,
+                Level = level, LoginMap = map, Gender = appearance.Gender,
                 Class = appearance.Class, Race = appearance.Race, Hair = appearance.Hair,
                 HairColor = appearance.HairColor, Face = appearance.Face,
                 Equipment = Array.AsReadOnly(equipment), LeftUpgrade = 0, RightUpgrade = 0,

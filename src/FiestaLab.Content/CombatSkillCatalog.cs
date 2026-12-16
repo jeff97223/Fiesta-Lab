@@ -28,6 +28,7 @@ public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLe
         AreaRadius>0&&TargetNumber>1;
     public bool IsFieldArea=>FirstTarget==SkillTargetKind.Spot&&LastTarget==SkillTargetKind.Enemy&&AreaRadius>0&&TargetNumber>1;
     public int HealAmount {get;init;}
+    public SkillStateRemoval? StateRemoval {get;init;}
     public bool IsSupport=>FirstTarget is SkillTargetKind.Me or SkillTargetKind.Party or SkillTargetKind.Friend;
     // Without a party registry the native ungrouped Party scanner selects only self.
     public bool AllowsSupportTarget(bool self)=>IsSupport&&(self||FirstTarget==SkillTargetKind.Friend&&LastTarget==SkillTargetKind.Friend);
@@ -42,6 +43,22 @@ public readonly record struct MagicWeaponPower(int Minimum, int Maximum);
 
 // Native scrolls use the shared UseSkill row, not the skill being learned.
 public sealed record SkillScrollUseTiming(ushort Id,int CastTimeMs,int CooldownMs,bool IsMovingSkill);
+
+public enum SkillAdmissionRejection
+{
+    DuplicateSourceId,
+    InvalidId,
+    MissingOrAmbiguousServerRow,
+    MissingOrAmbiguousViewRow,
+    InconsistentIndexName,
+    UnsupportedTargetOrEffectType,
+    AmbiguousEffectType,
+    UnsupportedSpecialAction,
+    UnsupportedAbnormalState,
+    NoImplementedSupportEffect,
+    UnsupportedCombatRequirements,
+    InvalidLevelOrPower
+}
 
 public sealed class CombatSkillCatalog
 {
@@ -73,6 +90,9 @@ public sealed class CombatSkillCatalog
     }
     public int SourceCount {get;private init;}
     public int Count=>skills.Count;
+    // Partition of the source rows by the first admission check that rejects each row.
+    public IReadOnlyDictionary<SkillAdmissionRejection,int> Rejections {get;private init;} =
+        new System.Collections.ObjectModel.ReadOnlyDictionary<SkillAdmissionRejection,int>(new Dictionary<SkillAdmissionRejection,int>());
     public IReadOnlyList<InstantMagicSkill> Definitions=>skills.Values.OrderBy(x=>x.Id).ToArray();
 
     // WeaponDemandType from Zone.h and native csl_Toggle_CanUseSkill_WeaponType.
@@ -177,13 +197,18 @@ public sealed class CombatSkillCatalog
             roots[id]=root;
         }
         var definitions = new Dictionary<ushort, InstantMagicSkill>();
-        foreach(int id in activeRows.Keys.Order())
+        var rejected = new Dictionary<SkillAdmissionRejection,int>();
+        void Reject(SkillAdmissionRejection reason,int count=1) =>
+            rejected[reason]=rejected.GetValueOrDefault(reason)+count;
+        if(active.Rows.Count>activeRows.Count)
+            Reject(SkillAdmissionRejection.DuplicateSourceId,active.Rows.Count-activeRows.Count);
+        foreach(var (id,a) in activeRows.OrderBy(pair=>pair.Key))
         {
-            if (!activeRows.TryGetValue(id, out var a) || !serverRows.TryGetValue(id, out var s) ||
-                !viewRows.TryGetValue(id, out var v)) continue;
-            if(id<0 || id>=ushort.MaxValue) continue;
+            if(id<0 || id>=ushort.MaxValue){Reject(SkillAdmissionRejection.InvalidId);continue;}
+            if(!serverRows.TryGetValue(id,out var s)){Reject(SkillAdmissionRejection.MissingOrAmbiguousServerRow);continue;}
+            if(!viewRows.TryGetValue(id,out var v)){Reject(SkillAdmissionRejection.MissingOrAmbiguousViewRow);continue;}
             string name = S(a, "InxName");
-            if (name != S(s, "InxName") || name != S(v, "InxName")) continue;
+            if (name != S(s, "InxName") || name != S(v, "InxName")){Reject(SkillAdmissionRejection.InconsistentIndexName);continue;}
             bool physical=N(s,"SkillHitType")==0 && N(a,"EffectType")==0;
             bool magical=N(s,"SkillHitType")==1 && N(a,"EffectType")==1;
             int first=N(a,"First"),last=N(a,"Last"),effectType=N(a,"EffectType");
@@ -196,20 +221,28 @@ public sealed class CombatSkillCatalog
             // A friendly area may carry the magic or physical effect type.
             // Require strictly beneficial states and no offensive power below.
             if(friendlyArea)physical=magical=false;
-            bool support=friendlyArea||first is >=1 and <=3&&last is >=1 and <=3&&effectType is 5 or 11;
-            if(!physical&&!magical&&!support)continue;
-            if(support&&(physical||magical))continue;
+            bool removal=effectType is 8 or 9&&first==3&&last==3&&area==0&&targets==1;
+            bool support=removal||friendlyArea||first is >=1 and <=3&&last is >=1 and <=3&&effectType is 5 or 11;
+            if(!physical&&!magical&&!support){Reject(SkillAdmissionRejection.UnsupportedTargetOrEffectType);continue;}
+            if(support&&(physical||magical)){Reject(SkillAdmissionRejection.AmbiguousEffectType);continue;}
             int heal=0;
+            SkillStateRemoval? stateRemoval=null;
+            if(removal)
+            {
+                stateRemoval=SkillStateRemoval.FromNative(effectType,new[]{"A","B","C","D","E"}.Select(k=>
+                    (N(a,"SpecialIndex"+k),N(a,"SpecialValue"+k))));
+                if(stateRemoval is null){Reject(SkillAdmissionRejection.UnsupportedSpecialAction);continue;}
+            }
             foreach(string k in new[]{"A","B","C","D","E"})
             {
                 int special=N(a,"SpecialIndex"+k);
-                if(special==0)continue;
+                if(special==0||removal)continue;
                 if(!support||effectType!=5||special!=1||heal!=0||
                     !a.ContainsKey("SpecialValue"+k)){heal=-1;break;}
                 heal=N(a,"SpecialValue"+k);
                 if(heal<=0){heal=-1;break;}
             }
-            if(heal<0||support&&effectType==5&&heal<=0)continue;
+            if(heal<0||support&&effectType==5&&heal<=0){Reject(SkillAdmissionRejection.UnsupportedSpecialAction);continue;}
             var effects=new List<AbnormalEffectProfile>();
             bool unsupported=false;
             foreach(string slot in new[]{"A","B","C","D"})
@@ -223,9 +256,9 @@ public sealed class CombatSkillCatalog
                     effect.ForcedAction is {Index:109}&&!fieldArea){unsupported=true;break;}
                 effects.Add(effect);
             }
-            if(unsupported)continue;
+            if(unsupported||removal&&effects.Count!=0){Reject(SkillAdmissionRejection.UnsupportedAbnormalState);continue;}
             // A supported heal or buff is not a zero-damage offensive strike.
-            if (support&&heal==0&&effects.Count==0)continue;
+            if (support&&heal==0&&effects.Count==0&&stateRemoval is null){Reject(SkillAdmissionRejection.NoImplementedSupportEffect);continue;}
             // Zone.c 310760–310876 selects by Last. The ungrouped Party scanner
             // (303798–303842) accepts only the caster, even with other players nearby.
             bool partyArea=circle&&support&&first is 1 or 2&&last==2;
@@ -238,18 +271,18 @@ public sealed class CombatSkillCatalog
                 N(a,"DemandSoul") != 0 || N(a,"HitID") != 0 ||
                 (magical && (N(a,"MinWC") != 0 || N(a,"MaxWC") != 0 || N(a,"MinWCRate") != 0 || N(a,"MaxWCRate") != 0)) ||
                 (physical && (N(a,"MinMA") != 0 || N(a,"MaxMA") != 0 || N(a,"MinMARate") != 0 || N(a,"MaxMARate") != 0)) ||
-                (support&&new[]{"MinWC","MaxWC","MinWCRate","MaxWCRate","MinMA","MaxMA","MinMARate","MaxMARate"}.Any(k=>N(a,k)!=0))) continue;
+                (support&&new[]{"MinWC","MaxWC","MinWCRate","MaxWCRate","MinMA","MaxMA","MinMARate","MaxMARate"}.Any(k=>N(a,k)!=0))){Reject(SkillAdmissionRejection.UnsupportedCombatRequirements);continue;}
             string power=physical?"WC":"MA";
             int demand = N(v,"uiDemandLv"), min = N(a,"Min"+power), max = N(a,"Max"+power);
             int minRate = N(a,"Min"+power+"Rate"), maxRate = N(a,"Max"+power+"Rate");
             if (demand <= 0 || min < 0 || max < min || minRate < 0 || maxRate < 0 ||
-                (!support&&max == 0 && maxRate == 0)) continue;
+                (!support&&max == 0 && maxRate == 0)){Reject(SkillAdmissionRejection.InvalidLevelOrPower);continue;}
             var skill = new InstantMagicSkill((ushort)id,name,demand,N(a,"UseClass"),N(a,"SP"),N(a,"Range"),
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 support?0:N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
                 { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
                     Area=area,TargetNumber=targets,FirstTarget=(SkillTargetKind)first,LastTarget=(SkillTargetKind)last,HealAmount=heal,
-                    PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),
+                    PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),StateRemoval=stateRemoval,
                     WeaponDemand=N(a,"DemandType"),Empowerment=Empower(a) };
             if (skill.CastTimeMs < 0 || skill.Sp < 0 || skill.Range > 1_000_000 || skill.CooldownMs < 0 ||
                 skill.CooldownGroup < 0 || skill.CooldownGroup > ushort.MaxValue || skill.GroupCooldownMs < 0 ||
@@ -284,6 +317,7 @@ public sealed class CombatSkillCatalog
         return new(definitions,allows,powers,physicalPowers)
         {
             WeaponTypes=weaponTypes,RankRoots=roots,SourceCount=active.Rows.Count,
+            Rejections=new System.Collections.ObjectModel.ReadOnlyDictionary<SkillAdmissionRejection,int>(rejected),
             SourceIds=activeRows.Keys.Where(id=>id is >=0 and <65535).Select(id=>(ushort)id).ToHashSet(),
             ScrollUseTiming=ReadUseTiming("UseSkill"),
             PotionUseTiming=ReadUseTiming("UsePotion"),

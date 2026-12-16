@@ -1166,11 +1166,42 @@ try
     var iceStates=await AbnormalStateCatalog.LoadAsync(fixtureDirectory);
     var combatSkillCatalog=await CombatSkillCatalog.LoadAsync(fixtureDirectory,defaults,iceStates);
     Console.WriteLine($"ActiveSkill coverage: {combatSkillCatalog.Count}/{combatSkillCatalog.SourceCount}");
+    foreach(var (reason,rejectedCount) in combatSkillCatalog.Rejections.OrderBy(pair=>pair.Key))
+        Console.WriteLine($"ActiveSkill rejected: {reason}={rejectedCount}");
+    Check(combatSkillCatalog.Rejections.All(pair=>pair.Value>0)&&
+        combatSkillCatalog.Count+combatSkillCatalog.Rejections.Values.Sum()==combatSkillCatalog.SourceCount,
+        "ActiveSkill original rows are fully accounted for by admission or a first rejection reason");
     Check(combatSkillCatalog.SourceCount==2791&&combatSkillCatalog.Count>0&&
         combatSkillCatalog.Find(20)?.Effects.Single().Argument(21)==300&&
         combatSkillCatalog.Find(21)?.Effects.Single().Argument(21)==350&&
         combatSkillCatalog.Find(6043) is not null,
         "data-driven catalogue opens SeverBone and advanced FireBolt from native rows");
+    if(combatSkillCatalog.Find(1660)?.StateRemoval is not {CategoryMask:0x18,MaximumGrade:1,All:false} cure||
+        combatSkillCatalog.Find(6420)?.StateRemoval is not {CategoryMask:0x24,All:true} dispel||
+        combatSkillCatalog.Find(6160)?.StateRemoval is not {CategoryMask:0x24,All:false}||
+        combatSkillCatalog.FindByIndex("BombDispel01") is not null)
+        throw new InvalidDataException("Native Cure and Dispel catalogue profiles");
+    var removalProfile=combatSkillCatalog.Find(6020)!.Effects.Single();
+    var removalEngine=new AbnormalStateEngine();
+    AbnormalEffectProfile AsRemovalTarget(int index,int category,int grade)=>removalProfile with {
+        Definition=removalProfile.Definition with {StateIndex=index,DispelIndex=category,Grade=grade},
+        SubState=removalProfile.SubState with {Type=38}};
+    if(!removalEngine.TryApply(AsRemovalTarget(10,4,2),default,0)||
+        !removalEngine.TryApply(AsRemovalTarget(11,3,1),default,1)||
+        !removalEngine.TryApply(AsRemovalTarget(12,4,1),default,2)||
+        !removalEngine.TryApply(AsRemovalTarget(13,2,1),default,2)||
+        !removalEngine.TryApply(AsRemovalTarget(14,5,1),default,2)||
+        removalEngine.RemoveBySkill(cure,3)!=1||
+        !removalEngine.At(3).Select(e=>e.StateIndex).SequenceEqual(new[]{10,12,13,14})||
+        removalEngine.RemoveBySkill(dispel,3)!=2||
+        !removalEngine.At(3).Select(e=>e.StateIndex).SequenceEqual(new[]{10,12}))
+        throw new InvalidDataException("Cure grade/first match and Dispel categories/all");
+    Check(combatSkillCatalog.Definitions.Any(s=>s.StateRemoval is {MaximumGrade:not null})&&
+        combatSkillCatalog.Definitions.Any(s=>s.StateRemoval is {MaximumGrade:null,All:true})&&
+        combatSkillCatalog.Definitions.Any(s=>s.StateRemoval is {MaximumGrade:null,All:false}),
+        "original Cure grade cap and original Dispel categories support first/all removal");
+    Console.WriteLine("ActiveSkill eligible state removal profiles: "+
+        combatSkillCatalog.Definitions.Count(s=>s.StateRemoval is not null));
     var missile=combatSkillCatalog.Find(6000);
     Check(missile is {IndexName:"MagicMissile01",CastTimeMs:0,Sp:3,Range:400,CooldownMs:1800,GroupCooldownMs:1800,
           Minimum:5,Maximum:7,HitRate:1000,AggroRate:375,SwingTimeMs:833,HitTimeMs:333} &&
@@ -2414,6 +2445,67 @@ try
 
     var starterSkills=await StarterSkillCatalog.LoadAsync(Path.Combine(fixtureDirectory,"ActiveSkill.shn"),
         Path.Combine(fixtureDirectory,"PassiveSkill.shn"));
+    var passiveTable=await CastTable("PassiveSkill");
+    int PN(Dictionary<string,object?> row,string column)=>Convert.ToInt32(row[column],System.Globalization.CultureInfo.InvariantCulture);
+    var nativeSpRows=passiveTable.Rows.Where(r=>PN(r,"ID") is >=0 and <1000&&PN(r,"MaxSP")>0)
+        .Select(r=>(Id:(ushort)PN(r,"ID"),Sp:PN(r,"MaxSP"))).OrderBy(r=>r.Id).ToArray();
+    var passiveTriggers=await CastTable("PSkillSetAbstate");
+    var passiveByName=passiveTable.Rows.ToDictionary(r=>(string)r["InxName"]!,StringComparer.OrdinalIgnoreCase);
+    Check(passiveTable.Rows.Count==503 && nativeSpRows.Length==56 && passiveTriggers.Rows.Count==16 &&
+        passiveTriggers.Rows.All(r=>passiveByName.TryGetValue((string)r["PS_InxName"]!,out var linked) &&
+            PN(r,"PS_Condition") is >=1 and <=3 && PN(linked,"MaxSP")==0 &&
+            starterSkills.PassiveMaxSp(new[]{(ushort)PN(linked,"ID")})==0),
+        "original conditional passive rows are not converted to permanent MaxSP");
+    var activeIds=(await CastTable("ActiveSkill")).Rows.Select(r=>PN(r,"ID")).ToHashSet();
+    var passiveStates=await AbnormalStateCatalog.LoadAsync(fixtureDirectory);
+    Check(starterSkills.PassiveViews.Count==503 && starterSkills.PassiveStateLinks.Count==16 &&
+        starterSkills.PassiveViews.Values.Count(v=>activeIds.Contains(v.Id))>=21 &&
+        starterSkills.PassiveViews.Values.All(v=>starterSkills.IsUnambiguousPassive(v.Id)==!activeIds.Contains(v.Id)) &&
+        starterSkills.PassiveStateLinks.All(l=>starterSkills.IsUnambiguousPassive(l.PassiveId) &&
+            starterSkills.PassiveViews.ContainsKey(l.PassiveId) && l.ChancePermille==1000 &&
+            passiveStates.Resolve(l.StateName,l.Strength) is {} profile &&
+            profile.SubState.Type==(l.Condition switch { 1=>100, 2=>101, 3=>103, _=>-1 })),
+        "native passive view and all sixteen conditional links resolve without treating active ID collisions as learned passives");
+    var identifiableSpRows=nativeSpRows.Where(r=>!activeIds.Contains(r.Id)).ToArray();
+    Console.WriteLine($"PassiveSkill: {passiveTable.Rows.Count} rows, {nativeSpRows.Length} positive MaxSP, {identifiableSpRows.Length} unambiguous in the current save format.");
+    Check(identifiableSpRows.Length==35 &&
+        nativeSpRows.All(r=>starterSkills.PassiveMaxSp(new[]{r.Id})==(activeIds.Contains(r.Id)?0:r.Sp)) &&
+        starterSkills.PassiveMaxSp(identifiableSpRows.Select(r=>r.Id).Reverse().ToArray())==identifiableSpRows[^1].Sp &&
+        starterSkills.PassiveMaxSp(Array.Empty<ushort>())==0,
+        "native learned passive MaxSP rows use the last nonzero assignment in bitset order");
+    var passiveWorld=World();
+    var passiveRoot=Path.Combine(root,"native-passive-reconnect");
+    var passiveStore=new JsonCombatCharacterStore(passiveRoot);
+    var passiveRoster=new AccountCharacterRoster(passiveRoot,passiveWorld,passiveStore,
+        xpBands,classStats:classCatalog,passiveSkills:starterSkills);
+    if(passiveRoster.Create(9777,1,0,9777,"PassiveProof",1,new(10,0),100,basicAppearance,fighterKit)!=Outcome.Ok)
+        throw new InvalidDataException("Missing passive fixture");
+    var passiveSave=passiveStore.Load(9777) ?? throw new InvalidDataException("Missing passive fixture save");
+    var nativePassiveIds=identifiableSpRows.Take(2).Select(v=>v.Id).Reverse().ToArray();
+    passiveStore.Save(passiveSave with {LearnedSkills=nativePassiveIds,Spirit=new CharacterSpirit(2,30)});
+    if(passiveRoster.Connect(9777,1,0,9777,out var passiveRoute)!=Outcome.Ok||passiveRoute is null)
+        throw new InvalidDataException("Missing native passive fixture route");
+    var passiveState=passiveWorld.Capture(passiveRoute.Value);
+    var passivePacket=ZoneStarterSkillsCodec.Encode(passiveRoster.List(9777,1).Single(),passiveState,starterSkills)[1];
+    var expectedPassive=new byte[6];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(expectedPassive,2);
+    for(int i=0;i<2;++i)System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(expectedPassive.AsSpan(2+i*2),nativePassiveIds[i]);
+    Check(passivePacket.Opcode==0x103E && passivePacket.Payload.Span.SequenceEqual(expectedPassive),
+        "native nonempty 103E has a WORD count and ordered WORD identifiers only");
+    int passiveMaximum=30+identifiableSpRows[1].Sp;
+    Check(passiveState.Spirit==new CharacterSpirit(2,passiveMaximum)&&
+          passiveRoster.Disconnect(9777,1,passiveRoute.Value)==Outcome.Ok&&
+          passiveRoster.Connect(9777,1,0,9778,out var passiveRejoin)==Outcome.Ok&&passiveRejoin is {} connected&&
+          passiveWorld.Capture(connected).Spirit==new CharacterSpirit(2,passiveMaximum),
+        "learned MaxSP affects the runtime maximum, persists and does not refill or double-apply");
+    var stablePassiveRoute=passiveWorld.RouteOf(9777)??throw new InvalidDataException("Missing restored passive route");
+    var beforeIdle=passiveWorld.Capture(stablePassiveRoute);
+    int idlePulses=0;
+    for(int tick=1;tick<=300;tick++)
+        idlePulses+=passiveWorld.Tick(tick).Sum(frame=>frame.PeriodicHits.Count);
+    var afterIdle=passiveWorld.Capture(stablePassiveRoute);
+    Check(idlePulses==0&&beforeIdle.Spirit==afterIdle.Spirit&&beforeIdle.State.Hp==afterIdle.State.Hp,
+        "ordinary map clock does not synthesize passive resource regeneration");
     Check(starterSkills.AmbiguousIds.SequenceEqual(new ushort[]{9034}),
           "original duplicate active skill identified without discarding unrelated definitions");
     bool ambiguousSkill=false;
@@ -2438,7 +2530,7 @@ try
           "active starter skills decoded by FiestaLib");
     Check(skillPackets[1].Opcode==0x103E && skillPackets[1].Payload.Length==2+2*classified.Passive.Count &&
           System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(skillPackets[1].Payload.Span)==classified.Passive.Count,
-          "candidate passive packet has matching list count");
+          "native passive packet has matching list count");
     bool unknownSkill=false;
     try { starterSkills.Classify(fighterKit! with { SkillIds=new ushort[]{ushort.MaxValue} }); }
     catch(InvalidDataException) { unknownSkill=true; }
@@ -4531,7 +4623,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 589) throw new Exception("Unexpected check count");
+if (count != 597) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

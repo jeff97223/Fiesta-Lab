@@ -4,6 +4,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FiestaLab.Content;
 
+public sealed record PassiveSkillViewRow(ushort Id,string IndexName,int DemandLevel,int UseClass);
+public sealed record PassiveStateLink(ushort PassiveId,int Condition,int ChancePermille,string StateName,uint Strength);
+
 public sealed record StarterSkillSet(IReadOnlyList<ushort> Active, IReadOnlyList<ushort> Passive);
 
 // Classify known starter IDs using the reviewed reference tables, not guessed ID ranges.
@@ -12,19 +15,41 @@ public sealed class StarterSkillCatalog
     private readonly HashSet<ushort> active;
     private readonly HashSet<ushort> passive;
     private readonly HashSet<ushort> ambiguous;
+    private readonly IReadOnlyDictionary<ushort,int> passiveMaxSp;
+    // Zone.c 55053–55125: walk learned bitset indices 0..999 in ascending
+    // order, assigning (not summing) each nonzero passive Plus.MaxSP.
+    public int PassiveMaxSp(IReadOnlyList<ushort>? learned)
+    {
+        if(learned is null)return 0;
+        int result=0;
+        foreach(ushort id in learned.Order())
+            if(!ambiguous.Contains(id)&&!active.Contains(id)&&passiveMaxSp.TryGetValue(id,out int value))result=value;
+        return result;
+    }
+    public IReadOnlyDictionary<ushort,PassiveSkillViewRow> PassiveViews {get;private init;} =
+        new Dictionary<ushort,PassiveSkillViewRow>();
+    public IReadOnlyList<PassiveStateLink> PassiveStateLinks {get;private init;} = Array.Empty<PassiveStateLink>();
+    public bool IsUnambiguousPassive(ushort id)=>passive.Contains(id)&&!active.Contains(id)&&!ambiguous.Contains(id);
     public IReadOnlyList<ushort> AmbiguousIds => ambiguous.Order().ToArray();
-    private StarterSkillCatalog(HashSet<ushort> active, HashSet<ushort> passive, HashSet<ushort> ambiguous)
+    private StarterSkillCatalog(HashSet<ushort> active, HashSet<ushort> passive, HashSet<ushort> ambiguous, IReadOnlyDictionary<ushort,int> passiveMaxSp)
     {
         this.active = active;
         this.passive = passive;
         this.ambiguous = ambiguous;
+        this.passiveMaxSp = passiveMaxSp;
     }
 
     public static async Task<StarterSkillCatalog> LoadAsync(string activePath, string passivePath)
     {
         var parser = new ShnDataProvider(new ShnCrypto(), NullLogger<ShnDataProvider>.Instance);
         var ambiguous = new HashSet<ushort>();
-        async Task<HashSet<ushort>> Read(string path, string name)
+        var passiveMaxSp = new Dictionary<ushort,int>();
+        var passiveNames=new Dictionary<string,ushort>(StringComparer.OrdinalIgnoreCase);
+        var passiveNamesById=new Dictionary<ushort,string>();
+        static string ReadName(Dictionary<string,object?> row,string column)
+            => row.TryGetValue(column,out var value)&&value is string text&&!string.IsNullOrWhiteSpace(text)
+                ?text:throw new InvalidDataException("Missing passive name: "+column);
+        async Task<Fiesta.Collab.Core.Models.TableEntry> ReadTable(string path,string name)
         {
             if (new FileInfo(path).Length > 16 * 1024 * 1024 || !parser.CanHandle(path))
                 throw new InvalidDataException("Unexpected skill table");
@@ -32,18 +57,72 @@ public sealed class StarterSkillCatalog
             if (tables.Count != 1 || tables[0].Schema.TableName != name ||
                 tables[0].Schema.SourceFormat != "shn")
                 throw new InvalidDataException("Wrong skill table");
+            return tables[0];
+        }
+        async Task<HashSet<ushort>> Read(string path,string name)
+        {
+            var table=await ReadTable(path,name);
             var ids = new HashSet<ushort>();
-            foreach (var row in tables[0].Rows)
+            foreach (var row in table.Rows)
             {
                 int id = MobCatalog.Number(row, "ID");
                 if (id < 0 || id >= ushort.MaxValue)
                     throw new InvalidDataException("Invalid skill definition");
                 if (!ids.Add((ushort)id)) ambiguous.Add((ushort)id);
+                if(name=="PassiveSkill")
+                {
+                    string index=ReadName(row,"InxName");
+                    if(!passiveNames.TryAdd(index,(ushort)id)||!passiveNamesById.TryAdd((ushort)id,index))
+                        throw new InvalidDataException("Duplicate passive definition");
+                }
+                if(name=="PassiveSkill"&&id<1000&&row.ContainsKey("MaxSP"))
+                {
+                    int amount=MobCatalog.Number(row,"MaxSP");
+                    if(amount<0)throw new InvalidDataException("Invalid passive MaxSP");
+                    if(amount!=0)passiveMaxSp.TryAdd((ushort)id,amount);
+                }
             }
             return ids;
         }
-        return new StarterSkillCatalog(await Read(activePath, "ActiveSkill"),
-            await Read(passivePath, "PassiveSkill"), ambiguous);
+        var active=await Read(activePath,"ActiveSkill");
+        var passive=await Read(passivePath,"PassiveSkill");
+        string directory=Path.GetDirectoryName(Path.GetFullPath(passivePath))!;
+        string viewPath=Path.Combine(directory,"View","PassiveSkillView.shn");
+        string linksPath=Path.Combine(directory,"PSkillSetAbstate.shn");
+        var views=new Dictionary<ushort,PassiveSkillViewRow>();
+        var links=new List<PassiveStateLink>();
+        if(File.Exists(viewPath))
+        {
+            foreach(var row in (await ReadTable(viewPath,"PassiveSkillView")).Rows)
+            {
+                int id=MobCatalog.Number(row,"ID"),level=MobCatalog.Number(row,"DemandLv"),useClass=MobCatalog.Number(row,"UseClass");
+                string name=ReadName(row,"InxName");
+                if(id is <0 or >=ushort.MaxValue||level<0||useClass<0||
+                    !passiveNamesById.TryGetValue((ushort)id,out string? nativeName)||
+                    !string.Equals(name,nativeName,StringComparison.OrdinalIgnoreCase)||
+                    !views.TryAdd((ushort)id,new((ushort)id,name,level,useClass)))
+                    throw new InvalidDataException("Invalid passive view relation");
+            }
+        }
+        if(File.Exists(linksPath))
+        {
+            foreach(var row in (await ReadTable(linksPath,"PSkillSetAbstate")).Rows)
+            {
+                string passiveName=ReadName(row,"PS_InxName"),state=ReadName(row,"PS_AbStateInx");
+                int condition=MobCatalog.Number(row,"PS_Condition"),
+                    chance=MobCatalog.Number(row,"PS_ConditioRate"),
+                    strength=MobCatalog.Number(row,"Strength");
+                if(!passiveNames.TryGetValue(passiveName,out ushort id)||id>=1000||
+                    condition is <0 or >3||chance is <0 or >1000||strength is <1 or >39)
+                    throw new InvalidDataException("Invalid native passive state relation");
+                links.Add(new(id,condition,chance,state,(uint)strength));
+            }
+        }
+        return new StarterSkillCatalog(active,passive,ambiguous,passiveMaxSp)
+        {
+            PassiveViews=new System.Collections.ObjectModel.ReadOnlyDictionary<ushort,PassiveSkillViewRow>(views),
+            PassiveStateLinks=links.AsReadOnly()
+        };
     }
 
     public StarterSkillSet Classify(CharacterStarterKit kit)

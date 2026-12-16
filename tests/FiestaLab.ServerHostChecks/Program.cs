@@ -232,6 +232,11 @@ try
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
     Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    foreach(var (reason,rejectedCount) in genericSkills.Rejections.OrderBy(pair=>pair.Key))
+        Console.WriteLine($"ActiveSkill rejected: {reason}={rejectedCount}");
+    Check(genericSkills.Rejections.All(pair=>pair.Value>0)&&
+        genericSkills.Count+genericSkills.Rejections.Values.Sum()==genericSkills.SourceCount,
+        "ActiveSkill original rows are fully accounted for by admission or a first rejection reason");
     var forcedCatalog=rt.Data.AbnormalStates!;
     var nativePush=AbnormalEffectProfile.Resolve(forcedCatalog,"StaKnockBack",1,1000)!;
     var nativePull=AbnormalEffectProfile.Resolve(forcedCatalog,"StaFatalKnockBack",1,1000)!;
@@ -256,7 +261,7 @@ try
         ZoneMobMotionCodec.CancelSkill(77).Opcode==0x2456,
         "reinforced native wire layout carries speed and backward attribute, not duration");
     Check(genericSkills.Definitions.Any(s=>s.IsSupport&&s.HealAmount>0)&&
-        genericSkills.Definitions.Where(s=>s.IsSupport).All(s=>s.HealAmount>0||s.Effects.Count>0)&&
+        genericSkills.Definitions.Where(s=>s.IsSupport).All(s=>s.HealAmount>0||s.Effects.Count>0||s.StateRemoval is not null)&&
         genericSkills.Definitions.Where(s=>s.IsSupport).SelectMany(s=>s.Effects).All(e=>e.IsBeneficial),
         "native support catalogue opens only executable positive healing and state capabilities");
     // Native SHN array positions (including unnamed continuation columns).
@@ -1837,6 +1842,8 @@ try
         "legacy options validate exact body lengths and do not accept DB or improved requests as legacy writes");
     await MultiPlayerScenario(candidate,startPoint);
     await MultiPlayerScenario(candidate,startPoint,healing:true);
+    await MultiPlayerScenario(candidate,startPoint,curing:true);
+    await MultiPlayerScenario(candidate,startPoint,dispelling:true);
     await MultiPlayerScenario(candidate,startPoint,fieldFixture:(definitions[candidate.DefinitionId].Name,rewardCandidates[candidate.DefinitionId][0]));
     await MultiPlayerScenario(candidate,startPoint,(definitions[candidate.DefinitionId].Name,
         rewardCandidates[candidate.DefinitionId][0],genericSkills.Find(4120)!.Effects.Single()));
@@ -2362,12 +2369,12 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 444) throw new InvalidOperationException("Unexpected check count");
+    if (count != 453) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
 async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint,
-    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null,bool healing=false,
+    (string MobName,MapItemReward Reward,AbnormalEffectProfile State)? lethalFixture=null,bool healing=false,bool curing=false,bool dispelling=false,
     (string MobName,MapItemReward Reward)? fieldFixture=null)
 {
     using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -2377,7 +2384,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     using var worldA=BoundPeer();using var worldB=BoundPeer();
     using var zoneA=BoundPeer();using var zoneB=BoundPeer();
     using var loginC=BoundPeer();using var worldC=BoundPeer();using var zoneC=BoundPeer();
-    string persistence=Path.Combine(temporary.FullName,fieldFixture.HasValue?"multi-field":healing?"multi-heal":lethalFixture.HasValue?"multi-dot":"multi-map");
+    string persistence=Path.Combine(temporary.FullName,fieldFixture.HasValue?"multi-field":healing?"multi-heal":curing?"multi-cure":dispelling?"multi-dispel":lethalFixture.HasValue?"multi-dot":"multi-map");
     var preparation=await RouNPreparation.LoadAsync(dataDirectory,persistence,
         listeners.WorldPort,listeners.ZonePort,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var runtime=preparation.Runtime;
@@ -2495,9 +2502,13 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     const string passwordA="fixture-one",passwordB="fixture-two",version="fixture-version";
     const string accountC="peerthree",nameC="MultiGamma",passwordC="fixture-three";
     int idA=runtime.Roster.AllocateCharacterId(),idB=runtime.Roster.AllocateCharacterId(),idC=runtime.Roster.AllocateCharacterId();
-    byte classB=healing?(byte)6:(byte)16;
-    var kitB=runtime.Data.Characters.Find(classB)??throw new InvalidDataException("Missing peer kit");
-    var startB=runtime.Data.Characters.Defaults.Find(classB)??throw new InvalidDataException("Missing peer defaults");
+    byte basicClassB=healing||curing?(byte)6:(byte)16;
+    byte classB=curing?(byte)7:dispelling?(byte)17:basicClassB;
+    var ordinaryKitB=runtime.Data.Characters.Find(basicClassB)??throw new InvalidDataException("Missing peer kit");
+    // Pure test provisioning of the native advanced class using its inherited
+    // basic inventory. This does not expose a production class-change request.
+    var kitB=ordinaryKitB with {Class=classB,Items=ordinaryKitB.Items.Select(i=>i with {Class=classB}).ToArray()};
+    var startB=runtime.Data.Characters.Defaults.Find(basicClassB)??throw new InvalidDataException("Missing peer defaults");
     if(runtime.Roster.Create(ownerA,1,0,idA,nameA,map,startPoint,start.Hp,appearance,kit,2)!=Outcome.Ok||
         runtime.Roster.Create(ownerB,1,0,idB,nameB,map,startPoint,startB.Hp,appearance with {Class=classB},kitB,2)!=Outcome.Ok)
         throw new InvalidDataException("Could not provision two legitimate fixture accounts");
@@ -2524,13 +2535,16 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     var heal=healing?skillsB.Definitions.First(s=>s.IsSupport&&s.HealAmount>0&&s.Effects.Count==0&&
         s.AllowsSupportTarget(false)&&s.DemandLevel<=125&&skillsB.CanUse(s,6,s.DemandLevel)&&
         skillsB.CanUseWeapon(s,kitB.WeaponId)):null;
-    if(heal is not null)
+    var cure=curing||dispelling?skillsB.Find(curing?(ushort)1660:(ushort)6160)??throw new InvalidDataException("Missing native removal profile"):null;
+    if((heal??cure) is {} support)
     {
         // Test-only acquisition. Use the actual rank, cost, class and equipment.
-        byte levelB=checked((byte)heal.DemandLevel);
-        var statsB=runtime.Data.ClassStats!.Find(6,levelB)!;
+        byte levelB=checked((byte)support.DemandLevel);
+        var statsB=runtime.Data.ClassStats!.Find(classB,levelB)??throw new InvalidDataException("Missing original class stats for support fixture");
+        if(!skillsB.CanUse(support,classB,levelB)||!skillsB.CanUseWeapon(support,kitB.WeaponId))
+            throw new InvalidDataException("Native class/weapon requirements absent from support fixture");
         gearStore.Save(gearStore.Load(idB)! with {Level=levelB,Experience=runtime.Data.Experience!.At(levelB).PreviousExperience,
-            LearnedSkills=new[]{heal.Id},Hp=statsB.MaxHp,MaxHp=statsB.MaxHp,Spirit=new CharacterSpirit(statsB.MaxSp,statsB.MaxSp)});
+            LearnedSkills=new[]{support.Id},Hp=statsB.MaxHp,MaxHp=statsB.MaxHp,Spirit=new CharacterSpirit(statsB.MaxSp,statsB.MaxSp)});
     }
     var accounts=new LoginAccountGate(new[]{
         new RegisteredTestAccount(ownerA,new LocalTestAccount(accountA,Encoding.ASCII.GetBytes(passwordA))),
@@ -2797,6 +2811,43 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             try{while(true)_=await za.ReadPacketAsync(ct);}
             catch(IOException){}
             telemetryReady=true;
+            return;
+        }
+        if(cure?.StateRemoval is {} removal)
+        {
+            var poison=skillsB.Definitions.SelectMany(s=>s.Effects).First(e=>
+                e.Definition.DispelIndex is >=0 and <32&&
+                (removal.CategoryMask&(1<<e.Definition.DispelIndex))!=0&&
+                (removal.MaximumGrade is null||e.Definition.Grade<=removal.MaximumGrade)&&e.ForcedAction is null);
+            int cureCasterSp=await actors.InvokeAsync(map,()=>
+            {
+                var a=runtime.World.RouteOf(idA)!.Value;
+                var b=runtime.World.RouteOf(idB)!.Value;
+                if(!runtime.World.TryApplyPlayerState(a,poison,b.Identity,0,durationOverrideTenths:300))
+                    throw new InvalidDataException("Cure fixture could not apply the original abnormal state");
+                return runtime.World.Capture(b).Spirit!.Value.Current;
+            },ct);
+            bool ForState(FiestaPacket packet,ushort opcode)=>packet.Opcode==opcode&&packet.Payload.Length>=6&&
+                BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span)==handleA&&
+                BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.Span[2..])==poison.StateIndex;
+            Console.WriteLine($"Removal fixture: cast={cure.Id} state={poison.StateIndex} owner={handleA} abilityLevel={cure.DemandLevel}");
+            await Task.WhenAll(Until(za,p=>ForState(p,0x1C18)),Until(zb,p=>ForState(p,0x1C18)))
+                .WaitAsync(TimeSpan.FromSeconds(6),ct);
+            Console.WriteLine("Removal fixture: both peers observed the active state");
+            byte[] requestCure=new byte[4];
+            BinaryPrimitives.WriteUInt16LittleEndian(requestCure,cure.Id);
+            BinaryPrimitives.WriteUInt16LittleEndian(requestCure.AsSpan(2),handleA);
+            await Send(zb,0x2440,requestCure);
+            bool Reset(FiestaPacket packet)
+            {
+                if(packet.Opcode==0x2434)throw new InvalidDataException("Peer Cure refused "+Convert.ToHexString(packet.Payload.Span));
+                return ForState(packet,0x2428);
+            }
+            var frames=await Task.WhenAll(Until(za,Reset),Until(zb,Reset)).WaitAsync(TimeSpan.FromSeconds(8),ct);
+            Check(frames[0].Payload.Span.SequenceEqual(frames[1].Payload.Span)&&
+                await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idB)!.Value)
+                    .Spirit!.Value.Current==cureCasterSp-cure.Sp,ct)&&failures.IsEmpty,
+                $"TCP original {(curing?"Cure":"Dispel")} clears a native adverse state for owner and viewer and spends SP once");
             return;
         }
         if(heal is not null)
