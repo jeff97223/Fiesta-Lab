@@ -127,7 +127,7 @@ public sealed partial class CatalogCombatWorld
         inventories[route.CharacterId]=next;
         classicRides.Remove(route.CharacterId);
         return new(expired?ClassicRideChangeKind.Expired:ClassicRideChangeKind.Dismounted,
-            Handle:ride.Mounted?checked((ushort)ride.Definition.Handle):ushort.MaxValue,
+            Code:expired&&!ride.Mounted?(ushort)1:(ushort)0,Handle:ride.Mounted?checked((ushort)ride.Definition.Handle):ushort.MaxValue,
             Deltas:new[]{new ClassicRideCellDelta(ride.Cell.Slot,cell)});
     }
 

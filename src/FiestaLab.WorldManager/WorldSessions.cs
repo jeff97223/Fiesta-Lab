@@ -1847,6 +1847,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 reply=ProjectRideChange(change,settings);
                 if(change.Kind==ClassicRideChangeKind.Casting)
                     reply=new[]{ZoneSkillScrollCodec.Ack(0x700,item.Id,9)}.Concat(reply).ToArray();
+                else if(change.Kind==ClassicRideChangeKind.Dismounted)
+                    reply=reply.Concat(new[]{ZoneSkillScrollCodec.Ack(0x700,item.Id,9)}).ToArray();
                 return true;
             }
             if(owner.Roster.OwnedRideCasting(AccountId,WorldNumber,route))
@@ -1965,7 +1967,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     stance=1;result.Add(ZoneClassicRideCodec.On(change.Handle));result.Add(ZoneClassicRideCodec.Free());break;
                 case ClassicRideChangeKind.Dismounted:stance=1;result.Add(ZoneClassicRideCodec.Off());break;
                 case ClassicRideChangeKind.Expired:
-                    if(change.Handle!=ushort.MaxValue){stance=1;result.Add(ZoneClassicRideCodec.Off());}break;
+                    if(change.Handle!=ushort.MaxValue){stance=1;result.Add(ZoneClassicRideCodec.Off());}
+                    else if(change.Code==1)result.Add(ZoneClassicRideCodec.Free());break;
             }
             foreach(var delta in change.Deltas??Array.Empty<ClassicRideCellDelta>())
             {

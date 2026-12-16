@@ -510,3 +510,5 @@ CI-full fine reinforced movement and pulse workload benchmark
 CI-full classic riding persistent item and native lifecycle tables
 
 CI-full classic riding active lifecycle, persistence and peer projection
+
+CI-full classic riding native dismount acknowledgement and cast expiry cleanup
