@@ -8,6 +8,7 @@ public sealed class GameDataCatalog
     public CharacterCreationPolicy CreationPolicy { get; }
     public StarterSkillCatalog Skills { get; }
     public CharacterExperienceCatalog? Experience { get; }
+    public CharacterMovementSpeed? MovementSpeed { get; }
     public CharacterFreeStatCatalog? FreeStats { get; }
     public CharacterClassCatalog? ClassStats { get; }
     public CombatSkillCatalog? CombatSkills { get; }
@@ -24,7 +25,7 @@ public sealed class GameDataCatalog
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
         NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
         CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems, CharacterFreeStatCatalog? freeStats,
-        AbnormalStateCatalog? abnormalStates,AbnormalStateSavePolicies? abnormalStatePolicies)
+        AbnormalStateCatalog? abnormalStates,AbnormalStateSavePolicies? abnormalStatePolicies,CharacterMovementSpeed? movementSpeed)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -34,6 +35,7 @@ public sealed class GameDataCatalog
         Npcs = npcs;
         Fields = fields;
         Experience = experience;
+        MovementSpeed = movementSpeed;
         FreeStats = freeStats;
         ClassStats = classStats;
         CombatSkills = combatSkills;
@@ -97,7 +99,8 @@ public sealed class GameDataCatalog
         var abnormalStatePolicies=File.Exists(At("AbStateSaveTypeInfo.shn"))
             ? await AbnormalStateSavePolicies.LoadAsync(root) : null;
         return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,
-            File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates,abnormalStatePolicies);
+            File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates,abnormalStatePolicies,
+            File.Exists(xpPath)?CharacterMovementSpeed.Parse(await File.ReadAllTextAsync(xpPath)):null);
     }
 }
 

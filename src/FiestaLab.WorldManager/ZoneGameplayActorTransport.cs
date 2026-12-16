@@ -78,9 +78,23 @@ public static partial class ZoneGameplayTransport
                     packet.Opcode==0x2457?launch:impact,dataForPackets));
             pendingTrace=session.HasDiagnosticPendingSkill?launch:null;
         }
+        void ObserveMovementCorrection(IReadOnlyList<FiestaPacket> packets,DiagnosticContext context,int now)
+        {
+            if(collector is null||movement.LastCorrection is not {} correction)return;
+            var data=new Dictionary<string,object?>{{"map_tick",now},
+                {"movement_server_x",correction.Position.X},{"movement_server_y",correction.Position.Y}};
+            if(correction.ReportedStart is {} from){data["movement_from_x"]=from.X;data["movement_from_y"]=from.Y;}
+            if(correction.Destination is {} goal){data["movement_goal_x"]=goal.X;data["movement_goal_y"]=goal.Y;}
+            var id=collector.RecordDecision(DiagnosticDecision.MovementCorrection,DiagnosticComponent.Zone,context,
+                DiagnosticGap.RULE_REJECTED,correction.Reason,0x201B,data);
+            foreach(var packet in packets.Where(p=>p.Opcode==0x201B))
+                ConnectionDiagnostics.Tag(packet,new(context with {ParentEventId=id??context.ParentEventId},data));
+        }
         void ObserveRequest(FiestaPacket packet,ZoneStep step,DiagnosticContext context,int now)
         {
             if(collector is null)return;
+            if(packet.Opcode is 0x2003 or 0x2005 or 0x2012 or 0x2017 or 0x2019)
+                ObserveMovementCorrection(step.Replies,context,now);
             if(packet.Opcode is 0x2440 or 0x2441)
             {
                 ushort skillId=packet.Payload.Length>=2?BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span):(ushort)0;
@@ -169,7 +183,9 @@ public static partial class ZoneGameplayTransport
                 // Victim-owned mob strikes still require their peer broadcast.
                 Broadcast(incoming.Where(p=>p.Opcode!=0x244A).ToArray());
                 if(portalSettings?.RevivePoint is not null)replies.AddRange(session.SyncDeathMenu());
-                replies.AddRange(movement.Tick());
+                var moveReplies=movement.Tick();
+                if(collector is not null)ObserveMovementCorrection(moveReplies,At(null,now),now);
+                replies.AddRange(moveReplies);
                 if(inventorySettings is not null)replies.AddRange(session.TickSkillScroll(inventorySettings,now));
                 replies.AddRange(session.TickSoulStoneUse(portalSettings,now));
                 var skills=session.TickObjectSkill(now);

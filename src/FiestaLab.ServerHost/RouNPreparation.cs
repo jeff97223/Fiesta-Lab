@@ -25,6 +25,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             throw new ArgumentException("Distinct nonzero service ports required");
         string root = Path.GetFullPath(directory);
         var data = await GameDataCatalog.LoadAsync(root);
+        var movementSpeed=data.MovementSpeed??(includeForest?
+            throw new InvalidDataException("Missing original ChrCommon movement speeds"):CharacterMovementSpeed.Normal);
         var integrity = ZoneDataIntegrity.Load(root);
         int town = data.Fields.ResolveOrdinary("RouN") ??
             throw new InvalidDataException("No ordinary RouN field");
@@ -58,7 +60,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                     _ => throw new InvalidOperationException("No combat in empty-map diagnostic"),
                     _ => throw new InvalidOperationException("No combat in empty-map diagnostic"),
                     (_, _) => throw new InvalidOperationException("No combat in empty-map diagnostic"),
-                    500, playerStepBudget: _ => 12);
+                    500, playerMovementSpeed: movementSpeed);
                 instance.Populate(population);
                 return instance;
             });
@@ -183,7 +185,7 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,navigation,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
                     new(3,10,5),new(2,5),1),
-                500,playerStepBudget:id=>Math.Max(1,12*Math.Max(0,1000-(combatWorld?.PlayerStateArgument(id,88)??0))/1000),useDataAttackTiming:true,
+                500,playerMovementSpeed:movementSpeed,useDataAttackTiming:true,
                 magicRoll:()=>Draw(magicRandom,1000),physicalRoll:()=>Draw(magicRandom,1000),
                 rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??
                     throw new InvalidDataException("Missing ItemInfoServer ground item duration: " + id),

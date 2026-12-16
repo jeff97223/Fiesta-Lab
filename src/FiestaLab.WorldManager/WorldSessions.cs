@@ -451,6 +451,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             out IReadOnlyList<FiestaPacket> refresh)
             => CompleteZoneLoad(packet, out equipment, out _, out refresh);
 
+        private CharacterMovementSpeed? projectedMovementSpeed;
+
         // Movement speed follows sight exchange and precedes the final parameter refresh.
         public bool CompleteZoneLoad(FiestaPacket packet, out IReadOnlyList<FiestaPacket> equipment,
             out IReadOnlyList<FiestaPacket> movement, out IReadOnlyList<FiestaPacket> refresh)
@@ -471,7 +473,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     ?? throw new InvalidDataException("Missing authoritative equipment");
                 var initialEquipment = ZoneMapLoadCodec.EncodeInitialEquipment(character,state.Value,inventory,owner.Roster.EquipmentCatalog);
                 var initialRefresh = ZoneMapLoadCodec.EncodeInitialRefresh(character, state.Value);
-                var initialMovement = Array.AsReadOnly(new[] { ZoneMapLoadCodec.EncodeInitialMovementSpeed(character, state.Value) });
+                var speed=owner.Roster.OwnedMovementSpeed(AccountId,WorldNumber,route)
+                    ??throw new InvalidDataException("Missing authoritative movement speed");
+                var initialMovement = Array.AsReadOnly(new[] { ZoneMapLoadCodec.EncodeInitialMovementSpeed(character,state.Value,speed) });
+                projectedMovementSpeed=speed;
                 equipment = initialEquipment;
                 movement = initialMovement;
                 refresh = initialRefresh;
@@ -863,6 +868,17 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public PursuitPoint? ZonePosition() =>
             IsZoneLoaded && selected is CombatRoute route
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
+
+        public CharacterMovementSpeed? ZoneMovementSpeed()=>
+            IsZoneLoaded&&selected is CombatRoute route
+                ?owner.Roster.OwnedMovementSpeed(AccountId,WorldNumber,route):null;
+
+        internal FiestaPacket? ProjectMovementSpeed(CharacterMovementSpeed speed)
+        {
+            if(projectedMovementSpeed==speed)return null;
+            projectedMovementSpeed=speed;
+            return ZoneMapLoadCodec.EncodeMovementSpeed(speed);
+        }
 
         public Outcome MoveZoneStep(PursuitPoint target) =>
             IsZoneLoaded && selected is CombatRoute route

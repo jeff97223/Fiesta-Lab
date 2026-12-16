@@ -150,8 +150,9 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                 DiagnosticDecision.SkillAccepted=>"skill.accepted",DiagnosticDecision.SkillRejected=>"skill.rejected",
                 DiagnosticDecision.SkillImpact=>"skill.impact",DiagnosticDecision.SkillLaunched=>"skill.launched",
                 DiagnosticDecision.SkillCancelled=>"skill.cancelled",DiagnosticDecision.SkillProjection=>"skill.projection",
+                DiagnosticDecision.MovementCorrection=>"movement.correction",
                 _=>"protocol.gap"
-            },opcode:opcode,outcome:decision is DiagnosticDecision.SkillRejected?"Rejected":
+            },opcode:opcode,outcome:decision is DiagnosticDecision.SkillRejected or DiagnosticDecision.MovementCorrection?"Rejected":
                 decision is DiagnosticDecision.SkillAccepted or DiagnosticDecision.SkillImpact?"Accepted":null,
             reason:reason?.ToString(),mapId:context.MapId,data:DiagnosticPrivacy.Filter(data)) with
             {ConnectionId=context.ConnectionId,SessionId=context.SessionId,LocalPort=context.LocalPort,

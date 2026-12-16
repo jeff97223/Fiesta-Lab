@@ -122,8 +122,42 @@ combat.Attack(cr,1,0);combat.Tick(0);
 Check(combat.Move(cr,new(15,0))==Outcome.Ok, "move after monster windup");
 Check(combat.Tick(2).Single().Mobs.Single().Result.Event==MobStrikeEvent.Cancelled &&
     combat.Capture(cr).State.Hp==1000, "next combat tick sees moved position");
+// Original ChrCommon parsing and fractional projection, independent of packet count.
+var original=CharacterMovementSpeed.Parse("#table Common\n#record RunSpeed 127\n#record WalkSpeed 33\n");
+Check(original==CharacterMovementSpeed.Normal&&original.Value.QuantizedStepBound==15,
+    "native movement speeds and bounded integer projection envelope");
+Check(Reject<InvalidDataException>(()=>CharacterMovementSpeed.Parse("#table Common\n#record RunSpeed 127\n")),
+    "partial native movement speed table rejected");
+var speed=original!.Value;
+var straight=PlayerMovementTrajectory.At(new(10000,10000)).Begin(new(10000,10000),new(20000,10000),true);
+bool bounded=true;
+for(int i=0;i<300;i++)
+{
+    var next=straight.Advance(speed,100);
+    long dx=next.Position.X-straight.Position.X,dy=next.Position.Y-straight.Position.Y;
+    bounded&=dx*dx+dy*dy<=speed.QuantizedStepBound*speed.QuantizedStepBound;
+    straight=next;
+    // Simulate frequent client destination refreshes.
+    straight=straight.Begin(straight.Position,new(20000,10000),true);
+}
+Check(straight.Position==new PursuitPoint(13810,10000)&&bounded,"30 seconds of running has no cumulative truncation or packet-rate acceleration");
+var diagonal=PlayerMovementTrajectory.At(new(10000,10000)).Begin(new(10000,10000),new(20000,20000),true);
+for(int i=0;i<300;i++)diagonal=diagonal.Advance(speed,100);
+Check(diagonal.Position==new PursuitPoint(12694,12694),"diagonal trajectory preserves distance across 300 ticks");
+var walk=PlayerMovementTrajectory.At(new(10000,10000)).Begin(new(10000,10000),new(20000,10000),false);
+for(int i=0;i<300;i++)walk=walk.Advance(speed,100);
+Check(walk.Position==new PursuitPoint(10990,10000),"walking uses exact 33 units per second");
+var slowed=CharacterMovementSpeed.Normal.WithSlow(300);
+Check(slowed==new CharacterMovementSpeed(23,88)&&speed.WithSlow(1000)==new CharacterMovementSpeed(0,0),
+    "movement modifiers change the same walk and run profile");
+var turn=straight.Begin(straight.Position,new(13810,20000),true);
+for(int i=0;i<10;i++)turn=turn.Advance(speed,100);
+Check(turn.Position==new PursuitPoint(13810,10127)&&turn.Stop().Advance(speed,1000).Position==turn.Position,
+    "direction change and stop preserve authoritative position");
+Check(turn.Begin(new(500,500),new(500,510),true).Advance(speed,100).Position==new PursuitPoint(500,510),
+    "external position change resets old trajectory and clamps arrival");
 Console.WriteLine($"{count} player movement checks passed");
-if(count!=24)throw new Exception("Unexpected check count");
+if(count!=32)throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

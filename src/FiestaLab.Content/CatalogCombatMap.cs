@@ -33,6 +33,7 @@ public sealed class CatalogCombatMap
     private readonly IMobNavigation navigation;
     private readonly Func<int,PursuitPoint,PursuitPoint,bool> portalVisibility;
     private readonly Func<TargetIdentity, int?>? playerStepBudget;
+    internal CharacterMovementSpeed? BaseMovementSpeed { get; }
     private readonly int roll;
     private readonly Func<int>? magicRoll;
     private readonly Func<int>? physicalRoll;
@@ -105,7 +106,8 @@ public sealed class CatalogCombatMap
         Action<TargetIdentity,FlatTbCurseProfile,int,int>? curseImpact=null,Func<int>? curseRoll=null,
         Action<TargetIdentity,AbnormalEffectProfile,int,int>? playerStateImpact=null,
         Func<int>? mobSkillStatusRoll=null,bool allowSupportSkills=true,bool allowFriendlyPeers=false,bool allowFieldSkills=true,
-        Func<PursuitPoint,PursuitPoint,bool?>? fieldAttackLine=null)
+        Func<PursuitPoint,PursuitPoint,bool?>? fieldAttackLine=null,
+        CharacterMovementSpeed? playerMovementSpeed=null)
     {
         AllowSupportSkills=allowSupportSkills;AllowFriendlyPeers=allowFriendlyPeers;
         this.allowFieldSkills=allowFieldSkills;this.fieldAttackLine=fieldAttackLine;
@@ -114,6 +116,7 @@ public sealed class CatalogCombatMap
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
         portalVisibility = visible ?? throw new ArgumentNullException(nameof(visible));
         this.playerStepBudget = playerStepBudget;
+        BaseMovementSpeed=playerMovementSpeed;
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         this.playerDefense = playerDefense ?? throw new ArgumentNullException(nameof(playerDefense));
         this.playerMagicDefense=playerMagicDefense;
@@ -281,13 +284,14 @@ public sealed class CatalogCombatMap
         return Outcome.Ok;
     }
 
-    internal Outcome TryMove(TargetIdentity id, PursuitPoint target)
+    internal Outcome TryMove(TargetIdentity id, PursuitPoint target,CharacterMovementSpeed? speed=null)
     {
         if (Roster.Find(id) is not TargetCandidate p || !p.Alive || !p.Eligible)
             return Outcome.Missing;
         if (target.X is < -1_000_000 or > 1_000_000 || target.Y is < -1_000_000 or > 1_000_000)
             return Outcome.Blocked;
-        if (playerStepBudget?.Invoke(id) is not int budget) return Outcome.Invalid;
+        if ((speed?.QuantizedStepBound??playerStepBudget?.Invoke(id)) is not int budget) return Outcome.Invalid;
+        if(speed.HasValue&&budget==0)return Outcome.Blocked;
         if (budget is <= 0 or > 1_000_000) throw new InvalidOperationException("Invalid server movement budget");
         long dx = (long)target.X - p.X, dy = (long)target.Y - p.Y;
         if (dx == 0 && dy == 0) return Outcome.Invalid;

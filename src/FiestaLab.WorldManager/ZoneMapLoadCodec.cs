@@ -123,17 +123,19 @@ public static class ZoneMapLoadCodec
         return new FiestaPacket(weapon?(ushort)0x1C05:(ushort)0x1C03,body);
     }
 
-    // NA2016 ChrCommon.txt, Common table: WalkSpeed=33, RunSpeed=127.
-    // Initial, unmounted/unbuffed profile only. These are protocol units;
-    // the movement engine must separately validate displacement and timing.
     public static FiestaPacket EncodeInitialMovementSpeed(OwnedCharacter character,
-        CombatCharacterState state)
+        CombatCharacterState state,CharacterMovementSpeed? speed=null)
     {
         _ = EncodeAck(character, state);
+        return EncodeMovementSpeed(speed??CharacterMovementSpeed.Normal);
+    }
+
+    public static FiestaPacket EncodeMovementSpeed(CharacterMovementSpeed speed)
+    {
         var body = new byte[4];
-        BinaryPrimitives.WriteUInt16LittleEndian(body, 33);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2), 127);
-        return new FiestaPacket(0x203E, body);
+        BinaryPrimitives.WriteUInt16LittleEndian(body,speed.Walk);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),speed.Run);
+        return new FiestaPacket(0x203E,body);
     }
 
     // Native c_compare emits Total cluster values with wire stat IDs,

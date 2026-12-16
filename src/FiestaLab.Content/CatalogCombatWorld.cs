@@ -1023,6 +1023,13 @@ public sealed class CatalogCombatWorld
         prompts.Remove(route.CharacterId);
         return true;
     }
+    public CharacterMovementSpeed? MovementSpeed(CombatRoute route)
+    {
+        if(!Current(route))return null;
+        var speed=loaded[route.MapId].BaseMovementSpeed??CharacterMovementSpeed.Normal;
+        return speed.WithSlow(playerStates.TryGetValue(route.CharacterId,out var engine)?engine.Sum(88,NowTenths):0);
+    }
+
     // Host invokes on the current simulation cycle. No accumulation of unused steps.
     // One successful step per character per tick, including after a map transfer.
     public Outcome Move(CombatRoute route, PursuitPoint target)
@@ -1032,7 +1039,8 @@ public sealed class CatalogCombatWorld
         if (lastTick < 0 || lastEvent > lastTick) return Outcome.Invalid;
         if (lastMove.TryGetValue(route.CharacterId, out int previous) && previous == lastTick)
             return Outcome.Cooldown;
-        var result = loaded[route.MapId].TryMove(route.Identity, target);
+        var map=loaded[route.MapId];
+        var result = map.TryMove(route.Identity,target,map.BaseMovementSpeed.HasValue?MovementSpeed(route):null);
         if (result == Outcome.Ok)
         {
             CancelMagic(route);
