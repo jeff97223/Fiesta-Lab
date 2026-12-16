@@ -206,6 +206,13 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
         next=null; acquired=null;
         if(!item.IsValid || item.ItemId!=definition.Id || capacity is <1 or >1024)
             return Outcome.Invalid;
+        RidingItemAttributes? riding=definition.NewRidingAttributes;
+        if(item.Attributes is not null)
+        {
+            if(riding is null||item.Attributes is not RidingItemAttributes instance||!instance.CanBeGroundItem)
+                return Outcome.Invalid;
+            riding=instance;
+        }
         if(PlainMerchantItem.IsQuantity(definition))
         {
             if(item.Lot>definition.MaxLot.GetValueOrDefault())
@@ -222,7 +229,7 @@ public sealed record CharacterInventory(IReadOnlyList<CharacterItemCell> Cells)
             }
         }
         if(definition.ClassicRide?.Classic is not null&&item.Lot!=1)return Outcome.Invalid;
-        next=AddDrop(item,capacity,definition.NewRidingAttributes);
+        next=AddDrop(item,capacity,riding);
         if(next is null)return Outcome.Full;
         acquired=next.Cells.Single(c=>!Cells.Any(old=>old.Box==c.Box&&old.Slot==c.Slot));
         return Outcome.Ok;

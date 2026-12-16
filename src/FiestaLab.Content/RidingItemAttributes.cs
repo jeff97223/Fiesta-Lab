@@ -1,14 +1,17 @@
 using System.Buffers.Binary;
+using FiestaLab.Core;
 
 namespace FiestaLab.Content;
 
 // The 19-byte ITEMCLASS_RIDING attribute, not a byte-lot or a modern
 // Mover entity. Native Zone.c iac_fill2buffer/Fiesta2.bin.c SetStructAttr.
 public sealed record RidingItemAttributes(ushort Hunger,uint DeleteTime=0,bool Bound=false,
-    uint Hp=0,ushort RareFailCount=0,byte Grade=0,ushort RideNumber=0,bool DuringRide=false)
+    uint Hp=0,ushort RareFailCount=0,byte Grade=0,ushort RideNumber=0,bool DuringRide=false):MapItemAttributes
 {
     public const uint PermanentTime=0x76bbecff;
     public const int WireSize=19;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public override bool CanBeGroundItem=>IsValid&&!DuringRide;
     public bool IsValid=>RideNumber<=0x7fff&&(DeleteTime==0||DeleteTime==PermanentTime||DecodeTime(DeleteTime).HasValue);
     public bool IsExpired(DateTimeOffset utcNow)=>DeleteTime!=0&&DeleteTime!=PermanentTime&&
         DecodeTime(DeleteTime) is {} deadline&&utcNow>=deadline;

@@ -2021,8 +2021,89 @@ try
         effectRideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==classicItem.Id).Riding?.DuringRide==false,
         "dismount applies grade's abnormal state through the existing executable registry");
     Check(effectRideSession.Close()==Outcome.Ok,"grade effect fixture checkpoints and closes");
+    // Verify native binding authority row selection for every represented
+    // classic mount. Use the actual original permission table as oracle.
+    var rideAuthority=await MovingTable("BelongTypeInfo");
+    var rideAuthorityRows=rideAuthority.Rows.ToDictionary(row=>Convert.ToInt32(row["BT_Inx"]));
+    var allClassicItems=mountMovement.ClassicRides.Select(d=>rideItemCatalog.FindByIndex(d.ItemIndex))
+        .OfType<InventoryItemDefinition>().Where(d=>d.ClassicRide is not null&&d.BelongType.HasValue).ToArray();
+    Check(allClassicItems.Length>0&&allClassicItems.All(d=>
+    {
+        var row=rideAuthorityRows[d.BelongType!.Value];
+        bool bind=Convert.ToInt32(row["PutOnBelonged"])!=0;
+        bool boundAllowed=Convert.ToInt32(row["NoDrop"])==0;
+        bool unboundAllowed=Convert.ToInt32(rideAuthorityRows[bind?0:d.BelongType.Value]["NoDrop"])==0;
+        return rideItemCatalog.CanDrop(d.Id,true)==boundAllowed&&rideItemCatalog.CanDrop(d.Id,false)==unboundAllowed;
+    }),"native put-on binding selects row zero only while unbound");
+    var groundRideDefinition=allClassicItems.FirstOrDefault(d=>rideItemCatalog.CanDrop(d.Id,false));
+    var groundRideAttr=new RidingItemAttributes(12,Hp:123456,RareFailCount:5,Grade:2,RideNumber:7)
+        .StartLifetime(4,rideCalendar);
+    var groundRideReward=new MapItemReward(classicItem.Id,1){Attributes=groundRideAttr};
+    var emptyRideBag=new CharacterInventory(Array.Empty<CharacterItemCell>());
+    Check(emptyRideBag.PlanLootPickup(groundRideReward,classicItem,48,out var pickedRideBag,out var pickedRideCell)==Outcome.Ok&&
+        pickedRideCell?.Riding==groundRideAttr&&pickedRideBag!.Cells.Single().Riding!.Encode().SequenceEqual(groundRideAttr.Encode()),
+        "typed ground reward preserves every riding instance attribute");
+    Check(emptyRideBag.PlanLootPickup(groundRideReward with {Lot=2},classicItem,48,out _,out _)==Outcome.Invalid&&
+        emptyRideBag.PlanLootPickup(groundRideReward with {Attributes=groundRideAttr with {DuringRide=true}},classicItem,48,out _,out _)==Outcome.Invalid&&
+        emptyRideBag.PlanLootPickup(groundRideReward with {ItemId=rideFood.Id},rideFood,48,out _,out _)==Outcome.Invalid,
+        "typed mount attributes reject stacks, active mounts and unrelated item classes");
+    Check(emptyRideBag.PlanLootPickup(new MapItemReward(classicItem.Id,1),classicItem,48,out _,out var freshRideCell)==Outcome.Ok&&
+        freshRideCell?.Riding==classicItem.NewRidingAttributes&&freshRideCell.Riding!=groundRideAttr,
+        "new monster drop initializes attributes only when no existing instance is attached");
+    // On real data, exercise the entire owned 3007/3C02/3009 roundtrip
+    // using an original mount allowed by IA_CanDrop. If none are tradable,
+    // verify the refusal path instead of manufacturing a permissive rule.
+    var groundRideItem=groundRideDefinition??classicItem;
+    var groundRideSaved=rideStore.Load(rideCharacter)!;
+    rideStore.Save(groundRideSaved with {Inventory=new CharacterInventory(groundRideSaved.Inventory!.Cells
+        .Where(c=>c.Riding is null&&!(c.Box==9&&c.Slot==47)).Append(
+            new CharacterItemCell(9,47,groundRideItem.Id,1){Riding=groundRideAttr}).ToArray())});
+    var groundRideSession=rideManager.Open(rideTickets.Issue(new WorldTransferIdentity(rideAccount,"ridefixture",1)),"ridefixture")!;
+    if(groundRideSession.Select(0,out var groundRideRouteValue)!=Outcome.Ok||groundRideRouteValue is null)
+        throw new InvalidDataException("Ground ride admission failed");
+    var groundRideRoute=groundRideRouteValue.Value;
+    _=groundRideSession.PrepareZoneLoadAck();
+    if(!groundRideSession.MarkZoneLoadSent(groundRideRoute)||!groundRideSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Ground ride load failed");
+    var groundRideBody=new byte[14];
+    BinaryPrimitives.WriteUInt16LittleEndian(groundRideBody,new ZoneItemAddress(9,47).Packed);
+    BinaryPrimitives.WriteUInt32LittleEndian(groundRideBody.AsSpan(2),1);
+    var groundRideRequest=new FiestaPacket(0x3007,groundRideBody);
+    bool beganGroundRide=groundRideSession.TryBeginItemDrop(groundRideRequest,rideSettings,null,out var groundRideMenu);
+    Check(beganGroundRide&&groundRideMenu.Any(p=>p.Opcode==0x3008&&
+        BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==(groundRideDefinition is null?0x30D:0x301))&&
+        rideRoster.CaptureOwnedInventory(rideAccount,1,groundRideRoute)!.Cells.Any(c=>c.Slot==47&&c.Riding==groundRideAttr),
+        "native drop authority and confirmation leave owned instance untouched until acceptance");
+    if(groundRideDefinition is not null)
+    {
+        Check(groundRideSession.TryConfirmItemDrop(new FiestaPacket(0x3C02,new byte[]{0}),rideSettings,null,out var groundRideRemove)&&
+            groundRideRemove.Any(p=>p.Opcode==0x3001)&&
+            !rideStore.Load(rideCharacter)!.Inventory!.Cells.Any(c=>c.Box==9&&c.Slot==47)&&
+            rideRoster.CaptureOwnedVisibleItemDrops(rideAccount,1,groundRideRoute,1000)!.Single().Item?.Attributes==groundRideAttr,
+            "confirmed drop saves removal and ground ownership of the exact instance");
+        var groundRideSight=groundRideSession.SyncItemSight(1000);
+        var groundRideAdd=groundRideSight.Single(p=>p.Opcode==0x1C0B);
+        var groundRidePickup=new byte[2];groundRideAdd.Payload.Span.Slice(1,2).CopyTo(groundRidePickup);
+        Check(groundRideSession.TryHandlePickupCommand(new FiestaPacket(0x3009,groundRidePickup),rideSettings,1000,out var groundRideReturn)&&
+            groundRideReturn.Any(p=>p.Opcode==0x3001&&p.Payload.Length==25&&p.Payload.Span[6..].SequenceEqual(groundRideAttr.Encode()))&&
+            rideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==groundRideItem.Id).Riding==groundRideAttr&&
+            rideRoster.CaptureOwnedVisibleItemDrops(rideAccount,1,groundRideRoute,1000)!.Count==0,
+            "ground pickup restores all 19 bytes and durable original expiration exactly once");
+        Check(groundRideSession.TryHandlePickupCommand(new FiestaPacket(0x3009,groundRidePickup),rideSettings,1000,out var duplicateGroundRide)&&
+            duplicateGroundRide.All(p=>p.Opcode!=0x3001)&&
+            rideStore.Load(rideCharacter)!.Inventory!.Cells.Count(c=>c.ItemId==groundRideItem.Id)==1,
+            "old ground handle cannot duplicate the restored mount");
+    }
+    else
+    {
+        Check(!groundRideMenu.Any(p=>p.Opcode==0x3C01),"no original tradable mount: confirmation withheld");
+        Check(rideRoster.CaptureOwnedVisibleItemDrops(rideAccount,1,groundRideRoute,1000)!.Count==0,"no ground object on refusal");
+        Check(rideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==groundRideItem.Id).Riding==groundRideAttr,
+            "refused drop preserves the exact durable attributes");
+    }
+    Check(groundRideSession.Close()==Outcome.Ok,"ground riding scenario closes cleanly");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 405) throw new InvalidOperationException("Unexpected check count");
+    if (count != 414) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

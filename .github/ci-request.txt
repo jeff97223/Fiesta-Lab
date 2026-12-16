@@ -518,3 +518,5 @@ CI-full fix classic riding fixture local name collision
 CI-full native hungry riding run gate separate from speed
 
 CI-full native classic riding grade recovery and swing mode gate
+
+CI-full preserve classic mount instance through ground drop and pickup

@@ -89,10 +89,16 @@ public sealed class InventoryItemCatalog
         Find(id) is {BelongType:int bt,SellPrice:>0} &&
         npcSalePermissions?.GetValueOrDefault(bt)==true;
 
-    // Zone.c IA_CanDrop reads the native NoDrop flag (not NoSell).
-    // The current plain item model has no individual put-on binding flag;
-    // do not manufacture a permissive per-item override.
-    public bool CanDrop(ushort id)=>Find(id) is {BelongType:int bt}&&dropPermissions?.GetValueOrDefault(bt)==true;
+    // Zone.c 455038–455051: a put-on-bind item that has not yet been
+    // bound uses authority row zero. Only represented instance attributes
+    // may supply that flag; the old plain item policy remains conservative.
+    public bool CanDrop(ushort id)=>CanDrop(id,null);
+    public bool CanDrop(ushort id,bool? bound)
+    {
+        if(Find(id) is not {BelongType:int bt})return false;
+        if(bound==false&&putOnBinding?.GetValueOrDefault(bt)==true)bt=0;
+        return dropPermissions?.GetValueOrDefault(bt)==true;
+    }
 
     private static IReadOnlyDictionary<int,bool> ReadDropPermissions(TableEntry table)
     {

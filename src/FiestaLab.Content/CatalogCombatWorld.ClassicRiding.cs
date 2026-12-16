@@ -30,7 +30,7 @@ public sealed partial class CatalogCombatWorld
         classicMounts=mounts;classicItems=items;classicUse=use;classicField=allowsRide;
         if(utc is not null)classicUtc=utc;
     }
-    private bool RideSlotLocked(CombatRoute route,ushort slot)=>
+    internal bool RideSlotLocked(CombatRoute route,ushort slot)=>
         classicRides.TryGetValue(route.CharacterId,out var ride)&&ride.Cell.Slot==slot;
     internal bool RideCasting(CombatRoute route)=>Current(route)&&classicRides.TryGetValue(route.CharacterId,out var ride)&&!ride.Mounted;
     internal ClassicRideView? MountedRide(CombatRoute route)=>Current(route)&&classicRides.TryGetValue(route.CharacterId,out var ride)&&

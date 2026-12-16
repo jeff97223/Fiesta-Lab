@@ -1422,14 +1422,16 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             {reply=Refuse(0x303);return true;}
             var cell=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells.SingleOrDefault(
                 c=>c.Box==address.Box&&c.Slot==address.Slot);
-            if(cell is null||cell.Riding is not null||lot==0||lot>(uint)cell.Lot||settings.Catalog is not {} catalog||
+            if(cell is null||lot==0||lot>(uint)cell.Lot||settings.Catalog is not {} catalog||
                 catalog.Find(cell.ItemId) is not {MaxLot:>0} def||lot>(uint)def.MaxLot.Value)
             {reply=Refuse(0x303);return true;}
-            if(!catalog.CanDrop(cell.ItemId))
+            if(cell.Box==9&&owner.Roster.OwnedRideSlotLocked(AccountId,WorldNumber,route,cell.Slot))
+            {reply=Refuse(0x30F);return true;}
+            if(!catalog.CanDrop(cell.ItemId,cell.Riding?.Bound)||
+                cell.Riding is {} ride&&(!ride.CanBeGroundItem||lot!=1))
             {reply=Refuse(0x30D);return true;}
-            // Preflight projection in a bag as well as removal of a whole cell;
-            // this prevents creating an item that our current pickup model cannot encode.
-            if(settings.Attributes(new InitialItemCell(9,0,cell.ItemId,(int)lot)) is null)
+            // Preflight the actual instance, not a freshly initialized mount.
+            if(settings.Attributes(new InitialItemCell(9,0,cell.ItemId,(int)lot){Riding=cell.Riding}) is null)
             {reply=Refuse(0x30D);return true;}
             pendingItemDrop=new(route,cell,(int)lot);
             CloseMerchant();
@@ -1843,7 +1845,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var item=cell is null?null:catalog.Find(cell.ItemId);
             if(item?.ClassicRide is not null)
             {
-                if(pendingScroll is not null||HasPendingSkill)
+                if(pendingScroll is not null||HasPendingSkill||HasPendingItemDrop)
                 {reply=new[]{ZoneInventoryCodec.Ack(0x2041,0x10c3)};return true;}
                 var before=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
                 var change=owner.Roster.StartOwnedRide(AccountId,WorldNumber,route,slot,nowTenths,stance);

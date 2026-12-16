@@ -670,6 +670,8 @@ public sealed class AccountCharacterRoster
 
     public ClassicRideView? OwnedRide(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is null?null:world.MountedRide(route);
+    public bool OwnedRideSlotLocked(long accountId,byte worldNumber,CombatRoute route,ushort slot)=>
+        CaptureOwned(accountId,worldNumber,route) is not null&&world.RideSlotLocked(route,slot);
     public bool OwnedRideCasting(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.RideCasting(route);
     public ClassicRideChange StartOwnedRide(long accountId,byte worldNumber,CombatRoute route,ushort slot,int now,byte mode=1)

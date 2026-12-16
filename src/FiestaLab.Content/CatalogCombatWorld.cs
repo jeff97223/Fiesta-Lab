@@ -509,7 +509,11 @@ public sealed partial class CatalogCombatWorld
     {
         OutsideTick();
         if (!Current(route)) throw new KeyNotFoundException("Stale or absent character route");
-        return loaded[route.MapId].CaptureVisibleItemDrops(route.Identity, radius);
+        var drops=loaded[route.MapId].CaptureVisibleItemDrops(route.Identity, radius);
+        // A timed item can expire while on the ground. It must not be
+        // offered as collectible or have its lifetime restarted.
+        var utc=classicUtc();
+        return drops.Where(d=>d.Item?.Attributes is not RidingItemAttributes ride||!ride.IsExpired(utc)).ToArray();
     }
 
     // Trusted projection lookup: distinguish absence from merely out of sight.
@@ -719,12 +723,15 @@ public sealed partial class CatalogCombatWorld
         OutsideTick();
         if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inventory))return Outcome.Missing;
         var cell=inventory.Cells.SingleOrDefault(c=>c.Box==expected.Box&&c.Slot==expected.Slot);
-        if(cell!=expected||cell?.Riding is not null||quantity<=0||quantity>expected.Lot||!catalog.CanDrop(expected.ItemId))
+        if(cell!=expected||quantity<=0||quantity>expected.Lot||!catalog.CanDrop(expected.ItemId,expected.Riding?.Bound))
             return Outcome.Invalid;
+        if(expected.Box==9&&RideSlotLocked(route,expected.Slot))return Outcome.Blocked;
+        if(expected.Riding is {} ride&&(!ride.CanBeGroundItem||ride.IsExpired(classicUtc())||quantity!=1||
+            expected.Box!=9||catalog.Find(expected.ItemId)?.ClassicRide?.Classic is null))return Outcome.Invalid;
         if(expected.Box==8&&(!PlainEquipmentLayout.IsSlot(expected.Slot)||quantity!=1))return Outcome.Invalid;
         var next=new CharacterInventory(quantity==expected.Lot?inventory.Cells.Where(c=>c!=expected).ToArray():
             inventory.Cells.Select(c=>c==expected?c with {Lot=c.Lot-quantity}:c).ToArray()).Copy();
-        return loaded[route.MapId].TryDropPlayerItem(route.Identity,new(expected.ItemId,quantity),NowTenths,()=>
+        return loaded[route.MapId].TryDropPlayerItem(route.Identity,new MapItemReward(expected.ItemId,quantity){Attributes=expected.Riding},NowTenths,()=>
         {
             PersistEquipmentChange(route,inventory,next,catalog,save);
             return Outcome.Ok;
@@ -1572,7 +1579,8 @@ public sealed partial class CatalogCombatWorld
         if (bagCapacity is < 1 or > 1024) return Outcome.Invalid;
         return loaded[route.MapId].TryLootItem(dropId, route.Identity, range, item =>
         {
-            if (catalog.Find(item.ItemId) is not { } definition) return Outcome.Invalid;
+            if (catalog.Find(item.ItemId) is not { } definition||
+                item.Attributes is RidingItemAttributes ride&&ride.IsExpired(classicUtc())) return Outcome.Invalid;
             var plan=inventory.PlanLootPickup(item,definition,bagCapacity,out var next,out _);
             if(plan!=Outcome.Ok)return plan;
             if(next is null)return Outcome.Invalid;

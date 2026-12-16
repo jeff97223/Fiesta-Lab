@@ -6,9 +6,17 @@ public readonly record struct MapMobHealth(int Hp, int MaxHp)
 }
 // Base solo XP and an optional typed item OR legacy synthetic token.
 // The trusted host supplies the chosen reward; no retail probability claim.
+// Immutable per-instance attributes are opaque to the map simulation.
+// The owning content layer verifies the concrete class and eligibility.
+public abstract record MapItemAttributes
+{
+    public abstract bool CanBeGroundItem {get;}
+}
 public readonly record struct MapItemReward(ushort ItemId, int Lot)
 {
-    public bool IsValid => ItemId != ushort.MaxValue && Lot > 0;
+    public MapItemAttributes? Attributes {get;init;}
+    public bool IsValid => ItemId != ushort.MaxValue && Lot > 0 &&
+        (Attributes is null||Lot==1&&Attributes.CanBeGroundItem);
 }
 public readonly record struct MapMobReward(int Experience, bool DropToken)
 {
