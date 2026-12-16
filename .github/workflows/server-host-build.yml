@@ -123,6 +123,8 @@ jobs:
         run: dotnet build src/FiestaLab.ServerHost/FiestaLab.ServerHost.csproj -c Release
       - name: Compile isolated host checks
         run: dotnet build tests/FiestaLab.ServerHostChecks/FiestaLab.ServerHostChecks.csproj -c Release
+      - name: Verify incomplete secondary maps do not prevent play startup
+        run: python tools/check_play_startup_map_isolation.py dotnet src/FiestaLab.ServerHost/bin/Release/net10.0/FiestaLab.ServerHost.dll .upstream/na2016-fixture
       - name: Verify assembled session flow on owned synthetic peers
         run: dotnet run --project tests/FiestaLab.ServerHostChecks/FiestaLab.ServerHostChecks.csproj -c Release --no-build -- .upstream/na2016-fixture
       - name: Publish unified Windows preparation executable

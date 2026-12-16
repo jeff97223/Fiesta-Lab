@@ -16,6 +16,31 @@ void Check(bool ok, string name)
     if (!ok) throw new Exception("FAIL: " + name);
     Console.WriteLine("PASS: " + name); count++;
 }
+Check(WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{1,2,3,0,4,0,0,0}))&&
+    WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{0}))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{1,2}))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{0,0})),
+    "improved shortcut accepts the native count and seven-byte rows only");
+var keyBoundary=new byte[2+95*4];
+keyBoundary[0]=95;
+var badKeyBoundary=new byte[2+96*4];
+badKeyBoundary[0]=96;
+Check(WorldCharacterOptions.IsImprovedWrite(new(0x7039,keyBoundary))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x7039,badKeyBoundary))&&
+    WorldCharacterOptions.IsImprovedWrite(new(0x703B,new byte[]{1,0,2,0,1}))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x703B,new byte[]{1,0,2,0}))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x7038,new byte[2])),
+    "improved UI validates keymap native limit and game option rows, not server acknowledgments");
+var worldUi=new WorldCharacterOptions.SessionPreferences();
+var shortcut1=new byte[]{1,4,2,0,9,0,0,0};
+var shortcut2=new byte[]{1,7,3,0,5,0,0,0};
+var shortcutUpdate=new byte[]{1,4,2,0,10,0,0,0};
+Check(worldUi.TryStore(10,new(0x7037,shortcut1))&&worldUi.TryStore(10,new(0x7037,shortcut2))&&
+    worldUi.TryStore(10,new(0x7037,shortcutUpdate))&&!worldUi.TryStore(10,new(0x7037,new byte[]{1,7}))&&
+    worldUi.Initial(10,0x7032).Payload.Span.SequenceEqual(new byte[]{2,0,4,2,0,10,0,0,0,7,3,0,5,0,0,0})&&
+    worldUi.Initial(11,0x7032).Payload.Span.SequenceEqual(new byte[2])&&
+    new WorldCharacterOptions.SessionPreferences().Initial(10,0x7032).Payload.Span.SequenceEqual(new byte[2]),
+    "improved shortcut reselect output merges by native slot and stays isolated by character and World session");
 ColumnDefinition Text() => new() { Name = "InxName", Type = ColumnType.String, Length = 32, SourceTypeCode = 9 };
 ColumnDefinition Num(string n) => new() { Name = n, Type = ColumnType.UInt32, Length = 4, SourceTypeCode = 3 };
 TableEntry Make(string name, string[] fields, params Dictionary<string, object?>[] rows) => new()
@@ -4790,7 +4815,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 617) throw new Exception("Unexpected check count");
+if (count != 620) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

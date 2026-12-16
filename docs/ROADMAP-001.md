@@ -45,3 +45,6 @@ Séparer la possession active/passive et migrer les anciennes sauvegardes sans o
 
 ### P1-26d — maîtrises et consommateurs passifs établis
 Raccorder les maîtrises et taux WC/MA à la projection et aux dégâts, puis les coefficients de soin/durée aux groupes natifs vérifiés. Suivre la [preuve et les limites](P1-26d-passifs-natifs.md) pour ne pas appliquer un champ simplement parce qu'il est présent dans PassiveSkill.shn. La validation graphique et multijoueur NA2016 reste séparée et ne déclenche pas P2.
+
+### P1-26e — corriger les blocages remontés par le vrai client
+Le correctif isole les données défectueuses des cartes secondaires lors du démarrage, traite les options World natives vérifiées sans interrompre une session valide et précise les diagnostics. [Reproduction, validation de l'hôte, limites et essai réel ciblé](P1-26e-demarrage-raccourcis.md). P1 et la vérification avec deux clients d'origine restent ouverts ; P2 n'est pas lancée.

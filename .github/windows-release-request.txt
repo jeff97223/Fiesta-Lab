@@ -2,3 +2,5 @@ P1-26a | explicit synchronous ServerHost and LoginHost Windows validation
 P1-26b | same-revision ServerHost and LoginHost Windows validation
 P1-26c | same-revision ServerHost and LoginHost Windows validation
 P1-26d | same-revision ServerHost and LoginHost Windows validation
+
+P1-26e: exact Windows package after startup and World UI fix

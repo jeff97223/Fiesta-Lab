@@ -29,7 +29,7 @@ if (args.Length == 2 && args[0] is "--play" or "--check-play-host")
     }
     catch(Exception ex) when(ex is not OutOfMemoryException)
     {
-        diagnostics.Emit(DiagnosticSignal.PreparationFailed,DiagnosticComponent.ServerHost);
+        diagnostics.RecordPreparationIssue(PreparationStage.HostStartup,ex,fatal:true);
         Console.Error.WriteLine("ServerHost interrompu : "+ex.GetType().Name);
         return 1;
     }
@@ -186,7 +186,7 @@ try
 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
     ArgumentException or FormatException or InvalidOperationException or OverflowException or KeyNotFoundException)
 {
-    diagnostics.Emit(DiagnosticSignal.PreparationFailed,DiagnosticComponent.ServerHost);
+    diagnostics.RecordPreparationIssue(PreparationStage.HostStartup,ex,fatal:true);
     Console.Error.WriteLine("Server preparation failed: " + ex.GetType().Name);
     return 1;
 }
@@ -228,8 +228,43 @@ static async Task<int> RunPlayableServerAsync(string shineDirectory,DiagnosticCo
         Console.Error.WriteLine("Configuration autosave invalide : " + ex.GetType().Name);
         return 2;
     }
-    var preparation = await RouNPreparation.LoadAsync(shineDirectory, saveDir, 9110, 9011,
-        includeForest: true, autosaveIntervalTenths: autosaveInterval, includeAdjacent: true,mapSelection:Environment.GetEnvironmentVariable("FIESTALAB_MAPS"));
+    string? mapSelection=Environment.GetEnvironmentVariable("FIESTALAB_MAPS");
+    RouNPreparation preparation;
+    try
+    {
+        preparation=await RouNPreparation.LoadAsync(shineDirectory,saveDir,9110,9011,
+            includeForest:true,autosaveIntervalTenths:autosaveInterval,includeAdjacent:true,mapSelection:mapSelection,diagnostics:diagnostics);
+    }
+    catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or
+        ArgumentException or FormatException or InvalidOperationException or OverflowException or KeyNotFoundException)
+    {
+        var map=ex as MapPreparationException;
+        diagnostics.RecordPreparationIssue(PreparationStage.RuntimeBuild,map?.InnerException??ex,
+            fatal:true,mapId:map?.MapId,mapName:map?.MapName);
+        Console.Error.WriteLine("Impossible de préparer le serveur : "+ex.GetType().Name);
+        return 1;
+    }
+    try
+    {
+        preparation=preparation.WarmupForPlay(mapSelection is not null,(id,error)=>
+        {
+            var name=preparation.Runtime.Settings.ResolveMapName(id);
+            Console.Error.WriteLine($"{name} (map {id}): MISSING_DATA during native map warm-up ({error.GetType().Name}); map and its portal routes disabled.");
+            diagnostics.RecordPreparationIssue(PreparationStage.MapRuntime,error,fatal:false,mapId:id,mapName:name);
+        },portal=>diagnostics.RecordPreparationIssue(PreparationStage.PortalRuntime,
+            new InvalidDataException("Portal endpoint failed map warm-up"),fatal:false,
+            mapId:portal.SourceMapId,targetMapId:portal.DestinationMapId,linkId:portal.Id,
+            mapName:preparation.Runtime.Settings.ResolveMapName(portal.SourceMapId)));
+    }
+    catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or
+        ArgumentException or FormatException or InvalidOperationException or OverflowException or KeyNotFoundException)
+    {
+        var map=ex as MapPreparationException;
+        diagnostics.RecordPreparationIssue(PreparationStage.MapRuntime,map?.InnerException??ex,
+            fatal:true,mapId:map?.MapId,mapName:map is null?null:preparation.Runtime.Settings.ResolveMapName(map.MapId));
+        Console.Error.WriteLine("Impossible de valider les cartes obligatoires : "+ex.GetType().Name);
+        return 1;
+    }
     var runtime = preparation.Runtime;
     diagnostics.Emit(DiagnosticSignal.PreparationCompleted,DiagnosticComponent.ServerHost,
         new Dictionary<string,object?>{{"map_count",preparation.PreparedMaps.Count},{"autosave_seconds",autosaveInterval/10}});

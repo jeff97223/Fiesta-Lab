@@ -12,6 +12,11 @@ public enum DiagnosticSignal
     GameplayEnded, NetworkFailed, LoginSelectionEnded, LoginSessionCancelled, MapPrepared
 }
 
+public enum PreparationStage
+{
+    MapDiscovery, MapData, MapPopulation, PortalData, MapRuntime, PortalRuntime, WorldDirectory, RuntimeBuild, HostStartup
+}
+
 // Immutable envelope; only the collector may enqueue events. Data is copied
 // into a read-only dictionary of approved scalar values before publication.
 public sealed record DiagnosticEvent(
@@ -28,13 +33,16 @@ public sealed record DiagnosticEvent(
     public Guid? ParentEventId {get;init;}
     public string? GapKind {get;init;}
     public string? Note {get;init;}
+    public string? MapName {get;init;}
+    public string? ExceptionType {get;init;}
+    public string? ExceptionMessage {get;init;}
 }
 
 internal static class DiagnosticPrivacy
 {
     // Do not accept arbitrary string values, blobs, nested objects, or keys.
     // These are semantic counters, not a way to log credentials or payloads.
-    private static readonly string[] AllowedKeys={"count","map_count","map_id","character_id","local_port","timeout_seconds",
+    private static readonly string[] AllowedKeys={"count","map_count","map_id","target_map_id","link_id","mobs_projected","npcs_projected","npcs_within_radius","npcs_catalog","character_id","local_port","timeout_seconds",
         "autosave_seconds","spawned","unplaced","declared_population",
         "map_tick","caster_handle","observer_handle","skill_id","skill_sequence","targets_selected","targets_excluded",
         "targets_eligible","targets_in_radius","sp_cost","sp_before","sp_after","cast_error","duration_us",

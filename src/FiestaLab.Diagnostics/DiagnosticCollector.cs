@@ -96,6 +96,28 @@ public sealed class DiagnosticCollector:IAsyncDisposable
             outcome:LegacyDiagnostic.SafeOutcome(outcome),characterRef:characterRef,mapId:mapId,data:DiagnosticPrivacy.Filter(data)),category);
     }
 
+    // Exception messages can carry OS paths, command arguments, or credentials.
+    // Only closed vocabulary and explicitly typed IDs reach any output.
+    public bool RecordPreparationIssue(PreparationStage stage,Exception error,bool fatal,
+        int? mapId=null,int? targetMapId=null,int? linkId=null,string? mapName=null)
+    {
+        if(!Enum.IsDefined(stage)||error is null)return false;
+        while(error.InnerException is {} cause&&error.GetType()==typeof(InvalidOperationException))
+            error=cause;
+        var (type,message)=PreparationException.Describe(error);
+        var data=DiagnosticPrivacy.Filter(new Dictionary<string,object?>
+        {
+            ["target_map_id"]=targetMapId,["link_id"]=linkId
+        });
+        var item=Create(fatal?DiagnosticLevel.Error:DiagnosticLevel.Warning,DiagnosticCategory.Lifecycle,host,
+            "Host",fatal?"PreparationFailed":"protocol.gap",reason:stage.ToString(),
+            mapId:mapId is >0?mapId:null,data:data) with
+        {GapKind=fatal?null:DiagnosticGap.MISSING_DATA.ToString(),ExceptionType=type,ExceptionMessage=message,
+            MapName=mapId is >0&&mapName is {Length:>0 and <=32}&&
+                mapName.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_') ? mapName : null};
+        return Enqueue(item,DiagnosticCategory.Lifecycle);
+    }
+
     public void ReportLegacy(string message)
     {
         var safe=LegacyDiagnostic.Parse(message,host);
@@ -104,7 +126,7 @@ public sealed class DiagnosticCollector:IAsyncDisposable
             safe.Message.EndsWith(".OptionWriteConsumed",StringComparison.Ordinal)?DiagnosticGap.INTENTIONAL_IGNORE:
             safe.Message is "actor.tick_failed" or "actor.peer_projection_failed"?DiagnosticGap.IMPLEMENTATION_ERROR:(DiagnosticGap?)null;
         _=Enqueue(Create(safe.Level,safe.Category,safe.Component,safe.Phase,safe.Message,
-            opcode:safe.Opcode,length:safe.Length,outcome:safe.Outcome,reason:safe.Reason,data:safe.Data) with
+            opcode:safe.Opcode,length:safe.Length,outcome:safe.Outcome,reason:safe.Reason,mapId:safe.MapId,data:safe.Data) with
             {GapKind=gap?.ToString(),OpcodeName=safe.Opcode.HasValue?NativeOpcodeNames.Find(safe.Opcode.Value):null},safe.Category);
     }
 
@@ -248,6 +270,8 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     if(e.ParentEventId is Guid parent)line+=" parent_event_id="+parent.ToString("N");
                     if(e.OpcodeName is {} name)line+=" opcode_name="+name;
                     if(e.GapKind is {} gap)line+=" gap="+gap;
+                    if(e.ExceptionType is {} exceptionType)line+=" exception_type="+exceptionType;
+                    if(e.ExceptionMessage is {} exceptionMessage)line+=" exception_message="+exceptionMessage;
                     if(e.Note is {} note)line+=" note="+note;
                     if(e.Opcode is ushort op)line+=$" opcode=0x{op:X4}";
                     if(e.PayloadLength is int len)line+=" length="+len.ToString(CultureInfo.InvariantCulture);
@@ -255,6 +279,7 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     if(e.ReasonCode is {} reason)line+=" reason="+reason;
                     if(e.CharacterRef is long character)line+=" character_ref="+character.ToString(CultureInfo.InvariantCulture);
                     if(e.MapId is int map)line+=" map_id="+map.ToString(CultureInfo.InvariantCulture);
+                    if(e.MapName is {} mapName)line+=" map_name="+mapName;
                     if(e.Data is {} data)line+=" "+string.Join(" ",data.Select(kv=>kv.Key+"="+Convert.ToString(kv.Value,CultureInfo.InvariantCulture)));
                     await server.WriteLineAsync(line,ct);
                     if(e.Level is DiagnosticLevel.Warning or DiagnosticLevel.Error)await errors.WriteLineAsync(line,ct);

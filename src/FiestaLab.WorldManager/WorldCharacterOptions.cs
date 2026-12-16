@@ -12,7 +12,7 @@ public static class WorldCharacterOptions
     {
         int length = opcode switch
         {
-            0x7005 => 25, 0x700D => 393, 0x700F => 309,
+            0x7005 => 25, 0x7007 => 61, 0x700D => 393, 0x700F => 309,
             0x7032 or 0x7033 or 0x7034 => 2,
             _ => throw new ArgumentOutOfRangeException(nameof(opcode))
         };
@@ -63,10 +63,73 @@ public static class WorldCharacterOptions
         _ => false
     };
 
-    internal static bool TryReply(OwnedCharacter character, WorldKqRefresh kq, FiestaPacket request,
+    // Exact safe shapes from WorldManager.c:15778–15809,15860–15902,
+    //15948–15970 and the corresponding PDB structures. 7038/703A/703C are replies.
+    public static bool IsImprovedWrite(FiestaPacket packet) => ImprovedShape(packet).Width != 0;
+
+    private const int NativeOptionBodyLimit=8192-5;
+    private static (int Count,int Offset,int Width) ImprovedShape(FiestaPacket packet)
+    {
+        var body=packet.Payload.Span;
+        if(packet.Opcode==0x7037)
+            return body.Length>=1&&body.Length==1+body[0]*7 ? (body[0],1,7) : default;
+        if(packet.Opcode is not (0x7039 or 0x703B)||body.Length<2||body.Length>NativeOptionBodyLimit)return default;
+        int count=BinaryPrimitives.ReadUInt16LittleEndian(body);
+        int width=packet.Opcode==0x7039 ? 4 : 3;
+        return body.Length==2+count*width&&(packet.Opcode!=0x7039||count<0x60) ? (count,2,width) : default;
+    }
+
+    // Owned, non-durable UI data. No inventory/skill state is read or changed.
+    // The World reader handoff is serialized; this state stays in that session.
+    internal sealed class SessionPreferences
+    {
+        private readonly Dictionary<(int Character,ushort Opcode),SortedDictionary<ushort,byte[]>> rows=new();
+
+        internal bool TryStore(int character,FiestaPacket packet)
+        {
+            var (count,offset,width)=ImprovedShape(packet);
+            if(width==0)return false;
+            if(count==0)return true;
+            var key=(character,packet.Opcode);
+            rows.TryGetValue(key,out var existing);
+            var proposed=existing is null ? new SortedDictionary<ushort,byte[]>() : new(existing);
+            var body=packet.Payload.Span;
+            for(int i=0;i<count;i++)
+            {
+                var cell=body.Slice(offset+i*width,width);
+                ushort index=width==7 ? cell[0] : BinaryPrimitives.ReadUInt16LittleEndian(cell);
+                proposed[index]=cell.ToArray();
+            }
+            // Do not retain a state that cannot fit a native 8 KiB send buffer
+            // (opcode, header and the 16-bit count are all included).
+            if(2+proposed.Count*width>NativeOptionBodyLimit)return true;
+            rows[key]=proposed;
+            return true;
+        }
+
+        internal FiestaPacket Initial(int character,ushort opcode)
+        {
+            ushort request=opcode switch {0x7032=>0x7037,0x7033=>0x7039,0x7034=>0x703B,_=>0};
+            if(request==0||!rows.TryGetValue((character,request),out var values))return EncodeDefaultOption(opcode);
+            int width=values.First().Value.Length;
+            var body=new byte[2+values.Count*width];
+            BinaryPrimitives.WriteUInt16LittleEndian(body,(ushort)values.Count);
+            int offset=2;
+            foreach(var value in values.Values){value.CopyTo(body,offset);offset+=width;}
+            return new FiestaPacket(opcode,body);
+        }
+    }
+
+    internal static FiestaPacket GameTime(TimeProvider? clock=null)
+    {
+        var now=(clock??TimeProvider.System).GetLocalNow();
+        return new FiestaPacket(0x080E,new byte[]{(byte)now.Hour,(byte)now.Minute,(byte)now.Second});
+    }
+
+    internal static bool TryReply(OwnedCharacter character, WorldSessions.Session session, FiestaPacket request,
         out FiestaPacket? response)
     {
-        if (TryHeartbeat(request, out response) || IsLegacyWrite(request) || kq.TryHandle(request, out response))
+        if (TryHeartbeat(request, out response) || IsLegacyWrite(request) || session.Preferences.TryStore(character.CharacterId,request) || session.KqRefresh.TryHandle(request, out response))
             return true;
         response = Reply(character, request);
         return response is not null;
@@ -81,6 +144,8 @@ public static class WorldCharacterOptions
             diagnostic?.Invoke($"WorldGameplay: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
             diagnostic?.Invoke($"WorldGameplay: event=UnsupportedWorldPacketIgnored; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; reason=LegacyPreferenceNotPersisted");
         }
+        else if(IsImprovedWrite(packet))
+            diagnostic?.Invoke($"WorldGameplay: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
         else if(packet.Opcode==0x541D)
             diagnostic?.Invoke("WorldGameplay: event=FriendPointAck; count=0");
     }
@@ -90,7 +155,10 @@ public static class WorldCharacterOptions
         if (!request.Payload.IsEmpty) return null;
         return request.Opcode switch
         {
+            0x080D => GameTime(),
             0x7001 => EncodeDefaultOption(0x700F),
+            0x7006 => EncodeDefaultOption(0x7007),
+            0x700E => EncodeDefaultOption(0x700F),
             0x7004 => EncodeDefaultOption(0x7005),
             0x700C => EncodeDefaultOption(0x700D),
             0x7C06 => EncodePrisonInfo(character),
@@ -138,7 +206,7 @@ internal sealed class WorldKqRefresh
 // One World reader during initial loading; no simulation access or Zone admission.
 internal static class WorldLoadingTransport
 {
-    internal static async Task RunAsync(FiestaConnection world, OwnedCharacter character, WorldKqRefresh kq,
+    internal static async Task RunAsync(FiestaConnection world, OwnedCharacter character, WorldSessions.Session session,
         CancellationToken stop, CancellationToken lifetime, Action abort, Action<string> diagnostic)
     {
         try
@@ -150,9 +218,9 @@ internal static class WorldLoadingTransport
                 try { packet = await world.ReadPacketAsync(stop); }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
                 diagnostic($"WorldLoading: event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
-                if (!WorldCharacterOptions.TryReply(character, kq, packet, out var response))
+                if (!WorldCharacterOptions.TryReply(character, session, packet, out var response))
                     throw new InvalidDataException("Unexpected World loading request");
-                if (WorldCharacterOptions.IsLegacyWrite(packet))
+                if (WorldCharacterOptions.IsLegacyWrite(packet)||WorldCharacterOptions.IsImprovedWrite(packet))
                     diagnostic($"WorldLoading: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
                 if (response is null) continue;
                 // Finish any response already started before relinquishing the socket.

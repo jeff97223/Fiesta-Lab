@@ -2468,7 +2468,7 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 462) throw new InvalidOperationException("Unexpected check count");
+    if (count != 463) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -3069,6 +3069,21 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
                 "respawn reaches both peers; caster XP/SP committed once and observer unchanged");
             return;
         }
+        // Send verified UI traffic on the live World socket, then demand
+        // real output on World and on both Zone sockets (jump below).
+        await Send(wa,0x7037,new byte[]{1,2,3,0,4,0,0,0});
+        await Send(wa,0x7039,new byte[]{1,0,2,0,0,65});
+        await Send(wa,0x703B,new byte[]{1,0,2,0,1});
+        await Send(wa,0x7006,Array.Empty<byte>());
+        var video=await Expect(wa,0x7007);
+        await Send(wa,0x700E,Array.Empty<byte>());
+        var keymap=await Expect(wa,0x700F);
+        await Send(wa,0x080D,Array.Empty<byte>());
+        var activeTime=await Expect(wa,0x080E);
+        Check(video.Payload.Length==61&&keymap.Payload.Length==309&&activeTime.Payload is {Length:3}&&
+            activeTime.Payload.Span[0]<24&&activeTime.Payload.Span[1]<60&&activeTime.Payload.Span[2]<60&&
+            runtime.World.PlayerCount==2&&failures.IsEmpty,
+            "active World accepts native improved options and verified UI reads without closing either session");
         await Send(wa,0x541D,Array.Empty<byte>());
         var friendPoints=await Expect(wa,0x541E);
         Check(friendPoints.Payload.Span.SequenceEqual(new byte[2]),"native World friend point query returns zero local balance without disconnect");
@@ -3800,6 +3815,10 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             expectedWorldLoading.Add($"WorldLoading: event=PacketReceived; opcode=0x{write.Opcode:X4}; length={write.Length}");
             expectedWorldLoading.Add($"WorldLoading: event=OptionWriteConsumed; opcode=0x{write.Opcode:X4}; length={write.Length}; persisted=false");
         }
+        var loadingShortcut=new byte[]{1,3,2,0,4,0,0,0};
+        await Send(wp,0x7037,loadingShortcut);
+        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7037; length=8");
+        expectedWorldLoading.Add("WorldLoading: event=OptionWriteConsumed; opcode=0x7037; length=8; persisted=false");
         await Send(wp, 0x7004, Array.Empty<byte>());
         var writeBarrier = await Expect(wp, 0x7005);
         expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7004; length=0");
@@ -4096,6 +4115,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             await Send(wp, 0x7011, new byte[24]);
             foreach (var write in legacyWrites.Where(w=>w.Opcode!=0x7011))
                 await Send(wp, write.Opcode, new byte[write.Length]);
+            await Send(wp,0x7037,new byte[]{1,3,2,0,40,0,0,0});
             await Send(wp, 0x0C1F, new byte[] {0});
             var afterWrites = await Expect(wp, 0x0C14);
             Check(afterWrites.Payload.Span.SequenceEqual(returned.Payload.Span) && !host.IsCompleted,

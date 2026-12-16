@@ -552,3 +552,5 @@ CI-full P1-26b native targeted Cure/Dispel, passive data and original recovery c
 CI-full P1-26c typed skills, native multi-hit and percentage costs
 
 CI-full P1-26d native weapon mastery and passive support consumers
+
+P1-26e: full Shine startup isolation and active World preferences

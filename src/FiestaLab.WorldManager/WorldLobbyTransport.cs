@@ -41,7 +41,8 @@ public static class WorldLobbyTransport
                 WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=LobbyRead; event=Waiting");
                 var packet=await connection.ReadPacketAsync(token);
                 WorldLobbyDiagnostic.Report(diagnostic,$"WorldLobby: phase=LobbyRead; event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
-                if (WorldCharacterOptions.IsLegacyWrite(packet))
+                // A late preference write after character unload has no owner.
+                if (WorldCharacterOptions.IsLegacyWrite(packet)||WorldCharacterOptions.IsImprovedWrite(packet))
                 {
                     WorldLobbyDiagnostic.Report(diagnostic,
                         $"WorldLobby: phase=LobbyRead; event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
@@ -67,10 +68,14 @@ public static class WorldLobbyTransport
                     // local wall-clock time, not the simulation tick counter.
                     case 0x080D when packet.Payload.IsEmpty:
                         phase="GameTimeWrite";
-                        var now=(clock ?? TimeProvider.System).GetLocalNow();
-                        await connection.WritePacketAsync(new FiestaPacket(0x080E,
-                            new byte[]{(byte)now.Hour,(byte)now.Minute,(byte)now.Second}),token);
+                        await connection.WritePacketAsync(WorldCharacterOptions.GameTime(clock),token);
                         WorldLobbyDiagnostic.Report(diagnostic,"WorldLobby: phase=GameTimeWrite; event=GameTimeSent");
+                        break;
+                    case 0x7006 when packet.Payload.IsEmpty:
+                        await connection.WritePacketAsync(WorldCharacterOptions.EncodeDefaultOption(0x7007),token);
+                        break;
+                    case 0x700E when packet.Payload.IsEmpty:
+                        await connection.WritePacketAsync(WorldCharacterOptions.EncodeDefaultOption(0x700F),token);
                         break;
                     // Native WorldManager handles this query even without a
                     // selected character. The lobby has no active character.

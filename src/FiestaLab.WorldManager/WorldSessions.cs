@@ -43,6 +43,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     {
         private readonly WorldSessions owner;
         internal WorldKqRefresh KqRefresh { get; private set; } = new();
+        internal WorldCharacterOptions.SessionPreferences Preferences { get; } = new();
         internal bool ReturnedToLobby { get; private set; }
         private bool logoutReady;
         private CombatRoute? selectedRoute;

@@ -115,13 +115,22 @@ try
     privacy.ReportLegacy("ZoneGameplay: event=Chat; disposition=LaboratoryItemGranted");
     privacy.ReportLegacy("ZoneGameplay: event=Chat; disposition=LaboratoryLinkStarted");
     privacy.ReportLegacy("ZoneGameplay: event=KnownGameplayRequestDeferred; opcode=0x304A; length=0");
+    privacy.ReportLegacy("ZoneSight: event=Initial; map="+key+"; x=-5; y=24; radius=10000; mobsProjected=1; npcsProjected=2; npcsWithinRadius=2; npcsCatalog=3");
+    privacy.ReportLegacy("ZoneSight: event=Gate; map=RouN; argument="+ticket);
+    privacy.ReportLegacy("ZoneInitialLoad: event=MapChanged; map_id=149");
+    privacy.ReportLegacy("ZoneInitialLoad: event=MapChanged; map_id=149; raw="+key);
+    privacy.ReportLegacy("ZoneGameplay: event=Chat; disposition=LaboratoryItemGranted; command="+password);
+    privacy.RecordPreparationIssue(PreparationStage.PortalRuntime,new InvalidDataException("C:\\private\\Shine: "+ticket),
+        fatal:false,mapId:149,targetMapId:150,linkId:12);
+    privacy.RecordPreparationIssue(PreparationStage.MapRuntime,new InvalidOperationException("wrapper",
+        new FileNotFoundException("File not found "+password)),fatal:true,mapId:149);
     await privacy.DisposeAsync();
     var all=string.Join("\n",Directory.GetFiles(privacy.RunDirectory).Select(File.ReadAllText));
     Check(!all.Contains(password,StringComparison.Ordinal)&&!all.Contains(ticket,StringComparison.Ordinal)&&!all.Contains(key,StringComparison.Ordinal)&&
         !all.Contains("PasswordField",StringComparison.Ordinal),
         "strict allowlist drops secrets, unknown messages, raw data and later dictionary mutations");
     var safeRecords=Read(privacy.RunDirectory);
-    Check(safeRecords.Count(r=>r.GetProperty("message").GetString()=="legacy.redacted")==5&&
+    Check(safeRecords.Count(r=>r.GetProperty("message").GetString()=="legacy.redacted")==8&&
         safeRecords.Single(r=>r.GetProperty("message").GetString()=="Listening").GetProperty("data").GetProperty("count").GetInt64()==7&&
         safeRecords.Any(r=>r.GetProperty("outcome").ValueKind==JsonValueKind.String&&r.GetProperty("outcome").GetString()=="AccountRejected"),
         "redacted events remain countable and safe admission outcomes survive");
@@ -129,11 +138,30 @@ try
         r.GetProperty("outcome").GetString()=="LaboratoryCommandRejected"&&
         r.GetProperty("reason_code").GetString()=="ItemNotFound"),
         "known laboratory chat decision survives without the chat or command argument");
-    Check(safeRecords.Any(r=>r.GetProperty("message").GetString()=="ZoneInitialLoad.ended")&&
+    Check(safeRecords.Any(r=>r.GetProperty("message").GetString()=="zone.initial_load_completed")&&
         safeRecords.Any(r=>r.GetProperty("outcome").GetString()=="LaboratoryItemGranted")&&
         safeRecords.Any(r=>r.GetProperty("outcome").GetString()=="LaboratoryLinkStarted")&&
         safeRecords.Any(r=>r.GetProperty("message").GetString()=="ZoneGameplay.KnownGameplayRequestDeferred"),
         "Zone load, structured laboratory confirmations and nonfatal gameplay gap retain only allowlisted metadata");
+    var sight=safeRecords.Single(r=>r.GetProperty("message").GetString()=="zone.initial_sight");
+    var change=safeRecords.Single(r=>r.GetProperty("message").GetString()=="zone.map_changed");
+    Check(sight.GetProperty("data").GetProperty("npcs_catalog").GetInt64()==3&&
+        change.GetProperty("map_id").GetInt32()==149&&
+        safeRecords.Any(r=>r.GetProperty("message").GetString()=="laboratory.item_granted")&&
+        safeRecords.Any(r=>r.GetProperty("message").GetString()=="laboratory.link_started")&&
+        !all.Contains("x=-5",StringComparison.Ordinal)&&!all.Contains("private",StringComparison.Ordinal),
+        "initial sight and map change retain bounded counts or ID, never raw target, chat or player coordinates");
+    var skipped=safeRecords.Single(r=>r.GetProperty("message").GetString()=="protocol.gap");
+    var failed=safeRecords.Single(r=>r.GetProperty("message").GetString()=="PreparationFailed");
+    string errors=string.Join("\n",Directory.GetFiles(privacy.RunDirectory,"errors_*.log").Select(File.ReadAllText));
+    Check(skipped.GetProperty("gap_kind").GetString()=="MISSING_DATA"&&
+        skipped.GetProperty("reason_code").GetString()=="PortalRuntime"&&skipped.GetProperty("map_id").GetInt32()==149&&
+        skipped.GetProperty("data").GetProperty("target_map_id").GetInt64()==150&&
+        skipped.GetProperty("data").GetProperty("link_id").GetInt64()==12&&
+        failed.GetProperty("exception_type").GetString()=="FileNotFoundException"&&
+        failed.GetProperty("exception_message").GetString()=="A required data file was not found."&&
+        errors.Contains("link_id=12",StringComparison.Ordinal)&&errors.Contains("exception_type=FileNotFoundException",StringComparison.Ordinal),
+        "secondary and fatal preparation errors reach JSONL and error logs with context and sanitized causes");
     Check(NativeOpcodeNames.Count==2814&&NativeOpcodeNames.Find(0x7004)=="NC_CHAR_OPTION_GET_SHORTCUTSIZE_REQ"&&
         NativeOpcodeNames.Find(0x7C06)=="NC_PRISON_GET_REQ"&&NativeOpcodeNames.Find(0xFFFF) is null,
         "native opcode index contains 2814 exact client enum values");

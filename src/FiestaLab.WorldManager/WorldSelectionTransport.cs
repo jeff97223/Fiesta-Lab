@@ -47,11 +47,11 @@ public static class WorldSelectionTransport
                 return null;
             }
             await connection.WritePacketAsync(ZoneEntryCodec.SelectionAck(IPAddress.Loopback,port.Value),token);
-            // P1 has no persisted custom UI preferences. Send the explicit
-            // local default UI profile only on successful owned World selection.
+            // Replay improved UI data only for this owned character in this
+            // World session. Unset data still gets the local default.
             // Fixed-size legacy options use the native payload lengths.
             foreach (ushort opcode in new ushort[] {0x7005,0x700D,0x700F,0x7032,0x7033,0x7034})
-                await connection.WritePacketAsync(WorldCharacterOptions.EncodeDefaultOption(opcode),token);
+                await connection.WritePacketAsync(session.Preferences.Initial(reservation.CharacterId,opcode),token);
             sent = true;
             return reservation;
         }

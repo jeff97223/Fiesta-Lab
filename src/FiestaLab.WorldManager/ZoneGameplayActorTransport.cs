@@ -348,7 +348,7 @@ public static partial class ZoneGameplayTransport
                         if(!WorldCharacterOptions.TryHeartbeat(packet,out var reply))
                         {
                             var character=session.SelectedCharacter();
-                            if(character is null||!WorldCharacterOptions.TryReply(character,session.KqRefresh,packet,out reply))
+                            if(character is null||!WorldCharacterOptions.TryReply(character,session,packet,out reply))
                                 return new WorldStep(new(GameplayTransportEnd.UnsupportedWorldPacket,packet.Opcode),null);
                         }
                         WorldCharacterOptions.DiagnoseGameplay(packet,packetDiagnostic);
@@ -441,6 +441,7 @@ public static partial class ZoneGameplayTransport
                         else if(!await ZoneInitialTransport.ReloadAsync(zone,session,transition,portalSettings!,
                             sightRadius,token,packetDiagnostic,actors))
                             return new(GameplayTransportEnd.ZoneNotLoaded);
+                        WorldLobbyDiagnostic.Report(packetDiagnostic,$"ZoneInitialLoad: event=MapChanged; map_id={transition.Route.MapId}");
                         await SubscribeAsync();
                     }
                     zoneRead=zone.ReadPacketAsync(token).AsTask();

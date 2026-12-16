@@ -1,6 +1,7 @@
 using FiestaLab.Content;
 using FiestaLab.Core;
 using FiestaLab.EmuZone;
+using FiestaLab.Diagnostics;
 using FiestaLab.Login;
 using FiestaLab.WorldManager;
 
@@ -17,9 +18,20 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
     public IReadOnlyDictionary<int, NavigablePopulationResult> PlacementReports { get; init; }
         = new Dictionary<int, NavigablePopulationResult>();
 
+    public RouNPreparation WarmupForPlay(bool strict,Action<int,Exception> skipUnavailable, Action<CombatPortal>? skipPortal=null)
+    {
+        Runtime.World.PrepareRegisteredMaps(MapId,skipUnavailable,skipPortal,strict);
+        var ready = PreparedMaps.Where(name=>Runtime.Settings.ResolveMapId(name).HasValue).ToArray();
+        return this with
+        {
+            PreparedMaps=Array.AsReadOnly(ready),
+            ForestMapId=ForestMapId is int id && Runtime.World.IsRegistered(id) ? id : null
+        };
+    }
+
     public static async Task<RouNPreparation> LoadAsync(string directory,
         string persistenceDirectory, ushort worldPort, ushort zonePort, bool includeForest = false, int? combatSeed = null, int? dropSeed = null,
-        int autosaveIntervalTenths = 300, bool includeAdjacent = false, string? mapSelection = null)
+        int autosaveIntervalTenths = 300, bool includeAdjacent = false, string? mapSelection = null, DiagnosticCollector? diagnostics=null)
     {
         if (worldPort == 0 || zonePort == 0 || worldPort == zonePort)
             throw new ArgumentException("Distinct nonzero service ports required");
@@ -40,15 +52,31 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         var source = new FieldPopulationSource(Path.Combine(root, "MobRegen"),
             data.Fields, data.Mobs, data.Weapons,EnableNormalMagic,
             data.AbnormalStates,data.AbnormalStatePolicies);
-        var population = source.LoadPlan(town);
+        MobRegenPlan population;
+        try { population=source.LoadPlan(town); }
+        catch(Exception e) when(MapPreparationException.IsDataFailure(e))
+        {throw new MapPreparationException(town,startMap,e);}
+        // Original Windows data is case insensitive (e.g. Linkfield01 and
+        // linkfield01.shbd). Only actual directory entries can be selected.
+        var blockFiles=Directory.EnumerateFiles(Path.Combine(root,"BlockInfo"))
+            .GroupBy(path=>Path.GetFileName(path),StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g=>g.Key,g=>g.ToArray(),StringComparer.OrdinalIgnoreCase);
+        string? FindBlockFile(string name)
+        {
+            if(!blockFiles.TryGetValue(name,out var paths))return null;
+            if(paths.Length!=1)throw new InvalidDataException("Ambiguous native collision filename");
+            return paths[0];
+        }
         EmuZoneBlockNavigation LoadGrid(int id,string name)
         {
-            string attack=Path.Combine(root,"BlockInfo",name+".shab");
-            string doors=Path.Combine(root,"BlockInfo",name+".sbi");
-            return EmuZoneBlockNavigation.Load(id,Path.Combine(root,"BlockInfo",name+".shbd"),File.Exists(attack)?attack:null,
-                File.Exists(doors)?doors:null);
+            string movement=FindBlockFile(name+".shbd") ??
+                throw new InvalidDataException("Missing native movement bitmap");
+            return EmuZoneBlockNavigation.Load(id,movement,FindBlockFile(name+".shab"),FindBlockFile(name+".sbi"));
         }
-        var nav = LoadGrid(town,startMap);
+        EmuZoneBlockNavigation nav;
+        try { nav=LoadGrid(town,startMap); }
+        catch(Exception e) when(MapPreparationException.IsDataFailure(e))
+        {throw new MapPreparationException(town,startMap,e);}
         byte[]? Attributes(InitialItemCell cell) => data.InventoryItems is { } items
             ? Na2016PlainStarterAttributes.Resolve(items, cell)
             : Na2016PlainStarterAttributes.Resolve(data.Characters, cell);
@@ -96,8 +124,13 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             string name=b.Field.ClientMap;
             // Do not turn the field name into an unbounded or relative path.
             if(!name.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_') ||
-                b.Filename is null||!File.Exists(Path.Combine(root,"BlockInfo",name+".shbd")))
+                b.Filename is null||!blockFiles.ContainsKey(name+".shbd"))
             {
+                if(mapSelection is null)
+                    diagnostics?.RecordPreparationIssue(PreparationStage.MapDiscovery,new InvalidDataException(
+                        b.Filename is null ? "Missing native map regeneration file" :
+                        !blockFiles.ContainsKey(name+".shbd") ? "Missing native movement bitmap" : "Invalid native map name"),
+                        fatal:false,mapId:b.Field.RuntimeId,mapName:name);
                 Console.WriteLine($"{name}: skipped (invalid name or missing native regeneration/collision data)");
                 continue;
             }
@@ -127,6 +160,21 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
                 selected.Add(adjacent);
         }
         if(!selected.Contains(town)) throw new InvalidDataException("Starter field lacks required map data.");
+        foreach(var exclusion in data.Npcs.Exclusions)
+        {
+            if(exclusion.Reason=="Special gate role" ||
+                data.Fields.ResolveOrdinary(exclusion.Npc.Map) is not int from || !selected.Contains(from))
+                continue;
+            diagnostics?.RecordPreparationIssue(PreparationStage.PortalData,
+                new InvalidDataException(exclusion.Reason),fatal:false,mapId:from,linkId:exclusion.Npc.RowId,mapName:exclusion.Npc.Map);
+        }
+        // Intentional selection is not a data defect, nor is a non-ordinary gate.
+        if(mapSelection is null)
+            foreach(var portal in portalPlan.Portals.Where(p=>selected.Contains(p.SourceMapId)&&!available.Values.Contains(p.DestinationMapId)))
+                diagnostics?.RecordPreparationIssue(PreparationStage.PortalData,
+                    new InvalidDataException("Portal destination has no complete map data"),
+                    fatal:false,mapId:portal.SourceMapId,targetMapId:portal.DestinationMapId,linkId:portal.Id,
+                    mapName:data.Fields.Ordinary.Single(f=>f.RuntimeId==portal.SourceMapId).ClientMap);
         int? forest=DirectNeighbour(selected);
         var preparedNames=Array.AsReadOnly(data.Fields.Ordinary.Where(f=>selected.Contains(f.RuntimeId))
             .OrderBy(f=>f.RuntimeId).Select(f=>f.ClientMap).ToArray());
@@ -252,11 +300,9 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             var npcs = data.Npcs.Npcs.Where(n => string.Equals(n.Map, field.ClientMap,
                 StringComparison.OrdinalIgnoreCase)).ToArray();
             int gateCount = data.Npcs.Gates.Count(g => npcs.Any(n => n.RowId == g.Npc.RowId));
-            int routable = portalPlan.Portals.Count(p => p.SourceMapId == field.RuntimeId &&
-                selected.Contains(p.DestinationMapId));
             int projected = npcs.Count(n => !n.Role.EndsWith("Gate", StringComparison.OrdinalIgnoreCase)) + gateCount;
             Console.WriteLine($"{field.ClientMap}: NPC projection {projected}/{npcs.Length}; " +
-                $"ordinary gates {gateCount}; routable gates {routable} (prepared maps only)");
+                $"ordinary gate definitions {gateCount}");
         });
         var world = assembly.World;
         combatWorld=world;

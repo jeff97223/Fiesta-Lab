@@ -7,7 +7,7 @@ namespace FiestaLab.Diagnostics;
 // LocalTestAccount.DescribePasswordField is intentionally not recognized.
 internal sealed record LegacyDiagnostic(DiagnosticComponent Component,DiagnosticCategory Category,
     DiagnosticLevel Level,string Phase,string Message,ushort? Opcode=null,int? Length=null,
-    string? Outcome=null,string? Reason=null,IReadOnlyDictionary<string,object?>? Data=null)
+    string? Outcome=null,string? Reason=null,IReadOnlyDictionary<string,object?>? Data=null,int? MapId=null)
 {
     private static readonly HashSet<string> Phases=new(StringComparer.Ordinal)
     {
@@ -49,6 +49,20 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
     {
         var redacted=Redacted(fallback);
         if(string.IsNullOrEmpty(input)||input.Length>512||input.Any(char.IsControl))return redacted;
+        // Successful internal operations have fixed names. No GM command,
+        // arguments or associated raw chat can cross this bridge.
+        if(input=="ZoneGameplay: event=Chat; disposition=LaboratoryItemGranted")
+            return new(DiagnosticComponent.Zone,DiagnosticCategory.Gameplay,DiagnosticLevel.Info,"Gameplay","laboratory.item_granted",Outcome:"LaboratoryItemGranted");
+        if(input=="ZoneGameplay: event=Chat; disposition=LaboratoryLinkStarted")
+            return new(DiagnosticComponent.Zone,DiagnosticCategory.Gameplay,DiagnosticLevel.Info,"Gameplay","laboratory.link_started",Outcome:"LaboratoryLinkStarted");
+        const string changed="ZoneInitialLoad: event=MapChanged; map_id=";
+        if(input.StartsWith(changed,StringComparison.Ordinal)&&
+            int.TryParse(input.AsSpan(changed.Length),NumberStyles.None,CultureInfo.InvariantCulture,out int mapId)&&mapId>0)
+            return new(DiagnosticComponent.Zone,DiagnosticCategory.Gameplay,DiagnosticLevel.Info,"InitialLoad","zone.map_changed",MapId:mapId);
+        if(input=="ZoneInitialLoad: phase=FinalWrite; end=Completed")
+            return new(DiagnosticComponent.Zone,DiagnosticCategory.Gameplay,DiagnosticLevel.Info,"InitialLoad","zone.initial_load_completed",Outcome:"Completed");
+        if(input.StartsWith("ZoneSight: event=Initial; ",StringComparison.Ordinal))
+            return ParseInitialSight(input,redacted);
         // Errors from actor callbacks: never store the exception name supplied by an extension.
         if(input.StartsWith("MapGameplay: tick failure=",StringComparison.Ordinal))
             return new(DiagnosticComponent.Zone,DiagnosticCategory.Gameplay,DiagnosticLevel.Error,"Gameplay","actor.tick_failed");
@@ -113,5 +127,35 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
                 message.EndsWith("Unavailable",StringComparison.Ordinal)||message.EndsWith("Rejected",StringComparison.Ordinal)?
                 DiagnosticLevel.Warning:DiagnosticLevel.Diagnostic;
         return new(component,category,level,phase,message,opcode,length,outcome,reason,DiagnosticPrivacy.Filter(data));
+    }
+
+    private static LegacyDiagnostic ParseInitialSight(string input,LegacyDiagnostic redacted)
+    {
+        var fields=input.Split("; ",StringSplitOptions.None);
+        string[] names={"map","x","y","radius","mobsProjected","npcsProjected","npcsWithinRadius","npcsCatalog"};
+        if(fields.Length!=names.Length+1)return redacted;
+        var numbers=new int[7];
+        for(int i=0;i<names.Length;i++)
+        {
+            var field=fields[i+1];
+            if(!field.StartsWith(names[i]+"=",StringComparison.Ordinal))return redacted;
+            var value=field.AsSpan(names[i].Length+1);
+            if(i==0)
+            {
+                if(value.Length is <1 or >64 || !value.ToArray().All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-'))return redacted;
+            }
+            else if(!int.TryParse(value, i is 1 or 2?NumberStyles.AllowLeadingSign:NumberStyles.None,
+                CultureInfo.InvariantCulture,out numbers[i-1])||numbers[i-1] is < -1_000_000 or >1_000_000)
+                return redacted;
+        }
+        // Never copy the map string or character position from the old API.
+        // Per-NPC/gate detail contains arbitrary data fields and stays redacted.
+        var counts=new Dictionary<string,object?>
+        {
+            ["mobs_projected"]=numbers[3],["npcs_projected"]=numbers[4],
+            ["npcs_within_radius"]=numbers[5],["npcs_catalog"]=numbers[6]
+        };
+        return new(DiagnosticComponent.Zone,DiagnosticCategory.Gameplay,DiagnosticLevel.Info,
+            "InitialLoad","zone.initial_sight",Data:DiagnosticPrivacy.Filter(counts));
     }
 }

@@ -50,6 +50,17 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public long ForcedRevision {get;init;}
 }
 
+// Carries trusted catalogue identity without adding paths to the message.
+public sealed class MapPreparationException(int mapId,string? mapName,Exception cause)
+    : IOException("Native map preparation failed.",cause)
+{
+    public int MapId {get;}=mapId;
+    public string? MapName {get;}=mapName;
+
+    public static bool IsDataFailure(Exception error) =>
+        error is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or OverflowException;
+}
+
 // Single trusted owner. Factory constructs fresh, optionally populated maps on demand.
 public sealed partial class CatalogCombatWorld
 {
@@ -116,6 +127,35 @@ public sealed partial class CatalogCombatWorld
         {
             var map=Prepare(id,out bool exists);
             if(!exists)loaded.Add(id,map);
+        }
+    }
+    // Serial startup only. No listener or actor may have started, so a failed
+    // optional map can be removed atomically with every portal touching it.
+    public void PrepareRegisteredMaps(int starterId, Action<int,Exception> skipUnavailable, Action<CombatPortal>? skipPortal=null,bool strict=false)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(skipUnavailable);
+        if(!registered.Contains(starterId) || routes.Count != 0)
+            throw new InvalidOperationException("Map preparation requires a registered starter and no active routes");
+        foreach(int id in RegisteredMaps.OrderBy(id=>id!=starterId))
+        {
+            try
+            {
+                var map=Prepare(id,out bool exists);
+                if(!exists)loaded.Add(id,map);
+            }
+            catch(Exception e) when(MapPreparationException.IsDataFailure(e))
+            {
+                if(id==starterId||strict)throw new MapPreparationException(id,null,e);
+                registered.Remove(id);
+                mapClocks.Remove(id);
+                foreach(var entry in portals.Where(kv=>kv.Value.SourceMapId==id||kv.Value.DestinationMapId==id).ToArray())
+                {
+                    portals.Remove(entry.Key);
+                    skipPortal?.Invoke(entry.Value);
+                }
+                skipUnavailable(id,e);
+            }
         }
     }
     // A synchronous actor operation owns the map for the entire call. No awaits
