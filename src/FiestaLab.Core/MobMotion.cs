@@ -406,6 +406,13 @@ public sealed class MobActor
     }
 
     // Trusted host only: caller validates the incoming hit and attacker.
+    // Family list propagation invokes the target selector directly, not DamagedBy.
+    // In particular it must not move LastHittedLoc or record actual damage.
+    internal void ObserveFamilyThreat(TargetIdentity who,int points,int nowTenths)
+    {
+        aggro.AddThreat(who,points,nowTenths);
+        if(points>0)SuspendWander();
+    }
     public void ObserveDamage(TargetIdentity who, int damage, int ratePermille, int nowTenths)
     {
         aggro.RecordDamage(who, damage, ratePermille, nowTenths);

@@ -86,29 +86,29 @@ try
 {
     File.WriteAllText(path,txt);
     var plan=MobRegenPlan.Load(path,mobs,weapons,42,10);
-    Check(plan.Slots.Count==2 && plan.DeclaredPopulation==3,"original plan retains unsupported family");
+    Check(plan.Slots.Count==3 && plan.DeclaredPopulation==3,"original plan includes complete family");
     var first=plan.Slots[0].Position;
     nav.Blocked=p=>p==first || p.X>=180;
     var map=Map(1);
     var r=map.PopulateNavigable(plan,32);
-    Check(r.Spawned==1 && map.MobCount==1 && r.Failures.Count==1,"blocked initial draw retried and fixed wall reported");
+    Check(r.Spawned==2 && map.MobCount==2 && r.Failures.Count==1,"blocked initial draw retried and fixed wall reported");
     var pos=map.Position(10);
     Check(pos!=first && !nav.Blocked(pos),"accepted position is navigable");
     Check((pos.X-100)*(pos.X-100)+(pos.Y-100)*(pos.Y-100)<=21*21,"retry stays in original sampled region");
     Check(r.Failures[0]==new MobSpawnFailure(11,"Fixed","RespawnFixture",32),"failed slot identity and budget preserved");
     Check(r.Spawned+r.Failures.Count+plan.Exclusions.Sum(e=>e.Count)==plan.DeclaredPopulation,"population accounting complete");
-    Check(Map(2).PopulateNavigable(plan,32).Spawned==1,"independent map placement");
+    Check(Map(2).PopulateNavigable(plan,32).Spawned==2,"independent map placement");
     var repeated=Map(3);repeated.PopulateNavigable(plan,32);
     Check(repeated.Position(10)==pos,"deterministic accepted draw");
-    Check(Reject<ArgumentException>(()=>map.PopulateNavigable(plan)) && map.MobCount==1,"existing ID rejected before mutation");
+    Check(Reject<ArgumentException>(()=>map.PopulateNavigable(plan)) && map.MobCount==2,"existing ID rejected before mutation");
     Check(Reject<ArgumentOutOfRangeException>(()=>Map(4).PopulateNavigable(plan,0)) &&
         Reject<ArgumentOutOfRangeException>(()=>Map(4).PopulateNavigable(plan,257)),"attempt limit bounded");
     var allBlocked=Map(5);nav.Blocked=_=>true;nav.Calls=0;
     var fail=allBlocked.PopulateNavigable(plan,4);
-    Check(fail.Spawned==0 && fail.Failures.Count==2 && nav.Calls==8,"bounded all-blocked search");
+    Check(fail.Spawned==0 && fail.Failures.Count==3 && nav.Calls==12,"bounded all-blocked search");
     nav.Blocked=_=>false;
     var open=Map(6);var original=open.PopulateNavigable(plan,1);
-    Check(original.Spawned==2 && open.Position(10)==first && original.Failures.Count==0,"open terrain preserves first draw");
+    Check(original.Spawned==3 && open.Position(10)==first && original.Failures.Count==0,"open terrain preserves first draw");
     nav.Blocked=p=>p.X>=180;
     var strict=Map(7);
     Check(Reject<ArgumentException>(()=>strict.Populate(plan)) && strict.MobCount==0,"strict method preserves rollback");

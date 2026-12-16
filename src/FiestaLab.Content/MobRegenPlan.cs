@@ -9,6 +9,7 @@ public sealed record MobRegenSlot(int Id, MobRegenGroup Group, string MobName,
     int DelayTenths, uint Seed, PursuitPoint Position)
 {
     public NativeMobRoute? Route {get;init;}
+    public int? FamilyLeaderId {get;init;}
     internal static PursuitPoint Sample(MobRegenGroup group, CrtRandom rng)
     {
         var (x, y) = MobRegenLoc.Sample(group, rng);
@@ -121,12 +122,9 @@ public sealed class MobRegenPlan
         var random = new CrtRandom(seed);
         var slots = new List<MobRegenSlot>();
         var excluded = new List<MobRegenExclusion>();
-        foreach (var e in data.Entries)
+        string? CombatExclusion(MobRegenEntry e)
         {
-            var g = groups[e.RegenIndex];
             string? reason = null;
-            if (g.IsFamily) reason = "Family behavior unresolved";
-            else
             {
                 MobDefinition? mob = null;
                 try { mob = mobs.Get(e.MobIndex); }
@@ -149,6 +147,27 @@ public sealed class MobRegenPlan
                     }
                 }
             }
+            return reason;
+        }
+        // Native breeder links all entries in the same family. Never silently
+        // admit only the supported members of an otherwise incomplete family.
+        var familyReasons=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        var familySpawns=new Dictionary<string,MobRegenSlot>(StringComparer.OrdinalIgnoreCase);
+        foreach(var family in data.Entries.Where(e=>groups[e.RegenIndex].IsFamily&&e.MobNum>0)
+            .GroupBy(e=>e.RegenIndex,StringComparer.OrdinalIgnoreCase))
+        {
+            var unsupported=family.Select(e=>CombatExclusion(e)).FirstOrDefault(reason=>reason is not null);
+            if(unsupported is not null)familyReasons.Add(family.Key,"Family incomplete: "+unsupported);
+            else if(family.GroupBy(e=>e.MobIndex,StringComparer.OrdinalIgnoreCase).Any(species=>
+                species.First().KillNum>0&&species.First().KillNum<=species.Sum(e=>e.MobNum)))
+                familyReasons.Add(family.Key,"Family KillNum survivor termination unresolved");
+            else if(family.Any(e=>e.RegStandard<e.RegMin||e.RegStandard>e.RegMax))
+                familyReasons.Add(family.Key,"Family invalid regen timing");
+        }
+        foreach(var e in data.Entries)
+        {
+            var g=groups[e.RegenIndex];
+            string? reason=g.IsFamily&&familyReasons.TryGetValue(g.GroupIndex,out var why)?why:CombatExclusion(e);
             if (reason is not null)
             {
                 // Rows outside the implemented combat population can have
@@ -167,8 +186,19 @@ public sealed class MobRegenPlan
             {
                 uint slotSeed = ((uint)random.rand() << 15) | (uint)random.rand();
                 var route=routes[g.GroupIndex];
-                slots.Add(new MobRegenSlot(checked(firstId + slots.Count),g,e.MobIndex,
-                    checked(e.RegStandard * 10),slotSeed,route?.Spawn??MobRegenSlot.Sample(g,new CrtRandom(slotSeed))) {Route=route});
+                int id=checked(firstId+slots.Count);
+                var slot=new MobRegenSlot(id,g,e.MobIndex,checked(e.RegStandard*10),slotSeed,
+                    route?.Spawn??MobRegenSlot.Sample(g,new CrtRandom(slotSeed))) {Route=route};
+                if(g.IsFamily)
+                {
+                    if(!familySpawns.TryGetValue(g.GroupIndex,out var leader))
+                    {
+                        leader=slot with {FamilyLeaderId=id};
+                        familySpawns.Add(g.GroupIndex,leader);
+                    }
+                    slot=slot with {FamilyLeaderId=leader.Id,Position=leader.Position,DelayTenths=leader.DelayTenths};
+                }
+                slots.Add(slot);
             }
         }
         return new(data, slots, excluded, (int)total);

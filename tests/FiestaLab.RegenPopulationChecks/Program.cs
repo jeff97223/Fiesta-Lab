@@ -89,18 +89,18 @@ try
     File.WriteAllText(path,txt);
     var plan = MobRegenPlan.Load(path,mobs,weapons,42,10);
     Check(plan.Groups.Count==3 && plan.Entries.Count==4 && plan.DeclaredPopulation==8, "two TXT tables and total population");
-    Check(plan.Slots.Count==5 && plan.Exclusions.Sum(x=>x.Count)==3, "supported and excluded population accounted for");
-    Check(plan.Exclusions.Any(x=>x.Group=="Family" && x.Reason.Contains("Family")), "family reported not simulated");
+    Check(plan.Slots.Count==7 && plan.Exclusions.Sum(x=>x.Count)==1, "supported and excluded population accounted for");
+    Check(plan.Slots.Where(s=>s.Group.GroupIndex=="Family").Select(s=>s.FamilyLeaderId).SequenceEqual(new int?[]{15,15}), "first family slot becomes breeder leader");
     Check(plan.Exclusions.Any(x=>x.MobName=="UnknownMob" && x.Reason=="Unknown mob"), "unknown mob explicitly excluded");
     Check(plan.Entries[0].Schedule.Single()==(-2,8) && plan.Entries[0].RegMin==1 && plan.Entries[0].RegMax==3, "raw adaptive schedule and bounds preserved");
-    Check(plan.Slots.Select(x=>x.Id).SequenceEqual(Enumerable.Range(10,5)), "stable unique local handles");
+    Check(plan.Slots.Select(x=>x.Id).SequenceEqual(Enumerable.Range(10,7)), "stable unique local handles");
     Check(plan.Slots.Where(x=>x.Group.GroupIndex=="Circle").All(x=>x.Position.X*x.Position.X+x.Position.Y*x.Position.Y<=21*21 && x.DelayTenths==20), "circle sample and seconds conversion");
     Check(plan.Slots.Where(x=>x.Group.GroupIndex=="Rect").All(x=>x.Position.X is >=80 and <120 && x.Position.Y is >=90 and <110 && x.DelayTenths==40), "rectangle sample uses upstream axis convention");
     Check(plan.Slots.SequenceEqual(MobRegenPlan.Load(path,mobs,weapons,42,10).Slots), "seed reproducibility");
     Check(Reject<InvalidDataException>(()=>MobRegenPlan.Load(path,mobs,weapons,42,10,7)), "declared population cap enforced");
     var a=Map(1); var b=Map(2);
-    Check(a.Populate(plan)==5 && b.Populate(plan)==5 && a.GroupIndex(10)=="Circle", "population attached to independent maps");
-    Check(Reject<ArgumentException>(()=>a.Populate(plan)) && a.MobCount==5, "collision does not partially spawn");
+    Check(a.Populate(plan)==7 && b.Populate(plan)==7 && a.GroupIndex(10)=="Circle", "population attached to independent maps");
+    Check(Reject<ArgumentException>(()=>a.Populate(plan)) && a.MobCount==7, "collision does not partially spawn");
     TargetIdentity p = new(1,1);
     a.Roster.Add(p,0,0,1000);
     Check(a.Attack(p,10,0).Hit?.AppliedDamage==158 && a.Attack(p,10,5).Hit?.Killed==true && a.PendingRespawns==1, "spawned mob enters combat");
@@ -110,6 +110,38 @@ try
     var next=a.Position(10);
     Check(due.RespawnedMobIds.SequenceEqual(new[]{10}) && a.Health(10).Hp==200 && next.X*next.X+next.Y*next.Y<=21*21, "respawn resamples original group");
     Check(b.Health(10).Hp==200 && b.PendingRespawns==0 && b.Position(10)==plan.Slots[0].Position, "other map spawn untouched");
+    var family=Map(9);family.Populate(plan);
+    var familyOther=Map(10);familyOther.Populate(plan);
+    var samePoint=family.Position(15);
+    Check(samePoint==family.Position(16)&&plan.Slots[5].FamilyLeaderId==15,"family initial position follows leader");
+    family.Roster.Add(p,samePoint.X,samePoint.Y,1000);
+    Check(family.Attack(p,15,0).Hit?.AppliedDamage==158&&family.MobHate(15).Single().Points==158&&
+        family.MobHate(16).Single().Points==39&&family.Health(16).Hp==200,"one quarter threat shared without damage");
+    Check(family.MobHate(10).Count==0&&familyOther.MobHate(16).Count==0,"family threat isolated from ordinary group and other maps");
+    Check(family.Attack(p,15,5).Hit?.Killed==true&&family.PendingRespawns==0&&family.Health(16).Alive,
+        "leader death does not regenerate surviving family");
+    family.Attack(p,16,10);
+    Check(family.MobHate(16).Single().Points==207,"member receives original hit and previous family threat");
+    Check(family.Attack(p,16,15).Hit?.Killed==true&&family.PendingRespawns==1&&family.Roster.Progress(p).Experience==34,
+        "last family death schedules one breeder timer and only actual kills grant rewards");
+    family.Roster.Remove(p);
+    Check(family.Tick(35).RespawnedMobIds.Count==0&&family.PendingRespawns==1,"family uses strict native deadline");
+    Check(family.Tick(36).RespawnedMobIds.SequenceEqual(new[]{15,16})&&family.Health(15).Alive&&family.Health(16).Alive&&
+        family.Position(15)==family.Position(16)&&family.MobHate(15).Count==0&&family.MobHate(16).Count==0,
+        "family respawns together with fresh actors");
+    family.Roster.Add(p,samePoint.X,samePoint.Y,1000);
+    family.Attack(p,15,37);
+    Check(family.MobHate(16).Single().Points==39,"family linkage survives coordinated replacement");
+    Check(family.RemoveMob(16)&&family.MobCount==5&&family.PendingRespawns==0,"manual breeder removal removes entire family");
+    File.WriteAllText(path,txt.Replace("Family\tRespawnFixture\t2\t0","Family\tRespawnFixture\t2\t1"));
+    var threshold=MobRegenPlan.Load(path,mobs,weapons,42,10);
+    Check(threshold.Slots.Count==5&&threshold.Exclusions.Any(e=>e.Group=="Family"&&e.Count==2&&e.Reason.Contains("KillNum")),
+        "unresolved survivor-termination mode reported without partial family");
+    File.WriteAllText(path,txt.Replace("Family\tRespawnFixture\t2","Family\tUnknownMob\t2"));
+    var unknownFamily=MobRegenPlan.Load(path,mobs,weapons,42,10);
+    Check(unknownFamily.Slots.Count==5&&unknownFamily.Exclusions.Any(e=>e.Group=="Family"&&e.Reason.Contains("incomplete")),
+        "unsupported species prevents partial family admission");
+    File.WriteAllText(path,txt);
     var blocked=Map(3); nav.BlockRect=true;
     Check(Reject<ArgumentException>(()=>blocked.Populate(plan)) && blocked.MobCount==0, "blocked late spawn rolls back added slots");
     nav.BlockRect=false;
@@ -122,7 +154,7 @@ try
 }
 finally { File.Delete(path); }
 Console.WriteLine($"{count} regen population checks passed");
-if(count!=20) throw new Exception("Unexpected check count");
+if(count!=32) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

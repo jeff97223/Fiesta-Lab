@@ -56,6 +56,18 @@ public sealed class CatalogCombatMap
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample,NativeMobRoute? Route);
     private readonly Dictionary<int, Slot> instances = new();
+    private readonly Dictionary<int,int[]> familyByMob=new();
+    private void RegisterFamilies(IEnumerable<MobRegenSlot> slots)
+    {
+        foreach(var group in slots.Where(s=>s.FamilyLeaderId.HasValue).GroupBy(s=>s.FamilyLeaderId!.Value))
+        {
+            var ids=group.Select(s=>s.Id).Order().ToArray();
+            if(ids[0]!=group.Key)throw new InvalidOperationException("Missing family leader");
+            map.LinkFamily(ids);
+            foreach(int id in ids)familyByMob.Add(id,ids);
+        }
+    }
+    public IReadOnlyList<AggroEntry> MobHate(int id)=>map.MobHate(id);
     private readonly Dictionary<int,AbnormalStateEngine> activeStates=new();
     private readonly Dictionary<int,(int Move,int Attack,bool CannotAttack)> appliedRates=new();
     private int normalAttackTick;
@@ -259,6 +271,7 @@ public sealed class CatalogCombatMap
                     slot.Group.GroupIndex, slot.RespawnSampler(),slot.Route);
                 added.Add(slot.Id);
             }
+            RegisterFamilies(plan.Slots);
             return added.Count;
         }
         catch
@@ -280,25 +293,34 @@ public sealed class CatalogCombatMap
         var failures=new List<MobSpawnFailure>();
         try
         {
-            foreach(var slot in plan.Slots)
+            // A family samples one location, exactly as the native breeder leader.
+            // Independent groups keep their existing per-slot sampling.
+            foreach(var batch in plan.Slots.GroupBy(s=>s.FamilyLeaderId??s.Id))
             {
-                var sample=slot.RespawnSampler();
-                var point=slot.Position;
+                var leader=batch.First();
+                var sample=leader.RespawnSampler();
+                var point=leader.Position;
                 bool found=false;
-                for(int attempt=0;attempt<(slot.Route is null?maxAttempts:1);attempt++)
+                int attempts=leader.Route is null?maxAttempts:1;
+                for(int attempt=0;attempt<attempts;attempt++)
                 {
                     if(attempt!=0)point=sample();
                     if(navigation.CanTraverse(MapId,point,point)){found=true;break;}
                 }
                 if(!found)
                 {
-                    failures.Add(new(slot.Id,slot.Group.GroupIndex,slot.MobName,slot.Route is null?maxAttempts:1));
+                    foreach(var slot in batch)failures.Add(new(slot.Id,slot.Group.GroupIndex,slot.MobName,attempts));
                     continue;
                 }
-                // The same sampler continues after the accepted draw on subsequent respawns.
-                SpawnCore(slot.Id,slot.MobName,point,0,slot.DelayTenths,slot.Group.GroupIndex,sample,slot.Route);
-                added.Add(slot.Id);
+                foreach(var slot in batch)
+                {
+                    SpawnCore(slot.Id,slot.MobName,point,0,slot.DelayTenths,slot.Group.GroupIndex,
+                        slot.Id==leader.Id?sample:null,slot.Route);
+                    added.Add(slot.Id);
+                }
             }
+            var accepted=added.ToHashSet();
+            RegisterFamilies(plan.Slots.Where(s=>accepted.Contains(s.Id)));
             return new(added.Count,failures.AsReadOnly());
         }
         catch
@@ -507,17 +529,27 @@ public sealed class CatalogCombatMap
                 dueById[key.Id] = retry;
                 continue;
             }
-            var rules = slot.Rules;
-            var actor = new MobActor(MapId, spawnPoint, slot.Definition.Targeting,
-                slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
-            ConfigureReposition(actor,slot.Weapon);
-            ConfigureWander(actor,slot.Definition,slot.Route);
-            var damage=CreateStrike(key.Id,slot.Definition,slot.Weapon,rules);
-            map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing, impactPolicy);
-            instances[key.Id] = slot with { Actor = actor };
+            var ids=familyByMob.TryGetValue(key.Id,out var family)?family:new[]{key.Id};
+            // Prepare every actor before mutating any incarnation in the group.
+            var replacements=ids.Select(id=>
+            {
+                var member=instances[id];
+                if(map.Health(id).Alive)throw new InvalidOperationException("Family respawn with living member");
+                var rules=member.Rules;
+                var actor=new MobActor(MapId,spawnPoint,member.Definition.Targeting,member.Definition.Pursuit,
+                    rules.Steps,rules.AttackRange,rules.InitialThreat);
+                ConfigureReposition(actor,member.Weapon);
+                ConfigureWander(actor,member.Definition,member.Route);
+                return (Id:id,Member:member,Actor:actor,Damage:CreateStrike(id,member.Definition,member.Weapon,rules));
+            }).ToArray();
+            foreach(var next in replacements)
+            {
+                map.ReplaceDeadMob(next.Id,next.Actor,next.Member.Rules.Timing,next.Damage,next.Member.Facing,impactPolicy);
+                instances[next.Id]=next.Member with {Actor=next.Actor};
+                spawned.Add(next.Id);
+            }
             respawns.Remove(key);
             dueById.Remove(key.Id);
-            spawned.Add(key.Id);
         }
         return spawned.Count == 0 ? result : result with { RespawnedMobIds = spawned.AsReadOnly() };
     }
@@ -687,6 +719,16 @@ public sealed class CatalogCombatMap
     private void RegisterDeath(int id,int nowTenths)
     {
         ClearPeriodicStates(id);
+        if(familyByMob.TryGetValue(id,out var family))
+        {
+            // mb_Routine: only the leader schedules the next family life, after
+            // all members are gone. Current P1 uses the leader's standard delay.
+            if(family.Any(member=>map.Health(member).Alive))return;
+            int leader=family[0];
+            long familyDue=(long)nowTenths+instances[leader].Rules.RespawnDelayTenths+1;
+            if(dueById.TryAdd(leader,familyDue))respawns.Add((familyDue,leader));
+            return;
+        }
         if (instances[id].Rules.RespawnDelayTenths > 0)
         {
             long due = (long)nowTenths + instances[id].Rules.RespawnDelayTenths;
@@ -704,6 +746,17 @@ public sealed class CatalogCombatMap
         => map.TryLootItem(id, collector, range, accept);
     public bool ExpireDrop(long id) => map.ExpireDrop(id);
     public bool RemoveMob(int id)
+    {
+        if(familyByMob.TryGetValue(id,out var family))
+        {
+            // Removing a breeder explicitly invalidates its whole group and timer.
+            foreach(int member in family)familyByMob.Remove(member);
+            foreach(int member in family)RemoveSingleMob(member);
+            return true;
+        }
+        return RemoveSingleMob(id);
+    }
+    private bool RemoveSingleMob(int id)
     {
         if (!map.RemoveMob(id)) return false;
         if (!instances.Remove(id)) throw new InvalidOperationException("Catalogue map invariant broken");

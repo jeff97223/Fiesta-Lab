@@ -538,3 +538,5 @@ CI-full native ordinary mob wandering and regen cycle
 CI-full native parameterized mob roaming and post-return rest
 
 CI-full native named breeder patrol routes
+
+CI-full native mob family breeder lifecycle and shared threat

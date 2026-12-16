@@ -88,6 +88,31 @@ public sealed class MapCombatSimulation
 {
     private readonly SortedDictionary<int, (MobActor Actor, MobStrikeActor Strike, int Facing, MapMobHealth Health, MapMobReward Reward)> mobs = new();
     private readonly HashSet<MobActor> owned = new();
+    private readonly Dictionary<int,int[]> familyByMob=new();
+
+    // Trusted population owner. Each actor belongs to at most one local family.
+    // Membership is by breeder handle and survives a coordinated replacement.
+    public void LinkFamily(IReadOnlyList<int> members)
+    {
+        OutsideTick();
+        ArgumentNullException.ThrowIfNull(members);
+        var ids=members.ToArray();
+        if(ids.Length==0||ids.Distinct().Count()!=ids.Length||
+            ids.Any(id=>!mobs.TryGetValue(id,out var entry)||!entry.Health.Alive||familyByMob.ContainsKey(id)))
+            throw new ArgumentException("Invalid family membership");
+        foreach(int id in ids)familyByMob.Add(id,ids);
+    }
+    private void ObserveMobThreat(int mobId,TargetIdentity attacker,int damage,int ratePermille,int nowTenths)
+    {
+        mobs[mobId].Actor.ObserveDamage(attacker,damage,ratePermille,nowTenths);
+        if(!familyByMob.TryGetValue(mobId,out var family))return;
+        int points=(int)Math.Min(int.MaxValue,(long)damage*ratePermille/1000);
+        int share=points>0?Math.Max(1,points/4):0;
+        foreach(int id in family)
+            if(id!=mobId&&mobs.TryGetValue(id,out var member)&&member.Health.Alive)
+                member.Actor.ObserveFamilyThreat(attacker,share,nowTenths);
+    }
+    public IReadOnlyList<AggroEntry> MobHate(int id)=>mobs[id].Actor.Hate;
     // Fine pulses visit only live actors with an announced native leg.
     private readonly HashSet<int> fineTravellers=new();
     private bool fineClock;
@@ -212,6 +237,7 @@ public sealed class MapCombatSimulation
     {
         OutsideTick();
         if (!mobs.Remove(id, out var entry)) return false;
+        if(familyByMob.TryGetValue(id,out var family))foreach(int member in family)familyByMob.Remove(member);
         fineTravellers.Remove(id);
         owned.Remove(entry.Actor);
         settledEmpty = false;
@@ -233,7 +259,7 @@ public sealed class MapCombatSimulation
             throw new ArgumentException("Invalid threat event");
         var entry = mobs[mobId];
         if (!entry.Health.Alive) throw new ArgumentException("Dead mob cannot receive threat");
-        entry.Actor.ObserveDamage(attacker, damage, ratePermille, nowTenths);
+        ObserveMobThreat(mobId,attacker,damage,ratePermille,nowTenths);
         settledEmpty = false;
         lastEvent = nowTenths;
     }
@@ -463,7 +489,7 @@ public sealed class MapCombatSimulation
         var hp=entry.Health with {Hp=entry.Health.Hp-applied};
         if(Roster.Find(caster) is {Alive:true,Eligible:true})
         {
-            entry.Actor.ObserveDamage(caster,applied,1000,nowTenths);
+            ObserveMobThreat(mobId,caster,applied,1000,nowTenths);
             settledEmpty=false;
         }
         mobs[mobId]=(entry.Actor,entry.Strike,entry.Facing,hp,entry.Reward);
@@ -499,7 +525,7 @@ public sealed class MapCombatSimulation
             ? (MapDropLifetime?)itemLifetime(item.Value.ItemId) : null).ToArray();
         _ = checked(lastDropId + rewards.Length);
         long? dropId = rewards.Length == 0 ? null : lastDropId + 1;
-        entry.Actor.ObserveDamage(attacker, applied, ratePermille, nowTenths);
+        ObserveMobThreat(mobId,attacker,applied,ratePermille,nowTenths);
         mobs[mobId] = (entry.Actor, entry.Strike, entry.Facing, health, entry.Reward);
         if(!health.Alive){entry.Actor.CancelReinforcedMovement();fineTravellers.Remove(mobId);}
         if (xp > 0) Roster.SetExperience(attacker, nextXp);
