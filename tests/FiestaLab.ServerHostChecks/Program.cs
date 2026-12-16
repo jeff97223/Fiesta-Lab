@@ -1832,8 +1832,8 @@ try
     var rideTickets=new WorldTransferStore();
     var rideManager=new WorldSessions(rideTickets,rideRoster,1);
     var rideSession=rideManager.Open(rideTickets.Issue(new WorldTransferIdentity(rideAccount,"ridefixture",1)),"ridefixture")!;
-    if(rideSession.Select(0,out var rr)!=Outcome.Ok||rr is null)throw new InvalidDataException("Riding admission failed");
-    var rideRoute=rr.Value;
+    if(rideSession.Select(0,out var initialRideRoute)!=Outcome.Ok||initialRideRoute is null)throw new InvalidDataException("Riding admission failed");
+    var rideRoute=initialRideRoute.Value;
     _=rideSession.PrepareZoneLoadAck();
     if(!rideSession.MarkZoneLoadSent(rideRoute)||!rideSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
         throw new InvalidDataException("Riding map load failed");
