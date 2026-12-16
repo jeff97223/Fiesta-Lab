@@ -524,3 +524,5 @@ CI-full preserve classic mount instance through ground drop and pickup
 CI-full fix nullable fresh mount pickup fixture
 
 CI-full native classic riding food item use and shared durable UseSkill cooldown
+
+CI-full isolated permitted mount drop roundtrip and expiry coverage

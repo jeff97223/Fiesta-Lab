@@ -189,14 +189,8 @@ public sealed class InventoryItemCatalog
             return tables[0];
         }
         var catalog=FromTables(await Read("ItemInfo"), await Read("UseClassTypeInfo"), await Read("ClassName"),
-            File.Exists(Path.Combine(directory,"WeaponAttrib.shn"))?await Read("WeaponAttrib"):null);
-        if(File.Exists(Path.Combine(directory,"BelongTypeInfo.shn")))
-        {
-            var authority=await Read("BelongTypeInfo");
-            catalog.npcSalePermissions=ReadNpcSalePermissions(authority);
-            catalog.dropPermissions=ReadDropPermissions(authority);
-            catalog.putOnBinding=authority.Rows.ToDictionary(row=>MobCatalog.Number(row,"BT_Inx"),row=>MobCatalog.Number(row,"PutOnBelonged")!=0);
-        }
+            File.Exists(Path.Combine(directory,"WeaponAttrib.shn"))?await Read("WeaponAttrib"):null,
+            File.Exists(Path.Combine(directory,"BelongTypeInfo.shn"))?await Read("BelongTypeInfo"):null);
         if(File.Exists(Path.Combine(directory,"ItemServerEquipTypeInfo.shn")))
             catalog.EquipmentRules=NativeEquipmentRules.FromTables(catalog,
                 await Read("ItemInfoServer"),await Read("ItemServerEquipTypeInfo"));
@@ -209,7 +203,8 @@ public sealed class InventoryItemCatalog
         return catalog;
     }
 
-    public static InventoryItemCatalog FromTables(TableEntry itemTable, TableEntry matrix, TableEntry classTable,TableEntry? weaponAttributes=null)
+    public static InventoryItemCatalog FromTables(TableEntry itemTable, TableEntry matrix, TableEntry classTable,
+        TableEntry? weaponAttributes=null,TableEntry? authority=null)
     {
         if (itemTable.Schema.TableName != "ItemInfo" || matrix.Schema.TableName != "UseClassTypeInfo" ||
             classTable.Schema.TableName != "ClassName" ||
@@ -275,6 +270,14 @@ public sealed class InventoryItemCatalog
         }
         foreach (ushort id in ambiguous) items.Remove(id);
         if (items.Count == 0) throw new InvalidDataException("Empty item catalogue");
-        return new(items, allowed, classes, ambiguous){movingShotProfiles=weaponAttributes is null?null:ReadMovingShotProfiles(weaponAttributes)};
+        var catalog=new InventoryItemCatalog(items,allowed,classes,ambiguous)
+            {movingShotProfiles=weaponAttributes is null?null:ReadMovingShotProfiles(weaponAttributes)};
+        if(authority is not null)
+        {
+            catalog.npcSalePermissions=ReadNpcSalePermissions(authority);
+            catalog.dropPermissions=ReadDropPermissions(authority);
+            catalog.putOnBinding=authority.Rows.ToDictionary(row=>MobCatalog.Number(row,"BT_Inx"),row=>MobCatalog.Number(row,"PutOnBelonged")!=0);
+        }
+        return catalog;
     }
 }

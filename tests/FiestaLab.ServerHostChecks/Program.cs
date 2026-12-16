@@ -2149,9 +2149,66 @@ try
         Check(rideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==groundRideItem.Id).Riding==groundRideAttr,
             "refused drop preserves the exact durable attributes");
     }
+    // Original data may disallow every classic mount. Independently
+    // exercise the permitted path with one isolated authority table row.
+    // The production catalogue, world data and original permission remain untouched.
+    var allowedRideAuthority=await MovingTable("BelongTypeInfo");
+    int allowedRideBt=groundRideItem.BelongType!.Value;
+    if(Convert.ToInt32(rideAuthorityRows[allowedRideBt]["PutOnBelonged"])!=0)allowedRideBt=0;
+    allowedRideAuthority.Rows.Single(row=>Convert.ToInt32(row["BT_Inx"])==allowedRideBt)["NoDrop"]=(byte)0;
+    var allowedRideItems=InventoryItemCatalog.FromTables(movingItemsTable,movingMatrix,movingClass,await MovingTable("WeaponAttrib"),allowedRideAuthority);
+    allowedRideItems.ConfigureClassicRiding(mountMovement);
+    var allowedRideSettings=new ZoneInventorySettings(cell=>Na2016PlainStarterAttributes.Resolve(allowedRideItems,cell),allowedRideItems);
+    Check(allowedRideItems.CanDrop(groundRideItem.Id,false)&&
+        rideItemCatalog.CanDrop(groundRideItem.Id,false)==(groundRideDefinition is not null),
+        "isolated allowed fixture leaves original production authority unchanged");
+    var allowedRideCell=rideRoster.CaptureOwnedInventory(rideAccount,1,groundRideRoute)!.Cells.Single(c=>c.ItemId==groundRideItem.Id);
+    byte[] AllowedRideDropBody(ushort slot)
+    {
+        var body=new byte[14];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,new ZoneItemAddress(9,slot).Packed);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),1);
+        return body;
+    }
+    var allowedRideRequest=new FiestaPacket(0x3007,AllowedRideDropBody(allowedRideCell.Slot));
+    Check(groundRideSession.TryBeginItemDrop(allowedRideRequest,allowedRideSettings,null,out var allowedRideMenu)&&
+        allowedRideMenu.Any(p=>p.Opcode==0x3C01)&&
+        groundRideSession.TryConfirmItemDrop(new FiestaPacket(0x3C02,new byte[]{1}),allowedRideSettings,null,out var allowedRideCancel)&&
+        allowedRideCancel.All(p=>p.Opcode!=0x3001)&&
+        rideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==groundRideItem.Id).Riding==groundRideAttr,
+        "controlled allowed mount cancellation preserves its durable inventory instance");
+    Check(groundRideSession.TryBeginItemDrop(allowedRideRequest,allowedRideSettings,null,out _)&&
+        groundRideSession.TryConfirmItemDrop(new FiestaPacket(0x3C02,new byte[]{0}),allowedRideSettings,null,out var allowedRideRemove)&&
+        allowedRideRemove.Any(p=>p.Opcode==0x3001)&&
+        !rideStore.Load(rideCharacter)!.Inventory!.Cells.Any(c=>c.ItemId==groundRideItem.Id)&&
+        rideRoster.CaptureOwnedVisibleItemDrops(rideAccount,1,groundRideRoute,1000)!.Single().Item?.Attributes==groundRideAttr,
+        "controlled allowed mount commits exact instance onto ground");
+    var allowedRideAdd=groundRideSession.SyncItemSight(1000).Single(p=>p.Opcode==0x1C0B);
+    var allowedRidePickup=new byte[2];allowedRideAdd.Payload.Span.Slice(1,2).CopyTo(allowedRidePickup);
+    Check(groundRideSession.TryHandlePickupCommand(new FiestaPacket(0x3009,allowedRidePickup),allowedRideSettings,1000,out var allowedRideReturn)&&
+        allowedRideReturn.Any(p=>p.Opcode==0x3001&&p.Payload.Length==25&&p.Payload.Span[6..].SequenceEqual(groundRideAttr.Encode()))&&
+        rideStore.Load(rideCharacter)!.Inventory!.Cells.Single(c=>c.ItemId==groundRideItem.Id).Riding==groundRideAttr&&
+        rideRoster.CaptureOwnedVisibleItemDrops(rideAccount,1,groundRideRoute,1000)!.Count==0,
+        "controlled allowed mount pickup restores all 19 bytes and original lifetime");
+    Check(groundRideSession.TryHandlePickupCommand(new FiestaPacket(0x3009,allowedRidePickup),allowedRideSettings,1000,out var allowedRideDuplicate)&&
+        allowedRideDuplicate.All(p=>p.Opcode!=0x3001)&&
+        rideStore.Load(rideCharacter)!.Inventory!.Cells.Count(c=>c.ItemId==groundRideItem.Id)==1,
+        "controlled allowed mount pickup rejects duplicate ground handle");
+    var expiryRideCell=rideRoster.CaptureOwnedInventory(rideAccount,1,groundRideRoute)!.Cells.Single(c=>c.ItemId==groundRideItem.Id);
+    if(!groundRideSession.TryBeginItemDrop(new FiestaPacket(0x3007,AllowedRideDropBody(expiryRideCell.Slot)),allowedRideSettings,null,out _)||
+        !groundRideSession.TryConfirmItemDrop(new FiestaPacket(0x3C02,new byte[]{0}),allowedRideSettings,null,out _))
+        throw new InvalidDataException("Expiry ground mount fixture failed");
+    var expiryRideDrop=rideRoster.CaptureOwnedVisibleItemDrops(rideAccount,1,groundRideRoute,1000)!.Single();
+    _=groundRideSession.SyncItemSight(1000);
+    rideCalendar=rideCalendar.AddHours(4);
+    Check(rideRoster.CaptureOwnedVisibleItemDrops(rideAccount,1,groundRideRoute,1000)!.Count==0&&
+        groundRideSession.SyncItemSight(1000).Any(p=>p.Opcode==0x1805)&&
+        rideRoster.LootOwnedItem(rideAccount,1,groundRideRoute,expiryRideDrop.Id,125,allowedRideItems,48)==Outcome.Invalid&&
+        !rideStore.Load(rideCharacter)!.Inventory!.Cells.Any(c=>c.ItemId==groundRideItem.Id),
+        "mount expiring on ground disappears from sight and cannot be revived by pickup");
     Check(groundRideSession.Close()==Outcome.Ok,"ground riding scenario closes cleanly");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 419) throw new InvalidOperationException("Unexpected check count");
+    if (count != 425) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
