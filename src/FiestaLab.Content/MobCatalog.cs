@@ -50,6 +50,11 @@ public sealed record MobDefinition(int Id, string Name, int Level, int MaxHp,
     public int? WalkSpeed { get; init; }
     public int? RunSpeed { get; init; }
     public int? TurnSpeed { get; init; }
+    // Original MobInfoServer fields; unknown remains distinct from ordinary wandering.
+    public int? IsRoaming { get; init; }
+    public int? RoamingNumber { get; init; }
+    public int? RoamingDistance { get; init; }
+    public int? RoamingRestTime { get; init; }
     public int? Strength { get; init; }
     public int? Dexterity { get; init; }
     public int? Intelligence { get; init; }
@@ -176,6 +181,8 @@ public sealed class MobCatalog
                   PlayerSide=OptionalSpeed(row,"IsPlayerSide"),MobKillIndex=killIndex,KillPermission=killIndex is int k?killPermissions?.Resolve(k):null,
                   AbsoluteSize = OptionalSpeed(row, "AbsoluteSize"),
                   WalkSpeed = OptionalSpeed(row, "WalkSpeed"), RunSpeed = OptionalSpeed(row, "RunSpeed"),
+                  IsRoaming = OptionalSpeed(sr,"IsRoaming"), RoamingNumber = OptionalSpeed(sr,"RoamingNumber"),
+                  RoamingDistance = OptionalSpeed(sr,"RoamingDistance"), RoamingRestTime = OptionalSpeed(sr,"RoamingRestTime"),
                   TurnSpeed = OptionalSpeed(sr, "TurnSpeed"), Strength = OptionalSpeed(sr, "Str"), Dexterity = OptionalSpeed(sr, "Dex"), Intelligence = OptionalSpeed(sr, "Int"), Evasion = OptionalSpeed(sr, "TB"), MentalPower = OptionalSpeed(sr, "Men"), MagicResistance = OptionalSpeed(sr, "MR") }))
                 throw new InvalidDataException("Duplicate mob name");
         }

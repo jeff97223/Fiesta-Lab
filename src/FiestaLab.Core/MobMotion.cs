@@ -98,7 +98,7 @@ public sealed class MobMotion
         if(elapsedMilliseconds is <0 or >250)throw new ArgumentOutOfRangeException(nameof(elapsedMilliseconds));
         int baseSpeed = decision.Action switch
         {
-            PursuitAction.WalkToward => budget.Walk,
+            PursuitAction.WalkToward or PursuitAction.Wander => budget.Walk,
             PursuitAction.RunToward or PursuitAction.Reposition => budget.Run,
             PursuitAction.ReturnHome => budget.Return,
             _ => 0
@@ -126,9 +126,9 @@ public sealed class MobMotion
         if(speed==0){ClearTravel();return new(from,false);}
         var dest = decision.Destination ?? throw new ArgumentException("Movement requires a destination");
         Validate(dest);
-        int stop = decision.Action is PursuitAction.ReturnHome or PursuitAction.Reposition ? 0 : attackRange;
+        int stop = decision.Action is PursuitAction.ReturnHome or PursuitAction.Reposition or PursuitAction.Wander ? 0 : attackRange;
         // Native BackStep/AvoidOverlap checks a straight leg, not a detour.
-        if (decision.Action==PursuitAction.Reposition||navigation is not IMobPathNavigation planner)
+        if (decision.Action is PursuitAction.Reposition or PursuitAction.Wander||navigation is not IMobPathNavigation planner)
         {
             route = null; routeNavigation = null; retry = 0;
             return Move(mapId, from, dest, speed, stop, navigation,elapsedMilliseconds);
@@ -272,6 +272,24 @@ public sealed class MobActor
     private Func<int,int>? tacticDraw;
     private Func<PursuitPoint,PursuitPoint,bool>? tacticAttackLine;
     private int swingTenths;
+    private NativeMobWander? wander;
+    // Only the native non-roaming, non-NoBrain profile is admitted by the content adapter.
+    public void ConfigureNativeWander(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool> attackLine,int restMilliseconds)
+    {
+        if(!UsesNativeTravel||targeting.DetectCode is not (0 or 1)||restMilliseconds is <0 or >ushort.MaxValue)
+            throw new ArgumentException("Invalid native wander profile");
+        wander=new(draw,attackLine,restMilliseconds);
+    }
+    private void SuspendWander()
+    {
+        if(wander?.Goal.HasValue==true)motion.ResetPath();
+        wander?.Suspend();
+    }
+    private void CancelWanderLeg()
+    {
+        if(wander?.Goal.HasValue==true)motion.ResetPath();
+        wander?.CancelLeg();
+    }
     private sealed record Retreat(TargetIdentity Target,long Due,PursuitPoint? Goal=null,PursuitPoint? TargetPosition=null);
     private Retreat? retreat;
     public bool HasReposition=>retreat?.Goal.HasValue==true;
@@ -313,6 +331,7 @@ public sealed class MobActor
         var result=motion.AdvanceTravel(mapId,Position,navigation,elapsedMilliseconds);
         Position=result.Position;
         if(result.Blocked&&retreat?.Goal.HasValue==true)ClearRetreat();
+        if(result.Blocked&&wander?.Goal.HasValue==true)CancelWanderLeg();
         return motion.Travel.HasValue;
     }
     private ReinforcedMovement? reinforced;
@@ -322,13 +341,13 @@ public sealed class MobActor
     {
         if(plan.Origin!=Position||plan.Origin==plan.Destination||plan.Speed==0||
             plan.DurationMilliseconds<=0||plan.StartedAtMilliseconds<(long)lastTick*100)return false;
-        ClearRetreat();reinforced=plan;fineForced=useFineClock;reinforcedElapsed=0;motion.ResetPath();return true;
+        ClearRetreat();SuspendWander();reinforced=plan;fineForced=useFineClock;reinforcedElapsed=0;motion.ResetPath();return true;
     }
     public void CancelReinforcedMovement(){ClearRetreat();reinforced=null;fineForced=false;reinforcedElapsed=0;motion.ResetPath();}
     public void SetAbnormalMoveRate(int rate)
     {
         if(rate<0)throw new ArgumentOutOfRangeException(nameof(rate));
-        if(rate==0)ClearRetreat();
+        if(rate==0){ClearRetreat();SuspendWander();}
         if(fineMovement&&abnormalMoveRate!=rate)motion.ResetPath();
         abnormalMoveRate=rate;
     }
@@ -343,7 +362,7 @@ public sealed class MobActor
     public PursuitPoint Position { get; private set; }
     public TargetIdentity? CurrentTarget => aggro.CurrentTarget;
     public bool LastSightQueried => aggro.LastSightQueried;
-    internal bool IsQuiescent => reinforced is null && retreat is null && aggro.Count == 0 && aggro.CurrentTarget is null && !pursuit.Returning;
+    internal bool IsQuiescent => reinforced is null && retreat is null && wander?.Goal is null && aggro.Count == 0 && aggro.CurrentTarget is null && !pursuit.Returning;
     public IReadOnlyList<AggroEntry> Hate => aggro.Snapshot();
 
     public MobActor(int mapId, PursuitPoint spawn, MobTargetingProfile targeting,
@@ -375,6 +394,7 @@ public sealed class MobActor
     public void ObserveDamage(TargetIdentity who, int damage, int ratePermille, int nowTenths)
     {
         aggro.RecordDamage(who, damage, ratePermille, nowTenths);
+        if(damage>0)SuspendWander();
         pursuit.ObserveHit(Position);
     }
     public MobActorTick Tick(MapTargetIndex index, IMobTargeting selector, IMobNavigation navigation,
@@ -431,9 +451,20 @@ public sealed class MobActor
                 else ClearRetreat();
             }
         }
+        // Do not generate idle work on empty sleeping maps or compete with combat/force.
+        if(wander is {} idle)
+        {
+            if(!alive||rate==0||candidate is not null||decision.Action!=PursuitAction.Idle||
+                (liveRoster?.Count??index.CandidateCount)==0)SuspendWander();
+            else if(idle.Decide(mapId,Position,nowTenths,navigation,out bool endCycle) is {} goal)
+                decision=new(PursuitAction.Wander,goal,null);
+            else if(endCycle)
+                decision=pursuit.EndIdleCycle(Position);
+        }
         var step = motion.Step(mapId, Position, decision, attackRange, navigation,rate,fineMovement?0:100);
         Position = step.Position;
         if(decision.Action==PursuitAction.Reposition&&step.Blocked)ClearRetreat();
+        if(decision.Action==PursuitAction.Wander&&step.Blocked)CancelWanderLeg();
         lastTick = nowTenths;
         return new(decision, Position, step.Blocked);
     }

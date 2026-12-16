@@ -180,8 +180,62 @@ forceRetreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,
 Check(forceRetreat.BeginReinforcedMovement(new(new(100,100),new(90,100),100,true,0,100))&&
     forceRetreatStrike.Tick(retreatRoster,retreatRoster.BuildIndex(64),selector,nav,Visible,0,1).Motion.Position==new PursuitPoint(90,100)&&
     !forceRetreat.HasReposition,"reinforced movement supersedes ordinary reserved retreat");
+// Native ordinary wander. The target is present but neutral until attacked.
+var wanderRoster=new MapCombatRoster(1);wanderRoster.Add(a,300,100,10000);
+MobActor WanderActor(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool>? line=null,int detect=0,int returnCode=1,int rest=0)
+{
+    var m=new MobActor(1,new(100,100),new(detect,100,500,20000),new(1500,30,0,returnCode),
+        MobStepBudget.NativeSpeeds(40,100),100,1);
+    m.ConfigureNativeWander(draw,line??((_,_)=>true),rest);
+    return m;
+}
+MobActorTick WanderTick(MobActor m,int tick,bool alive=true)=>m.Tick(wanderRoster.BuildIndex(64),selector,nav,0,tick,alive);
+var walkDraws=new List<int>();
+var wanderActor=WanderActor(limit=>{walkDraws.Add(limit);return 0;});
+Check(WanderTick(wanderActor,0).Decision.Action==PursuitAction.Idle&&
+    WanderTick(wanderActor,10).Decision.Action==PursuitAction.Idle&&walkDraws.SequenceEqual(new[]{10}),
+    "wander has a strict initial metronome deadline");
+var walkStart=WanderTick(wanderActor,11);
+Check(walkStart.Decision.Action==PursuitAction.Wander&&walkStart.Decision.Destination==new PursuitPoint(100,130)&&
+    walkStart.Position==new PursuitPoint(100,104)&&wanderActor.Travel is {Running:false,Speed:40}&&
+    walkDraws.SequenceEqual(new[]{10,100,20,64}),"wander uses native 5 percent draw, 30 unit short walk, exact walk speed");
+for(int t=12;t<=18;t++)WanderTick(wanderActor,t);
+Check(wanderActor.Position==new PursuitPoint(100,130)&&wanderActor.Travel is null,"wander reaches the exact endpoint rather than weapon radius");
+Check(WanderTick(wanderActor,19).Decision.Action==PursuitAction.Idle,"wander does not immediately roll again at arrival");
+var noWalk=WanderActor(limit=>limit==100?5:0);
+WanderTick(noWalk,0);
+Check(WanderTick(noWalk,11).Decision.Action==PursuitAction.Idle&&noWalk.Position==new PursuitPoint(100,100),
+    "wander draw 5 is outside the native success interval");
+var blockedWalk=WanderActor(_=>0,(_,_)=>false);
+WanderTick(blockedWalk,0);
+Check(WanderTick(blockedWalk,11).Decision.Action==PursuitAction.Idle&&blockedWalk.Travel is null,
+    "wander rejects attack-blocked destinations rather than inventing a route");
+var interruptedWalk=WanderActor(_=>0);
+WanderTick(interruptedWalk,0);WanderTick(interruptedWalk,11);
+interruptedWalk.ObserveDamage(a,10,1000,11);
+Check(interruptedWalk.Travel is null&&WanderTick(interruptedWalk,12).Decision.Action==PursuitAction.RunToward,
+    "damage interrupts wander and aggro wins");
+var rootedWalk=WanderActor(_=>0);
+WanderTick(rootedWalk,0);WanderTick(rootedWalk,11);rootedWalk.SetAbnormalMoveRate(0);
+Check(WanderTick(rootedWalk,12).Decision.Action==PursuitAction.Idle&&rootedWalk.Travel is null,"root cancels wandering");
+var returnWalk=WanderActor(_=>0);
+WanderTick(returnWalk,0);WanderTick(returnWalk,11);
+for(int t=12;t<=18;t++)WanderTick(returnWalk,t);
+Check(WanderTick(returnWalk,551).Decision.Action==PursuitAction.ReturnHome,
+    "native 55 second minimum return cycle returns to regen with Return2Regen enabled");
+var reanchorWalk=WanderActor(_=>0,returnCode:0,rest:3000);
+WanderTick(reanchorWalk,0);WanderTick(reanchorWalk,11);
+for(int t=12;t<=18;t++)WanderTick(reanchorWalk,t);
+Check(WanderTick(reanchorWalk,551).Decision.Action==PursuitAction.Idle&&reanchorWalk.Position==new PursuitPoint(100,130)&&
+    WanderTick(reanchorWalk,581).Decision.Action==PursuitAction.Idle,"Return2Regen disabled keeps the new anchor and observes native rest");
+Check(WanderTick(reanchorWalk,582).Decision.Action==PursuitAction.Wander,"wander resumes only after the rest deadline");
+var emptyWalk=WanderActor(_=>0);
+Check(emptyWalk.Tick(new MapCombatRoster(1).BuildIndex(64),selector,nav,0,0).Decision.Action==PursuitAction.Idle&&
+    emptyWalk.Tick(new MapCombatRoster(1).BuildIndex(64),selector,nav,0,600).Decision.Action==PursuitAction.Idle,
+    "empty maps do not start wander catchup");
+Check(Reject<ArgumentException>(()=>WanderActor(_=>0,detect:2)),"NoBrain cannot be configured for random wander");
 Console.WriteLine($"{count} mob strike checks passed");
-if (count != 51) throw new Exception("Unexpected check count");
+if (count != 64) throw new Exception("Unexpected check count");
 
 sealed class OpenNavigation : IMobNavigation
 {

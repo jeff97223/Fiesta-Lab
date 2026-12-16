@@ -532,3 +532,5 @@ CI-full native player reinforced motion, authoritative clock and peer projection
 CI-full native SBI dynamic door masks and live navigation checks
 
 CI-full native mob backstep and target overlap avoidance
+
+CI-full native ordinary mob wandering and regen cycle

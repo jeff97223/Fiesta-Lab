@@ -4,7 +4,7 @@ namespace FiestaLab.Core;
 public readonly record struct PursuitPoint(int X, int Y);
 public readonly record struct MobPursuitProfile(int FollowDistance, int WalkChaseDistance,
     int ResetCode, int ReturnCode);
-public enum PursuitAction { Idle, AttackInRange, WalkToward, RunToward, ReturnHome, StopChase, Reposition }
+public enum PursuitAction { Idle, AttackInRange, WalkToward, RunToward, ReturnHome, StopChase, Reposition, Wander }
 public readonly record struct PursuitDecision(PursuitAction Action, PursuitPoint? Destination, TargetIdentity? Target);
 
 // Decision-only state machine. Host supplies actual position, selected target and weapon range.
@@ -49,6 +49,20 @@ public sealed class MobPursuitState
     public void Respawn(PursuitPoint spawn)
     {
         Validate(spawn); Home = Anchor = spawn; Returning = false;
+    }
+
+    // Native MobAction2Region: Return2Regen or establish the current cell as the new regen anchor.
+    internal PursuitDecision EndIdleCycle(PursuitPoint position)
+    {
+        Validate(position);
+        if(profile.ReturnCode==1&&position!=Home)
+        {
+            Anchor=Home;Returning=true;
+            return new(PursuitAction.ReturnHome,Home,null);
+        }
+        if(profile.ReturnCode==0)Home=position;
+        Anchor=Home;
+        return new(PursuitAction.Idle,null,null);
     }
 
     public PursuitDecision Decide(PursuitPoint position, TargetCandidate? selected, int attackRange, bool alive = true)
