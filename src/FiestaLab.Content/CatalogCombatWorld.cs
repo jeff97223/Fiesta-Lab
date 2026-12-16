@@ -615,7 +615,7 @@ public sealed partial class CatalogCombatWorld
     // the same atomic snapshot BEFORE publishing the new in-memory state.
     // The roster has validated the original item and skill definitions.
     internal Outcome LearnFromScroll(CombatRoute route,ushort slot,ushort itemId,ushort skillId,
-        Action<CombatCharacterSnapshot> save)
+        Action<CombatCharacterSnapshot> save,SkillScrollUseTiming? useTiming=null,int now=0)
     {
         OutsideTick();
         if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
@@ -626,9 +626,22 @@ public sealed partial class CatalogCombatWorld
         if(next is null) return Outcome.Invalid;
         var nextSkills=Array.AsReadOnly(known.Append(skillId).Order().ToArray());
         var snapshot=CaptureSnapshot(route) with {Inventory=next,LearnedSkills=nextSkills};
+        Dictionary<int,long>? useRemaining=null;
+        if(useTiming is {} timing)
+        {
+            if(!PotionCooldownAvailable(route,timing.Id,now))return Outcome.Cooldown;
+            useRemaining=CaptureSkillCooldowns(route.CharacterId,now)??new();
+            if(timing.CooldownMs/100>0)useRemaining[timing.Id]=timing.CooldownMs/100;
+            snapshot=snapshot with {SkillCooldowns=useRemaining.Count==0?null:useRemaining};
+        }
         save(snapshot);
         inventories[route.CharacterId]=next;
         learnedSkills[route.CharacterId]=nextSkills;
+        if(useRemaining is not null)
+        {
+            skillCooldowns[route.CharacterId]=useRemaining.ToDictionary(k=>k.Key,k=>k.Value+now);
+            lastEvent=now;
+        }
         return Outcome.Ok;
     }
 

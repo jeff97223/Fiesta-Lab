@@ -522,3 +522,5 @@ CI-full native classic riding grade recovery and swing mode gate
 CI-full preserve classic mount instance through ground drop and pickup
 
 CI-full fix nullable fresh mount pickup fixture
+
+CI-full native classic riding food item use and shared durable UseSkill cooldown

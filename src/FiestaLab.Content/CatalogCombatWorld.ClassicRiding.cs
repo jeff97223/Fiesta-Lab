@@ -202,9 +202,35 @@ public sealed partial class CatalogCombatWorld
         }
     }
 
-    internal ClassicRideChange FeedClassicRide(CombatRoute route,ushort slot,Action<CombatCharacterSnapshot> save)
+    // Native UseItemHorseFood uses the ordinary UseSkill item pipeline.
+    // Its full-gauge refusal is distinct from the explicit ACT feed request.
+    internal ushort CheckClassicRideFood(CombatRoute route,ushort slot,ushort expectedItemId,
+        SkillScrollUseTiming timing,int now)
+    {
+        if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inv)||
+            !classicRides.TryGetValue(route.CharacterId,out var ride)||!ride.Mounted||
+            ride.Cell.Riding is not {} attr||ride.Definition.Classic is not {} rules||
+            Capture(route).State is not {Eligible:true,Hp:>0}||attr.IsExpired(classicUtc()))return 0x701;
+        var food=inv.Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==slot);
+        if(food is null||food.ItemId!=expectedItemId||food.Lot<1)return 0x702;
+        if(classicItems?.FindByIndex(rules.FeedIndex)?.Id!=food.ItemId)return 0x10c7;
+        if(attr.Hunger>=rules.MaxHunger)return 0x10c9;
+        if(AttackRestrictedByState(route)||!PotionCooldownAvailable(route,timing.Id,now))return 0x70D;
+        return 0x700;
+    }
+    private bool AttackRestrictedByState(CombatRoute route)=>
+        playerStates.TryGetValue(route.CharacterId,out var engine)&&engine.AttackRestrictedAt(NowTenths);
+
+    internal ClassicRideChange FeedClassicRide(CombatRoute route,ushort slot,Action<CombatCharacterSnapshot> save,
+        SkillScrollUseTiming? useTiming=null,int now=0,ushort? expectedFoodId=null)
     {
         OutsideTick();
+        if(useTiming is {} timing)
+        {
+            if(expectedFoodId is not ushort expected)return ClassicRideChange.Error(0x702);
+            ushort code=CheckClassicRideFood(route,slot,expected,timing,now);
+            if(code!=0x700)return ClassicRideChange.Error(code);
+        }
         if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inv)||
             !classicRides.TryGetValue(route.CharacterId,out var ride)||!ride.Mounted||ride.Cell.Riding is not {} attr||
             ride.Definition.Classic is not {} rules||Capture(route).State.Hp<=0||attr.IsExpired(classicUtc()))
@@ -217,8 +243,21 @@ public sealed partial class CatalogCombatWorld
         var fed=attr.ChangeHunger(rules.FeedGauge,rules.MaxHunger);
         var cell=ride.Cell with {Riding=fed};
         var next=ReplaceRideCell(consumed,ride.Cell,cell);
-        save(CaptureSnapshot(route) with {Inventory=next});
+        var snapshot=CaptureSnapshot(route) with {Inventory=next};
+        Dictionary<int,long>? useRemaining=null;
+        if(useTiming is {} native)
+        {
+            useRemaining=CaptureSkillCooldowns(route.CharacterId,now)??new();
+            if(native.CooldownMs/100>0)useRemaining[native.Id]=native.CooldownMs/100;
+            snapshot=snapshot with {SkillCooldowns=useRemaining.Count==0?null:useRemaining};
+        }
+        save(snapshot);
         inventories[route.CharacterId]=next;
+        if(useRemaining is not null)
+        {
+            skillCooldowns[route.CharacterId]=useRemaining.ToDictionary(k=>k.Key,k=>k.Value+now);
+            lastEvent=now;
+        }
         classicRides[route.CharacterId]=ride with {Cell=cell};
         return new(ClassicRideChangeKind.Fed,Hunger:fed.Hunger,Deltas:new[]{
             new ClassicRideCellDelta(slot,next.Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==slot)),

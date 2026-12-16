@@ -563,13 +563,15 @@ public sealed class AccountCharacterRoster
     }
 
     public Outcome LearnOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
-        ushort slot,InventoryItemCatalog catalog,out ushort skillId)
+        ushort slot,InventoryItemCatalog catalog,out ushort skillId,int? nowTenths=null)
     {
         skillId=ushort.MaxValue;
         if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
         if(CheckOwnedSkillScroll(accountId,worldNumber,route,slot,catalog,out var itemId,out var candidate)!=0x700)
             return Outcome.Invalid;
-        var result=world.LearnFromScroll(route,slot,itemId,candidate,store.Save);
+        var timing=nowTenths.HasValue?ScrollUseTiming:null;
+        if(nowTenths.HasValue&&timing is null)return Outcome.Invalid;
+        var result=world.LearnFromScroll(route,slot,itemId,candidate,store.Save,timing,nowTenths.GetValueOrDefault());
         if(result==Outcome.Ok) skillId=candidate;
         return result;
     }
@@ -685,6 +687,36 @@ public sealed class AccountCharacterRoster
         CaptureOwned(accountId,worldNumber,route) is null?default:world.TickClassicRide(route,now,store.Save);
     public ClassicRideChange FeedOwnedRide(long accountId,byte worldNumber,CombatRoute route,ushort slot)=>
         CaptureOwned(accountId,worldNumber,route) is null?ClassicRideChange.Error(0x10c5):world.FeedClassicRide(route,slot,store.Save);
+    public bool OwnedUseSkillAvailable(long accountId,byte worldNumber,CombatRoute route,int now)=>
+        CaptureOwned(accountId,worldNumber,route) is not null&&ScrollUseTiming is {} timing&&
+        world.PotionCooldownAvailable(route,timing.Id,now);
+
+    public ushort CheckOwnedRideFood(long accountId,byte worldNumber,CombatRoute route,ushort slot,
+        InventoryItemCatalog catalog,int now,out ushort itemId)
+    {
+        itemId=ushort.MaxValue;
+        if(CaptureOwned(accountId,worldNumber,route) is not {} state||!state.State.Eligible||state.State.Hp<=0)return 0x701;
+        var cell=world.CaptureInventory(route)?.Cells.SingleOrDefault(c=>c.Box==9&&c.Slot==slot);
+        if(cell is null)return 0x703;
+        itemId=cell.ItemId;
+        if(catalog.Find(itemId) is not {} item)return 0x703;
+        if(item.ItemType!=1)return 0x704;
+        if(item.ItemClass!=22||ScrollUseTiming is not {} timing)return 0x70D;
+        if(item.MaxLot is not >0||cell.Lot<=0||cell.Lot>item.MaxLot.Value||!PlainMerchantItem.IsQuantity(item))return 0x702;
+        var character=entries.Single(c=>c.CharacterId==route.CharacterId);
+        int level=state.ExperienceBand?.Level??state.Level??1;
+        if(level<item.RequiredLevel)return 0x708;
+        if(character.Appearance is not {} appearance||!catalog.CanUse(item.Id,appearance.Class,level))return 0x709;
+        return world.CheckClassicRideFood(route,slot,itemId,timing,now);
+    }
+    public ClassicRideChange FeedOwnedRideFood(long accountId,byte worldNumber,CombatRoute route,ushort slot,
+        ushort expectedItemId,InventoryItemCatalog catalog,int now)
+    {
+        ushort code=CheckOwnedRideFood(accountId,worldNumber,route,slot,catalog,now,out var id);
+        if(code!=0x700)return ClassicRideChange.Error(code);
+        if(id!=expectedItemId||ScrollUseTiming is not {} timing)return ClassicRideChange.Error(0x702);
+        return world.FeedClassicRide(route,slot,store.Save,timing,now,id);
+    }
     public bool CancelOwnedRideCast(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.CancelClassicRideCast(route);
 

@@ -164,7 +164,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         private bool HasPendingSkill=>pendingSkillRequest.HasValue||pendingFieldSkillRequest.HasValue;
         private sealed record OpenMerchant(CombatRoute Route,NpcPlacement Npc,PursuitPoint Origin);
         private OpenMerchant? openMerchant;
-        private sealed record PendingScroll(byte Slot,ushort ItemId,ushort? SkillId,long Due);
+        private sealed record PendingScroll(byte Slot,ushort ItemId,ushort? SkillId,long Due,bool RideFood=false);
         private PendingScroll? pendingScroll;
         private long nextScrollUseTick;
         private sealed record ReservedStone(CombatRoute Route,long Due);
@@ -1866,6 +1866,19 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             if(owner.Roster.OwnedRideCasting(AccountId,WorldNumber,route))
             {reply=new[]{ZoneSkillScrollCodec.Ack(0x70E,cell?.ItemId??ushort.MaxValue,box)};return true;}
+            if(item is {ItemClass:22})
+            {
+                ushort feedCode=owner.Roster.CheckOwnedRideFood(AccountId,WorldNumber,route,slot,catalog,nowTenths,out var feedId);
+                if(feedCode==0x700&&(pendingScroll is not null||HasPendingSkill||HasPendingItemDrop))feedCode=0x70E;
+                if(feedCode==0x700&&nowTenths<nextScrollUseTick)feedCode=0x70D;
+                if(feedCode!=0x700||owner.Roster.ScrollUseTiming is not {} feedTiming)
+                {
+                    reply=new[]{ZoneSkillScrollCodec.Ack(feedCode==0x700?(ushort)0x70D:feedCode,feedId,box)};
+                    return true;
+                }
+                pendingScroll=new(slot,feedId,null,(long)nowTenths+feedTiming.CastTimeMs/100,RideFood:true);
+                return true;
+            }
             bool tableItem=item is {ItemClass:0,ItemUseSkill:"UsePotion" or "UseScroll"};
             var timing=tableItem?owner.Roster.TableConsumableTiming(item):owner.Roster.ScrollUseTiming;
             if(timing is null)
@@ -1878,7 +1891,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ? owner.Roster.CheckOwnedTableConsumable(AccountId,WorldNumber,route,slot,catalog,nowTenths,out itemId)
                 : owner.Roster.CheckOwnedSkillScroll(AccountId,WorldNumber,route,slot,catalog,out itemId,out skillId);
             if(code==0x700 && (pendingScroll is not null || HasPendingSkill)) code=0x70E;
-            if(code==0x700 && !tableItem && nowTenths<nextScrollUseTick) code=0x70D;
+            if(code==0x700&&!tableItem&&(nowTenths<nextScrollUseTick||
+                !owner.Roster.OwnedUseSkillAvailable(AccountId,WorldNumber,route,nowTenths)))code=0x70D;
             if(code!=0x700)
             {
                 reply=new[]{ZoneSkillScrollCodec.Ack(code,itemId,box)};
@@ -1909,13 +1923,37 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     if(ride.Kind is ClassicRideChangeKind.Dismounted or ClassicRideChangeKind.Expired)
                         ridePackets.AddRange(SyncOwnedCurse());
                     AppendEquipmentResourceChanges(ridePackets,rideRoute,before);
+                    ridePackets.AddRange(TickPendingItemUse(settings,nowTenths));
                     return ridePackets.AsReadOnly();
                 }
             }
+            return TickPendingItemUse(settings,nowTenths);
+        }
+
+        private IReadOnlyList<FiestaPacket> TickPendingItemUse(ZoneInventorySettings settings,int nowTenths)
+        {
             if(pendingScroll is not { } request || nowTenths<request.Due) return Array.Empty<FiestaPacket>();
             pendingScroll=null;
             if(!IsZoneLoaded || selected is not CombatRoute route || settings.Catalog is not { } catalog)
                 return Array.Empty<FiestaPacket>();
+            if(request.RideFood)
+            {
+                ushort feedCode=owner.Roster.CheckOwnedRideFood(AccountId,WorldNumber,route,request.Slot,catalog,nowTenths,out var foodId);
+                if(feedCode!=0x700||foodId!=request.ItemId||owner.Roster.ScrollUseTiming is not {} feedTiming)
+                    return new[]{ZoneSkillScrollCodec.Ack(feedCode==0x700?(ushort)0x702:feedCode,request.ItemId,9)};
+                // Recheck actual slot and preflight its remaining wire value.
+                var food=owner.Roster.CaptureOwnedInventory(AccountId,WorldNumber,route)?.Cells
+                    .SingleOrDefault(c=>c.Box==9&&c.Slot==request.Slot&&c.ItemId==request.ItemId);
+                var foodAddress=new ZoneItemAddress(9,request.Slot);
+                if(food is null||ZoneInventoryCodec.Cell(foodAddress,foodAddress,food.Lot==1?null:food with {Lot=food.Lot-1},settings.Attributes) is null)
+                    return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
+                var change=owner.Roster.FeedOwnedRideFood(AccountId,WorldNumber,route,request.Slot,request.ItemId,catalog,nowTenths);
+                if(change.Kind!=ClassicRideChangeKind.Fed)
+                    return new[]{ZoneSkillScrollCodec.Ack(change.Code,request.ItemId,9)};
+                nextScrollUseTick=(long)nowTenths+feedTiming.CooldownMs/100;
+                return new[]{ZoneSkillScrollCodec.Complete()}.Concat(ProjectRideChange(change,settings))
+                    .Append(ZoneSkillScrollCodec.Ack(0x700,request.ItemId,9)).ToArray();
+            }
             bool tableItem=request.SkillId is null;
             var timing=tableItem?owner.Roster.TableConsumableTiming(catalog.Find(request.ItemId)):owner.Roster.ScrollUseTiming;
             if(timing is null) return new[]{ZoneSkillScrollCodec.Ack(0x70D,request.ItemId,9)};
@@ -1954,7 +1992,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     packets.AddRange(SyncOwnedCurse());
                 return packets.AsReadOnly();
             }
-            var result=owner.Roster.LearnOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,out var learned);
+            if(!owner.Roster.OwnedUseSkillAvailable(AccountId,WorldNumber,route,nowTenths))
+                return new[]{ZoneSkillScrollCodec.Ack(0x70D,request.ItemId,9)};
+            var result=owner.Roster.LearnOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,out var learned,nowTenths);
             if(result!=Outcome.Ok) return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
             nextScrollUseTick=(long)nowTenths+timing.CooldownMs/100;
             return new[]{ZoneSkillScrollCodec.Complete(),delta,

@@ -1932,9 +1932,57 @@ try
     Check(hungryRideMovement.TryHandle(new FiestaPacket(0x2019,hungryRidePath),out var hungryRun)&&
         hungryRun.Any(p=>p.Opcode==0x201B)&&!hungryRideMovement.IsMoving&&
         hungryRideMovement.TryHandle(new FiestaPacket(0x2017,hungryRidePath),out var hungryWalk)&&
-        !hungryWalk.Any(p=>p.Opcode==0x201B)&&hungryRideMovement.IsMoving&&
-        hungryRideSession.Close()==Outcome.Ok,
+        !hungryWalk.Any(p=>p.Opcode==0x201B)&&hungryRideMovement.IsMoving,
         "hungry classic ride refuses a run command but accepts a walk on the same path");
+    var foodUseTiming=rideRoster.ScrollUseTiming??throw new InvalidDataException("Missing native UseSkill feed timing");
+    if(rideRoster.GrantLaboratoryItem(rideAccount,1,hungryRideRoute,rideFood.Id,1,rideItemCatalog,48)!=Outcome.Ok||
+        rideRoster.GrantLaboratoryItem(rideAccount,1,hungryRideRoute,rideFood.Id,1,rideItemCatalog,48)!=Outcome.Ok)
+        throw new InvalidDataException("Native item use food fixture grant failed");
+    var ordinaryFeedCell=rideRoster.CaptureOwnedInventory(rideAccount,1,hungryRideRoute)!.Cells.First(c=>c.ItemId==rideFood.Id);
+    var ordinaryFeedReq=new FiestaPacket(0x3015,new[]{checked((byte)ordinaryFeedCell.Slot),(byte)9});
+    int foodUseNow=rideNow+1;
+    rideWorld.Tick(foodUseNow);
+    Check(hungryRideSession.TryHandleSkillScrollUse(ordinaryFeedReq,rideSettings,foodUseNow,out var ordinaryFeedReserved)&&
+        ordinaryFeedReserved.Count==0&&rideRoster.OwnedRide(rideAccount,1,hungryRideRoute)!.Attributes.Hunger==0&&
+        rideRoster.CaptureOwnedInventory(rideAccount,1,hungryRideRoute)!.Cells.Count(c=>c.ItemId==rideFood.Id)==2,
+        "native 3015 feed reserves UseSkill without early consumption");
+    Check(hungryRideSession.TryHandleItemUseAbort(new FiestaPacket(0x3019,Array.Empty<byte>()),out _)&&
+        rideRoster.CaptureOwnedInventory(rideAccount,1,hungryRideRoute)!.Cells.Count(c=>c.ItemId==rideFood.Id)==2,
+        "aborted ordinary feed leaves the two food cells untouched");
+    if(!hungryRideSession.TryHandleSkillScrollUse(ordinaryFeedReq,rideSettings,foodUseNow,out var ordinaryFeedAgain)||ordinaryFeedAgain.Count!=0)
+        throw new InvalidDataException("Ordinary feed reservation failed");
+    int ordinaryFeedDue=foodUseNow+foodUseTiming.CastTimeMs/100;
+    if(ordinaryFeedDue>foodUseNow)rideWorld.Tick(ordinaryFeedDue);
+    var ordinaryFeedPackets=hungryRideSession.TickSkillScroll(rideSettings,ordinaryFeedDue);
+    var ordinaryFeedSaved=rideStore.Load(rideCharacter)!;
+    Check(ordinaryFeedPackets.Any(p=>p.Opcode==0x301A)&&ordinaryFeedPackets.Any(p=>p.Opcode==0x2046)&&
+        ordinaryFeedPackets.Any(p=>p.Opcode==0x3016&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==0x700)&&
+        ordinaryFeedSaved.Inventory!.Cells.Count(c=>c.ItemId==rideFood.Id)==1&&
+        ordinaryFeedSaved.Inventory!.Cells.Single(c=>c.ItemId==classicItem.Id).Riding?.Hunger==Math.Min(classicColl.MaxHunger,classicColl.FeedGauge),
+        "native 3015 feed completes, consumes one lot, projects hunger and saves atomically");
+    Check((foodUseTiming.CooldownMs/100==0||
+        ordinaryFeedSaved.SkillCooldowns?.GetValueOrDefault(foodUseTiming.Id)==foodUseTiming.CooldownMs/100&&
+        !rideRoster.OwnedUseSkillAvailable(rideAccount,1,hungryRideRoute,ordinaryFeedDue))&&
+        hungryRideSession.Close()==Outcome.Ok,
+        "feed shares the persisted UseSkill cooldown with skill scrolls");
+    var fullFeedSave=rideStore.Load(rideCharacter)!;
+    rideStore.Save(fullFeedSave with {Inventory=new CharacterInventory(fullFeedSave.Inventory!.Cells.Select(c=>
+        c.ItemId==classicItem.Id?c with {Riding=c.Riding! with {Hunger=classicColl.MaxHunger}}:c).ToArray())});
+    var fullFeedSession=rideManager.Open(rideTickets.Issue(new WorldTransferIdentity(rideAccount,"ridefixture",1)),"ridefixture")!;
+    if(fullFeedSession.Select(0,out var fullFeedRouteValue)!=Outcome.Ok||fullFeedRouteValue is null)
+        throw new InvalidDataException("Full feed admission failed");
+    var fullFeedRoute=fullFeedRouteValue.Value;
+    _=fullFeedSession.PrepareZoneLoadAck();
+    if(!fullFeedSession.MarkZoneLoadSent(fullFeedRoute)||!fullFeedSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Full feed load failed");
+    var fullFeedCell=rideRoster.CaptureOwnedInventory(rideAccount,1,fullFeedRoute)!.Cells.Single(c=>c.ItemId==rideFood.Id);
+    var fullFeedReq=new FiestaPacket(0x3015,new[]{checked((byte)fullFeedCell.Slot),(byte)9});
+    Check(fullFeedSession.TryHandleSkillScrollUse(fullFeedReq,rideSettings,ordinaryFeedDue,out var fullFeedDenied)&&
+        fullFeedDenied.Any(p=>p.Opcode==0x3016&&BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==0x10c9)&&
+        rideRoster.CaptureOwnedInventory(rideAccount,1,fullFeedRoute)!.Cells.Count(c=>c.ItemId==rideFood.Id)==1&&
+        (foodUseTiming.CooldownMs/100==0||!rideRoster.OwnedUseSkillAvailable(rideAccount,1,fullFeedRoute,ordinaryFeedDue))&&
+        fullFeedSession.Close()==Outcome.Ok,
+        "full-gauge native item-use denial preserves food and persisted cooldown after reconnect");
     var originalRideGradeTable=await MovingTable("MoverUpgradeEffect");
     Check(Enumerable.Range(0,mountMovement.GradeCount).All(grade=>
     {
@@ -2103,7 +2151,7 @@ try
     }
     Check(groundRideSession.Close()==Outcome.Ok,"ground riding scenario closes cleanly");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 414) throw new InvalidOperationException("Unexpected check count");
+    if (count != 419) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
