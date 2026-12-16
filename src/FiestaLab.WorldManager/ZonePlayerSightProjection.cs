@@ -5,11 +5,14 @@ using FiestaLibReloaded.Networking;
 
 namespace FiestaLab.WorldManager;
 
+public readonly record struct PeerMovementIntent(PursuitPoint Goal,bool Running,ushort Speed);
+
 public sealed record PlayerSightCandidate(CombatRoute Route,byte[] Record,
     ActiveTbCurse? Curse,long RemainingTicks)
 {
     public IReadOnlyList<ActiveAbnormalState>? States {get;init;}
     public long StateClock {get;init;}
+    public PeerMovementIntent? Motion {get;init;}
 }
 
 // Per-viewer authoritative differential; not a world-wide broadcast.
@@ -81,14 +84,33 @@ public sealed class ZonePlayerSightProjection
             else if(candidate.Curse is {} curse)
                 packets.Add(ZoneAbnormalStateCodec.Brief(candidate.Route.Identity.Handle,curse.StateIndex,
                     ZoneAbnormalStateCodec.RemainingMilliseconds(candidate.RemainingTicks),curse.Strength));
+        foreach(var candidate in added)
+            if(candidate.Motion is {} initialMotion&&initialMotion.Goal!=Point(candidate.Record))
+            {
+                packets.Add(ZoneMobMotionCodec.Move(candidate.Route.Identity.Handle,Point(candidate.Record),initialMotion.Goal,initialMotion.Running,initialMotion.Speed));
+                moving.Add(candidate.Route.Identity.Handle);
+            }
         if(!fresh)
             foreach(var candidate in next.Values.OrderBy(c=>c.Route.Identity.Handle))
             {
                 ushort handle=candidate.Route.Identity.Handle;
                 if(!advertised.TryGetValue(handle,out var old) || old.Route!=candidate.Route) continue;
                 var from=Point(old.Record);var to=Point(candidate.Record);
-                if(from!=to)
+                if(candidate.Motion is {} motion&&motion.Goal!=to)
                 {
+                    if(old.Motion!=motion||!moving.Contains(handle))
+                        packets.Add(ZoneMobMotionCodec.Move(handle,to,motion.Goal,motion.Running,motion.Speed));
+                    moving.Add(handle);
+                }
+                else if(old.Motion.HasValue)
+                {
+                    packets.Add(ZoneMobMotionCodec.Stop(handle,to));
+                    moving.Remove(handle);
+                }
+                else if(from!=to)
+                {
+                    // Keep the historical step projection for legacy fixtures and
+                    // authoritative movement not driven by a published path.
                     long dx=(long)to.X-from.X,dy=(long)to.Y-from.Y;
                     packets.Add(ZoneMobMotionCodec.Move(handle,from,to,dx*dx+dy*dy>9));
                     moving.Add(handle);

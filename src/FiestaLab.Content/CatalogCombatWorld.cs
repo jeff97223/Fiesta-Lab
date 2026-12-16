@@ -1023,6 +1023,9 @@ public sealed class CatalogCombatWorld
         prompts.Remove(route.CharacterId);
         return true;
     }
+    public bool CanBeginPlayerPath(CombatRoute route,PursuitPoint goal)=>Current(route)&&OwnsCurrentScope(route)&&
+        loaded[route.MapId].CanBeginPlayerPath(route.Identity,goal);
+
     public bool SupportsTimedMovement(CombatRoute route)=>Current(route)&&loaded[route.MapId].BaseMovementSpeed.HasValue;
 
     public CharacterMovementSpeed? MovementSpeed(CombatRoute route)

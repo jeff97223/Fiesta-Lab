@@ -194,6 +194,7 @@ public static class MultiSessionTcpHost
                     if(!waiting.TryGetValue(pending.Identity,out var current)||!ReferenceEquals(current,pending))
                         return false;
                     ConnectionDiagnostics.Attach(transport,collector,DiagnosticComponent.Zone,port,pending.SessionId,connectionId);
+                    ZoneTcpLatency.Attach(transport,peer.Client);
                     handedOff=pending.Completion.TrySetResult(transport);
                     Signal();
                     return handedOff;

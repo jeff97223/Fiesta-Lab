@@ -38,7 +38,7 @@ internal static class DiagnosticPrivacy
         "autosave_seconds","spawned","unplaced","declared_population",
         "map_tick","caster_handle","observer_handle","skill_id","skill_sequence","targets_selected","targets_excluded",
         "targets_eligible","targets_in_radius","sp_cost","sp_before","sp_after","cast_error","duration_us",
-        "movement_history_age_ms","movement_server_x","movement_server_y","movement_from_x","movement_from_y","movement_goal_x","movement_goal_y",
+        "movement_history_age_ms","movement_history_window_ms","tcp_rtt_us","tcp_min_rtt_us","movement_server_x","movement_server_y","movement_from_x","movement_from_y","movement_goal_x","movement_goal_y",
         "persisted","accepted","written_events","dropped_events","purged_runs","purged_bytes","purge_errors",
         "retained_bytes","dropped_lifecycle","dropped_admission","dropped_transport","dropped_gameplay",
         "dropped_persistence","dropped_diagnostics"};

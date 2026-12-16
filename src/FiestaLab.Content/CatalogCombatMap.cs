@@ -284,6 +284,10 @@ public sealed class CatalogCombatMap
         return Outcome.Ok;
     }
 
+    internal bool CanBeginPlayerPath(TargetIdentity id,PursuitPoint goal)=>
+        Roster.Find(id) is {Alive:true,Eligible:true} p&&goal.X is >=0 and <=1_000_000&&goal.Y is >=0 and <=1_000_000&&
+        navigation.CanTraverse(MapId,new(p.X,p.Y),goal);
+
     internal Outcome TryMove(TargetIdentity id, PursuitPoint target,CharacterMovementSpeed? speed=null,
         int elapsedMilliseconds=100,bool? running=null)
     {

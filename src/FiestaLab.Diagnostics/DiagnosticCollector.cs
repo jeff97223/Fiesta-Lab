@@ -152,6 +152,7 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                 DiagnosticDecision.SkillCancelled=>"skill.cancelled",DiagnosticDecision.SkillProjection=>"skill.projection",
                 DiagnosticDecision.MovementCorrection=>"movement.correction",
                 DiagnosticDecision.MovementResynchronized=>"movement.resynchronized",
+                DiagnosticDecision.MovementLatency=>"movement.latency",
                 _=>"protocol.gap"
             },opcode:opcode,outcome:decision is DiagnosticDecision.SkillRejected or DiagnosticDecision.MovementCorrection?"Rejected":
                 decision is DiagnosticDecision.SkillAccepted or DiagnosticDecision.SkillImpact?"Accepted":null,

@@ -881,6 +881,35 @@ try
         playerView.Sync(sightViewer,new[]{cursedCandidate with {RemainingTicks=3009}}).Count==0 &&
         playerView.Sync(sightViewer,new[]{sightCandidate}).Single().Opcode==0x2428,
         "visible peer curse set and reset use native observer notifications without per-tick spam");
+    // Native peer trajectory uses actual destination/speed, not a series of
+    // inferred walk/run increments. Late observers get the active path.
+    var trajectoryView=new ZonePlayerSightProjection();
+    var startPoint=new PursuitPoint((int)oldX,(int)BinaryPrimitives.ReadUInt32LittleEndian(sightRecord.AsSpan(26)));
+    var goalPoint=new PursuitPoint(startPoint.X+127,startPoint.Y);
+    var pathIntent=new PeerMovementIntent(goalPoint,true,127);
+    var pathCandidate=sightCandidate with {Motion=pathIntent};
+    var pathPackets=trajectoryView.Sync(sightViewer,new[]{pathCandidate});
+    Check(pathPackets.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x1C07,0x201A})&&
+        BinaryPrimitives.ReadUInt32LittleEndian(pathPackets[1].Payload.Span[10..])==(uint)goalPoint.X&&
+        BinaryPrimitives.ReadUInt16LittleEndian(pathPackets[1].Payload.Span[18..])==127,
+        "newly visible player receives native active destination and actual speed");
+    Check(trajectoryView.Sync(sightViewer,new[]{movedCandidate with {Motion=pathIntent}}).Count==0,
+        "unchanged active trajectory is not retransmitted on every position increment");
+    var slowIntent=pathIntent with {Speed=88};
+    var slowMotionPacket=trajectoryView.Sync(sightViewer,new[]{movedCandidate with {Motion=slowIntent}}).Single();
+    Check(slowMotionPacket.Opcode==0x201A&&BinaryPrimitives.ReadUInt16LittleEndian(slowMotionPacket.Payload.Span[18..])==88,
+        "effective speed change updates existing peer path");
+    var stopMotionPacket=trajectoryView.Sync(sightViewer,new[]{movedCandidate}).Single();
+    Check(stopMotionPacket.Opcode==0x2013&&BinaryPrimitives.ReadUInt32LittleEndian(stopMotionPacket.Payload.Span[2..])==oldX+3&&
+        trajectoryView.Sync(sightViewer,new[]{movedCandidate}).Count==0,
+        "peer stop uses authoritative position and is emitted once");
+    byte[] tcpInfoFixture=new byte[128];
+    BinaryPrimitives.WriteUInt32LittleEndian(tcpInfoFixture.AsSpan(20),140_000);
+    BinaryPrimitives.WriteUInt32LittleEndian(tcpInfoFixture.AsSpan(24),100_000);
+    Check(ZoneTcpLatency.DecodeWindowsV0(tcpInfoFixture)==new MovementLatency(140_000,100_000)&&
+        ZoneTcpLatency.DecodeWindowsV0(tcpInfoFixture.AsSpan(0,24))==null&&
+        ZoneTcpLatency.DecodeWindowsV0(new byte[128])==null,
+        "Windows TCP_INFO_v0 RTT decoder and unsupported sample fallback");
     // Public equipment updates for an already advertised generation.
     var changedGearRecord=sightRecord.ToArray();
     BinaryPrimitives.WriteUInt16LittleEndian(changedGearRecord.AsSpan(43),ushort.MaxValue);
@@ -4384,7 +4413,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 577) throw new Exception("Unexpected check count");
+if (count != 582) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

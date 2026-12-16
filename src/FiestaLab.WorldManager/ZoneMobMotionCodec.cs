@@ -17,12 +17,20 @@ public static class ZoneMobMotionCodec
 
     public static FiestaPacket Move(ushort handle, PursuitPoint from, PursuitPoint to, bool running)
     {
+        double dx=(double)to.X-from.X,dy=(double)to.Y-from.Y;
+        ushort speed=(ushort)Math.Clamp(Math.Round(Math.Sqrt(dx*dx+dy*dy)*10),1,ushort.MaxValue);
+        return Move(handle,from,to,running,speed);
+    }
+
+    // Native 2018/201A: authoritative origin, actual path destination,
+    // effective movement speed and zero (non-direct) movement attribute.
+    public static FiestaPacket Move(ushort handle,PursuitPoint from,PursuitPoint to,bool running,ushort speed)
+    {
+        if(speed==0)throw new InvalidDataException("Zero movement speed");
         var body = new byte[22];
         BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
         Point(body.AsSpan(2),from);
         Point(body.AsSpan(10),to);
-        double dx=(double)to.X-from.X,dy=(double)to.Y-from.Y;
-        ushort speed=(ushort)Math.Clamp(Math.Round(Math.Sqrt(dx*dx+dy*dy)*10),1,ushort.MaxValue);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(18),speed);
         return new FiestaPacket(running?(ushort)0x201A:(ushort)0x2018,body);
     }

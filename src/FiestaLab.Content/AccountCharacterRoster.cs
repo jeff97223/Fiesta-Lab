@@ -626,6 +626,9 @@ public sealed class AccountCharacterRoster
     public CharacterMovementSpeed? OwnedMovementSpeed(long accountId,byte worldNumber,CombatRoute route)
         =>CaptureOwned(accountId,worldNumber,route) is null?null:world.MovementSpeed(route);
 
+    public bool CanBeginOwnedPath(long accountId,byte worldNumber,CombatRoute route,PursuitPoint goal)=>
+        CaptureOwned(accountId,worldNumber,route) is not null&&world.CanBeginPlayerPath(route,goal);
+
     public bool SupportsOwnedTimedMovement(long accountId,byte worldNumber,CombatRoute route)
         =>CaptureOwned(accountId,worldNumber,route) is not null&&world.SupportsTimedMovement(route);
 

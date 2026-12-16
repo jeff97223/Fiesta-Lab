@@ -98,7 +98,7 @@ public static partial class ZoneGameplayTransport
                 ObserveMovementCorrection(step.Replies,context,now);
                 if(movement.LastResyncAgeMilliseconds is int age)
                     collector.RecordDecision(DiagnosticDecision.MovementResynchronized,DiagnosticComponent.Zone,context,
-                        opcode:packet.Opcode,data:new Dictionary<string,object?>{{"map_tick",now},{"movement_history_age_ms",age}});
+                        opcode:packet.Opcode,data:new Dictionary<string,object?>{{"map_tick",now},{"movement_history_age_ms",age},{"movement_history_window_ms",movement.HistoryWindowMilliseconds}});
             }
             if(packet.Opcode is 0x2440 or 0x2441)
             {
@@ -173,6 +173,24 @@ public static partial class ZoneGameplayTransport
                 .Select(p=>p.Opcode==0x2450?ConnectionDiagnostics.CopyTag(p,ZoneMagicSkillCodec.ProjectPeerFieldStart(p,route.Identity.Handle)):p).ToArray();
             if(shared.Length!=0)actors.PublishCombat(route,shared);
         }
+        void PublishMovementIntent()
+        {
+            if(!session.SupportsTimedMovement||session.CurrentRoute is not {} route)return;
+            var next=movement.PeerIntent;
+            if(session.MovementIntent==next)return;
+            session.MovementIntent=next;
+            actors.PublishMovementChanged(route);
+        }
+        void OnPeerMovementChanged(CombatRoute source)
+        {
+            try
+            {
+                if(!token.IsCancellationRequested&&session.CurrentRoute is {} viewer&&viewer!=source&&session.CanObservePeer(source,sightRadius))
+                    Queue(session.SyncPlayerSight(sightRadius));
+            }
+            catch(Exception e) when(e is not OutOfMemoryException)
+            {packetDiagnostic?.Invoke("MapGameplay: peer movement failure="+e.GetType().Name);lifetime.Cancel();}
+        }
         void AdvanceMovement(int id,long nowMilliseconds)
         {
             if(token.IsCancellationRequested||session.CurrentMapId!=id||!session.IsZoneLoaded||!session.SupportsTimedMovement)return;
@@ -180,6 +198,7 @@ public static partial class ZoneGameplayTransport
             if(collector is not null&&movement.LastCorrection is not null)
                 ObserveMovementCorrection(replies,At(null,actors.NowTenths(id)),actors.NowTenths(id));
             Queue(replies);
+            PublishMovementIntent();
         }
         void OnMovementPulse(int id,long nowMilliseconds)
         {
@@ -279,7 +298,7 @@ public static partial class ZoneGameplayTransport
         {
             int id=session.CurrentMapId;
             if(collector is not null)ConnectionDiagnostics.SetMap(zone,id,actors.DiagnosticEpoch(id),actors.NowTenths(id));
-            subscription=await actors.SubscribeAsync(id,OnTick,token,OnPeerCombat,OnMovementPulse);
+            subscription=await actors.SubscribeAsync(id,OnTick,token,OnPeerCombat,OnMovementPulse,OnPeerMovementChanged);
         }
         try
         {
@@ -332,17 +351,28 @@ public static partial class ZoneGameplayTransport
                     var packet=await zoneRead;
                     packetDiagnostic?.Invoke($"ZoneGameplay: event=PacketReceived; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
                     int sourceMap=session.CurrentMapId;
+                    // Query the kernel outside the map actor, only on the owned Zone socket.
+                    var latencySample=ZoneTcpLatency.Sample(zone);
                     var step=await actors.InvokeAsync(sourceMap,()=>
                     {
                         AdvanceMovement(sourceMap,actors.MovementNowMilliseconds);
                         int now=actors.NowTenths(sourceMap);
                         var context=collector is null?null:At(packet,now);
+                        if(latencySample is {} sample)
+                        {
+                            movement.ObserveLatency(sample);
+                            if(context is not null)collector?.RecordDecision(DiagnosticDecision.MovementLatency,DiagnosticComponent.Zone,context,
+                                data:new Dictionary<string,object?>{{"tcp_rtt_us",sample.RoundTripUs},{"tcp_min_rtt_us",sample.MinimumRoundTripUs},
+                                    {"movement_history_window_ms",sample.HistoryWindowMilliseconds}});
+                        }
                         var result=HandleZonePacket(packet,session,movement,portals,sightRadius,portalSettings,
                             inventorySettings,()=>now,now,laboratoryAccountId,packetDiagnostic,
                             collector is null?null:note=>collector.Mark(note,DiagnosticComponent.Zone,context));
                         if(context is not null)ObserveRequest(packet,result,context,now);
                         if(result.End is not null)return result;
                         Queue(result.Replies);Broadcast(result.Replies);
+                        if(result.Transition is null&&packet.Opcode is 0x2003 or 0x2005 or 0x2012 or 0x2017 or 0x2019)
+                            PublishMovementIntent();
                         if(result.Transition is null)
                         {
                             Queue(session.SyncMobSight(sightRadius));

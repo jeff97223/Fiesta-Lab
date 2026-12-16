@@ -14,7 +14,7 @@ public sealed class MapActorRuntime : IAsyncDisposable
 {
     private sealed record Work(Action Execute,Action Cancel);
     private sealed record Subscriber(Action<int,MapCombatTick> Tick,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? PeerCombat,
-        Action<int,long>? Movement);
+        Action<int,long>? Movement,Action<CombatRoute>? MovementChanged);
     private static long nextDiagnosticEpoch;
     private sealed class Actor(int id)
     {
@@ -73,14 +73,14 @@ public sealed class MapActorRuntime : IAsyncDisposable
 
     public async ValueTask<IAsyncDisposable> SubscribeAsync(int mapId,Action<int,MapCombatTick> tick,
         CancellationToken ct,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? peerCombat=null,
-        Action<int,long>? movement=null)
+        Action<int,long>? movement=null,Action<CombatRoute>? movementChanged=null)
     {
         ArgumentNullException.ThrowIfNull(tick);
         var actor=actors[mapId];
         long id=await InvokeAsync(mapId,()=>
         {
             long key=checked(++actor.NextSubscriber);
-            actor.Subscribers.Add(key,new(tick,peerCombat,movement));
+            actor.Subscribers.Add(key,new(tick,peerCombat,movement,movementChanged));
             return key;
         },ct);
         return new Subscription(this,mapId,id);
@@ -128,6 +128,12 @@ public sealed class MapActorRuntime : IAsyncDisposable
     {
         foreach(var subscriber in actors[source.MapId].Subscribers.Values.ToArray())
             subscriber.PeerCombat?.Invoke(source,packets);
+    }
+
+    internal void PublishMovementChanged(CombatRoute source)
+    {
+        foreach(var subscriber in actors[source.MapId].Subscribers.Values.ToArray())
+            subscriber.MovementChanged?.Invoke(source);
     }
 
     private void TickCore(Actor actor,int now)

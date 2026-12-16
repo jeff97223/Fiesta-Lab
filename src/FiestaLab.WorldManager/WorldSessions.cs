@@ -543,7 +543,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 // Plain P1 standing projection: facing is not yet persisted by
                 // the existing movement owner; do not infer a client direction.
                 result.Add(new(other,ZonePlayerSightCodec.EncodeRecord(character,state,inventory,peer.stance,0,owner.Roster.EquipmentCatalog),
-                    state.TbCurse,state.TbCurseRemainingTicks){States=state.AbnormalStates,StateClock=state.StateClock});
+                    state.TbCurse,state.TbCurseRemainingTicks){States=state.AbnormalStates,StateClock=state.StateClock,
+                    Motion=peer.MovementIntent is {} motion&&motion.Goal!=state.Position?motion:null});
             }
             return result.AsReadOnly();
         }
@@ -868,6 +869,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public PursuitPoint? ZonePosition() =>
             IsZoneLoaded && selected is CombatRoute route
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
+
+        internal PeerMovementIntent? MovementIntent {get;set;}
+        internal bool CanBeginZonePath(PursuitPoint goal)=>IsZoneLoaded&&selected is CombatRoute route&&
+            owner.Roster.CanBeginOwnedPath(AccountId,WorldNumber,route,goal);
 
         internal bool SupportsTimedMovement=>IsZoneLoaded&&selected is CombatRoute route&&
             owner.Roster.SupportsOwnedTimedMovement(AccountId,WorldNumber,route);
@@ -2097,6 +2102,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             advertisedDrops.Clear();
             advertisedMobs.Clear();
             playerSightProjection=new();
+            MovementIntent=null;
             movingMobs.Clear();
             mobSwingIndices.Clear();
             playerHpOrder=0;

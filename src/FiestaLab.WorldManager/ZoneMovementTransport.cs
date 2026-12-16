@@ -17,6 +17,12 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
     private readonly PlayerMovementClock clock=new();
     private readonly PlayerMovementHistory history=new();
     private long? lastTimestamp;
+    private MovementLatency? latency;
+    public void ObserveLatency(MovementLatency sample)=>latency=sample;
+    public int HistoryWindowMilliseconds=>latency?.HistoryWindowMilliseconds??PlayerMovementHistory.WindowMilliseconds;
+    internal PeerMovementIntent? PeerIntent=>trajectory is {} path&&path.Destination is {} goal&&goal!=path.Position&&
+        session.ZoneMovementSpeed() is {} speed&&(path.Running?speed.Run:speed.Walk)>0
+            ?new(goal,path.Running,path.Running?speed.Run:speed.Walk):null;
     public bool IsMoving=>trajectory?.Destination.HasValue==true;
     public ZoneMovementCorrection? LastCorrection {get;private set;}
     public int? LastResyncAgeMilliseconds {get;private set;}
@@ -45,7 +51,7 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         }
         if(!PlayerMovementHistory.WithinNativeTolerance(start,pos))
         {
-            int? age=lastTimestamp is long now?history.MatchRecent(start,now):null;
+            int? age=lastTimestamp is long now?history.MatchRecent(start,now,HistoryWindowMilliseconds):null;
             if(age is null)
             {
                 reply=new[]{Correct(pos,DiagnosticReason.PositionMismatch,start,goal)};
@@ -56,6 +62,13 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         if(!stop&&start==goal)
         {
             reply=new[]{Correct(pos,DiagnosticReason.StationaryMoveRequest,start,goal)};
+            return true;
+        }
+        // Native walk/run handlers validate the complete requested path before
+        // announcing it. Existing isolated non-timed fixtures keep their step gate.
+        if(!stop&&goal!=pos&&session.SupportsTimedMovement&&!session.CanBeginZonePath(goal))
+        {
+            reply=new[]{Correct(pos,DiagnosticReason.MovementBlocked,start,goal)};
             return true;
         }
         var current=trajectory is {} t&&t.Position==pos?t:PlayerMovementTrajectory.At(pos);

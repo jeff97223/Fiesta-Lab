@@ -204,8 +204,21 @@ timed.InMap(1,()=>
         "invalid timed intervals leave position unchanged");
     return true;
 });
+var latencyHistory=new PlayerMovementHistory();
+latencyHistory.Record(1000,new(1000,1000));latencyHistory.Record(1300,new(1200,1000));
+Check(new MovementLatency(10_000,8_000).HistoryWindowMilliseconds==50&&
+    new MovementLatency(800_000,600_000).HistoryWindowMilliseconds==500,
+    "TCP RTT and measured spread select a bounded reconciliation window");
+Check(latencyHistory.MatchRecent(new(900,1000),1350)==null&&
+    latencyHistory.MatchRecent(new(900,1000),1350,500)==350&&
+    latencyHistory.MatchRecent(new(900,1000),1501,500)==null,
+    "only recent actual history is matched inside the measured latency window");
+nav.Wall=true;
+Check(!timed.CanBeginPlayerPath(tr,new(2000000,100))&&
+    timed.CanBeginPlayerPath(tr,new(110,100)),"path preflight preserves coordinate bounds and valid destinations");
+nav.Wall=false;
 Console.WriteLine($"{count} player movement checks passed");
-if(count!=44)throw new Exception("Unexpected check count");
+if(count!=47)throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

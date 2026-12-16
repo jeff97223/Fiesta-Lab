@@ -123,12 +123,13 @@ public sealed class PlayerMovementClock
 public sealed class PlayerMovementHistory
 {
     public const int WindowMilliseconds=250;
+    public const int MaximumWindowMilliseconds=500;
     private readonly Queue<(long Time,PursuitPoint Position)> samples=new();
     public void Reset()=>samples.Clear();
     public void Record(long now,PursuitPoint point)
     {
-        while(samples.TryPeek(out var old)&&now-old.Time>WindowMilliseconds)samples.Dequeue();
-        if(samples.Count>=32)samples.Dequeue();
+        while(samples.TryPeek(out var old)&&now-old.Time>MaximumWindowMilliseconds)samples.Dequeue();
+        if(samples.Count>=128)samples.Dequeue();
         samples.Enqueue((now,point));
     }
 
@@ -138,12 +139,27 @@ public sealed class PlayerMovementHistory
         return dx*dx+dy*dy<=40000;
     }
 
-    public int? MatchRecent(PursuitPoint reported,long now)
+    public int? MatchRecent(PursuitPoint reported,long now,int windowMilliseconds=WindowMilliseconds)
     {
         // Prefer most recent matching actual position, never a speculative future point.
         foreach(var sample in samples.Reverse())
-            if(now>=sample.Time&&now-sample.Time<=WindowMilliseconds&&WithinNativeTolerance(reported,sample.Position))
+            if(now>=sample.Time&&now-sample.Time<=Math.Clamp(windowMilliseconds,0,MaximumWindowMilliseconds)&&WithinNativeTolerance(reported,sample.Position))
                 return (int)(now-sample.Time);
         return null;
+    }
+}
+
+// TCP RTT is an estimate, not the age of a particular Fiesta command.
+// Only the history lookup window changes; travel budget and spatial
+// tolerance are unchanged. Keep a bounded fallback when telemetry is absent.
+public readonly record struct MovementLatency(int RoundTripUs,int MinimumRoundTripUs)
+{
+    public int HistoryWindowMilliseconds
+    {
+        get
+        {
+            long rtt=Math.Max(0,RoundTripUs),minimum=Math.Clamp((long)MinimumRoundTripUs,0,rtt);
+            return (int)Math.Clamp((rtt+2*(rtt-minimum)+1999)/2000+25,50,PlayerMovementHistory.MaximumWindowMilliseconds);
+        }
     }
 }
