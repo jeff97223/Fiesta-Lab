@@ -135,6 +135,15 @@ public sealed class AbnormalStateEngine
     private sealed record Entry(ActiveAbnormalState State,long NextAction);
     private readonly Dictionary<int,Entry> active=new();
     private long lastTick=-1;
+    // Entries and profiles are immutable. A transaction can preflight native
+    // replacement/promotion and preserve periodic deadlines without touching
+    // the live registry or reapplying a previously saved state.
+    internal AbnormalStateEngine Copy()
+    {
+        var next=new AbnormalStateEngine{lastTick=lastTick};
+        foreach(var pair in active)next.active.Add(pair.Key,pair.Value);
+        return next;
+    }
     public IReadOnlyList<ActiveAbnormalState> At(long now)=>active.Values.Where(e=>now<e.State.ExpiresAt)
         .OrderBy(e=>e.State.StateIndex).Select(e=>e.State).ToArray();
     public AbnormalParameterLayers ParameterLayersAt(long now)=>AbnormalParameterLayers.FromStates(At(now));

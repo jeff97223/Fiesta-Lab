@@ -947,6 +947,62 @@ try
           "assembled town accepts actual starting stats and kit at original gate");
     var townRoute = rt.World.RouteOf(id)!.Value;
     rt.World.Tick(0);
+    // Actual NA2016 UseScroll data, same session/codec as an admitted
+    // player. An isolated account keeps the portal/loot fixtures unchanged.
+    const long buffAccount=9821;
+    int buffId=rt.Roster.AllocateCharacterId();
+    var buffCatalog=rt.Data.InventoryItems!;
+    var lowSpeedScroll=buffCatalog.FindByIndex("BestLowMSScroll")!;
+    var highSpeedScroll=buffCatalog.FindByIndex("NorMSScroll")!;
+    Check(lowSpeedScroll.Id==3754&&highSpeedScroll.Id==3750&&
+        lowSpeedScroll.ItemUseSkill=="UseScroll"&&rt.Roster.BuffScrollUseTiming is {Id:29205,CastTimeMs:0,CooldownMs:3000}&&
+        buffCatalog.UseEffects?.Find(lowSpeedScroll.IndexName)?.A==new ItemUseEffectSlot(NativeItemUseEffect.Abstate,1),
+        "native speed scroll effect strength and distinct UseScroll timing");
+    if(rt.Roster.Create(buffAccount,1,0,buffId,"BuffRunner",two.MapId,gate.Npc.Position,start.Hp,look,kit,0)!=Outcome.Ok)
+        throw new InvalidDataException("Buff fixture create failed");
+    var buffTickets=new WorldTransferStore();
+    var buffManager=new WorldSessions(buffTickets,rt.Roster,1);
+    var buffSession=buffManager.Open(buffTickets.Issue(new WorldTransferIdentity(buffAccount,"bufffixture",1)),"bufffixture")!;
+    if(buffSession.Select(0,out var buffRouteValue)!=Outcome.Ok||buffRouteValue is null)
+        throw new InvalidDataException("Buff fixture admission failed");
+    var buffRoute=buffRouteValue.Value;
+    _=buffSession.PrepareZoneLoadAck();
+    if(!buffSession.MarkZoneLoadSent(buffRoute)||!buffSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Buff fixture map load failed");
+    if(rt.Roster.GrantLaboratoryItem(buffAccount,1,buffRoute,lowSpeedScroll.Id,2,buffCatalog,48)!=Outcome.Ok||
+        rt.Roster.GrantLaboratoryItem(buffAccount,1,buffRoute,highSpeedScroll.Id,1,buffCatalog,48)!=Outcome.Ok)
+        throw new InvalidDataException("Buff fixture inventory failed");
+    var lowCell=rt.Roster.CaptureOwnedInventory(buffAccount,1,buffRoute)!.Cells.Single(c=>c.Box==9&&c.ItemId==lowSpeedScroll.Id);
+    var highCell=rt.Roster.CaptureOwnedInventory(buffAccount,1,buffRoute)!.Cells.Single(c=>c.Box==9&&c.ItemId==highSpeedScroll.Id);
+    var buffSettings=new ZoneInventorySettings(rt.Settings.Attributes,buffCatalog);
+    FiestaPacket UseBuff(ushort slot)=>new(0x3015,new[]{checked((byte)slot),(byte)9});
+    Check(buffSession.TryHandleSkillScrollUse(UseBuff(highCell.Slot),buffSettings,0,out var deniedBuff)&&
+        deniedBuff.Count==1&&BinaryPrimitives.ReadUInt16LittleEndian(deniedBuff[0].Payload.Span)==0x708,
+        "higher native scroll level is enforced before consuming");
+    Check(buffSession.TryHandleSkillScrollUse(UseBuff(lowCell.Slot),buffSettings,0,out var reservedBuff)&&reservedBuff.Count==0&&
+        rt.World.MovementSpeed(buffRoute)==CharacterMovementSpeed.Normal&&
+        rt.Roster.CaptureOwnedInventory(buffAccount,1,buffRoute)!.Cells.Single(c=>c.Box==9&&c.Slot==lowCell.Slot).Lot==2,
+        "item request reserves use without granting buff or consuming a lot");
+    var buffResult=buffSession.TickSkillScroll(buffSettings,0);
+    Check(buffResult.Any(p=>p.Opcode==0x301A)&&buffResult.Any(p=>p.Opcode==0x3016&&
+        BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==0x700)&&
+        rt.World.MovementSpeed(buffRoute)==CharacterMovementSpeed.Normal.WithRate(1050)&&
+        rt.Roster.CaptureOwnedInventory(buffAccount,1,buffRoute)!.Cells.Single(c=>c.Box==9&&c.Slot==lowCell.Slot).Lot==1,
+        "real item-use packet commits one native scroll lot and the actual movement rate");
+    var buffSave=rt.Roster.SavedCharacter(buffAccount,1,0)!;
+    Check(buffSave.Inventory!.Cells.Single(c=>c.Box==9&&c.Slot==lowCell.Slot).Lot==1&&
+        buffSave.AbnormalStates?.Any(s=>s.StateId==states.Find("StaBestLowMSScroll")!.Id)==true&&
+        buffSave.SkillCooldowns?.GetValueOrDefault(29205)==30,
+        "inventory, abnormal state and native cooldown are saved in one transaction");
+    Check(buffSession.TryHandleSkillScrollUse(UseBuff(lowCell.Slot),buffSettings,0,out var repeatBuff)&&
+        repeatBuff.Count==1&&BinaryPrimitives.ReadUInt16LittleEndian(repeatBuff[0].Payload.Span)==0x70D&&
+        buffSession.TickSkillScroll(buffSettings,0).Count==0&&buffSession.Close()==Outcome.Ok,
+        "repeat during native cooldown consumes no further lot");
+    Check(rt.Roster.Connect(buffAccount,1,0,85,out var restoredBuff)==Outcome.Ok&&restoredBuff is {} restoredBuffRoute&&
+        rt.World.MovementSpeed(restoredBuffRoute)==CharacterMovementSpeed.Normal.WithRate(1050)&&
+        rt.Roster.CheckOwnedTableConsumable(buffAccount,1,restoredBuffRoute,lowCell.Slot,buffCatalog,0,out _)==0x70D&&
+        rt.Roster.Disconnect(buffAccount,1,restoredBuffRoute)==Outcome.Ok,
+        "scroll movement rate and cooldown survive reconnect with consumed lot preserved");
     var prompt = rt.Roster.BeginOwnedPortal(800,1,townRoute,gate.Npc.RowId,two.Portals!.Access);
     Check(prompt.Outcome==Outcome.Ok && rt.Roster.ConfirmOwnedPortal(800,1,townRoute,
           prompt.Prompt!.Value.Id,true,two.Portals.Access,out _)==Outcome.Ok,
@@ -1696,7 +1752,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 371) throw new InvalidOperationException("Unexpected check count");
+    if (count != 378) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

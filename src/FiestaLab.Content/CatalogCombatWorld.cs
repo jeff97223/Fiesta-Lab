@@ -801,6 +801,119 @@ public sealed class CatalogCombatWorld
         return Outcome.Ok;
     }
 
+    // Zone.c 294700–294795, 325867–325930, 327173–327207 and
+    // 329045–329150: process the three source slots in their native order.
+    // The local transaction supports direct recovery and executable positive
+    // abnormal states. Unknown actors/removals are not partially consumed.
+    private sealed record TableConsumablePlan(AbnormalStateEngine States,int Hp,int MaxHp,
+        CharacterSpirit Spirit,AbnormalResourceBonus Bonus,bool StateChanged);
+
+    internal ushort CheckTableConsumable(CombatRoute route,ItemUseEffectDefinition effects)
+        =>PlanTableConsumable(route,effects,out _);
+
+    private ushort PlanTableConsumable(CombatRoute route,ItemUseEffectDefinition effects,out TableConsumablePlan? plan)
+    {
+        plan=null;
+        if(!Current(route)||!spirits.TryGetValue(route.CharacterId,out var spirit))return 0x701;
+        var state=Capture(route).State;
+        if(!state.Eligible||state.Hp<=0)return 0x701;
+        int id=route.CharacterId,now=NowTenths;
+        var states=playerStates.GetValueOrDefault(id)?.Copy()??new AbnormalStateEngine();
+        var originalBonus=resourceBonuses.GetValueOrDefault(id);
+        var bonus=originalBonus;
+        int hp=state.Hp,maxHp=state.MaxHp;
+        bool useful=false,stateChanged=false;
+        foreach(var effect in new[]{effects.A,effects.B,effects.C})
+        {
+            switch(effect.Type)
+            {
+                case NativeItemUseEffect.None:
+                    break;
+                case NativeItemUseEffect.HpUp:
+                {
+                    int next=(int)Math.Min(maxHp,(long)hp+effect.Value);
+                    useful|=next!=hp;hp=next;break;
+                }
+                case NativeItemUseEffect.SpUp:
+                {
+                    int next=(int)Math.Min(spirit.Maximum,(long)spirit.Current+effect.Value);
+                    useful|=next!=spirit.Current;spirit=spirit with {Current=next};break;
+                }
+                case NativeItemUseEffect.HpSpAllUp:
+                {
+                    int nextHp=(int)Math.Min(maxHp,(long)hp+99999);
+                    int nextSp=(int)Math.Min(spirit.Maximum,(long)spirit.Current+99999);
+                    useful|=nextHp!=hp||nextSp!=spirit.Current;
+                    hp=nextHp;spirit=spirit with {Current=nextSp};break;
+                }
+                case NativeItemUseEffect.Abstate:
+                {
+                    // UseAbstateIndex in the original file is a loader-filled
+                    // field; resolve the original name and UseValue (strength).
+                    if(curseCatalog is null||cursePolicies is null||
+                        AbnormalEffectProfile.Resolve(curseCatalog,effects.AbstateName,effect.Value,1000,true) is not {} profile||
+                        !profile.IsBeneficial||cursePolicies.Find(profile.Definition.SaveType) is null)return 0x70D;
+                    if(!states.TryApply(profile,route.Identity,now,nativeDefaultDuration:true))break;
+                    var layers=states.ParameterLayersAt(now);
+                    if(layers.ChangesResourceMaximums&&
+                        resourceClassStats?.Invoke(id,levels.GetValueOrDefault(id,(byte)1)) is null)return 0x70D;
+                    var nextBonus=CalculateResourceBonus(id,levels.GetValueOrDefault(id,(byte)1),
+                        inventories.GetValueOrDefault(id),freeStats.GetValueOrDefault(id),layers,true);
+                    int newMaxHp=Math.Max(1,checked(maxHp-bonus.Hp+nextBonus.Hp));
+                    int newMaxSp=Math.Max(1,checked(spirit.Maximum-bonus.Sp+nextBonus.Sp));
+                    maxHp=newMaxHp;hp=Math.Min(hp,maxHp);
+                    spirit=new CharacterSpirit(Math.Min(spirit.Current,newMaxSp),newMaxSp);
+                    bonus=nextBonus;useful=true;stateChanged=true;
+                    break;
+                }
+                default:return 0x70D;
+            }
+        }
+        if(!useful)return 0x713;
+        plan=new(states,hp,maxHp,spirit,bonus,stateChanged);
+        return 0x700;
+    }
+
+    internal Outcome ConsumeTableConsumable(CombatRoute route,ushort slot,ushort itemId,
+        ItemUseEffectDefinition effects,SkillScrollUseTiming timing,int nowTenths,Action<CombatCharacterSnapshot> save)
+    {
+        OutsideTick();
+        if(!Current(route)||!inventories.TryGetValue(route.CharacterId,out var inventory))return Outcome.Missing;
+        if(!PotionCooldownAvailable(route,timing.Id,nowTenths))return Outcome.Cooldown;
+        if(PlanTableConsumable(route,effects,out var plan)!=0x700||plan is null)return Outcome.Invalid;
+        var next=inventory.ConsumeBagItem(slot,itemId);
+        if(next is null)return Outcome.Invalid;
+        int id=route.CharacterId;
+        var nextDelays=skillCooldowns.TryGetValue(id,out var oldDelays)
+            ?oldDelays.Where(k=>k.Value>nowTenths).ToDictionary(k=>k.Key,k=>k.Value)
+            :new Dictionary<int,long>();
+        if(timing.CooldownMs>0)nextDelays[timing.Id]=(long)nowTenths+(timing.CooldownMs+99L)/100;
+        var remaining=nextDelays.ToDictionary(k=>k.Key,k=>k.Value-nowTenths);
+        var snapshot=CaptureSnapshot(route) with {Inventory=next,Hp=plan.Hp,MaxHp=plan.MaxHp,
+            Spirit=plan.Spirit,ResourceBonus=plan.Bonus,SkillCooldowns=remaining.Count==0?null:remaining};
+        if(plan.StateChanged)
+        {
+            var saved=plan.States.Capture(NowTenths,RequireCursePolicies(),AbnormalStateSaveReason.Logoff,true);
+            var tb=ProjectTb(plan.States.At(NowTenths).FirstOrDefault(s=>s.Argument(90)>0));
+            SavedTbCurse? savedTb=tb is {} curse&&RequireCursePolicies().Find(curse.SaveType)?.Logoff==true
+                ?new SavedTbCurse(curse.StateId,curse.Strength,NowTenths-curse.StartedAt,curse.ExpiresAt-NowTenths):null;
+            snapshot=snapshot with {AbnormalStates=saved,TbCurse=savedTb};
+        }
+        // Durable mutation first: no live effect, resource, lot or cooldown
+        // changes if the store rejects the snapshot.
+        save(snapshot);
+        var roster=loaded[route.MapId].Roster;
+        roster.SetMaximumHealth(route.Identity,plan.MaxHp);
+        roster.RestoreLivingHealth(route.Identity,plan.Hp);
+        spirits[id]=plan.Spirit;
+        inventories[id]=next;
+        skillCooldowns[id]=nextDelays;
+        if(plan.StateChanged)playerStates[id]=plan.States;
+        PublishResourceBonus(id,plan.Bonus);
+        lastEvent=nowTenths;
+        return Outcome.Ok;
+    }
+
     // Trusted gameplay owner only; skill validation must precede committing a cost.
     internal Outcome SpendSpirit(CombatRoute route, int cost)
     {

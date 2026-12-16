@@ -93,6 +93,7 @@ public sealed class CombatSkillCatalog
 
     public SkillScrollUseTiming? ScrollUseTiming { get; private init; }
     public SkillScrollUseTiming? PotionUseTiming { get; private init; }
+    public SkillScrollUseTiming? BuffScrollUseTiming { get; private init; }
     public InstantMagicSkill? Find(ushort id) => skills.GetValueOrDefault(id);
     public InstantMagicSkill? FindByIndex(string name)
     {
@@ -283,7 +284,8 @@ public sealed class CombatSkillCatalog
             WeaponTypes=weaponTypes,RankRoots=roots,SourceCount=active.Rows.Count,
             SourceIds=activeRows.Keys.Where(id=>id is >=0 and <65535).Select(id=>(ushort)id).ToHashSet(),
             ScrollUseTiming=ReadUseTiming("UseSkill"),
-            PotionUseTiming=ReadUseTiming("UsePotion")
+            PotionUseTiming=ReadUseTiming("UsePotion"),
+            BuffScrollUseTiming=ReadUseTiming("UseScroll")
         };
     }
 }
