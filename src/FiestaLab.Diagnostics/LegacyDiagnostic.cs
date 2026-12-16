@@ -38,7 +38,7 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
     private static readonly HashSet<string> Reasons=new(StringComparer.Ordinal)
     {"LegacyPreferenceNotPersisted","InvalidSyntax","UnknownCommand","NotAuthorized","InventoryUnavailable",
         "ItemCatalogUnavailable","ItemNotFound","PortalSettingsUnavailable","Missing","Invalid","Full","Blocked",
-        "NotLoaded","Denied","Unsupported","OutOfRange","Cooldown","Ok"};
+        "NotLoaded","Denied","Unsupported","OutOfRange","Cooldown","Ok","Unavailable"};
     private static readonly HashSet<string> ChatDispositions=new(StringComparer.Ordinal)
     {"DroppedMalformed","DroppedEmpty","DroppedCommand","DroppedItemLinks","LocalChatSent",
         "LaboratoryCommandDenied","LaboratoryCommandRejected","LaboratoryItemGranted","LaboratoryLinkStarted","IncidentMarked"};

@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using FiestaLab.Diagnostics;
 using Fiesta.Collab.Shn.Crypto;
 using Fiesta.Collab.Shn;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1609,7 +1611,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 349) throw new InvalidOperationException("Unexpected check count");
+    if (count != 355) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -1790,6 +1792,16 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     if(fieldFixture.HasValue)identities.Add((IPEndPoint)zoneC.Client.LocalEndPoint!,new(ownerC,1,idC,map));
     var failures=new System.Collections.Concurrent.ConcurrentQueue<Exception>();
     var actorDiagnostics=new System.Collections.Concurrent.ConcurrentQueue<string>();
+    await using var telemetry=fieldFixture.HasValue?DiagnosticCollector.Start(DiagnosticComponent.ServerHost,
+        new DiagnosticOptions(Path.Combine(temporary.FullName,"obs2-field"),StopTimeout:TimeSpan.FromSeconds(15))):null;
+    bool telemetryReady=false;
+    int expectedSkillSp=0;
+    var forbidden=new List<string>();
+    var observedClientPackets=new System.Collections.Concurrent.ConcurrentQueue<(bool Received,ushort Opcode,int Length)>();
+    void Track(FiestaConnection wire)
+    {
+        if(telemetry is not null)wire.PacketObserved=(rx,p)=>observedClientPackets.Enqueue((rx,p.Opcode,p.Payload.Length));
+    }
     await using var actors=new MapActorRuntime(runtime.World);
     int idleMap=preparation.MapId;
     var occupied=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1818,7 +1830,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             _=await ZoneGameplayTransport.RunActorAsync(w,z,session,actors,fieldFixture.HasValue&&session.AccountId==ownerC?200:10000,500,token,
                 preparation.Portals,new ZoneInventorySettings(runtime.Settings.Attributes,runtime.Data.InventoryItems),
                 laboratoryAccountId:ownerA,packetDiagnostic:actorDiagnostics.Enqueue);
-        },actors,ct,failure:failures.Enqueue);
+        },actors,ct,failure:failures.Enqueue,collector:telemetry);
     async Task Send(FiestaConnection peer,ushort opcode,byte[] body)=>
         await peer.WritePacketAsync(new FiestaPacket(opcode,body),ct);
     async Task<FiestaPacket> Expect(FiestaConnection peer,ushort opcode)
@@ -1839,6 +1851,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     {
         await peer.ConnectAsync(IPAddress.Loopback,listeners.LoginPort,ct);
         using var wire=new FiestaConnection(peer.GetStream());
+        Track(wire);
         await Expect(wire,0x0807);
         byte[] versionBytes=new byte[64];Encoding.ASCII.GetBytes(version).CopyTo(versionBytes,0);
         await Send(wire,0x0C65,versionBytes);
@@ -1856,6 +1869,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     {
         await peer.ConnectAsync(IPAddress.Loopback,listeners.WorldPort,ct);
         var wire=new FiestaConnection(peer.GetStream());
+        Track(wire);
         try
         {
             await Expect(wire,0x0807);
@@ -1886,6 +1900,7 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
     {
         await peer.ConnectAsync(IPAddress.Loopback,listeners.ZonePort,ct);
         var wire=new FiestaConnection(peer.GetStream());
+        Track(wire);
         try
         {
             byte[] body=new byte[22+checksums.Length];BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
@@ -1940,6 +1955,10 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             await Until(za,p=>HasPeer(p,third.Handle));
             Check(runtime.World.PlayerCount==3,"field test has caster and two independently admitted TCP observers");
             var fieldSkill=runtime.Data.CombatSkills!.Find(6000)!;
+            expectedSkillSp=fieldSkill.Sp;
+            forbidden.AddRange(new[]{passwordA,passwordB,passwordC,accountA,accountB,accountC,
+                Convert.ToHexString(tickets[0]),Convert.ToHexString(tickets[1]),Convert.ToHexString(ticketC),
+                Convert.ToBase64String(tickets[0]),Convert.ToBase64String(tickets[1]),Convert.ToBase64String(ticketC)});
             var before=await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value),ct);
             byte[] requestField=new byte[10];
             BinaryPrimitives.WriteUInt16LittleEndian(requestField,fieldSkill.Id);
@@ -2003,6 +2022,24 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
                         fieldDrops.All(d=>d.Owner==routeA.Identity&&d.Item==fieldFixture.Value.Reward);
                 },ct)&&failures.IsEmpty,
                 "field impact sends one SP update, two exact XP rewards and two owned drops; outside target unchanged");
+            // Refuse a valid-shape request without changing the existing cooldown.
+            BinaryPrimitives.WriteUInt32LittleEndian(requestField.AsSpan(2),1_000_001);
+            await Send(za,0x2441,requestField);
+            await Until(za,p=>p.Opcode==0x2434);
+            byte[] Chat(string text)
+            {
+                var bytes=Encoding.ASCII.GetBytes(text);
+                return new byte[]{0,(byte)bytes.Length}.Concat(bytes).ToArray();
+            }
+            await Send(za,0x2001,Chat("&mark lag combat "+passwordA));
+            await Send(zb,0x2001,Chat("&mark bug "+passwordB));
+            await Send(za,0x0804,Array.Empty<byte>());
+            await Send(zb,0x0804,Array.Empty<byte>());
+            await Task.WhenAll(Until(za,p=>p.Opcode==0x0805),Until(zb,p=>p.Opcode==0x0805));
+            await Send(zb,0xFFFF,Array.Empty<byte>());
+            try{while(true)_=await zb.ReadPacketAsync(ct);}
+            catch(IOException){}
+            telemetryReady=true;
             return;
         }
         if(heal is not null)
@@ -2416,7 +2453,65 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             runtime.Roster.SavedCharacter(ownerB,1,0)?.CharacterId==idB&&failures.IsEmpty,
             "both TCP clients disconnect and persist separately; empty map metronome keeps advancing");
     }
-    finally{deadline.Cancel();await host;}
+    finally
+    {
+        deadline.Cancel();await host;
+        if(telemetry is not null)
+        {
+            await telemetry.DisposeAsync();
+            if(telemetryReady)
+            {
+                var events=Directory.GetFiles(telemetry.RunDirectory,"events_*.jsonl").Order(StringComparer.Ordinal)
+                    .SelectMany(File.ReadLines).Select(line=>{using var doc=JsonDocument.Parse(line);return doc.RootElement.Clone();}).ToArray();
+                string? S(JsonElement e,string key)=>e.GetProperty(key).GetString();
+                int N(JsonElement e,string key)=>e.GetProperty(key).GetInt32();
+                int D(JsonElement e,string key)=>e.GetProperty("data").GetProperty(key).GetInt32();
+                var bindings=events.Where(e=>S(e,"message")=="connection.session_bound").ToArray();
+                var wire=events.Where(e=>S(e,"message") is "packet.received" or "packet.write_completed").ToArray();
+                Check(bindings.Length==9&&bindings.Select(e=>S(e,"connection_id")).Distinct().Count()==9&&
+                    bindings.GroupBy(e=>S(e,"session_id")).Count()==3&&bindings.GroupBy(e=>S(e,"session_id")).All(g=>
+                        g.Select(e=>S(e,"component")).Order(StringComparer.Ordinal).SequenceEqual(new[]{"Login","WorldManager","Zone"})),
+                    "OBS stable session IDs follow three independent Login/World/Zone paths");
+                Check(telemetry.DroppedEventsCount==0&&wire.GroupBy(e=>S(e,"connection_id")).Count()==9&&
+                    wire.GroupBy(e=>S(e,"connection_id")).All(g=>g.Select(e=>e.GetProperty("packet_index").GetInt64())
+                        .SequenceEqual(Enumerable.Range(1,g.Count()).Select(i=>(long)i)))&&
+                    new ushort[]{0x2441,0x2450,0x2451,0x2457,0x2452}.All(op=>
+                        wire.Count(e=>N(e,"opcode")==op&&S(e,"message")=="packet.received")==observedClientPackets.Count(p=>!p.Received&&p.Opcode==op)&&
+                        wire.Count(e=>N(e,"opcode")==op&&S(e,"message")=="packet.write_completed")==observedClientPackets.Count(p=>p.Received&&p.Opcode==op)),
+                    "OBS canonical packet indexes and AoE wire counts match actual TCP peer observations without double counting");
+                var accepted=events.Single(e=>S(e,"message")=="skill.accepted");
+                string? trace=S(accepted,"trace_id");
+                var request=wire.Single(e=>S(e,"message")=="packet.received"&&S(e,"trace_id")==trace);
+                var launch=events.Single(e=>S(e,"message")=="skill.launched"&&S(e,"trace_id")==trace);
+                var impact=events.Single(e=>S(e,"message")=="skill.impact"&&S(e,"trace_id")==trace);
+                Check(trace is not null&&S(accepted,"parent_event_id")==S(request,"event_id")&&
+                    S(launch,"parent_event_id")==S(accepted,"event_id")&&S(impact,"parent_event_id")==S(launch,"event_id")&&
+                    D(impact,"sp_cost")==expectedSkillSp&&D(impact,"targets_selected")==2&&D(impact,"targets_in_radius")==2&&
+                    D(impact,"targets_excluded")==0&&N(impact,"map_id")==map&&impact.GetProperty("map_epoch").GetInt64()>0&&
+                    D(impact,"map_tick")>=D(launch,"map_tick")&&D(launch,"map_tick")>=D(accepted,"map_tick")&&
+                    wire.Count(e=>S(e,"trace_id")==trace&&S(e,"message")=="packet.write_completed"&&N(e,"opcode")==0x2452)==3,
+                    "OBS AoE receipt, decision, delayed launch, impact and all TCP writes share the trace and real SP cost");
+                var projections=events.Where(e=>S(e,"message")=="skill.projection"&&S(e,"trace_id")==trace&&N(e,"opcode")==0x2452).ToArray();
+                Check(projections.Length==2&&projections.Select(e=>D(e,"targets_selected")).Order().SequenceEqual(new[]{1,2})&&
+                    projections.Select(e=>D(e,"targets_excluded")).Order().SequenceEqual(new[]{0,1})&&
+                    projections.All(e=>S(e,"parent_event_id")==S(impact,"event_id"))&&
+                    projections.All(e=>wire.Any(w=>S(w,"parent_event_id")==S(e,"event_id")&&S(w,"trace_id")==trace&&N(w,"opcode")==0x2452)),
+                    "OBS full and partial observer projections retain independent parent links and counts");
+                Check(events.Any(e=>S(e,"message")=="skill.rejected"&&S(e,"gap_kind")=="RULE_REJECTED")&&
+                    events.Any(e=>S(e,"gap_kind")=="UNKNOWN_OPCODE"&&N(e,"opcode")==0xFFFF)&&
+                    File.ReadAllText(Path.Combine(telemetry.RunDirectory,"unsupported.csv")).Contains("UNKNOWN_OPCODE",StringComparison.Ordinal)&&
+                    !File.ReadAllText(Path.Combine(telemetry.RunDirectory,"unsupported.csv")).Contains("RULE_REJECTED",StringComparison.Ordinal),
+                    "OBS rule rejection distinct from unknown opcode and only true gaps exported");
+                var marker=events.Single(e=>S(e,"message")=="incident.marker");
+                var text=string.Join("\n",Directory.GetFiles(telemetry.RunDirectory).Select(File.ReadAllText));
+                Check(S(marker,"session_id")==S(accepted,"session_id")&&N(marker,"map_id")==map&&D(marker,"map_tick")>=D(impact,"map_tick")&&
+                    S(marker,"note")=="lag combat [redacted]"&&forbidden.All(value=>!text.Contains(value,StringComparison.OrdinalIgnoreCase))&&
+                    !text.Contains("payload_hex",StringComparison.Ordinal)&&!text.Contains("payload_base64",StringComparison.Ordinal)&&
+                    File.ReadAllText(Path.Combine(telemetry.RunDirectory,"run-summary.md")).Contains("lag combat [redacted]",StringComparison.Ordinal),
+                    "OBS authorized GM marker correlated; unauthorized chat and credentials/tickets never persisted");
+            }
+        }
+    }
 }
 
 async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listeners, bool create,

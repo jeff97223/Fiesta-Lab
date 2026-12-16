@@ -1605,6 +1605,9 @@ try
         fieldImpact.Value.FieldHits!.All(h=>h.Hit.AppliedDamage>0&&h.Hit.HpOrder==1)&&
         fieldWorld.Health(1,3).Hp==500&&fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp-fieldSkill.Sp,
         "one field impact hits two distinct targets, pays SP once, leaves outside mob unchanged");
+    Check(fieldImpact is {Observation:{} observation}&&observation.SpCost==fieldSkill.Sp&&
+        observation.Selected==2&&observation.InRadius==2&&observation.Eligible==2,
+        "field observation uses committed SP debit and the original selection counts");
     Check(FieldCast(9,fieldCenter).Outcome==Outcome.Cooldown&&
         fieldWorld.CompleteMagic(fieldRoute,9) is {Outcome:Outcome.Missing}&&
         fieldWorld.Capture(fieldRoute).Spirit!.Value.Current==fieldSp-fieldSkill.Sp,
@@ -4381,7 +4384,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 576) throw new Exception("Unexpected check count");
+if (count != 577) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

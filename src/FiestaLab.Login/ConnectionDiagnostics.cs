@@ -73,7 +73,7 @@ public static class ConnectionDiagnostics
     }
     public static PacketTag? GetTag(FiestaPacket packet)=>
         Tags.TryGetValue(packet,out var holder)?Volatile.Read(ref holder.Tag):null;
-    public static void Tag(FiestaPacket packet,PacketTag tag)=>Volatile.Write(ref Tags.GetOrCreateValue(packet).Tag,tag);
+    public static void Tag(FiestaPacket packet,PacketTag tag)=>Volatile.Write(ref Tags.GetValue(packet,_=>new TagHolder()).Tag,tag);
     public static FiestaPacket CopyTag(FiestaPacket source,FiestaPacket target)
     {
         if(GetTag(source) is {} tag)Tag(target,tag);

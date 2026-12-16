@@ -89,7 +89,7 @@ public static partial class ZoneGameplayTransport
                 {
                     int availability=session.DiagnosticSkillAvailability(skillId);
                     ushort error=failure is not null&&failure.Payload.Length>=2?BinaryPrimitives.ReadUInt16LittleEndian(failure.Payload.Span):(ushort)0;
-                    var gap=step.End is not null?DiagnosticGap.RULE_REJECTED:availability switch
+                    var gap=step.End is not null||error is 0xFC8 or 0xFCA or 0xFCB?DiagnosticGap.RULE_REJECTED:availability switch
                     {-1=>DiagnosticGap.MISSING_DATA,1=>DiagnosticGap.PARTIAL_SUPPORT,_=>DiagnosticGap.RULE_REJECTED};
                     var reason=step.End is not null?DiagnosticReason.InvalidShape:gap==DiagnosticGap.PARTIAL_SUPPORT?
                         DiagnosticReason.UnsupportedSkill:error switch {0xFC8=>DiagnosticReason.Cooldown,
