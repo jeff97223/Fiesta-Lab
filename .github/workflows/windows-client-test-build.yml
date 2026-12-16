@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/windows-client-test-build.yml'
       - 'tools/patch_fiestalib_framing.py'
+      - 'tools/check_host_diagnostics.py'
       - 'src/FiestaLab.LoginHost/**'
       - 'src/FiestaLab.Diagnostics/**'
       - 'src/FiestaLab.Login/ConnectionDiagnostics.cs'

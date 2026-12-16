@@ -41,36 +41,47 @@ def validate(run, stdout):
     return events
 
 with tempfile.TemporaryDirectory(prefix="fiesta-host-diagnostics-") as temp:
-    root = Path(temp)
+    root = Path(temp) / "runs"
+    root.mkdir()
     env = dict(os.environ, FIESTALAB_LOG_DIR=str(root), FIESTALAB_LOGIN_DIAGNOSTICS="0")
-    with subprocess.Popen([server, "--check-play-host", shine], env=env, text=True, errors="replace",
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
-        try:
-            deadline = time.monotonic() + 60
-            connected = False
-            while time.monotonic() < deadline and p.poll() is None:
-                for run in root.iterdir():
-                    ports = {e["component"]: e["data"]["local_port"] for e in read_events(run)
-                             if e["message"] == "Listening"}
-                    if {"Login", "Zone"} <= ports.keys():
-                        for service in ("Login", "Zone"):
-                            with socket.create_connection(("127.0.0.1", ports[service]), timeout=2):
-                                pass
-                        p.stdin.write("&mark lag combat\n")
-                        p.stdin.flush()
-                        connected = True
+    # Discovery can print one diagnostic per unmounted field before opening
+    # listeners. A Windows stdout pipe fills while the probe is still waiting
+    # on the JSON listener event, so direct child output to files instead.
+    with tempfile.TemporaryFile() as child_stdout, tempfile.TemporaryFile() as child_stderr:
+        with subprocess.Popen([server, "--check-play-host", shine], env=env, text=True, errors="replace",
+                              stdin=subprocess.PIPE, stdout=child_stdout, stderr=child_stderr) as p:
+            try:
+                deadline = time.monotonic() + 60
+                connected = False
+                while time.monotonic() < deadline and p.poll() is None:
+                    for run in root.iterdir():
+                        ports = {e["component"]: e["data"]["local_port"] for e in read_events(run)
+                                 if e["message"] == "Listening"}
+                        if {"Login", "Zone"} <= ports.keys():
+                            for service in ("Login", "Zone"):
+                                with socket.create_connection(("127.0.0.1", ports[service]), timeout=2):
+                                    pass
+                            p.stdin.write("&mark lag combat\n")
+                            p.stdin.flush()
+                            connected = True
+                            break
+                    if connected:
                         break
+                    time.sleep(0.03)
                 if connected:
-                    break
-                time.sleep(0.03)
-            stdout, stderr = p.communicate(timeout=15)
-            assert connected, "No live login listener observed"
+                    p.communicate(timeout=15)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+            child_stdout.seek(0)
+            child_stderr.seek(0)
+            stdout = child_stdout.read().decode("utf-8", errors="replace")
+            stderr = child_stderr.read().decode("utf-8", errors="replace")
+            if not connected:
+                raise RuntimeError(f"No live login listener observed ({p.returncode})\n{stdout[-4000:]}\n{stderr[-4000:]}")
             if p.returncode or "PASS diagnostic host: listeners and map actors stopped." not in stdout:
-                raise RuntimeError(f"Host diagnostic failed: {p.returncode}\n{stdout}\n{stderr}")
-        finally:
-            if p.poll() is None:
-                p.kill()
-                p.wait()
+                raise RuntimeError(f"Host diagnostic failed: {p.returncode}\n{stdout[-4000:]}\n{stderr[-4000:]}")
     runs = list(root.iterdir())
     assert len(runs) == 1, runs
     events = validate(runs[0], stdout)
