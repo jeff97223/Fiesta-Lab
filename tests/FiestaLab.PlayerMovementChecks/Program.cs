@@ -156,8 +156,56 @@ Check(turn.Position==new PursuitPoint(13810,10127)&&turn.Stop().Advance(speed,10
     "direction change and stop preserve authoritative position");
 Check(turn.Begin(new(500,500),new(500,510),true).Advance(speed,100).Position==new PursuitPoint(500,510),
     "external position change resets old trajectory and clamps arrival");
+var clock=new PlayerMovementClock();
+Check(clock.Consume(1000)==0&&clock.Consume(1025)==25&&clock.Consume(1025)==0&&clock.Consume(1042)==17,
+    "monotonic sub-tick clock consumes each interval exactly once");
+Check(clock.Consume(2000)==250&&clock.Consume(2001)==1,
+    "stalled actor catch-up is bounded and unused time cannot be banked");
+Check(Reject<ArgumentOutOfRangeException>(()=>clock.Consume(2000)),"backward server timestamp refused");
+var smooth=PlayerMovementTrajectory.At(new(10000,10000)).Begin(new(10000,10000),new(20000,10000),true);
+var jitterClock=new PlayerMovementClock();_=jitterClock.Consume(0);
+long elapsed=0;
+for(int i=0;elapsed<30000;i++)
+{
+    elapsed=Math.Min(30000,elapsed+(i%3==0?17:i%3==1?29:41));
+    int delta=jitterClock.Consume(elapsed);
+    smooth=smooth.Advance(speed,delta);
+}
+Check(smooth.Position==new PursuitPoint(13810,10000),"irregular 17/29/41 ms pulses retain exact total travel");
+var history=new PlayerMovementHistory();
+history.Record(1000,new(1000,1000));history.Record(1100,new(1050,1000));history.Record(1200,new(1100,1000));
+Check(!PlayerMovementHistory.WithinNativeTolerance(new(895,1000),new(1100,1000))&&
+    history.MatchRecent(new(895,1000),1200)==100,"delayed origin matches actual recent server path, not a speculative position");
+Check(history.MatchRecent(new(895,1000),1400)==null&&history.MatchRecent(new(400,1000),1200)==null,
+    "old or implausible origins remain rejected");
+history.Reset();
+Check(history.MatchRecent(new(1000,1000),1200)==null,"map handoff or correction clears stale trajectory history");
+Check(speed.QuantizedStepBoundFor(false,25)==3&&speed.QuantizedStepBoundFor(true,25)==5,
+    "walk and run have distinct elapsed segment collision envelopes");
+
+var timed=new CatalogCombatWorld(id=>new CatalogCombatMap(id,64,mobs,weapons,nav,(_,_,_)=>true,
+    _=>new PlayerAttackRules(50,5,1000),_=>new(60,300,400,400),_=>new(60,150,120),
+    (_,w)=>new(300,w.Range,new(3,10,5),new(2,5),1),500,playerMovementSpeed:speed));
+timed.Register(1);timed.PrepareRegisteredMaps();timed.Join(5,1,5,new(100,100),1000);
+var tr=timed.RouteOf(5)!.Value;
+Check(timed.MoveElapsed(tr,new(103,100),25,true)==Outcome.Invalid,"timed movement outside its owning actor is refused");
+timed.InMap(1,()=>
+{
+    timed.TickMap(1,0);
+    Check(timed.MoveElapsed(tr,new(103,100),25,true)==Outcome.Ok&&
+        timed.MoveElapsed(tr,new(106,100),25,true)==Outcome.Ok,
+        "owning actor accepts successive timed segments within one combat tick");
+    Check(timed.MoveElapsed(tr,new(111,100),25,false)==Outcome.OutOfRange&&
+        timed.MoveElapsed(tr,new(150,100),25,true)==Outcome.OutOfRange,
+        "walking and running elapsed envelopes reject excessive displacement");
+    Check(timed.MoveElapsed(tr,new(107,100),0,true)==Outcome.Invalid&&
+        timed.MoveElapsed(tr,new(107,100),101,true)==Outcome.Invalid&&
+        timed.Capture(tr).Position==new PursuitPoint(106,100),
+        "invalid timed intervals leave position unchanged");
+    return true;
+});
 Console.WriteLine($"{count} player movement checks passed");
-if(count!=32)throw new Exception("Unexpected check count");
+if(count!=44)throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

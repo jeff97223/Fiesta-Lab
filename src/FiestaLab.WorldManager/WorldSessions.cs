@@ -869,6 +869,13 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             IsZoneLoaded && selected is CombatRoute route
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
 
+        internal bool SupportsTimedMovement=>IsZoneLoaded&&selected is CombatRoute route&&
+            owner.Roster.SupportsOwnedTimedMovement(AccountId,WorldNumber,route);
+
+        internal Outcome MoveZoneElapsed(PursuitPoint target,int elapsedMilliseconds,bool running)=>
+            IsZoneLoaded&&selected is CombatRoute route
+                ?owner.Roster.MoveOwnedElapsed(AccountId,WorldNumber,route,target,elapsedMilliseconds,running):Outcome.Missing;
+
         public CharacterMovementSpeed? ZoneMovementSpeed()=>
             IsZoneLoaded&&selected is CombatRoute route
                 ?owner.Roster.OwnedMovementSpeed(AccountId,WorldNumber,route):null;

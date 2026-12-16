@@ -626,6 +626,12 @@ public sealed class AccountCharacterRoster
     public CharacterMovementSpeed? OwnedMovementSpeed(long accountId,byte worldNumber,CombatRoute route)
         =>CaptureOwned(accountId,worldNumber,route) is null?null:world.MovementSpeed(route);
 
+    public bool SupportsOwnedTimedMovement(long accountId,byte worldNumber,CombatRoute route)
+        =>CaptureOwned(accountId,worldNumber,route) is not null&&world.SupportsTimedMovement(route);
+
+    public Outcome MoveOwnedElapsed(long accountId,byte worldNumber,CombatRoute route,PursuitPoint target,int elapsedMilliseconds,bool running)
+        =>CaptureOwned(accountId,worldNumber,route) is null?Outcome.Missing:world.MoveElapsed(route,target,elapsedMilliseconds,running);
+
     // The existing world owns the movement budget, clock and navigation checks.
     public Outcome MoveOwned(long accountId, byte worldNumber, CombatRoute route, PursuitPoint target)
     {

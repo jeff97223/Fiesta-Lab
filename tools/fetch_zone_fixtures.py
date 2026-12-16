@@ -155,3 +155,8 @@ print("Reviewed native grade item options verified")
 fetch("339623407a413cd3fd6af98a9df9ca6f8f2745d7 6956 AreaSkill.shn")
 fetch("27b7237d83d5226f6cb8db5a4e8a67ce47dfd793 460 ToggleSkill.shn")
 fetch("474652e25d5cee43405bbc280cd5689c9ca164c3 303 MobKillAble.shn")
+
+# Server-only mounted movement formulas; Riding.shn is already in the 49 client checks.
+fetch("f5bc48941f476362d34afa1abef4d2d8b1edd739 24933 MoverMain.shn")
+fetch("8fc72d084bd44fd9b1a8bb2f386e9e43d4791f45 962 MoverUpgradeEffect.shn")
+fetch("5ad18f6d2504d870d8f897fc41873a09ac8f2767 132 RareMoverSubRate.shn")

@@ -284,13 +284,17 @@ public sealed class CatalogCombatMap
         return Outcome.Ok;
     }
 
-    internal Outcome TryMove(TargetIdentity id, PursuitPoint target,CharacterMovementSpeed? speed=null)
+    internal Outcome TryMove(TargetIdentity id, PursuitPoint target,CharacterMovementSpeed? speed=null,
+        int elapsedMilliseconds=100,bool? running=null)
     {
         if (Roster.Find(id) is not TargetCandidate p || !p.Alive || !p.Eligible)
             return Outcome.Missing;
         if (target.X is < -1_000_000 or > 1_000_000 || target.Y is < -1_000_000 or > 1_000_000)
             return Outcome.Blocked;
-        if ((speed?.QuantizedStepBound??playerStepBudget?.Invoke(id)) is not int budget) return Outcome.Invalid;
+        int? permitted=speed is {} profile
+            ?running is bool run?profile.QuantizedStepBoundFor(run,elapsedMilliseconds):profile.QuantizedStepBound
+            :playerStepBudget?.Invoke(id);
+        if(permitted is not int budget)return Outcome.Invalid;
         if(speed.HasValue&&budget==0)return Outcome.Blocked;
         if (budget is <= 0 or > 1_000_000) throw new InvalidOperationException("Invalid server movement budget");
         long dx = (long)target.X - p.X, dy = (long)target.Y - p.Y;

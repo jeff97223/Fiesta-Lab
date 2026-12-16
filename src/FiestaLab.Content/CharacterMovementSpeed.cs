@@ -20,13 +20,15 @@ public readonly record struct CharacterMovementSpeed(ushort Walk, ushort Run)
     // One 100 ms movement step. Independent rounding of two consecutive XY
     // projections can add at most sqrt(2) units; this envelope is not a speed
     // grant. The authoritative trajectory supplies the actual step.
-    public int QuantizedStepBound
+    public int QuantizedStepBound=>StepBound(Math.Max(Walk,Run),100);
+
+    public int QuantizedStepBoundFor(bool running,int elapsedMilliseconds)=>
+        StepBound(running?Run:Walk,elapsedMilliseconds);
+
+    private static int StepBound(int speed,int elapsedMilliseconds)
     {
-        get
-        {
-            int speed=Math.Max(Walk,Run);
-            return speed==0?0:(int)Math.Ceiling(speed/10.0+Math.Sqrt(2));
-        }
+        if(elapsedMilliseconds is <1 or >100)throw new ArgumentOutOfRangeException(nameof(elapsedMilliseconds));
+        return speed==0?0:(int)Math.Ceiling(speed*(double)elapsedMilliseconds/1000+Math.Sqrt(2));
     }
 
     public static CharacterMovementSpeed? Parse(string text)
@@ -95,5 +97,53 @@ public readonly record struct PlayerMovementTrajectory(
         var point=new PursuitPoint((int)Math.Round(x,MidpointRounding.AwayFromZero),
             (int)Math.Round(y,MidpointRounding.AwayFromZero));
         return this with {X=x,Y=y,Position=point};
+    }
+}
+
+// Server monotonic time only. Neither packet count nor any reported client
+// time creates movement credit. A bounded catch-up covers ordinary timer jitter.
+public sealed class PlayerMovementClock
+{
+    public const int PulseMilliseconds=25;
+    public const int MaximumCatchUpMilliseconds=250;
+    private long? last;
+    public int Consume(long nowMilliseconds)
+    {
+        if(nowMilliseconds<0||last is long previous&&nowMilliseconds<previous)
+            throw new ArgumentOutOfRangeException(nameof(nowMilliseconds));
+        int elapsed=last is long old?(int)Math.Min(nowMilliseconds-old,MaximumCatchUpMilliseconds):0;
+        last=nowMilliseconds;
+        return elapsed;
+    }
+}
+
+// Short, map/session-local history of server-validated positions. Used solely
+// to validate stale reported origins; never to assign position or grant travel.
+// No client timestamp or guessed RTT is trusted.
+public sealed class PlayerMovementHistory
+{
+    public const int WindowMilliseconds=250;
+    private readonly Queue<(long Time,PursuitPoint Position)> samples=new();
+    public void Reset()=>samples.Clear();
+    public void Record(long now,PursuitPoint point)
+    {
+        while(samples.TryPeek(out var old)&&now-old.Time>WindowMilliseconds)samples.Dequeue();
+        if(samples.Count>=32)samples.Dequeue();
+        samples.Enqueue((now,point));
+    }
+
+    public static bool WithinNativeTolerance(PursuitPoint a,PursuitPoint b)
+    {
+        long dx=(long)a.X-b.X,dy=(long)a.Y-b.Y;
+        return dx*dx+dy*dy<=40000;
+    }
+
+    public int? MatchRecent(PursuitPoint reported,long now)
+    {
+        // Prefer most recent matching actual position, never a speculative future point.
+        foreach(var sample in samples.Reverse())
+            if(now>=sample.Time&&now-sample.Time<=WindowMilliseconds&&WithinNativeTolerance(reported,sample.Position))
+                return (int)(now-sample.Time);
+        return null;
     }
 }

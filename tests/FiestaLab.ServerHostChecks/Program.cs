@@ -150,6 +150,17 @@ try
     var two = await RouNPreparation.LoadAsync(dataDirectory, Path.Combine(temporary.FullName,"two-map"),
         9110,9011,includeForest:true,combatSeed:1,dropSeed:62,includeAdjacent:true);
     var rt = two.Runtime;
+    var mountMovement=rt.Data.MountMovement??throw new InvalidDataException("Missing native mount movement catalog");
+    Check(mountMovement.RidingCount==2&&mountMovement.MoverCount==461&&mountMovement.GradeCount==6,
+        "all original riding, mover and upgrade speed records loaded");
+    Check(mountMovement.RidingSpeed("Coll",0,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(36,165)&&
+        mountMovement.RidingSpeed("Claude",0,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(36,419),
+        "original legacy mounted walk/run speed formulas");
+    Check(mountMovement.MoverSpeed("M_Sidecar01",0,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(36,304)&&
+        mountMovement.MoverSpeed("M_Sidecar01",1,CharacterMovementSpeed.Normal)==new CharacterMovementSpeed(42,330)&&
+        mountMovement.MoverSpeed("M_Sidecar01",1,CharacterMovementSpeed.Normal,800,500)==new CharacterMovementSpeed(18,152)&&
+        mountMovement.MoverSpeed("missing",0,CharacterMovementSpeed.Normal)==null,
+        "native mover grade, master and independent speed factors");
     Check(rt.Data.Mobs.ResistanceProfiles?.Count==37&&rt.Data.Mobs.Count==2878,
         "original MobResist and MobInfoServer load with all 37 profiles and 2878 definitions");
     Check(rt.Data.Mobs.Get("Slime").ResistanceIndex=="NormalElemental"&&
@@ -1611,7 +1622,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 355) throw new InvalidOperationException("Unexpected check count");
+    if (count != 358) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

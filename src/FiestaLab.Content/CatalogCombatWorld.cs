@@ -1023,6 +1023,8 @@ public sealed class CatalogCombatWorld
         prompts.Remove(route.CharacterId);
         return true;
     }
+    public bool SupportsTimedMovement(CombatRoute route)=>Current(route)&&loaded[route.MapId].BaseMovementSpeed.HasValue;
+
     public CharacterMovementSpeed? MovementSpeed(CombatRoute route)
     {
         if(!Current(route))return null;
@@ -1046,6 +1048,25 @@ public sealed class CatalogCombatWorld
             CancelMagic(route);
             lastMove[route.CharacterId] = lastTick;
             lastEvent = lastTick;
+        }
+        return result;
+    }
+
+    // Only the owning map actor may advance the actual server trajectory.
+    // The transport supplies elapsed monotonic time, never an interval from a packet.
+    // Keep the historical one-step-per-tick API for isolated legacy simulations.
+    public Outcome MoveElapsed(CombatRoute route,PursuitPoint target,int elapsedMilliseconds,bool running)
+    {
+        OutsideTick();
+        if(!Current(route))return Outcome.Missing;
+        if(ScopeMap!=route.MapId||lastTick<0||lastEvent>lastTick||
+            elapsedMilliseconds is <1 or >100||!SupportsTimedMovement(route))return Outcome.Invalid;
+        var result=loaded[route.MapId].TryMove(route.Identity,target,MovementSpeed(route),elapsedMilliseconds,running);
+        if(result==Outcome.Ok)
+        {
+            CancelMagic(route);
+            lastMove[route.CharacterId]=lastTick;
+            lastEvent=lastTick;
         }
         return result;
     }

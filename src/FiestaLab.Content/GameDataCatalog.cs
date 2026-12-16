@@ -9,6 +9,7 @@ public sealed class GameDataCatalog
     public StarterSkillCatalog Skills { get; }
     public CharacterExperienceCatalog? Experience { get; }
     public CharacterMovementSpeed? MovementSpeed { get; }
+    public MountMovementCatalog? MountMovement { get; }
     public CharacterFreeStatCatalog? FreeStats { get; }
     public CharacterClassCatalog? ClassStats { get; }
     public CombatSkillCatalog? CombatSkills { get; }
@@ -25,7 +26,7 @@ public sealed class GameDataCatalog
         StarterSkillCatalog skills, MobCatalog mobs, MobWeaponCatalog weapons,
         NpcPortalCatalog npcs, FieldCatalog fields, CharacterExperienceCatalog? experience,
         CharacterClassCatalog? classStats, CombatSkillCatalog? combatSkills, InventoryItemCatalog? inventoryItems, CharacterFreeStatCatalog? freeStats,
-        AbnormalStateCatalog? abnormalStates,AbnormalStateSavePolicies? abnormalStatePolicies,CharacterMovementSpeed? movementSpeed)
+        AbnormalStateCatalog? abnormalStates,AbnormalStateSavePolicies? abnormalStatePolicies,CharacterMovementSpeed? movementSpeed,MountMovementCatalog? mountMovement)
     {
         Characters = characters;
         CreationPolicy = policy;
@@ -36,6 +37,7 @@ public sealed class GameDataCatalog
         Fields = fields;
         Experience = experience;
         MovementSpeed = movementSpeed;
+        MountMovement=mountMovement;
         FreeStats = freeStats;
         ClassStats = classStats;
         CombatSkills = combatSkills;
@@ -100,7 +102,8 @@ public sealed class GameDataCatalog
             ? await AbnormalStateSavePolicies.LoadAsync(root) : null;
         return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,
             File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates,abnormalStatePolicies,
-            File.Exists(xpPath)?CharacterMovementSpeed.Parse(await File.ReadAllTextAsync(xpPath)):null);
+            File.Exists(xpPath)?CharacterMovementSpeed.Parse(await File.ReadAllTextAsync(xpPath)):null,
+            await MountMovementCatalog.LoadIfPresentAsync(root));
     }
 }
 

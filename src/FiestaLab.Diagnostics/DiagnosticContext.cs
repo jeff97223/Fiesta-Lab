@@ -1,7 +1,7 @@
 namespace FiestaLab.Diagnostics;
 
 public enum DiagnosticGap { UNKNOWN_OPCODE, KNOWN_UNIMPLEMENTED, PARTIAL_SUPPORT, INTENTIONAL_IGNORE, RULE_REJECTED, MISSING_DATA, IMPLEMENTATION_ERROR }
-public enum DiagnosticDecision { SkillAccepted, SkillRejected, SkillLaunched, SkillImpact, SkillCancelled, SkillProjection, ProtocolGap, MovementCorrection }
+public enum DiagnosticDecision { SkillAccepted, SkillRejected, SkillLaunched, SkillImpact, SkillCancelled, SkillProjection, ProtocolGap, MovementCorrection, MovementResynchronized }
 public enum DiagnosticReason { NoHandler, InvalidShape, CastRefused, UnsupportedSkill, InvalidTarget, Cooldown, OutOfRange, NotAuthorized, Cancelled, Unavailable, InternalError, NotVisible, InvalidCoordinate, PositionMismatch, StationaryMoveRequest, MovementDisabled, MovementBlocked, MovementStepRejected }
 
 public sealed record DiagnosticContext(Guid? ConnectionId=null,Guid? SessionId=null,int? LocalPort=null,

@@ -13,7 +13,8 @@ namespace FiestaLab.WorldManager;
 public sealed class MapActorRuntime : IAsyncDisposable
 {
     private sealed record Work(Action Execute,Action Cancel);
-    private sealed record Subscriber(Action<int,MapCombatTick> Tick,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? PeerCombat);
+    private sealed record Subscriber(Action<int,MapCombatTick> Tick,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? PeerCombat,
+        Action<int,long>? Movement);
     private static long nextDiagnosticEpoch;
     private sealed class Actor(int id)
     {
@@ -49,6 +50,7 @@ public sealed class MapActorRuntime : IAsyncDisposable
 
     public long DiagnosticEpoch(int mapId)=>actors[mapId].DiagnosticEpoch;
     public int NowTenths(int mapId)=>Volatile.Read(ref actors[mapId].Now);
+    internal long MovementNowMilliseconds=>epoch.ElapsedMilliseconds;
 
     public async ValueTask<T> InvokeAsync<T>(int mapId,Func<T> operation,CancellationToken ct,
         Func<int?>? destinationMap=null)
@@ -70,14 +72,15 @@ public sealed class MapActorRuntime : IAsyncDisposable
     }
 
     public async ValueTask<IAsyncDisposable> SubscribeAsync(int mapId,Action<int,MapCombatTick> tick,
-        CancellationToken ct,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? peerCombat=null)
+        CancellationToken ct,Action<CombatRoute,IReadOnlyList<FiestaPacket>>? peerCombat=null,
+        Action<int,long>? movement=null)
     {
         ArgumentNullException.ThrowIfNull(tick);
         var actor=actors[mapId];
         long id=await InvokeAsync(mapId,()=>
         {
             long key=checked(++actor.NextSubscriber);
-            actor.Subscribers.Add(key,new(tick,peerCombat));
+            actor.Subscribers.Add(key,new(tick,peerCombat,movement));
             return key;
         },ct);
         return new Subscription(this,mapId,id);
@@ -127,14 +130,24 @@ public sealed class MapActorRuntime : IAsyncDisposable
             subscriber.PeerCombat?.Invoke(source,packets);
     }
 
-    private void Tick(Actor actor,int now)
+    private void TickCore(Actor actor,int now)
+    {
+        var frame=world.TickMap(actor.Id,now);
+        Volatile.Write(ref actor.Now,now);
+        foreach(var subscriber in actor.Subscribers.Values.ToArray())subscriber.Tick(now,frame);
+        afterTick?.Invoke(actor.Id);
+    }
+
+    private void Pulse(Actor actor,long nowMilliseconds,bool initial=false)
     {
         Execute(actor,()=>
         {
-            var frame=world.TickMap(actor.Id,now);
-            Volatile.Write(ref actor.Now,now);
-            foreach(var subscriber in actor.Subscribers.Values.ToArray())subscriber.Tick(now,frame);
-            afterTick?.Invoke(actor.Id);
+            // Advance every player's authoritative position before combat uses
+            // the map snapshot. No socket writes inside the actor.
+            foreach(var subscriber in actor.Subscribers.Values.ToArray())
+                subscriber.Movement?.Invoke(actor.Id,nowMilliseconds);
+            int now=checked((int)(nowMilliseconds/100));
+            if(initial||now>actor.Now)TickCore(actor,now);
             return true;
         },null);
     }
@@ -143,10 +156,10 @@ public sealed class MapActorRuntime : IAsyncDisposable
     {
         var ct=stop.Token;
         Exception? error=null;
-        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(PlayerMovementClock.PulseMilliseconds));
         try
         {
-            Tick(actor,0);
+            Pulse(actor,0,true);
             Task<bool> tick=timer.WaitForNextTickAsync(ct).AsTask();
             Task<bool> ready=actor.Commands.Reader.WaitToReadAsync(ct).AsTask();
             while(!ct.IsCancellationRequested)
@@ -156,8 +169,7 @@ public sealed class MapActorRuntime : IAsyncDisposable
                 if(tick.IsCompleted)
                 {
                     if(!await tick)break;
-                    int now=checked((int)(epoch.ElapsedMilliseconds/100));
-                    if(now>actor.Now)Tick(actor,now);
+                    Pulse(actor,epoch.ElapsedMilliseconds);
                     tick=timer.WaitForNextTickAsync(ct).AsTask();
                 }
                 if(ready.IsCompleted)

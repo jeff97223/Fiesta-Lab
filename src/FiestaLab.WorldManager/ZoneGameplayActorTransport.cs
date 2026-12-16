@@ -94,7 +94,12 @@ public static partial class ZoneGameplayTransport
         {
             if(collector is null)return;
             if(packet.Opcode is 0x2003 or 0x2005 or 0x2012 or 0x2017 or 0x2019)
+            {
                 ObserveMovementCorrection(step.Replies,context,now);
+                if(movement.LastResyncAgeMilliseconds is int age)
+                    collector.RecordDecision(DiagnosticDecision.MovementResynchronized,DiagnosticComponent.Zone,context,
+                        opcode:packet.Opcode,data:new Dictionary<string,object?>{{"map_tick",now},{"movement_history_age_ms",age}});
+            }
             if(packet.Opcode is 0x2440 or 0x2441)
             {
                 ushort skillId=packet.Payload.Length>=2?BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span):(ushort)0;
@@ -168,6 +173,20 @@ public static partial class ZoneGameplayTransport
                 .Select(p=>p.Opcode==0x2450?ConnectionDiagnostics.CopyTag(p,ZoneMagicSkillCodec.ProjectPeerFieldStart(p,route.Identity.Handle)):p).ToArray();
             if(shared.Length!=0)actors.PublishCombat(route,shared);
         }
+        void AdvanceMovement(int id,long nowMilliseconds)
+        {
+            if(token.IsCancellationRequested||session.CurrentMapId!=id||!session.IsZoneLoaded||!session.SupportsTimedMovement)return;
+            var replies=movement.AdvanceTo(nowMilliseconds);
+            if(collector is not null&&movement.LastCorrection is not null)
+                ObserveMovementCorrection(replies,At(null,actors.NowTenths(id)),actors.NowTenths(id));
+            Queue(replies);
+        }
+        void OnMovementPulse(int id,long nowMilliseconds)
+        {
+            try{AdvanceMovement(id,nowMilliseconds);}
+            catch(Exception e) when(e is not OutOfMemoryException)
+            {packetDiagnostic?.Invoke("MapGameplay: movement failure="+e.GetType().Name);lifetime.Cancel();}
+        }
         void OnTick(int now,MapCombatTick frame)
         {
             try
@@ -183,9 +202,12 @@ public static partial class ZoneGameplayTransport
                 // Victim-owned mob strikes still require their peer broadcast.
                 Broadcast(incoming.Where(p=>p.Opcode!=0x244A).ToArray());
                 if(portalSettings?.RevivePoint is not null)replies.AddRange(session.SyncDeathMenu());
-                var moveReplies=movement.Tick();
-                if(collector is not null)ObserveMovementCorrection(moveReplies,At(null,now),now);
-                replies.AddRange(moveReplies);
+                if(!session.SupportsTimedMovement)
+                {
+                    var moveReplies=movement.Tick();
+                    if(collector is not null)ObserveMovementCorrection(moveReplies,At(null,now),now);
+                    replies.AddRange(moveReplies);
+                }
                 if(inventorySettings is not null)replies.AddRange(session.TickSkillScroll(inventorySettings,now));
                 replies.AddRange(session.TickSoulStoneUse(portalSettings,now));
                 var skills=session.TickObjectSkill(now);
@@ -257,7 +279,7 @@ public static partial class ZoneGameplayTransport
         {
             int id=session.CurrentMapId;
             if(collector is not null)ConnectionDiagnostics.SetMap(zone,id,actors.DiagnosticEpoch(id),actors.NowTenths(id));
-            subscription=await actors.SubscribeAsync(id,OnTick,token,OnPeerCombat);
+            subscription=await actors.SubscribeAsync(id,OnTick,token,OnPeerCombat,OnMovementPulse);
         }
         try
         {
@@ -312,6 +334,7 @@ public static partial class ZoneGameplayTransport
                     int sourceMap=session.CurrentMapId;
                     var step=await actors.InvokeAsync(sourceMap,()=>
                     {
+                        AdvanceMovement(sourceMap,actors.MovementNowMilliseconds);
                         int now=actors.NowTenths(sourceMap);
                         var context=collector is null?null:At(packet,now);
                         var result=HandleZonePacket(packet,session,movement,portals,sightRadius,portalSettings,

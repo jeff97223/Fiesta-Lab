@@ -9,23 +9,33 @@ namespace FiestaLab.WorldManager;
 public sealed record ZoneMovementCorrection(DiagnosticReason Reason,PursuitPoint Position,
     PursuitPoint? ReportedStart,PursuitPoint? Destination);
 
-// Movement is driven by the authoritative 100 ms map actor, not packet count.
-// Fractional coordinates survive ticks and repeated destination requests.
-// Every projected step still passes through the world movement/collision gate.
+// Production: monotonic elapsed time on the owning map actor. Combat keeps its
+// established 100 ms deadlines. Legacy isolated simulations retain Tick().
 public sealed class ZoneMovementTransport(WorldSessions.Session session)
 {
     private PlayerMovementTrajectory? trajectory;
-    public bool IsMoving => trajectory?.Destination.HasValue==true;
+    private readonly PlayerMovementClock clock=new();
+    private readonly PlayerMovementHistory history=new();
+    private long? lastTimestamp;
+    public bool IsMoving=>trajectory?.Destination.HasValue==true;
     public ZoneMovementCorrection? LastCorrection {get;private set;}
+    public int? LastResyncAgeMilliseconds {get;private set;}
 
-    public bool TryHandle(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
+    public bool TryHandle(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
     {
         LastCorrection=null;
+        LastResyncAgeMilliseconds=null;
         reply=Array.Empty<FiestaPacket>();
         var body=packet.Payload.Span;
         bool stop=packet.Opcode==0x2012;
         if((!stop&&packet.Opcode is not (0x2003 or 0x2005 or 0x2017 or 0x2019))||
             body.Length!=(stop?8:16)||session.ZonePosition() is not PursuitPoint pos)return false;
+        // Never allow an older history to validate a request after relocation.
+        if(trajectory is {} prior&&prior.Position!=pos)
+        {
+            trajectory=PlayerMovementTrajectory.At(pos);
+            history.Reset();
+        }
         var from=ReadPoint(body);
         var to=stop?from:ReadPoint(body[8..]);
         if(from is not PursuitPoint start||to is not PursuitPoint goal)
@@ -33,11 +43,15 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
             reply=new[]{Correct(pos,DiagnosticReason.InvalidCoordinate,from,to)};
             return true;
         }
-        // Native sp_MoveLocationCheck_From: squared distance < 0x9c41.
-        if(DistanceSquared(start,pos)>40000)
+        if(!PlayerMovementHistory.WithinNativeTolerance(start,pos))
         {
-            reply=new[]{Correct(pos,DiagnosticReason.PositionMismatch,start,goal)};
-            return true;
+            int? age=lastTimestamp is long now?history.MatchRecent(start,now):null;
+            if(age is null)
+            {
+                reply=new[]{Correct(pos,DiagnosticReason.PositionMismatch,start,goal)};
+                return true;
+            }
+            LastResyncAgeMilliseconds=age;
         }
         if(!stop&&start==goal)
         {
@@ -46,51 +60,71 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         }
         var current=trajectory is {} t&&t.Position==pos?t:PlayerMovementTrajectory.At(pos);
         trajectory=stop?current.Stop():current.Begin(pos,goal,packet.Opcode is 0x2005 or 0x2019);
+        if(stop)history.Reset();
         return true;
     }
 
-    public IReadOnlyList<FiestaPacket> Tick()
+    // Called before processing a gameplay request and by the high-resolution
+    // actor pulse. The clock consumes each millisecond once, even under spam.
+    public IReadOnlyList<FiestaPacket> AdvanceTo(long nowMilliseconds)
+    {
+        int elapsed=clock.Consume(nowMilliseconds);
+        lastTimestamp=nowMilliseconds;
+        return Advance(elapsed,nowMilliseconds);
+    }
+
+    public IReadOnlyList<FiestaPacket> Tick()=>Advance(100,null);
+
+    private IReadOnlyList<FiestaPacket> Advance(int elapsed,long? now)
     {
         LastCorrection=null;
+        LastResyncAgeMilliseconds=null;
         var replies=new List<FiestaPacket>(2);
         if(session.ZoneMovementSpeed() is not {} speed||session.ZonePosition() is not PursuitPoint pos)
         {
             trajectory=null;
+            history.Reset();
             return replies;
         }
         if(session.ProjectMovementSpeed(speed) is {} speedPacket)replies.Add(speedPacket);
-        if(trajectory is not {} current||current.Destination is not PursuitPoint goal)return replies;
-        // A relocation, revive or map handoff must not resume an obsolete path.
-        if(current.Position!=pos)
+        if(trajectory is not {} current||current.Position!=pos)
         {
-            trajectory=PlayerMovementTrajectory.At(pos);
-            return replies;
+            if(trajectory.HasValue)history.Reset();
+            current=PlayerMovementTrajectory.At(pos);
+            trajectory=current;
         }
-        if((current.Running?speed.Run:speed.Walk)==0)
+        if(now is long timestamp)history.Record(timestamp-elapsed,pos);
+        while(elapsed>0&&current.Destination is PursuitPoint goal)
         {
-            replies.Add(Correct(pos,DiagnosticReason.MovementDisabled,null,goal));
-            return replies;
-        }
-        var next=current.Advance(speed,100);
-        if(next.Position==pos)
-        {
-            trajectory=next; // retain sub-unit progress even on a very slow step
-            return replies;
-        }
-        var result=session.MoveZoneStep(next.Position);
-        if(result==Outcome.Cooldown)return replies; // no unused movement is banked
-        if(result!=Outcome.Ok)
-        {
-            replies.Add(Correct(pos,result switch
+            if((current.Running?speed.Run:speed.Walk)==0)
             {
-                Outcome.Blocked=>DiagnosticReason.MovementBlocked,
-                Outcome.OutOfRange=>DiagnosticReason.OutOfRange,
-                Outcome.Missing=>DiagnosticReason.Unavailable,
-                _=>DiagnosticReason.MovementStepRejected
-            },null,goal));
-            return replies;
+                replies.Add(Correct(pos,DiagnosticReason.MovementDisabled,null,goal));
+                break;
+            }
+            int segment=now.HasValue?Math.Min(elapsed,PlayerMovementClock.PulseMilliseconds):elapsed;
+            var next=current.Advance(speed,segment);
+            if(next.Position!=pos)
+            {
+                var result=now.HasValue?session.MoveZoneElapsed(next.Position,segment,current.Running):session.MoveZoneStep(next.Position);
+                if(result==Outcome.Cooldown)break; // no unused movement is banked
+                if(result!=Outcome.Ok)
+                {
+                    replies.Add(Correct(pos,result switch
+                    {
+                        Outcome.Blocked=>DiagnosticReason.MovementBlocked,
+                        Outcome.OutOfRange=>DiagnosticReason.OutOfRange,
+                        Outcome.Missing=>DiagnosticReason.Unavailable,
+                        _=>DiagnosticReason.MovementStepRejected
+                    },null,goal));
+                    break;
+                }
+            }
+            trajectory=current=next;
+            pos=next.Position;
+            elapsed-=segment;
+            if(now is long t)history.Record(t-elapsed,pos);
         }
-        trajectory=next;
+        if(now is long finalTime)history.Record(finalTime,pos);
         return replies;
     }
 
@@ -100,15 +134,11 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
         return x<=1_000_000&&y<=1_000_000?new PursuitPoint((int)x,(int)y):null;
     }
 
-    private static long DistanceSquared(PursuitPoint a,PursuitPoint b)
-    {
-        long dx=(long)a.X-b.X,dy=(long)a.Y-b.Y;
-        return dx*dx+dy*dy;
-    }
-
     private FiestaPacket Correct(PursuitPoint pos,DiagnosticReason reason,PursuitPoint? from,PursuitPoint? goal)
     {
         trajectory=PlayerMovementTrajectory.At(pos);
+        history.Reset();
+        LastResyncAgeMilliseconds=null;
         LastCorrection=new(reason,pos,from,goal);
         if(pos.X<0||pos.Y<0)throw new InvalidDataException("Position cannot be represented on this wire profile.");
         var payload=new byte[8];
