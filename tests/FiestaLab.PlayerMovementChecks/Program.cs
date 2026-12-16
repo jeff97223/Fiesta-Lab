@@ -217,12 +217,44 @@ nav.Wall=true;
 Check(!timed.CanBeginPlayerPath(tr,new(2000000,100))&&
     timed.CanBeginPlayerPath(tr,new(110,100)),"path preflight preserves coordinate bounds and valid destinations");
 nav.Wall=false;
+var denseHistory=new PlayerMovementHistory();
+for(int i=0;i<=500;i++)
+    denseHistory.Record(i,new(1000+i,1000));
+Check(denseHistory.MatchRecent(new(803,1000),500,500)==497,
+    "dense ingress retains the full recent time window instead of evicting it by packet count");
+// Use a point matching only the first 4-ms bucket, which stores its last
+// actual position. A repeated timestamp must not consume history capacity.
+denseHistory.Reset();
+for(int i=0;i<=500;i++)
+{
+    int x=i<4?1000:1400;
+    for(int repeat=0;repeat<3;repeat++)denseHistory.Record(i,new(x,1000));
+}
+Check(denseHistory.MatchRecent(new(800,1000),500,500)==497&&
+    denseHistory.MatchRecent(new(800,1000),504,500)==null,
+    "duplicate samples preserve older valid history and expire by time");
+Check(Reject<ArgumentOutOfRangeException>(()=>denseHistory.Record(499,new(1000,1000))),
+    "history refuses nonmonotonic authoritative timestamps");
+var latencyEstimate=new MovementLatencyEstimate();
+Check(latencyEstimate.HistoryWindowMilliseconds(1000)==250,"missing latency sample uses bounded fallback");
+latencyEstimate.Observe(new MovementLatency(10_000,8_000),1000);
+Check(latencyEstimate.HistoryWindowMilliseconds(6000)==50&&latencyEstimate.HistoryWindowMilliseconds(6001)==250&&
+    latencyEstimate.HistoryWindowMilliseconds(999)==250,
+    "kernel RTT sample expires and future samples cannot be used");
+latencyEstimate.Observe(new MovementLatency(800_000,600_000),900);
+Check(latencyEstimate.HistoryWindowMilliseconds(1100)==50,"out-of-order sample cannot replace fresher telemetry");
+nav.BlockedCell=new PursuitPoint(110,100);
+Check(!timed.CanStopPlayerAt(tr,new(110,100))&&timed.CanStopPlayerAt(tr,new(107,100))&&
+    !timed.CanStopPlayerAt(tr,new(2000000,100))&&timed.Capture(tr).Position==new PursuitPoint(106,100),
+    "stop endpoint validation checks the cell without relocating the server character");
+nav.BlockedCell=null;
 Console.WriteLine($"{count} player movement checks passed");
-if(count!=47)throw new Exception("Unexpected check count");
+if(count!=54)throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {
     public bool Wall {get;set;}
+    public PursuitPoint? BlockedCell {get;set;}
     public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to) =>
-        !Wall || !((from.X<15 && to.X>=15)||(from.X>=15 && to.X<15));
+        from!=BlockedCell&&to!=BlockedCell&&(!Wall || !((from.X<15 && to.X>=15)||(from.X>=15 && to.X<15)));
 }

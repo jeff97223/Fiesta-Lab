@@ -353,6 +353,7 @@ public static partial class ZoneGameplayTransport
                     int sourceMap=session.CurrentMapId;
                     // Query the kernel outside the map actor, only on the owned Zone socket.
                     var latencySample=ZoneTcpLatency.Sample(zone);
+                    long latencySampleTime=actors.MovementNowMilliseconds;
                     var step=await actors.InvokeAsync(sourceMap,()=>
                     {
                         AdvanceMovement(sourceMap,actors.MovementNowMilliseconds);
@@ -360,10 +361,10 @@ public static partial class ZoneGameplayTransport
                         var context=collector is null?null:At(packet,now);
                         if(latencySample is {} sample)
                         {
-                            movement.ObserveLatency(sample);
+                            movement.ObserveLatency(sample,latencySampleTime);
                             if(context is not null)collector?.RecordDecision(DiagnosticDecision.MovementLatency,DiagnosticComponent.Zone,context,
                                 data:new Dictionary<string,object?>{{"tcp_rtt_us",sample.RoundTripUs},{"tcp_min_rtt_us",sample.MinimumRoundTripUs},
-                                    {"movement_history_window_ms",sample.HistoryWindowMilliseconds}});
+                                    {"movement_history_window_ms",movement.HistoryWindowMilliseconds}});
                         }
                         var result=HandleZonePacket(packet,session,movement,portals,sightRadius,portalSettings,
                             inventorySettings,()=>now,now,laboratoryAccountId,packetDiagnostic,

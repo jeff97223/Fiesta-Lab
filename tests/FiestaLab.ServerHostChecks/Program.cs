@@ -1622,7 +1622,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 359) throw new InvalidOperationException("Unexpected check count");
+    if (count != 360) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -2234,6 +2234,21 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Position==goal,ct),
             "peer receives natural authoritative arrival and server position reaches the announced destination");
         await Send(za,0x2012,move[8..]);
+        // Repeated same-position movement after arrival is a harmless no-op.
+        byte[] duplicateMove=new byte[16];
+        move.AsSpan(8,8).CopyTo(duplicateMove);
+        move.AsSpan(8,8).CopyTo(duplicateMove.AsSpan(8));
+        await Send(za,0x2019,duplicateMove);
+        await Send(za,0x0804,Array.Empty<byte>());
+        bool duplicateCorrected=false;
+        while(true)
+        {
+            var afterStop=await za.ReadPacketAsync(ct);
+            if(afterStop.Opcode==0x201B)duplicateCorrected=true;
+            if(afterStop.Opcode==0x0805)break;
+        }
+        Check(!duplicateCorrected&&await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Position==goal,ct),
+            "duplicate arrival stop and stationary move do not cause rollback or extra displacement");
         byte[] cast=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(cast,skill.Id);
         BinaryPrimitives.WriteUInt16LittleEndian(cast.AsSpan(2),target);
         int beforeSp=await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current,ct);

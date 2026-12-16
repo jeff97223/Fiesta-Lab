@@ -1023,6 +1023,9 @@ public sealed class CatalogCombatWorld
         prompts.Remove(route.CharacterId);
         return true;
     }
+    public bool CanStopPlayerAt(CombatRoute route,PursuitPoint reported)=>Current(route)&&OwnsCurrentScope(route)&&
+        loaded[route.MapId].CanStopPlayerAt(route.Identity,reported);
+
     public bool CanBeginPlayerPath(CombatRoute route,PursuitPoint goal)=>Current(route)&&OwnsCurrentScope(route)&&
         loaded[route.MapId].CanBeginPlayerPath(route.Identity,goal);
 

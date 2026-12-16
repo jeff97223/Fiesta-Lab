@@ -871,6 +871,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ? owner.Roster.CaptureOwned(AccountId, WorldNumber, route)?.Position : null;
 
         internal PeerMovementIntent? MovementIntent {get;set;}
+        internal bool CanStopZoneAt(PursuitPoint reported)=>IsZoneLoaded&&selected is CombatRoute route&&
+            owner.Roster.CanStopOwnedAt(AccountId,WorldNumber,route,reported);
         internal bool CanBeginZonePath(PursuitPoint goal)=>IsZoneLoaded&&selected is CombatRoute route&&
             owner.Roster.CanBeginOwnedPath(AccountId,WorldNumber,route,goal);
 

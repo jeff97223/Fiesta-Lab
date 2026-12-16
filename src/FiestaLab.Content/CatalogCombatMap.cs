@@ -284,6 +284,13 @@ public sealed class CatalogCombatMap
         return Outcome.Ok;
     }
 
+    // Native sp_NC_ACT_STOP_REQ validates the reported endpoint's cell
+    // separately from the server's own current position. This never relocates
+    // the player to that reported point.
+    internal bool CanStopPlayerAt(TargetIdentity id,PursuitPoint reported)=> 
+        Roster.Find(id) is {Alive:true,Eligible:true}&&reported.X is >=0 and <=1_000_000&&reported.Y is >=0 and <=1_000_000&&
+        navigation.CanTraverse(MapId,reported,reported);
+
     internal bool CanBeginPlayerPath(TargetIdentity id,PursuitPoint goal)=>
         Roster.Find(id) is {Alive:true,Eligible:true} p&&goal.X is >=0 and <=1_000_000&&goal.Y is >=0 and <=1_000_000&&
         navigation.CanTraverse(MapId,new(p.X,p.Y),goal);

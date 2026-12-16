@@ -480,3 +480,5 @@ OBS-2f: connection.opened before admission; refused Zone TCP acceptance test
 Movement | full | monotonic 25 ms actor pulse, bounded reconciliation and native mounted speed data
 
 Movement | full | native peer trajectory projection and kernel TCP latency reconciliation
+
+Movement | full | idempotent stops, bounded dense history and fresh TCP latency samples

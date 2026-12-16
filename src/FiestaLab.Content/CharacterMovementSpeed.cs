@@ -124,13 +124,31 @@ public sealed class PlayerMovementHistory
 {
     public const int WindowMilliseconds=250;
     public const int MaximumWindowMilliseconds=500;
-    private readonly Queue<(long Time,PursuitPoint Position)> samples=new();
-    public void Reset()=>samples.Clear();
+    // 4 ms bins bound the number of records to 126 over 500 ms, even
+    // when ingress is much faster than the normal 25 ms movement pulse.
+    // Keep an actual sample, not an interpolated or client-reported point.
+    private const int BucketMilliseconds=4;
+    private readonly (long Time,PursuitPoint Position)[] samples=new (long,PursuitPoint)[128];
+    private int head,count;
+    public void Reset(){head=0;count=0;}
     public void Record(long now,PursuitPoint point)
     {
-        while(samples.TryPeek(out var old)&&now-old.Time>MaximumWindowMilliseconds)samples.Dequeue();
-        if(samples.Count>=128)samples.Dequeue();
-        samples.Enqueue((now,point));
+        if(now<0)throw new ArgumentOutOfRangeException(nameof(now));
+        if(count>0)
+        {
+            int tail=(head+count-1)%samples.Length;
+            if(now<samples[tail].Time)throw new ArgumentOutOfRangeException(nameof(now));
+            if(now/BucketMilliseconds==samples[tail].Time/BucketMilliseconds)
+            {
+                samples[tail]=(now,point);
+                return;
+            }
+        }
+        while(count>0&&now-samples[head].Time>MaximumWindowMilliseconds)
+        {head=(head+1)%samples.Length;count--;}
+        if(count==samples.Length){head=(head+1)%samples.Length;count--;}
+        samples[(head+count)%samples.Length]=(now,point);
+        count++;
     }
 
     public static bool WithinNativeTolerance(PursuitPoint a,PursuitPoint b)
@@ -142,9 +160,14 @@ public sealed class PlayerMovementHistory
     public int? MatchRecent(PursuitPoint reported,long now,int windowMilliseconds=WindowMilliseconds)
     {
         // Prefer most recent matching actual position, never a speculative future point.
-        foreach(var sample in samples.Reverse())
-            if(now>=sample.Time&&now-sample.Time<=Math.Clamp(windowMilliseconds,0,MaximumWindowMilliseconds)&&WithinNativeTolerance(reported,sample.Position))
-                return (int)(now-sample.Time);
+        int window=Math.Clamp(windowMilliseconds,0,MaximumWindowMilliseconds);
+        for(int i=count-1;i>=0;i--)
+        {
+            var sample=samples[(head+i)%samples.Length];
+            if(now<sample.Time)continue;
+            if(now-sample.Time>window)break;
+            if(WithinNativeTolerance(reported,sample.Position))return (int)(now-sample.Time);
+        }
         return null;
     }
 }
@@ -162,4 +185,23 @@ public readonly record struct MovementLatency(int RoundTripUs,int MinimumRoundTr
             return (int)Math.Clamp((rtt+2*(rtt-minimum)+1999)/2000+25,50,PlayerMovementHistory.MaximumWindowMilliseconds);
         }
     }
+}
+
+
+// A successful kernel query is not a permanent property of the connection.
+// Failed/unsupported subsequent queries expire to the existing bounded
+// fallback. Age uses the same server monotonic epoch as the movement clock.
+public sealed class MovementLatencyEstimate
+{
+    public const int FreshnessMilliseconds=5000;
+    private (MovementLatency Value,long SampledAt)? latest;
+    public void Observe(MovementLatency value,long sampledAt)
+    {
+        if(sampledAt<0)throw new ArgumentOutOfRangeException(nameof(sampledAt));
+        if(latest is {} prior&&sampledAt<prior.SampledAt)return;
+        latest=(value,sampledAt);
+    }
+    public int HistoryWindowMilliseconds(long now)
+        =>latest is {} sample&&now>=sample.SampledAt&&now-sample.SampledAt<=FreshnessMilliseconds
+            ?sample.Value.HistoryWindowMilliseconds:PlayerMovementHistory.WindowMilliseconds;
 }

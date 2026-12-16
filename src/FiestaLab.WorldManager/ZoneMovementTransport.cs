@@ -17,9 +17,9 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
     private readonly PlayerMovementClock clock=new();
     private readonly PlayerMovementHistory history=new();
     private long? lastTimestamp;
-    private MovementLatency? latency;
-    public void ObserveLatency(MovementLatency sample)=>latency=sample;
-    public int HistoryWindowMilliseconds=>latency?.HistoryWindowMilliseconds??PlayerMovementHistory.WindowMilliseconds;
+    private readonly MovementLatencyEstimate latency=new();
+    public void ObserveLatency(MovementLatency sample,long sampledAt)=>latency.Observe(sample,sampledAt);
+    public int HistoryWindowMilliseconds=>lastTimestamp is long now?latency.HistoryWindowMilliseconds(now):PlayerMovementHistory.WindowMilliseconds;
     internal PeerMovementIntent? PeerIntent=>trajectory is {} path&&path.Destination is {} goal&&goal!=path.Position&&
         session.ZoneMovementSpeed() is {} speed&&(path.Running?speed.Run:speed.Walk)>0
             ?new(goal,path.Running,path.Running?speed.Run:speed.Walk):null;
@@ -59,21 +59,46 @@ public sealed class ZoneMovementTransport(WorldSessions.Session session)
             }
             LastResyncAgeMilliseconds=age;
         }
-        if(!stop&&start==goal)
+        // A duplicate destination request at the exact authoritative point
+        // is equivalent to stop, not a displacement or a correction. For a
+        // different reported point retain the native stationary rejection.
+        if(!stop&&start==goal&&goal!=pos)
         {
             reply=new[]{Correct(pos,DiagnosticReason.StationaryMoveRequest,start,goal)};
             return true;
         }
+        bool stopping=stop||goal==pos;
+        if(stopping)
+        {
+            // Validate the reported stop cell, but never trust it as a new
+            // server position. A late stop ends the current trajectory here.
+            if(session.SupportsTimedMovement&&!session.CanStopZoneAt(goal))
+            {
+                reply=new[]{Correct(pos,DiagnosticReason.MovementBlocked,start,goal)};
+                return true;
+            }
+            var active=trajectory is {} previous&&previous.Position==pos?previous:PlayerMovementTrajectory.At(pos);
+            trajectory=active.Stop();
+            // The previous path no longer authorizes later stale commands.
+            history.Reset();
+            if(lastTimestamp is long timestamp)history.Record(timestamp,pos);
+            return true;
+        }
+        bool running=packet.Opcode is 0x2005 or 0x2019;
+        if(session.ZoneMovementSpeed() is {} speed&&(running?speed.Run:speed.Walk)==0)
+        {
+            reply=new[]{Correct(pos,DiagnosticReason.MovementDisabled,start,goal)};
+            return true;
+        }
         // Native walk/run handlers validate the complete requested path before
         // announcing it. Existing isolated non-timed fixtures keep their step gate.
-        if(!stop&&goal!=pos&&session.SupportsTimedMovement&&!session.CanBeginZonePath(goal))
+        if(session.SupportsTimedMovement&&!session.CanBeginZonePath(goal))
         {
             reply=new[]{Correct(pos,DiagnosticReason.MovementBlocked,start,goal)};
             return true;
         }
         var current=trajectory is {} t&&t.Position==pos?t:PlayerMovementTrajectory.At(pos);
-        trajectory=stop?current.Stop():current.Begin(pos,goal,packet.Opcode is 0x2005 or 0x2019);
-        if(stop)history.Reset();
+        trajectory=current.Begin(pos,goal,running);
         return true;
     }
 
