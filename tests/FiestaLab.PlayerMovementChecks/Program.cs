@@ -249,7 +249,7 @@ Check(!timed.CanStopPlayerAt(tr,new(110,100))&&timed.CanStopPlayerAt(tr,new(107,
     "stop endpoint validation checks the cell without relocating the server character");
 nav.BlockedCell=null;
 Check(speed.WithRate(1150)==new CharacterMovementSpeed(37,146)&&speed.WithRate(0)==new CharacterMovementSpeed(0,0)&&
-    speed.WithRate(int.MaxValue)==new CharacterMovementSpeed(byte.MaxValue,short.MaxValue),
+    speed.WithRate(int.MaxValue)==new CharacterMovementSpeed(byte.MaxValue,(ushort)short.MaxValue),
     "movement acceleration, zero rate and native representation saturation");
 var fastMobMotion=new MobMotion(new MobStepBudget(3,10,5));
 var fastMobDecision=new PursuitDecision(PursuitAction.RunToward,new PursuitPoint(100,0),null);
