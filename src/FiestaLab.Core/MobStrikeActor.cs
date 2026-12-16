@@ -100,6 +100,16 @@ public sealed class MapCombatRoster
         int hp = Math.Min(p.Hp, maximum);
         players[id] = p with { MaxHp = maximum, Hp = hp, Candidate = p.Candidate with { Alive = hp > 0 } };
     }
+    // A planned consumable can change the maximum multiple times within
+    // its ordered effects. Publish the exact validated final pair without
+    // exposing intermediate clamps or reviving an actor.
+    public void SetLivingHealthAndMaximum(TargetIdentity id,int hp,int maximum)
+    {
+        var p=players[id];
+        if(!p.Candidate.Alive||!p.Candidate.Eligible||hp<=0||hp>maximum)
+            throw new InvalidOperationException("Invalid planned living resources");
+        players[id]=p with {Hp=hp,MaxHp=maximum};
+    }
     // Trusted serial recovery only: never revive or change eligibility/admission.
     public void RestoreLivingHealth(TargetIdentity id,int hp)
     {

@@ -903,8 +903,7 @@ public sealed class CatalogCombatWorld
         // changes if the store rejects the snapshot.
         save(snapshot);
         var roster=loaded[route.MapId].Roster;
-        roster.SetMaximumHealth(route.Identity,plan.MaxHp);
-        roster.RestoreLivingHealth(route.Identity,plan.Hp);
+        roster.SetLivingHealthAndMaximum(route.Identity,plan.Hp,plan.MaxHp);
         spirits[id]=plan.Spirit;
         inventories[id]=next;
         skillCooldowns[id]=nextDelays;

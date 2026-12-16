@@ -989,7 +989,8 @@ try
         rt.World.MovementSpeed(buffRoute)==CharacterMovementSpeed.Normal.WithRate(1050)&&
         rt.Roster.CaptureOwnedInventory(buffAccount,1,buffRoute)!.Cells.Single(c=>c.Box==9&&c.Slot==lowCell.Slot).Lot==1,
         "real item-use packet commits one native scroll lot and the actual movement rate");
-    var buffSave=rt.Roster.SavedCharacter(buffAccount,1,0)!;
+    var buffSave=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"two-map")).Load(buffId)
+        ??throw new InvalidDataException("Missing committed buff snapshot");
     Check(buffSave.Inventory!.Cells.Single(c=>c.Box==9&&c.Slot==lowCell.Slot).Lot==1&&
         buffSave.AbnormalStates?.Any(s=>s.StateId==states.Find("StaBestLowMSScroll")!.Id)==true&&
         buffSave.SkillCooldowns?.GetValueOrDefault(29205)==30,
