@@ -26,11 +26,11 @@ public static class ZoneSkillScrollCodec
 
     public static FiestaPacket Complete() => new(0x301A,Array.Empty<byte>());
 
-    public static FiestaPacket Learned(ushort skillId)
+    public static FiestaPacket Learned(ushort skillId,bool passive=false)
     {
         var body=new byte[3];
         BinaryPrimitives.WriteUInt16LittleEndian(body,skillId);
-        // Active skill only; passive flag remains zero.
+        body[2]=passive?(byte)1:(byte)0;
         return new FiestaPacket(0x4804,body);
     }
 }

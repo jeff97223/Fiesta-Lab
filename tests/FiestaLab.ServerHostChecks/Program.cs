@@ -1,3 +1,4 @@
+using Fiesta.Emu.Zone.Data;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
@@ -66,6 +67,14 @@ try
     catch (SocketException) { bindRefused = true; }
     Check(bindRefused && failedBinds == 1, "listener binding failure propagates without spinning");
 
+    var resetFunctions = ShineTable.ParseFile(Path.Combine(dataDirectory,"World","ItemUseFunction.txt"))
+        .Single(t=>t.Name=="ItemUseFunction");
+    Check(resetFunctions.Rows.Any(r=>resetFunctions.Get(r,"ItemIndex")=="FreeStatusReloadAll" &&
+            resetFunctions.Get(r,"UseFunction")=="StatClearStat") &&
+        resetFunctions.Rows.Any(r=>resetFunctions.Get(r,"ItemIndex")=="SkillReloadbundleAll" &&
+            resetFunctions.Get(r,"UseFunction")=="StatClearEmpow") &&
+        !resetFunctions.Rows.Any(r=>resetFunctions.Get(r,"ItemIndex") is "FreeStatusReloadOne" or "SkillReloadbundleOne"),
+        "original use functions distinguish whole resets from native point-decrement tokens");
     Check(ServerRuntime.ReadAutosaveIntervalTenths(null)==300, "default autosave interval is 30 seconds");
     Check(ServerRuntime.ReadAutosaveIntervalTenths("7")==70, "autosave interval configurable without rebuilding");
     bool badInterval = false;
@@ -156,6 +165,13 @@ try
     var movingParser=new ShnDataProvider(new ShnCrypto(),NullLogger<ShnDataProvider>.Instance);
     async Task<Fiesta.Collab.Core.Models.TableEntry> MovingTable(string name)=>
         (await movingParser.ReadAsync(Path.Combine(dataDirectory,name+".shn"))).Single();
+    var passiveTable=await MovingTable("PassiveSkill");
+    var originalMaxSpRows=passiveTable.Rows.Where(r=>Convert.ToInt32(r["MaxSP"])>0).ToArray();
+    Check(originalMaxSpRows.Length==56 &&
+        originalMaxSpRows.Count(r=>!rt.Data.Skills.IsUnambiguousPassive(Convert.ToUInt16(r["ID"])))==21 &&
+        originalMaxSpRows.All(r=>rt.Data.Skills.TypedPassiveMaxSp(new[]{Convert.ToUInt16(r["ID"])})==
+            Convert.ToInt32(r["MaxSP"])),
+        "assembled host applies all 56 original MaxSP grants for typed possession, including 21 overlapping IDs");
     var movingItemsTable=await MovingTable("ItemInfo");
     var movingMatrix=await MovingTable("UseClassTypeInfo");
     var movingClass=await MovingTable("ClassName");
@@ -1095,6 +1111,51 @@ try
         rt.Roster.CheckOwnedTableConsumable(buffAccount,1,restoredBuffRoute,lowCell.Slot,buffCatalog,0,out _)==0x70D&&
         rt.Roster.Disconnect(buffAccount,1,restoredBuffRoute)==Outcome.Ok,
         "scroll movement rate and cooldown survive reconnect with consumed lot preserved");
+    // Native HolySpirit03 shares its numeric ID with an active skill. Exercise the
+    // normal use-item pipeline and its persisted entitlements, not a test-only grant.
+    const long passiveOwner=9831;
+    var holy=rt.Data.Skills.PassiveScroll("HolySpirit03")??throw new InvalidDataException("Missing original passive");
+    var holyItem=buffCatalog.FindByIndex(holy.IndexName)??throw new InvalidDataException("Missing original passive scroll");
+    var holyFirst=rt.Data.Skills.PassiveScroll("HolySpirit01")!.Id;
+    var holySecond=rt.Data.Skills.PassiveScroll("HolySpirit02")!.Id;
+    var clericKit=rt.Data.Characters.Find(6)!;
+    byte holyClass=7, holyLevel=checked((byte)holy.DemandLevel);
+    var holyKit=clericKit with {Class=holyClass,Items=clericKit.Items.Select(i=>i with {Class=holyClass}).ToArray()};
+    var holyStats=rt.Data.ClassStats!.Find(holyClass,holyLevel)!;
+    var holyStore=new JsonCombatCharacterStore(Path.Combine(temporary.FullName,"two-map"));
+    var holyCharacter=rt.Roster.AllocateCharacterId();
+    if(rt.Roster.Create(passiveOwner,1,0,holyCharacter,"HolyLearner",two.MapId,gate.Npc.Position,holyStats.MaxHp,
+        look with {Class=holyClass},holyKit,2)!=Outcome.Ok)
+        throw new InvalidDataException("Native passive scroll fixture creation failed");
+    var holySave=holyStore.Load(holyCharacter)!;
+    holyStore.Save(holySave with {Level=holyLevel,Experience=rt.Data.Experience!.At(holyLevel).PreviousExperience,
+        LearnedSkills=new[]{holy.Id},LearnedPassiveSkills=new[]{holyFirst,holySecond},
+        Hp=holyStats.MaxHp,MaxHp=holyStats.MaxHp,Spirit=new CharacterSpirit(2,holyStats.MaxSp)});
+    var holyTickets=new WorldTransferStore();
+    var holyManager=new WorldSessions(holyTickets,rt.Roster,1);
+    var holySession=holyManager.Open(holyTickets.Issue(new WorldTransferIdentity(passiveOwner,"holyfixture",1)),"holyfixture")!;
+    if(holySession.Select(0,out var holyRouteValue)!=Outcome.Ok||holyRouteValue is not {} holyRoute)
+        throw new InvalidDataException("Native passive scroll fixture admission failed");
+    _=holySession.PrepareZoneLoadAck();
+    if(!holySession.MarkZoneLoadSent(holyRoute)||!holySession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Native passive scroll fixture map load failed");
+    if(rt.Roster.GrantLaboratoryItem(passiveOwner,1,holyRoute,holyItem.Id,1,buffCatalog,48)!=Outcome.Ok)
+        throw new InvalidDataException("Native passive scroll fixture inventory failed");
+    var holyCell=rt.Roster.CaptureOwnedInventory(passiveOwner,1,holyRoute)!.Cells.Single(c=>c.ItemId==holyItem.Id);
+    var priorHoly=rt.Roster.CaptureOwned(passiveOwner,1,holyRoute)!.Value.Spirit!.Value;
+    if(!holySession.TryHandleSkillScrollUse(new FiestaPacket(0x3015,new[]{checked((byte)holyCell.Slot),(byte)9}),
+        buffSettings,0,out var reservedHoly)||reservedHoly.Count!=0)
+        throw new InvalidDataException("Native passive scroll use request refused " +
+            string.Join(",",reservedHoly.Select(p=>Convert.ToHexString(p.Payload.Span))));
+    var holyPackets=holySession.TickSkillScroll(buffSettings,rt.Roster.ScrollUseTiming!.CastTimeMs/100);
+    var committedHoly=holyStore.Load(holyCharacter)!;
+    Check(holyPackets.Any(p=>p.Opcode==0x4804&&p.Payload.Length==3&&p.Payload.Span[2]==1&&
+            BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span)==holy.Id)&&
+        holyPackets.Any(p=>p.Opcode==0x1035)&&committedHoly.LearnedSkills!.SequenceEqual(new[]{holy.Id})&&
+        committedHoly.LearnedPassiveSkills!.SequenceEqual(new[]{holyFirst,holySecond,holy.Id})&&
+        committedHoly.Spirit is {} liveHoly&&liveHoly.Maximum==priorHoly.Maximum+45&&liveHoly.Current==priorHoly.Current&&
+        committedHoly.Inventory!.Cells.All(c=>c.ItemId!=holyItem.Id)&&holySession.Close()==Outcome.Ok,
+        "original passive scroll saves both entitlements of a colliding ID, consumes one lot and refreshes stats without refill");
     var prompt = rt.Roster.BeginOwnedPortal(800,1,townRoute,gate.Npc.RowId,two.Portals!.Access);
     Check(prompt.Outcome==Outcome.Ok && rt.Roster.ConfirmOwnedPortal(800,1,townRoute,
           prompt.Prompt!.Value.Id,true,two.Portals.Access,out _)==Outcome.Ok,
@@ -2369,7 +2430,7 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 453) throw new InvalidOperationException("Unexpected check count");
+    if (count != 456) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

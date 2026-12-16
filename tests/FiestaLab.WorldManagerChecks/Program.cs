@@ -1828,6 +1828,10 @@ try
 
     var timedActive=await CastTable("ActiveSkill");
     timedActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==6000)["CastTime"]=1000u;
+    var timedRow=timedActive.Rows.Single(row=>Convert.ToInt32(row["ID"])==6000);
+    timedRow["SPRate"]=125;
+    timedRow["HPRate"]=100;
+    timedRow["HP"]=2;
     var timedCatalog=CombatSkillCatalog.FromTables(defaults,timedActive,await CastTable("ActiveSkillInfoServer"),
         await CastTable("View/ActiveSkillView"),await CastTable("UseClassTypeInfo"),await CastTable("ItemInfo"));
     var timedWorld=SpellWorld(movementEnabled:true);
@@ -1840,7 +1844,9 @@ try
         timedRoster.Connect(931,1,0,95,out var timedEntry)==Outcome.Ok,
         "edited source cast time is loaded without recompiling the gameplay rule");
     var timedRoute=timedWorld.RouteOf(95)!.Value;
-    int timedSp=timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current;
+    var timedInitial=timedRoster.CaptureOwned(931,1,timedRoute)!.Value;
+    int timedSp=timedInitial.Spirit!.Value.Current;
+    int timedHp=timedInitial.State.Hp;
     Check(timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,0,moving:true).Outcome==Outcome.Cooldown &&
         timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,0) is {Outcome:Outcome.Ok,Hit:null} &&
         timedWorld.Health(1,1).Hp==200 && timedRoster.CompleteOwnedSkill(931,1,timedRoute,9)==null,
@@ -1864,7 +1870,8 @@ try
         timedRoster.CompleteOwnedSkill(931,1,timedRoute,24) is {SkillLaunched:true,Hit:null} &&
         timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp &&
         timedRoster.CompleteOwnedSkill(931,1,timedRoute,25) is {Outcome:Outcome.Ok,Hit:{AppliedDamage:>0}} &&
-        timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp-3 &&
+        timedRoster.CaptureOwned(931,1,timedRoute)!.Value.Spirit!.Value.Current==timedSp-3-timedInitial.Spirit.Value.Maximum*125/1000 &&
+        timedWorld.Capture(timedRoute).State.Hp==timedHp-2-timedInitial.State.MaxHp*100/1000 &&
         timedRoster.CompleteOwnedSkill(931,1,timedRoute,25)?.Outcome==Outcome.Missing &&
         timedRoster.CastOwnedSkill(931,1,timedRoute,6000,1,26).Outcome==Outcome.Cooldown,
         "cast, shift, launch cooldown and impact SP are distinct and resolve once");
@@ -2466,6 +2473,16 @@ try
             passiveStates.Resolve(l.StateName,l.Strength) is {} profile &&
             profile.SubState.Type==(l.Condition switch { 1=>100, 2=>101, 3=>103, _=>-1 })),
         "native passive view and all sixteen conditional links resolve without treating active ID collisions as learned passives");
+    Check(nativeSpRows.Length==56 && nativeSpRows.All(r=>starterSkills.TypedPassiveMaxSp(new[]{r.Id})==r.Sp),
+        "all 56 original MaxSP rows resolve when explicitly owned as passives");
+    var nativePassiveRows=passiveTable.Rows.OrderBy(r=>PN(r,"ID")).ToArray();
+    var nativePassiveSet=nativePassiveRows.Select(r=>(ushort)PN(r,"ID")).Reverse().ToArray();
+    var nativePassiveParameters=starterSkills.PassiveParameters(nativePassiveSet);
+    Check(nativePassiveParameters.Intelligence==nativePassiveRows.Select(r=>PN(r,"Intel")).LastOrDefault(v=>v!=0) &&
+          nativePassiveParameters.Evasion==PN(nativePassiveRows.Last(r=>PN(r,"TB")!=0),"TB"),
+          "native passive Intel and TB resolve independently in ascending possession order");
+    Check(nativePassiveRows.All(r=>starterSkills.PassiveScroll((string)r["InxName"]!)?.Id==PN(r,"ID")),
+          "original passive scroll names join to all typed definitions");
     var identifiableSpRows=nativeSpRows.Where(r=>!activeIds.Contains(r.Id)).ToArray();
     Console.WriteLine($"PassiveSkill: {passiveTable.Rows.Count} rows, {nativeSpRows.Length} positive MaxSP, {identifiableSpRows.Length} unambiguous in the current save format.");
     Check(identifiableSpRows.Length==35 &&
@@ -2498,6 +2515,9 @@ try
           passiveRoster.Connect(9777,1,0,9778,out var passiveRejoin)==Outcome.Ok&&passiveRejoin is {} connected&&
           passiveWorld.Capture(connected).Spirit==new CharacterSpirit(2,passiveMaximum),
         "learned MaxSP affects the runtime maximum, persists and does not refill or double-apply");
+    var sharedId=nativeSpRows.First(r=>activeIds.Contains(r.Id));
+    Check(passiveStore.Load(9777) is { } migrated && migrated.LearnedSkills!.Count==0 &&
+          migrated.LearnedPassiveSkills!.SequenceEqual(nativePassiveIds), "legacy save separates passive IDs on checkpoint");
     var stablePassiveRoute=passiveWorld.RouteOf(9777)??throw new InvalidDataException("Missing restored passive route");
     var beforeIdle=passiveWorld.Capture(stablePassiveRoute);
     int idlePulses=0;
@@ -2506,6 +2526,43 @@ try
     var afterIdle=passiveWorld.Capture(stablePassiveRoute);
     Check(idlePulses==0&&beforeIdle.Spirit==afterIdle.Spirit&&beforeIdle.State.Hp==afterIdle.State.Hp,
         "ordinary map clock does not synthesize passive resource regeneration");
+    Check(passiveRoster.Disconnect(9777,1,stablePassiveRoute)==Outcome.Ok,"checkpoint typed save");
+    var typedSave=passiveStore.Load(9777)!;
+    passiveStore.Save(typedSave with {LearnedSkills=new[]{sharedId.Id},LearnedPassiveSkills=new[]{sharedId.Id}});
+    Check(passiveRoster.Connect(9777,1,0,9779,out var bothRoute)==Outcome.Ok && bothRoute.HasValue,"shared ID typed save reconnect");
+    var bothState=passiveWorld.Capture(bothRoute.GetValueOrDefault());
+    var bothPackets=ZoneStarterSkillsCodec.Encode(passiveRoster.List(9777,1).Single(),bothState,starterSkills);
+    Check(bothState.LearnedSkills!.SequenceEqual(new[]{sharedId.Id}) &&
+          bothState.LearnedPassiveSkills!.SequenceEqual(new[]{sharedId.Id}) &&
+          bothState.Spirit==new CharacterSpirit(2,30+sharedId.Sp) &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bothPackets[0].Payload.Span[10..])==sharedId.Id &&
+          System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bothPackets[1].Payload.Span[2..])==sharedId.Id,
+          "same original ID is legal in both saved namespaces and projects distinctly to client");
+    var wisdomScroll=itemCatalog.FindByIndex("WisdomMastery01")??throw new InvalidDataException("Missing native WisdomMastery scroll");
+    var wisdomRank=starterSkills.PassiveScroll(wisdomScroll.IndexName)??throw new InvalidDataException("Missing native WisdomMastery");
+    var wisdomWorld=World();
+    var wisdomRoot=Path.Combine(root,"native-passive-scroll");
+    var wisdomStore=new JsonCombatCharacterStore(wisdomRoot);
+    var wisdomRoster=new AccountCharacterRoster(wisdomRoot,wisdomWorld,wisdomStore,xpBands,
+        classStats:classCatalog,combatSkills:combatSkillCatalog,parameterItems:itemCatalog,passiveSkills:starterSkills);
+    Check(wisdomRoster.Create(9776,1,0,9776,"WisdomProof",1,new(10,0),100,mageAppearance,mageKit)==Outcome.Ok,
+        "native WisdomMastery test character");
+    var wisdomSave=wisdomStore.Load(9776)!;
+    var wisdomStats=classCatalog.Find(16,13)??throw new InvalidDataException("Missing native Mage level");
+    wisdomStore.Save(wisdomSave with {Level=13,Experience=xpBands.At(13).PreviousExperience,
+        Hp=wisdomStats.MaxHp,MaxHp=wisdomStats.MaxHp,Spirit=new CharacterSpirit(2,wisdomStats.MaxSp),
+        Inventory=new CharacterInventory(wisdomSave.Inventory!.Cells.Concat(new[]{new CharacterItemCell(9,20,wisdomScroll.Id,1),new CharacterItemCell(9,21,wisdomScroll.Id,1)}).ToArray())});
+    Check(wisdomRoster.Connect(9776,1,0,9776,out var wisdomRouteMaybe)==Outcome.Ok && wisdomRouteMaybe.HasValue,
+        "native passive learning fixture reaches zone");
+    var wisdomRoute=wisdomRouteMaybe.GetValueOrDefault();
+    var wisdomBefore=wisdomWorld.Capture(wisdomRoute);
+    Check(wisdomRoster.LearnOwnedSkillScroll(9776,1,wisdomRoute,20,itemCatalog,out var learnedWisdom,out var wasPassive)==Outcome.Ok &&
+          wasPassive&&learnedWisdom==wisdomRank.Id &&
+          wisdomWorld.Capture(wisdomRoute).Spirit==new CharacterSpirit(2,wisdomBefore.Spirit!.Value.Maximum+55) &&
+          wisdomStore.Load(9776) is {} wisdomPersisted && wisdomPersisted.LearnedPassiveSkills!.Contains(wisdomRank.Id) &&
+          wisdomPersisted.Inventory!.Cells.Where(c=>c.Box==9&&c.ItemId==wisdomScroll.Id).Single().Slot==21 &&
+          wisdomRoster.CheckOwnedSkillScroll(9776,1,wisdomRoute,21,itemCatalog,out _,out _)==0x70B,
+          "native WisdomMastery scroll consumes once, grants typed possession and MaxSP atomically");
     Check(starterSkills.AmbiguousIds.SequenceEqual(new ushort[]{9034}),
           "original duplicate active skill identified without discarding unrelated definitions");
     bool ambiguousSkill=false;
@@ -3459,7 +3516,8 @@ try
     Check(wireTimed.MarkZoneLoadSent(wireTimedRoute.Value) && wireTimed.CompleteZoneLoad(mapComplete) &&
         wireTimed.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs).Count==1 &&
         wireTimed.ResolveVisibleMob(1,1000)==1,"timed wire fixture reaches loaded Zone");
-    int wireTimedSp=wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current;
+    var wireTimedInitial=wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value;
+    int wireTimedSp=wireTimedInitial.Spirit!.Value.Current;
     Check(wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var timedMoving,moving:true) &&
         timedMoving.Count==1 && timedMoving[0].Opcode==0x2434 &&
         wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var timedStart) &&
@@ -3494,10 +3552,53 @@ try
         timedThird.Count==1 && wireTimed.TickObjectSkill(20).Count==0 &&
         wireTimed.TickObjectSkill(21).Count==0 && wireTimed.TickObjectSkill(24).Single().Opcode==0x2457 &&
         wireTimedWorld.Health(1,1).Hp==200 &&
-        wireTimed.TickObjectSkill(25).Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x2452}) &&
+        wireTimed.TickObjectSkill(25).Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x240E,0x2452}) &&
         wireTimedWorld.Health(1,1).Hp<200 && wireTimed.TickObjectSkill(25).Count==0 &&
-        wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp-3 &&
+        wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp-3-wireTimedInitial.Spirit.Value.Maximum*125/1000 &&
         wireTimed.Close()==Outcome.Ok,"completed wire incantation resolves exactly once at deadline");
+    var north=combatSkillCatalog.FindByIndex("NorthBreeze01")??throw new InvalidDataException("Missing native North Breeze");
+    var chaser=classCatalog.Find(22,20)??throw new InvalidDataException("Missing native Chaser level 20");
+    var jokerKit=starterCatalog.Find(21)??throw new InvalidDataException("Missing base Trickster kit");
+    var clawId=Enumerable.Range(1,ushort.MaxValue-1).Select(x=>(ushort)x)
+        .First(id=>combatSkillCatalog.CanUseWeapon(north,id)&&itemCatalog.CanEquip(id,22,20)&&
+            combatSkillCatalog.PhysicalWeapon(id) is not null);
+    var northRoot=Path.Combine(root,"native-north-breeze-wire");
+    var northWorld=SpellWorld(targetHp:100000,absoluteSize:1000);
+    var northStore=new JsonCombatCharacterStore(northRoot);
+    var northRoster=new AccountCharacterRoster(northRoot,northWorld,northStore,xpBands,classStats:classCatalog,
+        combatSkills:combatSkillCatalog,parameterItems:itemCatalog);
+    var chaserKit=jokerKit with {Class=22,Items=jokerKit.Items.Select(x=>x with {Class=22}).ToArray()};
+    Check(north.ImpactStages.SequenceEqual(new[]{new SkillImpactStage(0,400),new SkillImpactStage(2,600)})&&
+        combatSkillCatalog.CanUse(north,22,20)&&
+        northRoster.Create(939,1,0,139,"NorthBreeze",1,new(10,0),chaser.MaxHp,basicAppearance with {Class=22},chaserKit)==Outcome.Ok,
+        "original North Breeze stage rows join to the real level-20 Chaser matrix");
+    northStore.Save(northStore.Load(139)! with {Level=20,Experience=xpBands.At(20).PreviousExperience,
+        LearnedSkills=new[]{north.Id},Hp=chaser.MaxHp,MaxHp=chaser.MaxHp,Spirit=new(chaser.MaxSp,chaser.MaxSp),
+        Inventory=new CharacterInventory(new[]{new CharacterItemCell(8,checked((byte)itemCatalog.Find(clawId)!.EquipCode),clawId,1)})});
+    var northManager=new WorldSessions(transfers,northRoster,1);
+    var northSession=northManager.Open(transfers.Issue(new WorldTransferIdentity(939,"northbreeze",1)),"northbreeze")!;
+    if(northSession.Select(0,out var northRoute)!=Outcome.Ok||northRoute is null)
+        throw new InvalidDataException("Missing owned Chaser route");
+    _=northSession.PrepareInitialZoneBurst(_=>"RouN",starterSkills,cell=>Na2016PlainStarterAttributes.Resolve(itemCatalog,cell));
+    if(!northSession.MarkZoneLoadSent(northRoute.Value)||!northSession.CompleteZoneLoad(mapComplete))
+        throw new InvalidDataException("Missing loaded Chaser Zone");
+    _=northSession.BuildInitialSight(1000,_=>"RouN",npcCatalog,mobs);
+    byte[] northRequest=new byte[4];
+    BinaryPrimitives.WriteUInt16LittleEndian(northRequest,north.Id);
+    BinaryPrimitives.WriteUInt16LittleEndian(northRequest.AsSpan(2),1);
+    int northSp=northWorld.Capture(northRoute.Value).Spirit!.Value.Current;
+    bool acceptedNorth=northSession.TryHandleObjectSkillCommand(new FiestaPacket(0x2440,northRequest),1000,0,out var firstNorth);
+    int northHpAfterFirst=northWorld.Health(1,1).Hp;
+    int spNorthAfterFirst=northWorld.Capture(northRoute.Value).Spirit!.Value.Current;
+    var earlyNorth=northSession.TickObjectSkill(1);
+    var secondNorth=northSession.TickObjectSkill(2);
+    Check(acceptedNorth&&firstNorth.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x244E,0x2457,0x2435,0x240F,0x2452})&&
+        earlyNorth.Count==0&&secondNorth.Single().Opcode==0x2452&&
+        secondNorth[0].Payload.Span[..2].SequenceEqual(firstNorth[^1].Payload.Span[..2])&&
+        northHpAfterFirst<100000&&northWorld.Health(1,1).Hp<northHpAfterFirst&&
+        spNorthAfterFirst==northSp-north.Sp&&northWorld.Capture(northRoute.Value).Spirit!.Value.Current==spNorthAfterFirst&&
+        northSession.TickObjectSkill(3).Count==0&&northSession.Close()==Outcome.Ok,
+        "unchanged North Breeze executes two native damage packets with one sequence and SP debit");
     // Two actual admitted session objects, same serial manager and world.
     // This does not start simultaneous TCP listeners.
     var playerSightRoot=Path.Combine(root,"player-sight");
@@ -4623,7 +4724,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 597) throw new Exception("Unexpected check count");
+if (count != 609) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

@@ -2031,11 +2031,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             }
             if(!owner.Roster.OwnedUseSkillAvailable(AccountId,WorldNumber,route,nowTenths))
                 return new[]{ZoneSkillScrollCodec.Ack(0x70D,request.ItemId,9)};
-            var result=owner.Roster.LearnOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,out var learned,nowTenths);
+            var result=owner.Roster.LearnOwnedSkillScroll(AccountId,WorldNumber,route,request.Slot,catalog,out var learned,out var passive,nowTenths);
             if(result!=Outcome.Ok) return new[]{ZoneSkillScrollCodec.Ack(0x702,request.ItemId,9)};
             nextScrollUseTick=(long)nowTenths+timing.CooldownMs/100;
-            return new[]{ZoneSkillScrollCodec.Complete(),delta,
-                ZoneSkillScrollCodec.Ack(0x700,request.ItemId,9),ZoneSkillScrollCodec.Learned(learned)};
+            var learnedPackets=new List<FiestaPacket>{ZoneSkillScrollCodec.Complete(),delta,
+                ZoneSkillScrollCodec.Ack(0x700,request.ItemId,9),ZoneSkillScrollCodec.Learned(learned,passive)};
+            if(passive && owner.Roster.CaptureOwnedParameters(AccountId,WorldNumber,route) is {} passiveParameters)
+            {
+                var character=ListCharacters().Single(c=>c.CharacterId==route.CharacterId);
+                learnedPackets.Add(ZoneMapLoadCodec.EncodeParameterRefresh(character,passiveParameters));
+                projectedResourceBonus=passiveParameters.ResourceBonus;
+            }
+            return learnedPackets.AsReadOnly();
         }
 
         public IReadOnlyList<FiestaPacket> SyncClassicRide()
@@ -2188,6 +2195,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 reply = Array.AsReadOnly(new[] { ZoneMagicSkillCodec.EncodeCastFailure(error) });
                 return true;
             }
+            if(result.MoreSkillImpacts)pendingSkillRequest=request;
             reply=BuildSkillResult(route,request,before,hit,true,result.SkillLaunched);
             return true;
         }
@@ -2252,9 +2260,9 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             LastSkillObservation=result.Value.Observation;
             if(result.Value is {Outcome:Outcome.Ok,Hit:null,SkillLaunched:true})
                 return new[]{ZoneMagicSkillCodec.EncodeBlast(Handle,request.SkillId,skillSequence)};
-            pendingSkillRequest=null;
-            return result.Value.Hit is PlayerHitResult hit ? BuildSkillResult(route,request,before,hit,false,result.Value.SkillLaunched)
-                : new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
+            if(!result.Value.MoreSkillImpacts)pendingSkillRequest=null;
+            return result.Value.Hit is PlayerHitResult hit ? BuildSkillResult(route,request,before,hit,false,result.Value.SkillLaunched,result.Value.FollowupSkillImpact)
+                : result.Value.FollowupSkillImpact?Array.Empty<FiestaPacket>():new[]{ZoneMagicSkillCodec.EncodeAbort(Handle)};
         }
 
         public bool TryHandleSkillAbort(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
@@ -2284,6 +2292,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 ??throw new InvalidOperationException("Missing post-field character state");
             var spirit=after.Spirit??throw new InvalidOperationException("Missing post-field SP");
             var packets=new List<FiestaPacket>{ZoneMagicSkillCodec.EncodeCastSuccess(),ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current)};
+            if(before is {} old&&old.State.Hp>after.State.Hp)
+            {
+                playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                packets.Add(ZoneMobMotionCodec.Health(after.State.Hp,playerHpOrder));
+            }
             var records=new List<ZoneSkillDamageTarget>();
             ushort? rewardHandle=null;
             foreach(var item in hits)
@@ -2319,7 +2332,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         }
 
         private IReadOnlyList<FiestaPacket> BuildSkillResult(CombatRoute route,ZoneObjectSkillRequest request,
-            CombatCharacterState? before,PlayerHitResult hit,bool includeStart,bool includeBlast)
+            CombatCharacterState? before,PlayerHitResult hit,bool includeStart,bool includeBlast,bool followup=false)
         {
             var after = owner.Roster.CaptureOwned(AccountId, WorldNumber, route)
                 ?? throw new InvalidOperationException("Missing post-cast character state");
@@ -2330,8 +2343,16 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             var packets = new List<FiestaPacket>();
             if(includeStart) packets.Add(ZoneMagicSkillCodec.EncodeStart(request,skillSequence));
             if(includeBlast) packets.Add(ZoneMagicSkillCodec.EncodeBlast(Handle,request.SkillId,skillSequence));
-            packets.Add(ZoneMagicSkillCodec.EncodeCastSuccess());
-            packets.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current));
+            if(!followup)
+            {
+                packets.Add(ZoneMagicSkillCodec.EncodeCastSuccess());
+                packets.Add(ZoneMagicSkillCodec.EncodeSpirit((uint)spirit.Current));
+            }
+            if(before is {} old&&old.State.Hp>after.State.Hp)
+            {
+                playerHpOrder=playerHpOrder==ushort.MaxValue?(ushort)1:(ushort)(playerHpOrder+1);
+                packets.Add(ZoneMobMotionCodec.Health(after.State.Hp,playerHpOrder));
+            }
             if (hit.ExperienceAwarded > 0)
             {
                 var xp = new byte[6];

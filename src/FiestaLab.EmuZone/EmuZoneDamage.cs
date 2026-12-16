@@ -20,6 +20,7 @@ public readonly record struct PhysicalDefenseProfile(int Level, int Constitution
 {
     public int Dexterity { get; init; }
     public int Evasion { get; init; }
+    public int PassiveEvasion { get; init; }
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
     public int EvasionRateDelta { get; init; }
@@ -41,6 +42,7 @@ public readonly record struct MagicalDefenseProfile(int Level,int MentalPower,in
 {
     public int Dexterity { get; init; }
     public int Evasion { get; init; }
+    public int PassiveEvasion { get; init; }
     public int FreeArmour { get; init; }
     public int FreeEvasion { get; init; }
     public int EvasionRateDelta { get; init; }
@@ -138,6 +140,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         item[Stat.WCmin]=a.Minimum; item[Stat.WCmax]=a.Maximum; item[Stat.TH]=a.Aim;
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Con,d.Constitution),new(Stat.AC,d.Armour),
             new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        target.Parameters.Plus(StatModifier.PassiveSkill)[Stat.TB]=d.PassiveEvasion;
         a.Abnormal.Apply(source.Parameters);
         d.Abnormal.Apply(target.Parameters,d.AbnormalTbDelta);
         target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=checked(1000+d.EvasionRateDelta);
@@ -169,6 +172,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         item[Stat.MAmax]=a.Maximum;
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Men,d.MentalPower),new(Stat.MR,d.Resistance),
             new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        target.Parameters.Plus(StatModifier.PassiveSkill)[Stat.TB]=d.PassiveEvasion;
         a.Abnormal.Apply(source.Parameters);
         d.Abnormal.Apply(target.Parameters,d.AbnormalTbDelta);
         target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=checked(1000+d.EvasionRateDelta);
@@ -188,6 +192,7 @@ public sealed class EmuZoneDamage : IAttackDamage
     {
         var source=Combatant.FromBaseStats(a.Level,[new(Stat.Dex,a.Dexterity),new(Stat.TH,a.Aim)]);
         var target=Combatant.FromBaseStats(d.Level,[new(Stat.Dex,d.Dexterity),new(Stat.TB,d.Evasion)]);
+        target.Parameters.Plus(StatModifier.PassiveSkill)[Stat.TB]=d.PassiveEvasion;
         a.Abnormal.Apply(source.Parameters);
         d.Abnormal.Apply(target.Parameters,d.AbnormalTbDelta);
         target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=checked(1000+d.EvasionRateDelta);
@@ -205,7 +210,7 @@ public sealed class EmuZoneDamage : IAttackDamage
     public static int[] ProjectDisplayedParameters(int level,int strength,int constitution,int dexterity,
         int intelligence,int mentalPower,int wcMin,int wcMax,int ac,int aim,int evasion,
         int maMin,int maMax,int mr,int freeWc,int freeAc,int freeAim,int freeEvasion,int freeMa,int freeMr,
-        int aimRateDelta,int evasionRateDelta,CombatAbnormalLayers abnormal=default,int legacyTb=0)
+        int aimRateDelta,int evasionRateDelta,CombatAbnormalLayers abnormal=default,int legacyTb=0,int passiveEvasion=0)
     {
         var c=Combatant.FromBaseStats(level,[new(Stat.Str,strength),new(Stat.Con,constitution),
             new(Stat.Dex,dexterity),new(Stat.Int,intelligence),new(Stat.Men,mentalPower)]);
@@ -214,6 +219,7 @@ public sealed class EmuZoneDamage : IAttackDamage
         item[Stat.TH]=aim;item[Stat.TB]=evasion;item[Stat.MAmin]=maMin;item[Stat.MAmax]=maMax;item[Stat.MR]=mr;
         var rate=c.Parameters.Rate(StatModifier.ItemPowerRate);
         rate[Stat.TH]=checked(1000+aimRateDelta);rate[Stat.TB]=checked(1000+evasionRateDelta);
+        c.Parameters.Plus(StatModifier.PassiveSkill)[Stat.TB]=passiveEvasion;
         abnormal.Apply(c.Parameters,legacyTb);
         int Display(double value,int adjustment=0)=>checked((int)Math.Max(0,Math.Truncate(value)+adjustment));
         return [Display(DamageCalculator.MinWeaponDamage(c),freeWc),
@@ -226,11 +232,12 @@ public sealed class EmuZoneDamage : IAttackDamage
     }
 
     public static double EffectiveEvasion(int level,int dexterity,int evasion,int freeEvasion,int abnormalTbDelta,int rate=1000,
-        CombatAbnormalLayers abnormal=default)
+        CombatAbnormalLayers abnormal=default,int passiveEvasion=0)
     {
         if(level<=0 || dexterity<0 || evasion<0 || freeEvasion<0)
             throw new ArgumentOutOfRangeException(nameof(evasion));
         var target=Combatant.FromBaseStats(level,[new(Stat.Dex,dexterity),new(Stat.TB,evasion)]);
+        target.Parameters.Plus(StatModifier.PassiveSkill)[Stat.TB]=passiveEvasion;
         abnormal.Apply(target.Parameters,abnormalTbDelta);
         target.Parameters.Rate(StatModifier.ItemPowerRate)[Stat.TB]=rate;
         return DamageCalculator.ToBlockRating(target)+freeEvasion;
@@ -261,6 +268,7 @@ public sealed class EmuZoneDamage : IAttackDamage
             throw new InvalidDataException("Invalid physical profile");
         var source = Combatant.FromBaseStats(a.Level, [new(Stat.Str, a.Strength), new(Stat.WCmin, a.Minimum), new(Stat.WCmax, a.Maximum)]);
         var target = Combatant.FromBaseStats(d.Level, [new(Stat.Con, d.Constitution), new(Stat.AC, d.Armour)]);
+        target.Parameters.Plus(StatModifier.PassiveSkill)[Stat.TB]=d.PassiveEvasion;
         a.Abnormal.Apply(source.Parameters);
         d.Abnormal.Apply(target.Parameters,d.AbnormalTbDelta);
         return DamageCalculator.ResolveDamage(source, target, new AttackModifiers

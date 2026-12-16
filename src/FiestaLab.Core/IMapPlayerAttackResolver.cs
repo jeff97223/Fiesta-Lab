@@ -9,6 +9,8 @@ public readonly record struct PlayerAttackAttempt(Outcome Outcome, PlayerHitResu
 {
     // True only on the cycle that commits a skill launch, not its later impact.
     public bool SkillLaunched { get; init; }
+    public bool MoreSkillImpacts { get; init; }
+    public bool FollowupSkillImpact { get; init; }
     // Null: not a field impact. Empty: completed field impact with no targets.
     public IReadOnlyList<FieldSkillHit>? FieldHits { get; init; }
     public SkillImpactObservation? Observation {get;init;}

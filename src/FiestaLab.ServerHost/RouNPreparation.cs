@@ -159,7 +159,8 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         PhysicalAttackProfile Attack(TargetIdentity id)
         {
             var loadout = Loadout(id);
-            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
+            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog)
+                .WithPassive(roster?.PassiveParameters(id)??default);
             return new(loadout.Stats.Level,loadout.Stats.Strength,gear.WcMin,gear.WcMax)
                 { Dexterity=loadout.Stats.Dexterity, Aim=gear.Aim,
                     FreeDamage=loadout.FreeEffects.Wc, FreeMagicDamage=loadout.FreeEffects.Ma, FreeAim=loadout.FreeEffects.Aim,
@@ -169,9 +170,10 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         PhysicalDefenseProfile Defense(TargetIdentity id)
         {
             var loadout = Loadout(id);
-            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
+            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog)
+                .WithPassive(roster?.PassiveParameters(id)??default);
             return new(loadout.Stats.Level,loadout.Stats.Constitution,gear.Ac)
-                { Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
+                { Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,PassiveEvasion=gear.PassiveEvasion,
                     FreeArmour=loadout.FreeEffects.Ac,FreeEvasion=loadout.FreeEffects.Evasion,
                     ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
                     EvasionRateDelta=gear.Grade.BlockRateDelta,
@@ -180,10 +182,11 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
         MagicalDefenseProfile MagicDefense(TargetIdentity id)
         {
             var loadout=Loadout(id);
-            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog);
+            var gear=CharacterEquipmentParameters.FromInventory(loadout.Inventory,itemsCatalog)
+                .WithPassive(roster?.PassiveParameters(id)??default);
             return new(loadout.Stats.Level,loadout.Stats.MentalPower,gear.Mr)
             {
-                Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,
+                Dexterity=loadout.Stats.Dexterity,Evasion=gear.Evasion,PassiveEvasion=gear.PassiveEvasion,
                 FreeArmour=loadout.FreeEffects.Mr,FreeEvasion=loadout.FreeEffects.Evasion,
                 ShieldBlockPermille=EmuZoneDamage.PlainShieldBlockPermille(gear.ShieldAc,loadout.FreeEffects.Block),
                     EvasionRateDelta=gear.Grade.BlockRateDelta,

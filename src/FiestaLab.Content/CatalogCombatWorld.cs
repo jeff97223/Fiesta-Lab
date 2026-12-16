@@ -42,6 +42,7 @@ public readonly record struct CombatCharacterState(CombatRoute Route, PursuitPoi
     public byte? FreeRemaining { get; init; }
     public CharacterExperienceBand? ExperienceBand { get; init; }
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
+    public IReadOnlyList<ushort>? LearnedPassiveSkills { get; init; }
     public IReadOnlyDictionary<ushort,ushort>? Empowerments {get;init;}
     public long? Money { get; init; }
     public ushort? RideHandle {get;init;}
@@ -58,6 +59,7 @@ public sealed partial class CatalogCombatWorld
     private readonly ConcurrentIndex<int, CombatRoute> routes = new();
     private readonly ConcurrentIndex<int, CharacterInventory> inventories = new();
     private readonly ConcurrentIndex<int,IReadOnlyList<ushort>> learnedSkills = new();
+    private readonly ConcurrentIndex<int,IReadOnlyList<ushort>> learnedPassiveSkills = new();
     private readonly ConcurrentIndex<int,Dictionary<ushort,ushort>> empowerments=new();
     private readonly ConcurrentIndex<int,long> money = new();
     private readonly ConcurrentIndex<int, CharacterSpirit> spirits = new();
@@ -76,7 +78,7 @@ public sealed partial class CatalogCombatWorld
     private readonly ConcurrentIndex<int, int> lastMove = new();
     private readonly ConcurrentIndex<int,long> skillSwingDeadlines=new();
     private sealed record PendingMagic(CombatRoute Route,int MobId,object Target,InstantMagicSkill Skill,
-        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false,CombatRoute? SupportTarget=null,int SightRadius=0,Func<IEnumerable<CombatRoute>>? AreaPeers=null,PursuitPoint? FieldCenter=null,int? CasterBodySize=null,Func<int,bool>? FieldTargets=null);
+        CharacterClassStats Stats,MagicWeaponPower Weapon,long Due,bool Launched=false,CombatRoute? SupportTarget=null,int SightRadius=0,Func<IEnumerable<CombatRoute>>? AreaPeers=null,PursuitPoint? FieldCenter=null,int? CasterBodySize=null,Func<int,bool>? FieldTargets=null,int Stage=0,long LaunchTick=0);
     private readonly ConcurrentIndex<int,PendingMagic> pendingMagic = new();
     private readonly Dictionary<(int MapId, int Id), CombatPortal> portals = new();
     private readonly ConcurrentIndex<int, PortalPrompt> prompts = new();
@@ -212,7 +214,7 @@ public sealed partial class CatalogCombatWorld
     private AbnormalResourceBonus CalculateResourceBonus(CharacterClassStats natural,
         CharacterEquipmentParameters gear,FreeStatEffects free,AbnormalParameterLayers layers,bool hasSpirit, IReadOnlyList<ushort>? known)
     {
-        int passive=hasSpirit?resourcePassiveSkills?.PassiveMaxSp(known)??0:0;
+        int passive=hasSpirit?resourcePassiveSkills?.TypedPassiveMaxSp(known)??0:0;
         if(!layers.ChangesResourceMaximums)return new(0,passive);
         var normal=gear.ResourceMaximums(natural,free);
         var effective=gear.ResourceMaximums(natural,free,layers);
@@ -222,9 +224,9 @@ public sealed partial class CatalogCombatWorld
     private AbnormalResourceBonus CalculateResourceBonus(int id,byte level,CharacterInventory? inventory,
         CharacterFreeStats free,AbnormalParameterLayers layers,bool hasSpirit, IReadOnlyList<ushort>? restoredSkills=null)
     {
-        var known=restoredSkills??learnedSkills.GetValueOrDefault(id);
+        var known=restoredSkills??learnedPassiveSkills.GetValueOrDefault(id);
         if(!layers.ChangesResourceMaximums)
-            return new(0,hasSpirit?resourcePassiveSkills?.PassiveMaxSp(known)??0:0);
+            return new(0,hasSpirit?resourcePassiveSkills?.TypedPassiveMaxSp(known)??0:0);
         var natural=resourceClassStats?.Invoke(id,level)
             ??throw new InvalidDataException("Missing natural parameters for resource-changing state");
         var gear=inventory is not null&&resourceItems is not null
@@ -367,6 +369,11 @@ public sealed partial class CatalogCombatWorld
     }
 
     // Read-only during serial simulation, generation-qualified like CombatInputs.
+    public PermanentPassive PassiveParameters(TargetIdentity identity)
+        => CombatInputs(identity) is {} inputs
+            ? resourcePassiveSkills?.PassiveParameters(learnedPassiveSkills.GetValueOrDefault(inputs.CharacterId))??default
+            : default;
+
     public int CombatTbDelta(TargetIdentity identity)
     {
         if(playerStates.Count==0) return 0;
@@ -552,6 +559,7 @@ public sealed partial class CatalogCombatWorld
             TbCurse = CurrentTbCurse(route.CharacterId),
             TbCurseRemainingTicks = CurrentTbCurse(route.CharacterId) is {} curse ? curse.ExpiresAt-NowTenths : 0,
             LearnedSkills=learnedSkills.GetValueOrDefault(route.CharacterId),
+            LearnedPassiveSkills=learnedPassiveSkills.GetValueOrDefault(route.CharacterId),
             Empowerments=empowerments.TryGetValue(route.CharacterId,out var emp)?new Dictionary<ushort,ushort>(emp):null,
             RideHandle=MountedRide(route)?.Handle,
             ForcedMotion=loaded[route.MapId].PlayerForcedMotion(route.Identity),
@@ -682,17 +690,30 @@ public sealed partial class CatalogCombatWorld
     // the same atomic snapshot BEFORE publishing the new in-memory state.
     // The roster has validated the original item and skill definitions.
     internal Outcome LearnFromScroll(CombatRoute route,ushort slot,ushort itemId,ushort skillId,
-        Action<CombatCharacterSnapshot> save,SkillScrollUseTiming? useTiming=null,int now=0)
+        Action<CombatCharacterSnapshot> save,SkillScrollUseTiming? useTiming=null,int now=0,bool passive=false)
     {
         OutsideTick();
+        var registry=passive?learnedPassiveSkills:learnedSkills;
         if(!Current(route) || !inventories.TryGetValue(route.CharacterId,out var inventory) ||
-            !learnedSkills.TryGetValue(route.CharacterId,out var known)) return Outcome.Missing;
+            !registry.TryGetValue(route.CharacterId,out var known)) return Outcome.Missing;
         var state=Capture(route).State;
         if(!state.Eligible || state.Hp==0 || known.Contains(skillId)) return Outcome.Invalid;
         var next=inventory.ConsumeBagItem(slot,itemId);
         if(next is null) return Outcome.Invalid;
         var nextSkills=Array.AsReadOnly(known.Append(skillId).Order().ToArray());
-        var snapshot=CaptureSnapshot(route) with {Inventory=next,LearnedSkills=nextSkills};
+        var snapshot=CaptureSnapshot(route) with {Inventory=next};
+        if(passive)
+        {
+            var bonus=CalculateResourceBonus(route.CharacterId,snapshot.Level??1,next,snapshot.FreeStats,
+                ResourceLayers(route.CharacterId),snapshot.Spirit.HasValue,nextSkills);
+            if(snapshot.Spirit is {} sp)
+            {
+                int maximum=Math.Max(1,checked(sp.Maximum-snapshot.ResourceBonus.Sp+bonus.Sp));
+                snapshot=snapshot with {Spirit=new CharacterSpirit(Math.Min(sp.Current,maximum),maximum)};
+            }
+            snapshot=snapshot with {LearnedPassiveSkills=nextSkills,ResourceBonus=bonus};
+        }
+        else snapshot=snapshot with {LearnedSkills=nextSkills};
         Dictionary<int,long>? useRemaining=null;
         if(useTiming is {} timing)
         {
@@ -703,7 +724,12 @@ public sealed partial class CatalogCombatWorld
         }
         save(snapshot);
         inventories[route.CharacterId]=next;
-        learnedSkills[route.CharacterId]=nextSkills;
+        registry[route.CharacterId]=nextSkills;
+        if(passive)
+        {
+            PublishResourceBonus(route.CharacterId,snapshot.ResourceBonus);
+            if(snapshot.Spirit is {} sp)spirits[route.CharacterId]=sp;
+        }
         if(useRemaining is not null)
         {
             skillCooldowns[route.CharacterId]=useRemaining.ToDictionary(k=>k.Key,k=>k.Value+now);
@@ -1064,7 +1090,7 @@ public sealed partial class CatalogCombatWorld
             inventory=inventory?.ConsumeBagItem(slot,itemId);
             if(inventory is null)return Outcome.Invalid;
         }
-        var bonus=CalculateResourceBonus(natural,gear,effects,state.ParameterLayers,true,learnedSkills.GetValueOrDefault(route.CharacterId));
+        var bonus=CalculateResourceBonus(natural,gear,effects,state.ParameterLayers,true,learnedPassiveSkills.GetValueOrDefault(route.CharacterId));
         int hpMax=checked(natural.MaxHp+effects.Hp+gear.GradeHp+bonus.Hp),
             spMax=Math.Max(1,checked(natural.MaxSp+effects.Sp+gear.GradeSp+bonus.Sp));
         var nextSp=new CharacterSpirit(Math.Min(sp.Current,spMax),spMax);
@@ -1088,7 +1114,7 @@ public sealed partial class CatalogCombatWorld
         if (stats is not null)
         {
             if (stats.Level != level) throw new InvalidDataException("Class parameter level mismatch");
-            var bonus=CalculateResourceBonus(stats,gear,effects,ResourceLayers(route.CharacterId),spirits.ContainsKey(route.CharacterId),learnedSkills.GetValueOrDefault(route.CharacterId));
+            var bonus=CalculateResourceBonus(stats,gear,effects,ResourceLayers(route.CharacterId),spirits.ContainsKey(route.CharacterId),learnedPassiveSkills.GetValueOrDefault(route.CharacterId));
             loaded[route.MapId].Roster.SetMaximumHealth(route.Identity, checked(stats.MaxHp+effects.Hp+gear.GradeHp+bonus.Hp));
             PublishResourceBonus(route.CharacterId,bonus);
             if (spirits.TryGetValue(route.CharacterId, out var spirit))
@@ -1110,6 +1136,7 @@ public sealed partial class CatalogCombatWorld
             Experience = p.State.Progress.Experience, Items = p.State.Progress.Items,
             Inventory = CaptureInventory(route),
             LearnedSkills=p.LearnedSkills,
+            LearnedPassiveSkills=p.LearnedPassiveSkills,
             Empowerments=p.Empowerments?.ToDictionary(k=>k.Key,k=>k.Value),
             Money=p.Money,
             Spirit = p.Spirit,
@@ -1139,7 +1166,7 @@ public sealed partial class CatalogCombatWorld
         // On restore remove that contribution, then apply only the states
         // actually retained by the native Logoff/Death policies.
         var restoredBonus=CalculateResourceBonus(snapshot.CharacterId,snapshot.Level??1,
-            snapshot.Inventory,snapshot.FreeStats,restoredStates?.ParameterLayersAt(NowTenths)??default,snapshot.Spirit.HasValue,snapshot.LearnedSkills);
+            snapshot.Inventory,snapshot.FreeStats,restoredStates?.ParameterLayersAt(NowTenths)??default,snapshot.Spirit.HasValue,snapshot.LearnedPassiveSkills);
         if(snapshot.ResourceBonus!=restoredBonus)
         {
             int maximum=Math.Max(1,checked(snapshot.MaxHp-snapshot.ResourceBonus.Hp+restoredBonus.Hp));
@@ -1162,6 +1189,7 @@ public sealed partial class CatalogCombatWorld
         routes.Add(snapshot.CharacterId, new(snapshot.CharacterId, snapshot.MapId, identity));
         if (snapshot.Inventory is not null) inventories.Add(snapshot.CharacterId, snapshot.Inventory.Copy());
         RestoreClassicRide(snapshot.CharacterId,snapshot.MapId,snapshot.Hp>0);
+        if(snapshot.LearnedPassiveSkills is { } passives) learnedPassiveSkills.Add(snapshot.CharacterId,Array.AsReadOnly(passives.ToArray()));
         if(snapshot.LearnedSkills is { } known) learnedSkills.Add(snapshot.CharacterId,Array.AsReadOnly(known.ToArray()));
         if(snapshot.Empowerments is {Count:>0} allocations)empowerments.Add(snapshot.CharacterId,new(allocations));
         if(snapshot.Money is long balance) money.Add(snapshot.CharacterId,balance);
@@ -1253,6 +1281,7 @@ public sealed partial class CatalogCombatWorld
         skillSwingDeadlines.Remove(route.CharacterId);
         inventories.Remove(route.CharacterId);
         learnedSkills.Remove(route.CharacterId);
+        learnedPassiveSkills.Remove(route.CharacterId);
         empowerments.Remove(route.CharacterId);
         money.Remove(route.CharacterId);
         soulStones.Remove(route.CharacterId);
@@ -1483,11 +1512,25 @@ public sealed partial class CatalogCombatWorld
         if(Capture(route).State.Hp==0 || !targetValid || !cast.Launched&&AttackRestricted(route))
         {
             pendingMagic.Remove(route.CharacterId);
-            return new PlayerAttackAttempt(Outcome.Missing,null);
+            return new PlayerAttackAttempt(Outcome.Missing,null){FollowupSkillImpact=cast.Stage>0};
         }
         if(nowTenths<cast.Due) return null;
         pendingMagic.Remove(route.CharacterId);
         return cast.Launched ? ImpactMagic(cast,nowTenths) : LaunchMagic(cast,nowTenths);
+    }
+
+    // NA2016 csl_SPCheck: fixed cost plus trunc(maximum * permille / 1000).
+    // Current HP must be strictly greater than cost; current SP may equal cost.
+    private bool CanPaySkill(CombatRoute route,CharacterSpirit spirit,InstantMagicSkill skill,out int hp,out int sp)
+    {
+        var life=loaded[route.MapId].Roster.Capture(route.Identity);
+        long hpCost=skill.FlatHp+(long)life.MaxHp*skill.HpRatePermille/1000;
+        long spCost=Math.Max(0,skill.Sp+(long)spirit.Maximum*skill.SpRatePermille/1000-skill.SpRateEmpowermentOffset);
+        hp=sp=0;
+        if(!life.Eligible||hpCost<0||hpCost>=life.Hp||spCost>spirit.Current)return false;
+        hp=(int)hpCost;
+        sp=(int)spCost;
+        return true;
     }
 
     internal PlayerAttackAttempt CastMagic(CombatRoute route,int mobId,int nowTenths,InstantMagicSkill skill,
@@ -1496,7 +1539,7 @@ public sealed partial class CatalogCombatWorld
     {
         OutsideTick();
         if (!Current(route) || !spirits.TryGetValue(route.CharacterId,out var spirit)) return new(Outcome.Missing,null);
-        if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent || skill.Sp > spirit.Current)
+        if (nowTenths < 0 || nowTenths < lastTick || nowTenths < lastEvent || !CanPaySkill(route,spirit,skill,out _,out _))
             return new(Outcome.Invalid,null);
         int groupKey = 65536 + skill.CooldownGroup;
         if (skillCooldowns.TryGetValue(route.CharacterId,out var delays) &&
@@ -1543,7 +1586,7 @@ public sealed partial class CatalogCombatWorld
         var route=cast.Route;
         var skill=cast.Skill;
         if(AttackRestricted(route))return new(Outcome.Blocked,null);
-        if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<skill.Sp)
+        if(!spirits.TryGetValue(route.CharacterId,out var spirit) || !CanPaySkill(route,spirit,skill,out _,out _))
             return new(Outcome.Invalid,null);
         var map=loaded[route.MapId];
         var accepted=cast.FieldCenter is {} center
@@ -1563,8 +1606,8 @@ public sealed partial class CatalogCombatWorld
         skillSwingDeadlines[route.CharacterId]=(long)nowTenths+skill.SwingTimeMs/100;
         // Zone.c 41926 + 44151: floor(HitTime/100) minus two ticks, ordinary
         // single target without RandomTargetNumber. Clamp past-due to current tick.
-        long hitDelay=Math.Max(0,skill.HitTimeMs/100-2);
-        cast=cast with {Launched=true,Due=(long)nowTenths+hitDelay};
+        long hitDelay=skill.ImpactStages.Count>0?skill.ImpactStages[0].DelayTenths:Math.Max(0,skill.HitTimeMs/100-2);
+        cast=cast with {Launched=true,LaunchTick=nowTenths,Due=(long)nowTenths+hitDelay};
         if(hitDelay==0) return ImpactMagic(cast,nowTenths) with {SkillLaunched=true};
         pendingMagic.Add(route.CharacterId,cast);
         return new PlayerAttackAttempt(Outcome.Ok,null){SkillLaunched=true};
@@ -1573,8 +1616,19 @@ public sealed partial class CatalogCombatWorld
     private PlayerAttackAttempt ImpactMagic(PendingMagic cast,int nowTenths)
     {
         var route=cast.Route;
-        if(!spirits.TryGetValue(route.CharacterId,out var spirit) || spirit.Current<cast.Skill.Sp)
+        int hpCost=0,spCost=0;
+        if(!spirits.TryGetValue(route.CharacterId,out var spirit) ||
+            cast.Stage==0&&!CanPaySkill(route,spirit,cast.Skill,out hpCost,out spCost))
             return new(Outcome.Invalid,null);
+        void Pay()
+        {
+            spirits[route.CharacterId]=spirit with {Current=spirit.Current-spCost};
+            if(hpCost!=0)
+            {
+                var roster=loaded[route.MapId].Roster;
+                roster.ApplyNonlethalPeriodicDamage(route.Identity,hpCost);
+            }
+        }
         if(cast.FieldCenter is {} fieldCenter)
         {
             var map=loaded[route.MapId];
@@ -1584,7 +1638,7 @@ public sealed partial class CatalogCombatWorld
             var targets=map.SelectFieldMagicTargets(route.Identity,fieldCenter,nowTenths,cast.Skill,cast.FieldTargets,
                 (inside,allowed)=>{inRadius=inside;eligible=allowed;});
             if(targets is null)return new(Outcome.Missing,null);
-            spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
+            Pay();
             lastEvent=nowTenths;
             var hits=new List<FieldSkillHit>(targets.Count);
             foreach(int id in targets)
@@ -1595,7 +1649,7 @@ public sealed partial class CatalogCombatWorld
                 hits.Add(new(id,hit));
             }
             return new PlayerAttackAttempt(Outcome.Ok,null){FieldHits=hits.AsReadOnly(),
-                Observation=new(cast.Skill.Sp,hits.Count,inRadius,eligible)};
+                Observation=new(spCost,hits.Count,inRadius,eligible)};
         }
         if(cast.SupportTarget is {} target)
         {
@@ -1627,12 +1681,12 @@ public sealed partial class CatalogCombatWorld
                     recipients.Any(p=>resourceClassStats?.Invoke(p.CharacterId,levels.GetValueOrDefault(p.CharacterId,(byte)1)) is null))))
                 return new(Outcome.Invalid,null);
             // Native impact pays SP before state application; a self buff may clamp SP.
-            spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
+            Pay();
             lastEvent=nowTenths;
             var primary=ApplySupport(target);
             return new(Outcome.Ok,recipients.Count==1?primary:primary with
                 {AdditionalSupportHits=recipients.Skip(1).Select(ApplySupport).ToArray()})
-                {Observation=new(cast.Skill.Sp,recipients.Count)};
+                {Observation=new(spCost,recipients.Count)};
 
             PlayerHitResult ApplySupport(CombatRoute recipient)
             {
@@ -1667,15 +1721,16 @@ public sealed partial class CatalogCombatWorld
                     {SupportTarget=recipient.Identity,IsHealing=cast.Skill.HealAmount>0,RecoveredHp=recovered,SkillStatus=status};
             }
         }
-        var result=loaded[route.MapId].CastMagic(route.Identity,cast.MobId,nowTenths,cast.Skill,cast.Stats,cast.Weapon);
-        if(result.Outcome==Outcome.Ok)
-        {
-            // Zone.c sbe_BlastObject consumes on first valid impact, not at shift.
-            spirits[route.CharacterId]=spirit with {Current=spirit.Current-cast.Skill.Sp};
-            lastEvent=nowTenths;
-            result=result with {Observation=new(cast.Skill.Sp,1)};
-        }
-        return result;
+        int multiplier=cast.Skill.ImpactStages.Count==0?1000:cast.Skill.ImpactStages[cast.Stage].DamagePermille;
+        var result=loaded[route.MapId].CastMagic(route.Identity,cast.MobId,nowTenths,cast.Skill,cast.Stats,cast.Weapon,damagePermille:multiplier);
+        if(result.Outcome!=Outcome.Ok)return result with {FollowupSkillImpact=cast.Stage>0};
+        // Zone.c sbe_BlastObject consumes only at hit step zero (or ordinary -1).
+        if(cast.Stage==0)Pay();
+        lastEvent=nowTenths;
+        int nextStage=cast.Stage+1;
+        bool more=nextStage<cast.Skill.ImpactStages.Count&&result.Hit is {Killed:false};
+        if(more)pendingMagic.Add(route.CharacterId,cast with {Stage=nextStage,Due=cast.LaunchTick+cast.Skill.ImpactStages[nextStage].DelayTenths});
+        return result with {Observation=new(spCost,1),MoreSkillImpacts=more,FollowupSkillImpact=cast.Stage>0};
     }
 
     public Outcome Loot(CombatRoute route, long dropId, int range)

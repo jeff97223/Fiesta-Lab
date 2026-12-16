@@ -86,7 +86,8 @@ public sealed class MonsterDropCatalog
 
     // Zone.c dilfs_ItemDrop/dilfs_Drop selects a species table by boss
     // abnormal-state count and matches MapArea against breeder group, NOT map name.
-    // The ordinary P1 path supplies state 0, no premium/buff and default field bonus 1000.
+    // Zone.c field initialization sets fb_DropRate to 1000 separately from MapInfo/FieldOption.
+    // FieldList.ItemDropByKilled is not a multiplier; ordinary P1 supplies native neutral field bonus.
     public IReadOnlyList<MobDropRow> MatchingRows(string mob, string? breederGroup, int abStateCount)
         => RowsFor(mob).Where(row => row.AbStateCount == abStateCount &&
             (row.Map == "-" || row.Map.Equals(breederGroup, StringComparison.OrdinalIgnoreCase))).ToArray();
@@ -101,7 +102,7 @@ public sealed class MonsterDropCatalog
         if (rule.Rule != "r" || rule.RawRate <= 0 || rule.Num == 0) return false;
         long diff=(long)playerLevel-mobLevel;
         long levelThreshold=(diff<0 ? 1000 : (10-diff)*100)+chargedBonus;
-        long rateThreshold=checked((long)fieldBonus+chargedBonus+abstateBonus)*rule.RawRate/1000;
+        long rateThreshold=checked(((long)Math.Max(0,fieldBonus)+chargedBonus+abstateBonus)*rule.RawRate)/1000;
         return levelRoll<levelThreshold && rateRoll<rateThreshold;
     }
 

@@ -42,18 +42,25 @@ try
     await parser.WriteAsync(Path.Combine(root, "MobInfoServer.shn"), [Make("MobInfoServer", sc, y, z, x)]);
     string activePath=Path.Combine(root,"ActiveSkill.shn"),passivePath=Path.Combine(root,"PassiveSkill.shn");
     Dictionary<string,object?> Passive(uint id,string name,uint amount)=>
-        new(){["ID"]=id,["InxName"]=name,["MaxSP"]=amount};
+        new(){["ID"]=id,["InxName"]=name,["MaxSP"]=amount,["Intel"]=0u,["TB"]=0u};
     var shared=Passive(11,"SharedTypedFixture",900);
     var first=Passive(21,"LowerFixture",100);
     var last=Passive(24,"HigherFixture",200);
+    first["Intel"]=15u; first["TB"]=12u; last["TB"]=22u;
     await parser.WriteAsync(activePath,[Make("ActiveSkill",["ID","MaxSP"],shared)]);
-    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP"],last,shared,first)]);
+    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP","Intel","TB"],last,shared,first)]);
     var initialPassives=await StarterSkillCatalog.LoadAsync(activePath,passivePath);
     Check(initialPassives.PassiveMaxSp(new ushort[]{24,11,21})==200&&
         initialPassives.PassiveMaxSp(new ushort[]{11})==0,
         "SHN MaxSP follows native learned ID order and does not infer a passive from an overlapping ID");
+    var legacyTyped=initialPassives.MigrateLegacy(new ushort[]{11,21});
+    Check(legacyTyped.Active.SequenceEqual(new ushort[]{11}) && legacyTyped.Passive.SequenceEqual(new ushort[]{21}) &&
+          initialPassives.TypedPassiveMaxSp(new ushort[]{11})==900,
+          "typed passive ID can share an active ID, while legacy migration grants no inferred colliding passive");
+    Check(initialPassives.PassiveParameters(new ushort[]{24,21})==new PermanentPassive(15,22),
+          "SHN Intel and TB retain independent last nonzero entries");
     last["MaxSP"]=325u;
-    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP"],last,shared,first)]);
+    await parser.WriteAsync(passivePath,[Make("PassiveSkill",["ID","MaxSP","Intel","TB"],last,shared,first)]);
     var reloadedPassives=await StarterSkillCatalog.LoadAsync(activePath,passivePath);
     Check(reloadedPassives.PassiveMaxSp(new ushort[]{21,24})==325&&
         initialPassives.PassiveMaxSp(new ushort[]{21,24})==200,
@@ -146,4 +153,4 @@ try
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine($"{count} SHN mob integration checks passed");
-if (count != 42) throw new Exception("Unexpected check count");
+if (count != 44) throw new Exception("Unexpected check count");

@@ -336,6 +336,10 @@ try
         !MonsterDropCatalog.PassRateGate(rateRule with {Num=0},1,2,0,0) &&
         !MonsterDropCatalog.PassRateGate(rateRule with {Rule="x"},1,2,0,0),
         "field bonus scales rate and exhausted or non-rate rows do not drop");
+    Check(MonsterDropCatalog.PassRateGate(rateRule,1,2,999,199,fieldBonus:-1,chargedBonus:200) &&
+        !MonsterDropCatalog.PassRateGate(rateRule,1,2,999,200,fieldBonus:-1,chargedBonus:200) &&
+        !MonsterDropCatalog.PassRateGate(rateRule,1,2,0,0,fieldBonus:0),
+        "native field bonus clamps before additive bonuses; zero field bonus does not mean neutral");
     var quantityGroup=candidates[0].Group with {MinLot=2,MaxLot=5};
     Check(MonsterDropCatalog.RollQuantity(quantityGroup,0)==2 &&
         MonsterDropCatalog.RollQuantity(quantityGroup,249)==2 &&
@@ -398,7 +402,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} combat persistence checks passed");
-if(count!=89) throw new Exception("Unexpected check count");
+if(count!=90) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

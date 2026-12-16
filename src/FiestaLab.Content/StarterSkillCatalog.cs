@@ -7,6 +7,8 @@ namespace FiestaLab.Content;
 public sealed record PassiveSkillViewRow(ushort Id,string IndexName,int DemandLevel,int UseClass);
 public sealed record PassiveStateLink(ushort PassiveId,int Condition,int ChancePermille,string StateName,uint Strength);
 
+public readonly record struct PermanentPassive(int Intelligence,int Evasion);
+
 public sealed record StarterSkillSet(IReadOnlyList<ushort> Active, IReadOnlyList<ushort> Passive);
 
 // Classify known starter IDs using the reviewed reference tables, not guessed ID ranges.
@@ -18,6 +20,22 @@ public sealed class StarterSkillCatalog
     private readonly IReadOnlyDictionary<ushort,int> passiveMaxSp;
     // Zone.c 55053–55125: walk learned bitset indices 0..999 in ascending
     // order, assigning (not summing) each nonzero passive Plus.MaxSP.
+    public StarterSkillSet MigrateLegacy(IReadOnlyList<ushort> learned)
+    {
+        // Old runtime granted passives only from native starter data; a colliding
+        // learned ID never grants a second entitlement on inference alone.
+        var passiveIds = learned.Where(IsUnambiguousPassive).ToArray();
+        return new(learned.Where(id=>!IsUnambiguousPassive(id)).ToArray(),passiveIds);
+    }
+
+    public int TypedPassiveMaxSp(IReadOnlyList<ushort>? learned)
+    {
+        int result=0;
+        foreach(ushort id in (learned??Array.Empty<ushort>()).Order())
+            if(passiveMaxSp.TryGetValue(id,out int value))result=value;
+        return result;
+    }
+
     public int PassiveMaxSp(IReadOnlyList<ushort>? learned)
     {
         if(learned is null)return 0;
@@ -26,6 +44,28 @@ public sealed class StarterSkillCatalog
             if(!ambiguous.Contains(id)&&!active.Contains(id)&&passiveMaxSp.TryGetValue(id,out int value))result=value;
         return result;
     }
+    private IReadOnlyDictionary<ushort,PermanentPassive> permanent = new Dictionary<ushort,PermanentPassive>();
+    public PermanentPassive PassiveParameters(IReadOnlyList<ushort>? learned)
+    {
+        PermanentPassive total=default;
+        foreach(var id in (learned??Array.Empty<ushort>()).Order())
+            if(permanent.TryGetValue(id,out var value))
+                total=new(value.Intelligence!=0?value.Intelligence:total.Intelligence,
+                    value.Evasion!=0?value.Evasion:total.Evasion);
+        return total;
+    }
+
+    private IReadOnlyDictionary<string,ushort> passiveByName = new Dictionary<string,ushort>();
+    private IReadOnlyDictionary<ushort,string> prerequisites = new Dictionary<ushort,string>();
+    public PassiveSkillViewRow? PassiveScroll(string index) => passiveByName.TryGetValue(index,out ushort id)
+        && id<1000 ? PassiveViews.GetValueOrDefault(id) : null;
+
+    public bool CanLearnPassive(ushort id,IReadOnlyList<ushort> learned)
+    {
+        if(!prerequisites.TryGetValue(id,out string? required))return false;
+        return required is "" or "-" || (passiveByName.TryGetValue(required,out ushort previous) && learned.Contains(previous));
+    }
+
     public IReadOnlyDictionary<ushort,PassiveSkillViewRow> PassiveViews {get;private init;} =
         new Dictionary<ushort,PassiveSkillViewRow>();
     public IReadOnlyList<PassiveStateLink> PassiveStateLinks {get;private init;} = Array.Empty<PassiveStateLink>();
@@ -45,6 +85,8 @@ public sealed class StarterSkillCatalog
         var ambiguous = new HashSet<ushort>();
         var passiveMaxSp = new Dictionary<ushort,int>();
         var passiveNames=new Dictionary<string,ushort>(StringComparer.OrdinalIgnoreCase);
+        var permanentValues=new Dictionary<ushort,PermanentPassive>();
+        var passivePrerequisites=new Dictionary<ushort,string>();
         var passiveNamesById=new Dictionary<ushort,string>();
         static string ReadName(Dictionary<string,object?> row,string column)
             => row.TryGetValue(column,out var value)&&value is string text&&!string.IsNullOrWhiteSpace(text)
@@ -72,6 +114,10 @@ public sealed class StarterSkillCatalog
                 if(name=="PassiveSkill")
                 {
                     string index=ReadName(row,"InxName");
+                    int Value(string name)=>row.ContainsKey(name)?MobCatalog.Number(row,name):0;
+                    if(id<1000)permanentValues.Add((ushort)id,new(Value("Intel"),Value("TB")));
+                    if(row.TryGetValue("DemandSk",out var required)&&required is string previous)
+                        passivePrerequisites.Add((ushort)id,previous.Trim());
                     if(!passiveNames.TryAdd(index,(ushort)id)||!passiveNamesById.TryAdd((ushort)id,index))
                         throw new InvalidDataException("Duplicate passive definition");
                 }
@@ -120,6 +166,9 @@ public sealed class StarterSkillCatalog
         }
         return new StarterSkillCatalog(active,passive,ambiguous,passiveMaxSp)
         {
+            permanent=permanentValues,
+            passiveByName=passiveNames,
+            prerequisites=passivePrerequisites,
             PassiveViews=new System.Collections.ObjectModel.ReadOnlyDictionary<ushort,PassiveSkillViewRow>(views),
             PassiveStateLinks=links.AsReadOnly()
         };

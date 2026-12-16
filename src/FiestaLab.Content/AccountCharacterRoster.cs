@@ -43,6 +43,7 @@ public sealed class AccountCharacterRoster
     private readonly CharacterExperienceCatalog? experience;
     private readonly CharacterClassCatalog? classStats;
     private readonly CombatSkillCatalog? combatSkills;
+    private readonly StarterSkillCatalog? passiveSkills;
     private readonly InventoryItemCatalog? parameterItems;
     public InventoryItemCatalog? EquipmentCatalog=>parameterItems;
     private readonly CharacterFreeStatCatalog? freeStatCatalog;
@@ -69,6 +70,7 @@ public sealed class AccountCharacterRoster
         this.experience = experience;
         this.classStats = classStats;
         this.combatSkills = combatSkills;
+        this.passiveSkills = passiveSkills;
         this.parameterItems = parameterItems;
         this.freeStatCatalog=freeStatCatalog;
         this.experienceCeiling = experienceCeiling ?? (int?)experience?.ConfiguredLevelLimit ?? 0;
@@ -205,6 +207,7 @@ public sealed class AccountCharacterRoster
         return inventory is null || parameterItems is null ? current : current with
         {
             EquipmentParameters = CharacterEquipmentParameters.FromInventory(inventory, parameterItems)
+                .WithPassive(passiveSkills?.PassiveParameters(current.LearnedPassiveSkills)??default)
         };
     }
 
@@ -232,6 +235,8 @@ public sealed class AccountCharacterRoster
             ? (ushort)0 : (ushort)0xAC7;
     }
 
+    public PermanentPassive PassiveParameters(TargetIdentity identity)=>world.PassiveParameters(identity);
+
     public int CombatTbDelta(TargetIdentity identity)=>world.CombatTbDelta(identity);
 
     // Trusted combat callback: exact generation-qualified identity, immutable snapshot.
@@ -243,7 +248,8 @@ public sealed class AccountCharacterRoster
         if (character?.Appearance is not { } appearance ||
             classStats?.Find(appearance.Class, inputs.Level) is not { } stats) return null;
         if(parameterItems?.GradeOptions is not null)
-            stats=CharacterEquipmentParameters.FromInventory(inputs.Inventory,parameterItems).EffectiveClass(stats);
+            stats=CharacterEquipmentParameters.FromInventory(inputs.Inventory,parameterItems)
+                .WithPassive(world.PassiveParameters(identity)).EffectiveClass(stats);
         return (stats, inputs.Inventory, appearance.Class, freeStatCatalog?.Effects(inputs.FreeStats) ?? default);
     }
 
@@ -535,7 +541,12 @@ public sealed class AccountCharacterRoster
     // for the active/passive/effect families not yet modelled in P1.
     public ushort CheckOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
         ushort slot,InventoryItemCatalog catalog,out ushort itemId,out ushort skillId)
+        =>CheckOwnedSkillScroll(accountId,worldNumber,route,slot,catalog,out itemId,out skillId,out _);
+
+    public ushort CheckOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
+        ushort slot,InventoryItemCatalog catalog,out ushort itemId,out ushort skillId,out bool passive)
     {
+        passive=false;
         itemId=skillId=ushort.MaxValue;
         var state=CaptureOwned(accountId,worldNumber,route);
         if(state is null || state.Value.State.Hp<=0) return 0x701;
@@ -551,7 +562,18 @@ public sealed class AccountCharacterRoster
             character.Appearance is not { } appearance) return 0x702;
         if(stats.Level<item.RequiredLevel) return 0x708;
         if(!catalog.CanUse(item.Id,appearance.Class,stats.Level)) return 0x709;
-        if(combatSkills?.FindByIndex(item.IndexName) is not { } skill) return 0x702;
+        var active= combatSkills?.FindByIndex(item.IndexName);
+        if(passiveSkills?.PassiveScroll(item.IndexName) is {} passiveSkill)
+        {
+            if(item.ItemUseSkill!="UseSkill" || active is not null || state.Value.LearnedPassiveSkills is not {} knownPassive)return 0x702;
+            if(knownPassive.Contains(passiveSkill.Id))return 0x70B;
+            if(!passiveSkills.CanLearnPassive(passiveSkill.Id,knownPassive))return 0x70C;
+            if(stats.Level<passiveSkill.DemandLevel)return 0x708;
+            passive=true;
+            skillId=passiveSkill.Id;
+            return 0x700;
+        }
+        if(active is not { } skill || combatSkills is null) return 0x702;
         if(known.Contains(skill.Id)) return 0x70B;
         if(skill.PrerequisiteName is not ("" or "-") &&
             (combatSkills.FindByIndex(skill.PrerequisiteName) is not { } previous || !known.Contains(previous.Id)))
@@ -564,14 +586,19 @@ public sealed class AccountCharacterRoster
 
     public Outcome LearnOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
         ushort slot,InventoryItemCatalog catalog,out ushort skillId,int? nowTenths=null)
+        =>LearnOwnedSkillScroll(accountId,worldNumber,route,slot,catalog,out skillId,out _,nowTenths);
+
+    public Outcome LearnOwnedSkillScroll(long accountId,byte worldNumber,CombatRoute route,
+        ushort slot,InventoryItemCatalog catalog,out ushort skillId,out bool passive,int? nowTenths=null)
     {
+        passive=false;
         skillId=ushort.MaxValue;
         if(CaptureOwned(accountId,worldNumber,route) is null) return Outcome.Missing;
-        if(CheckOwnedSkillScroll(accountId,worldNumber,route,slot,catalog,out var itemId,out var candidate)!=0x700)
+        if(CheckOwnedSkillScroll(accountId,worldNumber,route,slot,catalog,out var itemId,out var candidate,out passive)!=0x700)
             return Outcome.Invalid;
         var timing=nowTenths.HasValue?ScrollUseTiming:null;
         if(nowTenths.HasValue&&timing is null)return Outcome.Invalid;
-        var result=world.LearnFromScroll(route,slot,itemId,candidate,store.Save,timing,nowTenths.GetValueOrDefault());
+        var result=world.LearnFromScroll(route,slot,itemId,candidate,store.Save,timing,nowTenths.GetValueOrDefault(),passive);
         if(result==Outcome.Ok) skillId=candidate;
         return result;
     }
@@ -847,6 +874,11 @@ public sealed class AccountCharacterRoster
         // using the same class/free-stat/grade layers; no refill on migration.
         CombatCharacterSnapshot Normalize(CombatCharacterSnapshot snapshot)
         {
+            if(passiveSkills is not null && snapshot.LearnedPassiveSkills is null && snapshot.LearnedSkills is {} legacy)
+            {
+                var typed=passiveSkills.MigrateLegacy(legacy);
+                snapshot=snapshot with {LearnedSkills=typed.Active,LearnedPassiveSkills=typed.Passive};
+            }
             if(snapshot.ResourceBonus!=default||parameterItems?.GradeOptions is null||snapshot.Inventory is null||
                 snapshot.Spirit is not {} spirit||entry.Appearance is not {} appearance||
                 snapshot.Level is not byte level||classStats?.Find(appearance.Class,level) is not {} natural)

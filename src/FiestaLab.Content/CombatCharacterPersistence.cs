@@ -35,6 +35,9 @@ public sealed record CombatCharacterSnapshot
     public Dictionary<int,long>? SkillCooldowns { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ushort>? LearnedSkills { get; init; }
+    // Null identifies an older untyped save; an empty list is explicit ownership.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ushort>? LearnedPassiveSkills { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<ushort,ushort>? Empowerments {get;init;}
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -70,6 +73,9 @@ public sealed record CombatCharacterSnapshot
             throw new InvalidDataException("Invalid persisted soulstone state");
         if(LearnedSkills is { } known && (known.Count>ushort.MaxValue || known.Contains(ushort.MaxValue) ||
             known.Distinct().Count()!=known.Count)) throw new InvalidDataException("Invalid persisted skill list");
+        if(LearnedPassiveSkills is { } passives && (LearnedSkills is null ||
+            passives.Count>1000 || passives.Any(id=>id>=1000) ||
+            passives.Distinct().Count()!=passives.Count)) throw new InvalidDataException("Invalid persisted passive skill list");
         if(Empowerments is {} emp && emp.Any(k=>LearnedSkills?.Contains(k.Key)!=true||!new SkillEmpowerment(k.Value).IsValid))
             throw new InvalidDataException("Invalid persisted empowerment");
         if (SkillCooldowns is { } delays && (delays.Count>512 || delays.Any(k=>k.Key<0 || k.Key>131071 || k.Value<=0 || k.Value>int.MaxValue)))

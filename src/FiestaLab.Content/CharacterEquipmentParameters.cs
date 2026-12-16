@@ -12,6 +12,10 @@ public readonly record struct CharacterEquipmentParameters(
     int MaMin, int MaMax, int Mr, int MagicAim, int MagicEvasion)
 {
     public int ShieldAc { get; init; }
+    public int PassiveIntelligence { get; init; }
+    public int PassiveEvasion { get; init; }
+    public CharacterEquipmentParameters WithPassive(PermanentPassive passive) =>
+        this with {PassiveIntelligence=passive.Intelligence,PassiveEvasion=passive.Evasion};
     public NativeGradeBonus Grade { get; init; }
     public int GradeHp=>checked(5*Grade.Con+Grade.Hp);
     public int GradeSp=>checked(5*Grade.Men+Grade.Sp);
@@ -20,7 +24,7 @@ public readonly record struct CharacterEquipmentParameters(
         Strength=Math.Max(1,checked(natural.Strength+Grade.Str)),
         Constitution=Math.Max(1,checked(natural.Constitution+Grade.Con)),
         Dexterity=Math.Max(1,checked(natural.Dexterity+Grade.Dex)),
-        Intelligence=Math.Max(1,checked(natural.Intelligence+Grade.Int)),
+        Intelligence=Math.Max(1,checked(natural.Intelligence+Grade.Int+PassiveIntelligence)),
         MentalPower=Math.Max(1,checked(natural.MentalPower+Grade.Men))
     };
     // Pure/Total primary cluster; the existing grade primary values are

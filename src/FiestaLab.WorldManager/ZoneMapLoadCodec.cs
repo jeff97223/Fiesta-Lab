@@ -182,7 +182,7 @@ public static class ZoneMapLoadCodec
             stats.Intelligence,stats.MentalPower,gear.WcMin,gear.WcMax,gear.Ac,gear.Aim,gear.Evasion,
             gear.MaMin,gear.MaMax,gear.Mr,free.Wc,free.Ac,free.Aim,free.Evasion,free.Ma,free.Mr,
             gear.Grade.HitRateDelta,gear.Grade.BlockRateDelta,state.ParameterLayers.ToCombatLayers(),
-            state.AbnormalStates is {Count:>0}?0:state.TbCurse?.TbDelta??0);
+            state.AbnormalStates is {Count:>0}?0:state.TbCurse?.TbDelta??0,gear.PassiveEvasion);
     }
 
     // Zone.c 210395–210402 and 333978–333979: displayed TB is the
@@ -193,11 +193,11 @@ public static class ZoneMapLoadCodec
         if(state.ClassStats is not {} stats)
         {
             if(state.TbCurse is not null) throw new InvalidDataException("Missing class data for cursed TB");
-            return gear.Evasion;
+            return checked(gear.Evasion+gear.PassiveEvasion);
         }
         return checked((int)EmuZoneDamage.EffectiveEvasion(stats.Level,gear.EffectiveClass(stats).Dexterity,gear.Evasion,
             state.FreeEffects.Evasion,state.AbnormalStates is {Count:>0}?0:state.TbCurse?.TbDelta??0,
-            1000+gear.Grade.BlockRateDelta,state.ParameterLayers.ToCombatLayers()));
+            1000+gear.Grade.BlockRateDelta,state.ParameterLayers.ToCombatLayers(),gear.PassiveEvasion));
     }
 
     public static FiestaPacket EncodeEvasionRefresh(int value)
@@ -223,6 +223,14 @@ public static class ZoneMapLoadCodec
         }
         if(state is {} current)
         {
+            // Callers supply raw equipment snapshots for preflight; the
+            // permanent passive layer is unchanged across this exchange.
+            if(current.EquipmentParameters is {} parameters)
+            {
+                var permanent=new PermanentPassive(parameters.PassiveIntelligence,parameters.PassiveEvasion);
+                before=before.WithPassive(permanent);
+                after=after.WithPassive(permanent);
+            }
             if(current.ClassStats is {} natural)
             {
                 var old=before.EffectiveClass(natural,current.ParameterLayers);var next=after.EffectiveClass(natural,current.ParameterLayers);

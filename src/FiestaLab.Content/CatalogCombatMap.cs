@@ -669,9 +669,9 @@ public sealed class CatalogCombatMap
     }
 
     internal PlayerAttackAttempt CastMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill,
-        CharacterClassStats stats,MagicWeaponPower weapon,PursuitPoint? fieldCenter=null)
+        CharacterClassStats stats,MagicWeaponPower weapon,PursuitPoint? fieldCenter=null,int damagePermille=1000)
     {
-        int? Resolve()
+        int? ResolveBase()
         {
             if (!instances.TryGetValue(id,out var slot)) return null;
             // Read the authoritative free-stat effects at impact, just as
@@ -691,6 +691,11 @@ public sealed class CatalogCombatMap
                 stats.Dexterity,profile.Aim,slot.Definition.Dexterity ?? 0,slot.Definition.Evasion ?? 0,
                 freeMagicDamage:profile.FreeMagicDamage,freeAim:profile.FreeAim,aimRateDelta:profile.AimRateDelta,
                 attackerAbnormal:profile.Abnormal);
+        }
+        int? Resolve()
+        {
+            int? damage=ResolveBase();
+            return damage is >0?Math.Max(1,(int)((long)damage.Value*damagePermille/1000)):damage;
         }
         if(skill.Effects.Count>0 &&
             (!instances.TryGetValue(id,out var slowTarget)||slowTarget.Definition.Resistance is null||mobSkillStatusRoll is null))

@@ -154,6 +154,7 @@ print("Reviewed native grade item options verified")
 
 # Server-only relations for circular field skill admission and PvE targeting.
 fetch("339623407a413cd3fd6af98a9df9ca6f8f2745d7 6956 AreaSkill.shn")
+fetch("5ef417746777ee788d58b1c72571a33d82acd521 8452 MultiHitType.shn")
 fetch("27b7237d83d5226f6cb8db5a4e8a67ce47dfd793 460 ToggleSkill.shn")
 fetch("474652e25d5cee43405bbc280cd5689c9ca164c3 303 MobKillAble.shn")
 
@@ -178,3 +179,4 @@ fetch("29640121d9795fb9b03aba2c881d3fa3d3d15c34 1500 PSkillSetAbstate.shn")
 # Advanced classes used by the native Cure/Dispel TCP fixture.
 fetch("744e2147ffd02251cde218653c2ef55f25d2f896 22117 World/ParamHighClericServer.txt")
 fetch("58ccac4512a3393a0a6dcfa054744a52a45a1716 22073 World/ParamWizMageServer.txt")
+fetch("5d08373b2778f0da8fed6a1a9671600ea8bd9334 22487 World/ParamChaserServer.txt")

@@ -9,11 +9,18 @@ namespace FiestaLab.Content;
 // Unsupported effects are not reinterpreted as damage. All numeric gameplay values come from files.
 public enum SkillTargetKind { Enemy=0, Me=1, Party=2, Friend=3, Spot=4 }
 
+public readonly record struct SkillImpactStage(int DelayTenths,int DamagePermille);
+
 public sealed record InstantMagicSkill(ushort Id, string IndexName, int DemandLevel, int UseClass,
     int Sp, int Range, int CooldownMs, int CooldownGroup, int GroupCooldownMs,
     int Minimum, int Maximum, int MinimumRate, int MaximumRate,
     int HitRate, int AggroRate, int SwingTimeMs, int HitTimeMs)
 {
+    public IReadOnlyList<SkillImpactStage> ImpactStages { get; init; }=Array.Empty<SkillImpactStage>();
+    public int FlatHp { get; init; }
+    public int HpRatePermille { get; init; }
+    public int SpRatePermille { get; init; }
+    public int SpRateEmpowermentOffset { get; init; }
     public int CastTimeMs { get; init; }
     public bool IsMovingSkill { get; init; }
     public bool IsPhysical { get; init; }
@@ -147,11 +154,12 @@ public sealed class CombatSkillCatalog
         var items = await Read("ItemInfo");
         var area=File.Exists(Path.Combine(directory,"AreaSkill.shn"))?await Read("AreaSkill"):null;
         var toggle=File.Exists(Path.Combine(directory,"ToggleSkill.shn"))?await Read("ToggleSkill"):null;
-        return FromTables(defaults,active,server,view,matrix,items,abnormalStates,area,toggle);
+        return FromTables(defaults,active,server,view,matrix,items,abnormalStates,area,toggle,
+            File.Exists(Path.Combine(directory,"MultiHitType.shn"))?await Read("MultiHitType"):null);
     }
 
     public static CombatSkillCatalog FromTables(CharacterCreationCatalog defaults,TableEntry active,
-        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null,TableEntry? areaSkills=null,TableEntry? toggleSkills=null)
+        TableEntry server,TableEntry view,TableEntry matrix,TableEntry items,AbnormalStateCatalog? abnormalStates=null,TableEntry? areaSkills=null,TableEntry? toggleSkills=null,TableEntry? multiHit=null)
     {
         ArgumentNullException.ThrowIfNull(defaults);
         static int N(Dictionary<string, object?> row, string name) => MobCatalog.Number(row, name);
@@ -164,6 +172,10 @@ public sealed class CombatSkillCatalog
         // Native auxiliary tables are exclusions by data relationship, not a skill whitelist.
         var areaNames=areaSkills?.Rows.Select(r=>S(r,"AS_SkillInx")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var toggleNames=toggleSkills?.Rows.Select(r=>S(r,"TS_SkillInx")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Native mht_Load/Store (158327–158358 / 44220–44248).
+        // Keep only distinct, nonnegative deadlines and damage-only stages.
+        // State, zero-damage and stepped-area profiles require separate support.
+        var stageGroups=multiHit?.Rows.GroupBy(r=>N(r,"ID")).ToDictionary(g=>g.Key,g=>g.ToArray());
         var activeRows = Unique(active);
         var serverRows = Unique(server);
         var viewRows = Unique(view);
@@ -257,6 +269,21 @@ public sealed class CombatSkillCatalog
                 effects.Add(effect);
             }
             if(unsupported||removal&&effects.Count!=0){Reject(SkillAdmissionRejection.UnsupportedAbnormalState);continue;}
+            int hitId=N(a,"HitID");
+            IReadOnlyList<SkillImpactStage> stages=Array.Empty<SkillImpactStage>();
+            if(hitId!=0)
+            {
+                if(support||fieldArea||first!=0||last!=0||targets!=1||area!=0||effects.Count!=0||
+                    stageGroups is null||!stageGroups.TryGetValue(hitId,out var stageRows)||
+                    stageRows.Length is <2 or >10||stageRows.Any(r=>N(r,"HitTime")<200||
+                        N(r,"DmgRate") is <1 or >1000||N(r,"AbRate")!=0||N(r,"AS_Step")!=0))
+                {Reject(SkillAdmissionRejection.UnsupportedCombatRequirements);continue;}
+                var candidate=stageRows.Select(r=>new SkillImpactStage(N(r,"HitTime")/100-2,N(r,"DmgRate"))).ToArray();
+                if(!candidate.Select(x=>x.DelayTenths).SequenceEqual(candidate.Select(x=>x.DelayTenths).Distinct().Order())||
+                    candidate[^1].DelayTenths>N(s,"SwingTime")/100)
+                {Reject(SkillAdmissionRejection.UnsupportedCombatRequirements);continue;}
+                stages=Array.AsReadOnly(candidate);
+            }
             // A supported heal or buff is not a zero-damage offensive strike.
             if (support&&heal==0&&effects.Count==0&&stateRemoval is null){Reject(SkillAdmissionRejection.NoImplementedSupportEffect);continue;}
             // Zone.c 310760–310876 selects by Last. The ungrouped Party scanner
@@ -266,9 +293,9 @@ public sealed class CombatSkillCatalog
                 (!friendlyArea&&!partyArea&&!fieldArea&&(area!=0||targets!=1)) ||
                 N(a,"Range") < 0 || N(a,"DemandType") is <0 or >14 ||
                 (a.ContainsKey("SkillTargetState")&&N(a,"SkillTargetState")!=0) ||
-                N(a,"HP") != 0 || N(a,"HPRate") != 0 || N(a,"LP") != 0 || N(a,"SPRate") != 0 ||
+                N(a,"HP") < 0 || N(a,"HPRate") < 0 || N(a,"LP") != 0 || N(a,"SPRate") < 0 ||
                 N(a,"UseItem") != 0 || N(a,"DemandItem1") != 0 || N(a,"DemandItem2") != 0 ||
-                N(a,"DemandSoul") != 0 || N(a,"HitID") != 0 ||
+                N(a,"DemandSoul") != 0 ||
                 (magical && (N(a,"MinWC") != 0 || N(a,"MaxWC") != 0 || N(a,"MinWCRate") != 0 || N(a,"MaxWCRate") != 0)) ||
                 (physical && (N(a,"MinMA") != 0 || N(a,"MaxMA") != 0 || N(a,"MinMARate") != 0 || N(a,"MaxMARate") != 0)) ||
                 (support&&new[]{"MinWC","MaxWC","MinWCRate","MaxWCRate","MinMA","MaxMA","MinMARate","MaxMARate"}.Any(k=>N(a,k)!=0))){Reject(SkillAdmissionRejection.UnsupportedCombatRequirements);continue;}
@@ -280,7 +307,8 @@ public sealed class CombatSkillCatalog
             var skill = new InstantMagicSkill((ushort)id,name,demand,N(a,"UseClass"),N(a,"SP"),N(a,"Range"),
                 N(a,"DlyTime"),N(a,"DlyGroupNum"),N(a,"DlyTimeGroup"),min,max,minRate,maxRate,
                 support?0:N(s,physical?"SkilPyHitRate":"SkilMaHitRate"),N(s,"AggroPerDamage"),N(s,"SwingTime"),N(s,"HitTime"))
-                { CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
+                { ImpactStages=stages,FlatHp=N(a,"HP"),HpRatePermille=N(a,"HPRate"),SpRatePermille=N(a,"SPRate"),
+                    CastTimeMs=N(a,"CastTime"), IsMovingSkill=N(a,"IsMovingSkill")!=0,IsPhysical=physical,
                     Area=area,TargetNumber=targets,FirstTarget=(SkillTargetKind)first,LastTarget=(SkillTargetKind)last,HealAmount=heal,
                     PrerequisiteName=S(a,"DemandSk"),Effects=effects.AsReadOnly(),StateRemoval=stateRemoval,
                     WeaponDemand=N(a,"DemandType"),Empowerment=Empower(a) };
