@@ -958,6 +958,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         internal PeerMovementIntent? MovementIntent {get;set;}
         internal bool ZoneAttackRestricted=>IsZoneLoaded&&selected is CombatRoute route&&
             owner.Roster.OwnedAttackRestricted(AccountId,WorldNumber,route);
+        internal bool ZoneRunRestricted=>IsZoneLoaded&&selected is CombatRoute route&&
+            owner.Roster.OwnedRunRestricted(AccountId,WorldNumber,route);
         internal bool ZoneMovementRestricted=>IsZoneLoaded&&selected is CombatRoute route&&
             owner.Roster.OwnedMovementRestricted(AccountId,WorldNumber,route);
         internal bool CanStopZoneAt(PursuitPoint reported)=>IsZoneLoaded&&selected is CombatRoute route&&

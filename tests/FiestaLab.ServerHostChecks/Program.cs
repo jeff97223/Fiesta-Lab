@@ -1862,7 +1862,6 @@ try
     var mountedRidePackets=rideSession.TickSkillScroll(rideSettings,rideNow);
     var activeRide=rideRoster.OwnedRide(rideAccount,1,rideRoute)??throw new InvalidDataException("Native ride did not mount");
     var rideExpectedSpeed=mountMovement.RidingSpeed(classicItem.IndexName,0,CharacterMovementSpeed.Normal)!.Value;
-    if(activeRide.Attributes.Hunger==0)rideExpectedSpeed=rideExpectedSpeed with {Run=0};
     Check(mountedRidePackets.Any(p=>p.Opcode==0x203F)&&mountedRidePackets.Any(p=>p.Opcode==0x2048)&&
         mountedRidePackets.Any(p=>p.Opcode==0x2046)&&rideWorld.MovementSpeed(rideRoute)==rideExpectedSpeed&&
         rideWorld.AttackRestricted(rideRoute)&&activeRide.Attributes.DuringRide&&activeRide.Attributes.DeleteTime!=0,
@@ -1909,8 +1908,35 @@ try
         "classic dismount restores ordinary mode, speed, combat and inventory access");
     Check(rideRoster.MoveOwnedBagStack(rideAccount,1,rideRoute,rideCell.Slot,47)==Outcome.Ok&&rideReload.Close()==Outcome.Ok,
         "dismounted classic ride can be relocated without losing persistent attributes");
+    // Offline hunger fixture changes only the native instance fields.
+    var hungryRideSave=rideStore.Load(rideCharacter)!;
+    rideStore.Save(hungryRideSave with {Inventory=new CharacterInventory(hungryRideSave.Inventory!.Cells.Select(c=>
+        c.ItemId==classicItem.Id?c with {Riding=c.Riding! with {DuringRide=true,Hunger=0}}:c).ToArray())});
+    var hungryRideSession=rideManager.Open(rideTickets.Issue(new WorldTransferIdentity(rideAccount,"ridefixture",1)),"ridefixture")!;
+    if(hungryRideSession.Select(0,out var hungryRideRouteValue)!=Outcome.Ok||hungryRideRouteValue is null)
+        throw new InvalidDataException("Hungry ride admission failed");
+    var hungryRideRoute=hungryRideRouteValue.Value;
+    _=hungryRideSession.PrepareZoneLoadAck();
+    if(!hungryRideSession.MarkZoneLoadSent(hungryRideRoute)||!hungryRideSession.CompleteZoneLoad(new FiestaPacket(0x1803,Array.Empty<byte>())))
+        throw new InvalidDataException("Hungry ride map load failed");
+    Check(rideWorld.RunRestricted(hungryRideRoute)&&!rideWorld.MovementRestricted(hungryRideRoute)&&
+        rideWorld.MovementSpeed(hungryRideRoute)==rideExpectedSpeed,
+        "empty mount hunger forbids running but preserves the advertised native walk and run speeds");
+    var hungryRideMovement=new ZoneMovementTransport(hungryRideSession);
+    var hungryRidePosition=rideWorld.Capture(hungryRideRoute).Position;
+    var hungryRidePath=new byte[16];
+    BinaryPrimitives.WriteUInt32LittleEndian(hungryRidePath,(uint)hungryRidePosition.X);
+    BinaryPrimitives.WriteUInt32LittleEndian(hungryRidePath.AsSpan(4),(uint)hungryRidePosition.Y);
+    BinaryPrimitives.WriteUInt32LittleEndian(hungryRidePath.AsSpan(8),(uint)hungryRidePosition.X+3);
+    BinaryPrimitives.WriteUInt32LittleEndian(hungryRidePath.AsSpan(12),(uint)hungryRidePosition.Y);
+    Check(hungryRideMovement.TryHandle(new FiestaPacket(0x2019,hungryRidePath),out var hungryRun)&&
+        hungryRun.Any(p=>p.Opcode==0x201B)&&!hungryRideMovement.IsMoving&&
+        hungryRideMovement.TryHandle(new FiestaPacket(0x2017,hungryRidePath),out var hungryWalk)&&
+        !hungryWalk.Any(p=>p.Opcode==0x201B)&&hungryRideMovement.IsMoving&&
+        hungryRideSession.Close()==Outcome.Ok,
+        "hungry classic ride refuses a run command but accepts a walk on the same path");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 396) throw new InvalidOperationException("Unexpected check count");
+    if (count != 398) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

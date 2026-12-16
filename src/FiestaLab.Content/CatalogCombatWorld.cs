@@ -1174,12 +1174,16 @@ public sealed partial class CatalogCombatWorld
     public bool AttackRestricted(CombatRoute route)=>Current(route)&&
         (classicRides.ContainsKey(route.CharacterId)||playerStates.TryGetValue(route.CharacterId,out var states)&&states.AttackRestrictedAt(NowTenths));
 
+    // Native sp_NC_ACT_MOVERUN_CMD refuses hungry riders independently
+    // of so_RunSpeed. The advertised nominal speed is not zeroed.
+    public bool RunRestricted(CombatRoute route)=>MountedRide(route)?.Attributes.Hunger==0;
+
     public CharacterMovementSpeed? MovementSpeed(CombatRoute route)
     {
         if(!Current(route))return null;
         var speed=loaded[route.MapId].BaseMovementSpeed??CharacterMovementSpeed.Normal;
         if(MountedRide(route) is {} ride&&classicMounts?.RidingSpeed(ride.Definition.ItemIndex,ride.Attributes.Grade,speed) is {} mounted)
-            return ride.Attributes.Hunger==0?mounted with {Run=0}:mounted;
+            return mounted;
         return speed.WithRate(playerStates.TryGetValue(route.CharacterId,out var engine)?engine.MovementRateAt(NowTenths):1000);
     }
 
@@ -1213,7 +1217,7 @@ public sealed partial class CatalogCombatWorld
         if(!Current(route))return Outcome.Missing;
         if(ScopeMap!=route.MapId||lastTick<0||lastEvent>lastTick||
             elapsedMilliseconds is <1 or >100||!SupportsTimedMovement(route))return Outcome.Invalid;
-        if(MovementRestricted(route))return Outcome.Blocked;
+        if(MovementRestricted(route)||running&&RunRestricted(route))return Outcome.Blocked;
         var result=loaded[route.MapId].TryMove(route.Identity,target,MovementSpeed(route),elapsedMilliseconds,running);
         if(result==Outcome.Ok)
         {

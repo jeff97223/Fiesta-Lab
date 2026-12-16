@@ -514,3 +514,5 @@ CI-full classic riding active lifecycle, persistence and peer projection
 CI-full classic riding native dismount acknowledgement and cast expiry cleanup
 
 CI-full fix classic riding fixture local name collision
+
+CI-full native hungry riding run gate separate from speed

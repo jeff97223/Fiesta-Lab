@@ -692,6 +692,9 @@ public sealed class AccountCharacterRoster
     public bool OwnedAttackRestricted(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.AttackRestricted(route);
 
+    public bool OwnedRunRestricted(long accountId,byte worldNumber,CombatRoute route)=>
+        CaptureOwned(accountId,worldNumber,route) is not null&&world.RunRestricted(route);
+
     public bool OwnedMovementRestricted(long accountId,byte worldNumber,CombatRoute route)=>
         CaptureOwned(accountId,worldNumber,route) is not null&&world.MovementRestricted(route);
 
