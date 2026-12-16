@@ -54,7 +54,7 @@ public sealed class CatalogCombatMap
     private readonly Func<int,int>? mobWanderDraw;
     private readonly MapCombatSimulation map;
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
-        PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample);
+        PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample,NativeMobRoute? Route);
     private readonly Dictionary<int, Slot> instances = new();
     private readonly Dictionary<int,AbnormalStateEngine> activeStates=new();
     private readonly Dictionary<int,(int Move,int Attack,bool CannotAttack)> appliedRates=new();
@@ -161,7 +161,7 @@ public sealed class CatalogCombatMap
         SpawnCore(id, name, position, facing, null, null, null);
 
     private void SpawnCore(int id, string name, PursuitPoint position, int facing,
-        int? delay, string? groupIndex, Func<PursuitPoint>? resample)
+        int? delay, string? groupIndex, Func<PursuitPoint>? resample,NativeMobRoute? route=null)
     {
         if (id <= 0 || instances.ContainsKey(id)) throw new ArgumentException("Invalid or duplicate mob handle");
         var mob = mobs.Get(name);
@@ -183,13 +183,13 @@ public sealed class CatalogCombatMap
         var actor = new MobActor(MapId, position, mob.Targeting, mob.Pursuit,
             rules.Steps, rules.AttackRange, rules.InitialThreat);
         ConfigureReposition(actor,weapon);
-        ConfigureWander(actor,mob);
+        ConfigureWander(actor,mob,route);
         if (!navigation.CanTraverse(MapId, position, position))
             throw new ArgumentException("Blocked spawn position");
         map.AddMob(id, actor, rules.Timing, strike, facing, mob.MaxHp,
             new MapMobReward(mob.Experience, rules.DropSyntheticToken) { Item = rules.ItemDrop,
                 RollItems = rollDrops is null ? null : attacker => rollDrops(mob,groupIndex,attacker) }, impactPolicy);
-        instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample));
+        instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample,route));
     }
 
     private static int NativeSwing(MobAttackDefinition weapon,int rate)=>
@@ -199,10 +199,16 @@ public sealed class CatalogCombatMap
         if(mobTacticDraw is {} draw&&actor.UsesNativeTravel&&useDataAttackTiming)
             actor.ConfigureNativeReposition(draw,(from,to)=>FieldAttackLine(from,to)==true,NativeSwing(weapon,1000));
     }
-    private void ConfigureWander(MobActor actor,MobDefinition mob)
+    private void ConfigureWander(MobActor actor,MobDefinition mob,NativeMobRoute? route)
     {
-        if(mobWanderDraw is not {} draw||!actor.UsesNativeTravel||mob.DetectCode is not (0 or 1)||
+        if(!actor.UsesNativeTravel||mob.DetectCode is not (0 or 1)||
             mob.WalkSpeed is not >0||mob.RoamingRestTime is not int rest||rest>ushort.MaxValue)return;
+        if(mob.IsRoaming==0&&route is not null)
+        {
+            actor.ConfigureNativePatrol(route,(from,to)=>FieldAttackLine(from,to)==true,rest);
+            return;
+        }
+        if(mobWanderDraw is not {} draw)return;
         if(mob.IsRoaming==0)actor.ConfigureNativeWander(draw,(from,to)=>FieldAttackLine(from,to)==true,rest);
         else if(mob.IsRoaming==1&&mob.RoamingNumber is int count&&count is >=0 and <=127&&
             mob.RoamingDistance is int distance&&distance<=ushort.MaxValue)
@@ -250,7 +256,7 @@ public sealed class CatalogCombatMap
             foreach (var slot in plan.Slots)
             {
                 SpawnCore(slot.Id, slot.MobName, slot.Position, 0, slot.DelayTenths,
-                    slot.Group.GroupIndex, slot.RespawnSampler());
+                    slot.Group.GroupIndex, slot.RespawnSampler(),slot.Route);
                 added.Add(slot.Id);
             }
             return added.Count;
@@ -279,18 +285,18 @@ public sealed class CatalogCombatMap
                 var sample=slot.RespawnSampler();
                 var point=slot.Position;
                 bool found=false;
-                for(int attempt=0;attempt<maxAttempts;attempt++)
+                for(int attempt=0;attempt<(slot.Route is null?maxAttempts:1);attempt++)
                 {
                     if(attempt!=0)point=sample();
                     if(navigation.CanTraverse(MapId,point,point)){found=true;break;}
                 }
                 if(!found)
                 {
-                    failures.Add(new(slot.Id,slot.Group.GroupIndex,slot.MobName,maxAttempts));
+                    failures.Add(new(slot.Id,slot.Group.GroupIndex,slot.MobName,slot.Route is null?maxAttempts:1));
                     continue;
                 }
                 // The same sampler continues after the accepted draw on subsequent respawns.
-                SpawnCore(slot.Id,slot.MobName,point,0,slot.DelayTenths,slot.Group.GroupIndex,sample);
+                SpawnCore(slot.Id,slot.MobName,point,0,slot.DelayTenths,slot.Group.GroupIndex,sample,slot.Route);
                 added.Add(slot.Id);
             }
             return new(added.Count,failures.AsReadOnly());
@@ -505,7 +511,7 @@ public sealed class CatalogCombatMap
             var actor = new MobActor(MapId, spawnPoint, slot.Definition.Targeting,
                 slot.Definition.Pursuit, rules.Steps, rules.AttackRange, rules.InitialThreat);
             ConfigureReposition(actor,slot.Weapon);
-            ConfigureWander(actor,slot.Definition);
+            ConfigureWander(actor,slot.Definition,slot.Route);
             var damage=CreateStrike(key.Id,slot.Definition,slot.Weapon,rules);
             map.ReplaceDeadMob(key.Id, actor, rules.Timing, damage, slot.Facing, impactPolicy);
             instances[key.Id] = slot with { Actor = actor };

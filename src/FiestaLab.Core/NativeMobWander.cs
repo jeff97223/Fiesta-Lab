@@ -3,7 +3,7 @@ namespace FiestaLab.Core;
 // Zone.c MobActionWander: a short walk on a successful 5/100 draw,
 // a periodic transition to MobAction2Region, and a distinct NoBrain/roaming policy.
 // Roaming uses an explicit number and distance instead of the wander metronomes.
-// Named MobRoamingPath routes are a separate producer and are not substituted.
+// Named MobRoamingPath routes replace the ordinary Wander branch only.
 internal sealed class NativeMobWander
 {
     private readonly Func<int,int> draw;
@@ -13,11 +13,15 @@ internal sealed class NativeMobWander
     private readonly int? roamingCount;
     private readonly int roamingDistance;
     private int roamingAttempts;
+    private readonly NativeMobRoute? route;
+    private int routeIndex=1,routeDirection=1;
+    public PursuitPoint? PatrolAnchor=>route?.Points[routeIndex];
     public PursuitPoint? Goal {get;private set;}
-    public NativeMobWander(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool> attackLine,int restMilliseconds,int? roamingCount=null,int roamingDistance=0)
+    public NativeMobWander(Func<int,int> draw,Func<PursuitPoint,PursuitPoint,bool> attackLine,int restMilliseconds,int? roamingCount=null,int roamingDistance=0,NativeMobRoute? route=null)
     {
         if(roamingCount is <0 or >127||roamingDistance is <0 or >ushort.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(roamingCount));
+        this.route=route;
         this.roamingCount=roamingCount;
         this.roamingDistance=roamingDistance;
         this.draw=draw??throw new ArgumentNullException(nameof(draw));
@@ -30,7 +34,7 @@ internal sealed class NativeMobWander
     public void FinishReturn(int now)
     {
         restUntil=(long)now+restTenths;
-        if(roamingCount is null)StartCycle(now,restTenths);
+        if(roamingCount is null&&route is null)StartCycle(now,restTenths);
     }
     private void StartCycle(long now,int rest=0)
     {
@@ -40,6 +44,7 @@ internal sealed class NativeMobWander
     public PursuitPoint? Decide(int mapId,PursuitPoint from,PursuitPoint home,int now,IMobNavigation nav,out bool endCycle)
     {
         endCycle=false;
+        if(route is {} patrol)return DecidePatrol(patrol,mapId,from,now,nav);
         if(roamingCount is int count)
         {
             if(Goal is {} activeRoam)
@@ -81,6 +86,33 @@ internal sealed class NativeMobWander
         if(NativeMobReposition.Draw(draw,100)>=5)return null;
         int distance=30+NativeMobReposition.Draw(draw,20);
         return Plan(mapId,from,distance,nav);
+    }
+    private PursuitPoint? DecidePatrol(NativeMobRoute patrol,int mapId,PursuitPoint from,int now,IMobNavigation nav)
+    {
+        if(now<=restUntil)return null;
+        if(Goal is {} active&&from!=active)return active;
+        Goal=null;
+        var point=patrol.Points[routeIndex];
+        long dx=(long)point.X-from.X,dy=(long)point.Y-from.Y;
+        // mrp_Next: native squared arrival distance <101. A completed
+        // travel is evaluated only on the next AI pulse.
+        if(dx*dx+dy*dy<101)
+        {
+            if(routeDirection<0&&routeIndex==0)
+            {routeDirection=1;routeIndex=1;}
+            else if(routeDirection>0&&routeIndex==patrol.Points.Count-1)
+            {
+                if(patrol.Rotate)routeIndex=0;
+                else {routeDirection=-1;routeIndex--;}
+            }
+            else routeIndex+=routeDirection;
+            restUntil=(long)now+50;
+            return null;
+        }
+        // Authored absolute point; do not jump to the terminal or invent
+        // a detour when native FindBlockLocate correction is unavailable.
+        if(!attackLine(point,point)||!nav.CanTraverse(mapId,from,point))return null;
+        Goal=point;return point;
     }
     private PursuitPoint? Plan(int mapId,PursuitPoint from,int distance,IMobNavigation nav)
     {

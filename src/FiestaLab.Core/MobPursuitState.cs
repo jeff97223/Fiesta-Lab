@@ -51,6 +51,13 @@ public sealed class MobPursuitState
         Validate(spawn); Home = Anchor = spawn; Returning = false;
     }
 
+    // sm_NextPathPoint advances the regen location to the selected node.
+    // Keep that anchor independent of the actor's current physical location.
+    internal void SetPatrolAnchor(PursuitPoint point)
+    {
+        Validate(point);Home=Anchor=point;
+    }
+
     // Native MobAction2Region: Return2Regen or establish the current cell as the new regen anchor.
     internal PursuitDecision EndIdleCycle(PursuitPoint position)
     {

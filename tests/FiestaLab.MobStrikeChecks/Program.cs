@@ -277,8 +277,71 @@ Check(attackedRoam.Travel is null&&WanderTick(attackedRoam,1).Decision.Action==P
     "aggro interrupts roaming");
 Check(Reject<ArgumentException>(()=>RoamActor(number:128))&&Reject<ArgumentException>(()=>RoamActor(distance:65536)),
     "roaming rejects values outside native bit widths");
+// Named paths are independent of random roaming; sentinel coordinates never enter the world.
+var routePoints=new[]{new PursuitPoint(100,100),new PursuitPoint(100,130),new PursuitPoint(100,160)};
+var pingRoute=new NativeMobRoute(routePoints,false);
+var loopRoute=new NativeMobRoute(routePoints,true);
+MobActor PatrolActor(NativeMobRoute route,Func<PursuitPoint,PursuitPoint,bool>? line=null,int detect=0)
+{
+    var m=new MobActor(1,route.Spawn,new(detect,100,500,20000),new(1500,30,0,1),
+        MobStepBudget.NativeSpeeds(40,100),100,1);
+    m.ConfigureNativePatrol(route,line??((_,_)=>true),3000);
+    return m;
+}
+var ping=PatrolActor(pingRoute);
+Check(WanderTick(ping,0).Decision.Destination==routePoints[1]&&ping.Position==new PursuitPoint(100,104)&&
+    ping.Travel is {Running:false,Speed:40},"patrol starts from node zero toward node one");
+for(int i=1;i<=7;i++)WanderTick(ping,i);
+Check(ping.Position==routePoints[1]&&ping.Travel is null&&WanderTick(ping,8).Decision.Action==PursuitAction.Idle&&
+    WanderTick(ping,58).Decision.Action==PursuitAction.Idle,"patrol rests five seconds at reached node");
+Check(WanderTick(ping,59).Decision.Destination==routePoints[2],"patrol advances after waypoint rest");
+for(int i=60;i<=66;i++)WanderTick(ping,i);
+WanderTick(ping,67);WanderTick(ping,117);
+Check(WanderTick(ping,118).Decision.Destination==routePoints[1],"return reverses direction, not a jump to zero sentinel");
+for(int i=119;i<=125;i++)WanderTick(ping,i);
+WanderTick(ping,126);
+Check(WanderTick(ping,177).Decision.Destination==routePoints[0],"return traverses first waypoint in reverse");
+for(int i=178;i<=184;i++)WanderTick(ping,i);
+WanderTick(ping,185);
+Check(WanderTick(ping,236).Decision.Destination==routePoints[1],"return reverses again at first node");
+var loop=PatrolActor(loopRoute);
+for(int i=0;i<=8;i++)WanderTick(loop,i);
+for(int i=59;i<=67;i++)WanderTick(loop,i);
+Check(WanderTick(loop,118).Decision.Destination==routePoints[0],"rotate resumes at first waypoint");
+var blockedPatrol=PatrolActor(pingRoute,(_,_)=>false);
+Check(WanderTick(blockedPatrol,0).Decision.Action==PursuitAction.Idle&&blockedPatrol.Position==routePoints[0]&&
+    WanderTick(blockedPatrol,100).Decision.Action==PursuitAction.Idle,"blocked patrol does not skip waypoint or teleport");
+var rootedPatrol=PatrolActor(pingRoute);
+WanderTick(rootedPatrol,0);rootedPatrol.SetAbnormalMoveRate(0);
+Check(WanderTick(rootedPatrol,1).Decision.Action==PursuitAction.Idle&&rootedPatrol.Travel is null,"root cancels patrol travel");
+rootedPatrol.SetAbnormalMoveRate(1000);
+Check(WanderTick(rootedPatrol,2).Decision.Destination==routePoints[1],"patrol cursor survives root");
+var attackedPatrol=PatrolActor(pingRoute);
+WanderTick(attackedPatrol,0);attackedPatrol.ObserveDamage(a,10,1000,0);
+Check(attackedPatrol.Travel is null&&WanderTick(attackedPatrol,1).Decision.Action==PursuitAction.RunToward,
+    "patrol yields to aggro");
+Check(WanderTick(PatrolActor(pingRoute),0).Decision.Destination==routePoints[1]&&
+    Reject<ArgumentException>(()=>PatrolActor(pingRoute,detect:2)),"new incarnation resets cursor; NoBrain cannot patrol");
+var routeDirectory=Directory.CreateTempSubdirectory("FiestaLab-Roaming-");
+try
+{
+    string txt=Path.Combine(routeDirectory.FullName,"FixtureGroup.txt");
+    string prefix="#table\tRoaming\n#columntype\tWORD\tDWRD\tDWRD\tSTRING[32]\n#columnname\tID\tX\tY\tEventIndex\n";
+    string body="#record\t0\t100\t100\t-\n#record\t1\t100\t130\t-\n";
+    File.WriteAllText(txt,prefix+body+"#record\t2\t0\t0\trotate\n#end\n");
+    var source=new MobRoamSource(routeDirectory.FullName);
+    Check(source.Find("fixturegroup") is {} parsed&&parsed.Rotate&&parsed.Points.SequenceEqual(routePoints.Take(2))&&
+        source.Find("FixtureMob")==null,"Roaming TXT binds group name and strips terminal record");
+    File.WriteAllText(txt,prefix+body+"#record\t2\t0\t0\treturn\n#end\n");
+    Check(source.Find("FixtureGroup") is {Rotate:false},"return terminal parsed independently");
+    File.WriteAllText(txt,prefix+body+"#record\t3\t0\t0\treturn\n#end\n");
+    Check(Reject<InvalidDataException>(()=>source.Find("FixtureGroup")),"non-sequential route records rejected");
+    File.WriteAllText(txt,prefix+body+"#record\t2\t0\t0\tunknown\n#end\n");
+    Check(Reject<InvalidDataException>(()=>source.Find("FixtureGroup")),"unsupported event rejected rather than traversed");
+}
+finally {routeDirectory.Delete(true);}
 Console.WriteLine($"{count} mob strike checks passed");
-if (count != 76) throw new Exception("Unexpected check count");
+if (count != 92) throw new Exception("Unexpected check count");
 
 sealed class OpenNavigation : IMobNavigation
 {

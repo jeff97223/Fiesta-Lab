@@ -288,6 +288,13 @@ public sealed class MobActor
             throw new ArgumentException("Invalid native roaming profile");
         wander=new(draw,attackLine,restMilliseconds,number,distance);
     }
+    public void ConfigureNativePatrol(NativeMobRoute route,Func<PursuitPoint,PursuitPoint,bool> attackLine,int restMilliseconds)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        if(!UsesNativeTravel||targeting.DetectCode is not (0 or 1)||restMilliseconds is <0 or >ushort.MaxValue)
+            throw new ArgumentException("Invalid native patrol profile");
+        wander=new(_=>throw new InvalidOperationException("Patrol must not use random walking"),attackLine,restMilliseconds,route:route);
+    }
     private void SuspendWander()
     {
         if(wander?.Goal.HasValue==true)motion.ResetPath();
@@ -468,7 +475,9 @@ public sealed class MobActor
                 (liveRoster?.Count??index.CandidateCount)==0)SuspendWander();
             else if(!wasReturning)
             {
-                if(idle.Decide(mapId,Position,pursuit.Home,nowTenths,navigation,out bool endCycle) is {} goal)
+                var idleGoal=idle.Decide(mapId,Position,pursuit.Home,nowTenths,navigation,out bool endCycle);
+                if(idle.PatrolAnchor is {} anchor)pursuit.SetPatrolAnchor(anchor);
+                if(idleGoal is {} goal)
                     decision=new(PursuitAction.Wander,goal,null);
                 else if(endCycle)
                 {

@@ -8,6 +8,7 @@ namespace FiestaLab.Content;
 public sealed record MobRegenSlot(int Id, MobRegenGroup Group, string MobName,
     int DelayTenths, uint Seed, PursuitPoint Position)
 {
+    public NativeMobRoute? Route {get;init;}
     internal static PursuitPoint Sample(MobRegenGroup group, CrtRandom rng)
     {
         var (x, y) = MobRegenLoc.Sample(group, rng);
@@ -15,6 +16,7 @@ public sealed record MobRegenSlot(int Id, MobRegenGroup Group, string MobName,
     }
     internal Func<PursuitPoint> RespawnSampler()
     {
+        if(Route is {} route)return ()=>route.Spawn;
         var rng = new CrtRandom(Seed);
         _ = Sample(Group, rng); // Initial position already used the first draw.
         return () => Sample(Group, rng);
@@ -45,7 +47,8 @@ public sealed class MobRegenPlan
     // Reviewed local TXT only. ShineTable itself is not a hostile-file parser.
     public static MobRegenPlan Load(string path, MobCatalog mobs, MobWeaponCatalog weapons,
         uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false,
-        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null)
+        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null,
+        Func<string,NativeMobRoute?>? routeForGroup=null)
     {
         if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("Regen file too large");
         var tables = ShineTable.ParseFile(path);
@@ -80,12 +83,13 @@ public sealed class MobRegenPlan
                 N(et,r,"KillNum"), N(et,r,"RegStandard"), N(et,r,"RegMin"), N(et,r,"RegMax"), schedule.AsReadOnly());
         }).ToArray();
         return Build(new MobRegenData { MapName = Path.GetFileNameWithoutExtension(path),
-            Groups = groups, Entries = entries }, mobs, weapons, seed, firstId, maxPopulation,includeNormalMagic,curseCatalog,cursePolicies);
+            Groups = groups, Entries = entries }, mobs, weapons, seed, firstId, maxPopulation,includeNormalMagic,curseCatalog,cursePolicies,routeForGroup);
     }
 
     public static MobRegenPlan Build(MobRegenData data, MobCatalog mobs, MobWeaponCatalog weapons,
         uint seed = 1, int firstId = 1, int maxPopulation = 10000,bool includeNormalMagic=false,
-        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null)
+        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null,
+        Func<string,NativeMobRoute?>? routeForGroup=null)
     {
         ArgumentNullException.ThrowIfNull(data); ArgumentNullException.ThrowIfNull(mobs);
         ArgumentNullException.ThrowIfNull(weapons);
@@ -113,6 +117,7 @@ public sealed class MobRegenPlan
             if (total > maxPopulation || (long)firstId + total - 1 > int.MaxValue)
                 throw new InvalidDataException("Population limit exceeded");
         }
+        var routes=groups.Keys.ToDictionary(name=>name,name=>routeForGroup?.Invoke(name),StringComparer.OrdinalIgnoreCase);
         var random = new CrtRandom(seed);
         var slots = new List<MobRegenSlot>();
         var excluded = new List<MobRegenExclusion>();
@@ -161,8 +166,9 @@ public sealed class MobRegenPlan
             for (int i = 0; i < e.MobNum; i++)
             {
                 uint slotSeed = ((uint)random.rand() << 15) | (uint)random.rand();
-                slots.Add(new(checked(firstId + slots.Count),g,e.MobIndex,
-                    checked(e.RegStandard * 10),slotSeed,MobRegenSlot.Sample(g,new CrtRandom(slotSeed))));
+                var route=routes[g.GroupIndex];
+                slots.Add(new MobRegenSlot(checked(firstId + slots.Count),g,e.MobIndex,
+                    checked(e.RegStandard * 10),slotSeed,route?.Spawn??MobRegenSlot.Sample(g,new CrtRandom(slotSeed))) {Route=route});
             }
         }
         return new(data, slots, excluded, (int)total);

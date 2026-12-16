@@ -15,15 +15,18 @@ public sealed class FieldPopulationSource
     private readonly AbnormalStateCatalog? curseCatalog;
     private readonly AbnormalStateSavePolicies? cursePolicies;
     private readonly Dictionary<int,FieldPopulationBinding> byId;
+    private readonly MobRoamSource roam;
     public IReadOnlyList<FieldPopulationBinding> Bindings {get;}
     public IReadOnlyList<string> UnboundFiles {get;}
     public int AvailableCount => Bindings.Count(b=>b.Filename is not null);
 
     public FieldPopulationSource(string folder,FieldCatalog fields,MobCatalog mobs,MobWeaponCatalog weapons,
         Func<FieldDefinition,bool>? enableNormalMagic=null,
-        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null)
+        AbnormalStateCatalog? curseCatalog=null,AbnormalStateSavePolicies? cursePolicies=null,
+        string? worldRoamFolder=null)
     {
         this.folder=Path.GetFullPath(folder);
+        roam=new MobRoamSource(Path.Combine(this.folder,"..","MobRoam"),worldRoamFolder);
         ArgumentNullException.ThrowIfNull(fields);
         this.mobs=mobs ?? throw new ArgumentNullException(nameof(mobs));
         this.weapons=weapons ?? throw new ArgumentNullException(nameof(weapons));
@@ -55,7 +58,7 @@ public sealed class FieldPopulationSource
         if(binding.Filename is null)throw new FileNotFoundException("No bound MobRegen file",binding.Field.ClientMap);
         var plan=MobRegenPlan.Load(Path.Combine(folder,binding.Filename),mobs,weapons,
             unchecked(seed*16777619u ^ (uint)runtimeId),firstId,maxPopulation,
-            enableNormalMagic?.Invoke(binding.Field)==true,curseCatalog,cursePolicies);
+            enableNormalMagic?.Invoke(binding.Field)==true,curseCatalog,cursePolicies,roam.Find);
         if(!plan.MapName.Equals(binding.Field.ClientMap,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Regeneration map mismatch");
         return plan;
