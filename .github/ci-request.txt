@@ -498,3 +498,5 @@ Movement | full | verify committed consumable snapshot while connected and atomi
 Movement | full | native reinforced PvE movement and target-owned wire projection
 
 CI-full reinforced field center correction
+
+Movement | full | native per-mob walk/run speeds and fractional 100ms distance

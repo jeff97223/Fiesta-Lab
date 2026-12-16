@@ -1,7 +1,19 @@
 namespace FiestaLab.Core;
 
-// Synthetic integer world units per tick, not a conversion of WalkSpeed/RunSpeed from SHN.
-public readonly record struct MobStepBudget(int Walk, int Run, int Return);
+// Legacy fixtures use integer world units per tick. The production profile
+// uses original MobInfo WalkSpeed/RunSpeed in world units per second.
+public readonly record struct MobStepBudget(int Walk, int Run, int Return)
+{
+    public bool NativeUnitsPerSecond { get; private init; }
+
+    // MobAction2Region::mab_Think calls mab_RunTo for the return to regen.
+    public static MobStepBudget NativeSpeeds(int walk,int run)
+    {
+        if(walk is <0 or >ushort.MaxValue || run is <0 or >ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(walk),"Invalid native mob speed");
+        return new MobStepBudget(walk,run,run){NativeUnitsPerSecond=true};
+    }
+}
 public interface IMobNavigation
 {
     // Must validate the entire segment, including its end. False means no movement this tick.
@@ -43,7 +55,12 @@ public sealed class MobMotion
     private const int RetrySteps = 5;
     public MobMotion(MobStepBudget budget)
     {
-        if (budget.Walk is < 1 or > Limit || budget.Run < budget.Walk || budget.Run > Limit ||
+        if (budget.NativeUnitsPerSecond)
+        {
+            if(budget.Walk is <0 or >ushort.MaxValue || budget.Run is <0 or >ushort.MaxValue ||
+                budget.Return!=budget.Run)throw new ArgumentException("Invalid native speed profile");
+        }
+        else if (budget.Walk is < 1 or > Limit || budget.Run < budget.Walk || budget.Run > Limit ||
             budget.Return is < 1 or > Limit) throw new ArgumentException("Invalid step budget");
         this.budget = budget;
     }
@@ -73,9 +90,24 @@ public sealed class MobMotion
         // No accumulated movement during idle or after a rate change.
         if(previousSpeedRate!=speedRatePermille||previousSpeedAction!=decision.Action) speedRemainder=0;
         previousSpeedRate=speedRatePermille;previousSpeedAction=decision.Action;
-        long scaled=(long)baseSpeed*speedRatePermille+speedRemainder;
-        int speed=(int)Math.Min(Limit,scaled/1000);
-        speedRemainder=(int)(scaled%1000);
+        int speed;
+        if(budget.NativeUnitsPerSecond)
+        {
+            // Zone.c so_WalkSpeed/so_RunSpeed first apply the rate to the
+            // original speed. Convert that integer speed to 100ms steps,
+            // carrying only a fractional unit, never missed whole ticks.
+            // Saturate at the positive native short limit instead of wrapping.
+            long effective=Math.Min(short.MaxValue,(long)baseSpeed*speedRatePermille/1000);
+            long scaled=effective+speedRemainder;
+            speed=(int)(scaled/10);
+            speedRemainder=(int)(scaled%10);
+        }
+        else
+        {
+            long scaled=(long)baseSpeed*speedRatePermille+speedRemainder;
+            speed=(int)Math.Min(Limit,scaled/1000);
+            speedRemainder=(int)(scaled%1000);
+        }
         if(speed==0)return new(from,false);
         var dest = decision.Destination ?? throw new ArgumentException("Movement requires a destination");
         Validate(dest);
@@ -154,7 +186,7 @@ public readonly record struct MobActorTick(PursuitDecision Decision, PursuitPoin
 public readonly record struct ActiveMobSlow(int StateIndex,uint Strength,int ReductionPermille,long StartedAt,long ExpiresAt);
 
 // First integrated, single-owner actor slice. Each call is one simulation tick.
-// No clock-to-speed conversion, player damage or WorldDirectory wiring here.
+// Each ordinary movement step represents 100ms for native speed profiles.
 public sealed class MobActor
 {
     private readonly int mapId;

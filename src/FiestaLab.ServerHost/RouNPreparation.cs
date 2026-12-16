@@ -184,7 +184,10 @@ public sealed record RouNPreparation(ServerRuntime Runtime, int MapId,
             bool enableCurse=EnableNormalMagic(field) && data.AbnormalStates is not null && data.AbnormalStatePolicies is not null;
             return new CatalogCombatMap(field.RuntimeId,64,data.Mobs,data.Weapons,navigation,grid.CanTraverse,
                 Rules,Attack,Defense,(mob,weapon)=>new MobRuntimeRules(mob.Strength ?? 0,weapon.Range,
-                    new(3,10,5),new(2,5),1),
+                    MobStepBudget.NativeSpeeds(
+                        mob.WalkSpeed ?? throw new InvalidDataException("Missing native WalkSpeed: "+mob.Name),
+                        mob.RunSpeed ?? throw new InvalidDataException("Missing native RunSpeed: "+mob.Name)),
+                    new(2,5),1),
                 500,playerMovementSpeed:movementSpeed,useDataAttackTiming:true,
                 magicRoll:()=>Draw(magicRandom,1000),physicalRoll:()=>Draw(magicRandom,1000),
                 rollDrops:RollRewards, itemLifetime: id => drops.LifetimeFor(id) ??

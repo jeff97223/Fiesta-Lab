@@ -33,6 +33,30 @@ Check(blocked.Blocked && blocked.Position == P(0), "whole-segment wall blocks tu
 Check(Reject(() => new MobMotion(new(10, 3, 1))), "invalid speed budget rejected");
 Check(Reject(() => m.Step(0, P(0), D(PursuitAction.RunToward, 3), 0, nav)), "invalid map rejected");
 
+// Synthetic numeric profiles exercise the native unit conversion without
+// changing historical fixture step budgets.
+PursuitPoint NativeTen(PursuitAction action,int rate=1000)
+{
+    var native=new MobMotion(MobStepBudget.NativeSpeeds(33,127));
+    var p=P(0);
+    for(int i=0;i<10;i++)p=native.Step(1,p,D(action,10000),0,nav,rate).Position;
+    return p;
+}
+Check(NativeTen(PursuitAction.RunToward)==P(127),"native run carries fractional distance over one second");
+Check(NativeTen(PursuitAction.WalkToward)==P(33),"native walk uses separate original speed");
+Check(NativeTen(PursuitAction.ReturnHome)==P(127),"native return uses run speed");
+Check(NativeTen(PursuitAction.RunToward,850)==P(107),"native rate is applied before conversion to tick distance");
+var zeroNative=new MobMotion(MobStepBudget.NativeSpeeds(0,0));
+Check(zeroNative.Step(1,P(0),D(PursuitAction.RunToward,100),0,nav).Position==P(0),"native zero speed does not invent movement");
+var rateChange=new MobMotion(MobStepBudget.NativeSpeeds(33,127));
+var runStart=rateChange.Step(1,P(0),D(PursuitAction.RunToward,100),0,nav).Position;
+Check(runStart==P(12)&&rateChange.Step(1,runStart,D(PursuitAction.RunToward,100),0,nav,500).Position==P(18),"native rate change resets fractional carry");
+Check(Reject(()=>MobStepBudget.NativeSpeeds(-1,100)),"invalid native speed rejected");
+var nativeIdle=new MobMotion(MobStepBudget.NativeSpeeds(33,127));
+var idleStart=nativeIdle.Step(1,P(0),D(PursuitAction.RunToward,100),0,nav).Position;
+_ = nativeIdle.Step(1,idleStart,D(PursuitAction.Idle,0),0,nav);
+Check(nativeIdle.Step(1,idleStart,D(PursuitAction.RunToward,100),0,nav).Position==P(24),"native idle discards fraction without movement credit");
+
 var selector = new EmuZoneTargeting();
 MapTargetIndex I(params TargetCandidate[] c) => new(1, 64, c);
 TargetCandidate C(TargetIdentity id, int x, int map = 1, bool alive = true) => new(id, map, x, 0, alive, true);
@@ -70,7 +94,7 @@ for (int t = 3; t <= 5; t++) returning.Tick(I(C(a, 100)), selector, nav, 0, t);
 Check(returning.Position == P(0), "return reaches home");
 Check(returning.Tick(I(C(a, 100)), selector, nav, 0, 6).Decision.Action == PursuitAction.Idle, "arrival closes return phase");
 Console.WriteLine($"{count} mob movement checks passed");
-if (count != 26) throw new Exception("Unexpected check count");
+if (count != 34) throw new Exception("Unexpected check count");
 
 sealed class OpenNavigation : IMobNavigation
 {
