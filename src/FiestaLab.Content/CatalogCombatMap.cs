@@ -18,6 +18,7 @@ public readonly record struct VisibleMob(int RuntimeId, int DefinitionId, Pursui
     public MapMobHealth Health { get; init; }
     public IReadOnlyList<ActiveAbnormalState> States {get;init;}=Array.Empty<ActiveAbnormalState>();
     public int StateClock {get;init;}
+    public ReinforcedMovement? ForcedMotion {get;init;}
     public ActiveAbnormalState? State(int index)=>States.Where(x=>x.StateIndex==index).Select(x=>(ActiveAbnormalState?)x).FirstOrDefault();
 }
 public sealed record MobSpawnFailure(int Id,string GroupIndex,string MobName,int Attempts);
@@ -68,6 +69,7 @@ public sealed class CatalogCombatMap
     {
         var slot=instances[id];
         var state=activeStates.GetValueOrDefault(id);
+        if(state?.EntangleRestrictedAt(now)==true)slot.Actor.CancelReinforcedMovement();
         int movement=state is null?1000:state.MovementRestrictedAt(now)?0:state.MovementRateAt(now);
         int rate=(int)Math.Min(10000L,1000L+StateArgument(id,21,now));
         bool cannotAttack=state?.AttackRestrictedAt(now)==true;
@@ -344,7 +346,8 @@ public sealed class CatalogCombatMap
             if (Math.Abs(dx) >= radius || Math.Abs(dy) >= radius || dx * dx + dy * dy >= limit) continue;
             var states=activeStates.TryGetValue(id,out var registry)?registry.At(nowTenths):Array.Empty<ActiveAbnormalState>();
             result.Add(new VisibleMob(id,slot.Definition.Id,position)
-                {Level=slot.Definition.Level,Health=health,States=states,StateClock=nowTenths});
+                {Level=slot.Definition.Level,Health=health,States=states,StateClock=nowTenths,
+                    ForcedMotion=slot.Actor.ReinforcedAt((long)nowTenths*100)});
         }
         return result.AsReadOnly();
     }
@@ -492,7 +495,7 @@ public sealed class CatalogCombatMap
     }
 
     internal PlayerAttackAttempt CastMagic(TargetIdentity attacker,int id,int nowTenths,InstantMagicSkill skill,
-        CharacterClassStats stats,MagicWeaponPower weapon)
+        CharacterClassStats stats,MagicWeaponPower weapon,PursuitPoint? fieldCenter=null)
     {
         int? Resolve()
         {
@@ -522,6 +525,7 @@ public sealed class CatalogCombatMap
         if(result.Hit is {Killed:false} hit&&mobSkillStatusRoll is {} draw)
         {
             var outcome=SkillStatusOutcome.None;
+            ReinforcedMovement? forcedMotion=null;
             foreach(var effect in skill.Effects)
             {
                 if(!effect.ShouldProc(draw()))continue;
@@ -536,9 +540,23 @@ public sealed class CatalogCombatMap
                 {
                     UpdateRates(id,nowTenths);
                     outcome|=SkillStatusOutcome.Applied;
+                    if(effect.ForcedAction is {} action&&!registry.EntangleRestrictedAt(nowTenths)&&
+                        Roster.Find(attacker) is {Alive:true,Eligible:true} caster)
+                    {
+                        var target=instances[id];
+                        bool toward=action.Index is 79 or 109;
+                        PursuitPoint? source=action.Index==109?fieldCenter:new PursuitPoint(caster.X,caster.Y);
+                        int? body=target.Definition.AbsoluteSize is int size
+                            ?(int)((long)size*50/1000):null;
+                        if(source is {} center&&(!toward||body.HasValue)&&
+                            ReinforcedMovement.Plan(MapId,target.Actor.Position,center,(int)action.Argument,
+                                effect.KeepTimeMs,toward,body.GetValueOrDefault(),navigation,(long)nowTenths*100) is {} plan&&
+                            target.Actor.BeginReinforcedMovement(plan))
+                            forcedMotion=plan;
+                    }
                 }
             }
-            result=result with {Hit=hit with {SkillStatus=outcome}};
+            result=result with {Hit=hit with {SkillStatus=outcome,ForcedMotion=forcedMotion}};
         }
         return result;
     }

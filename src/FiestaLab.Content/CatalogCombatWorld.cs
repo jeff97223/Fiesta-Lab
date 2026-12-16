@@ -1445,7 +1445,7 @@ public sealed class CatalogCombatWorld
             var hits=new List<FieldSkillHit>(targets.Count);
             foreach(int id in targets)
             {
-                var fieldResult=map.CastMagic(route.Identity,id,nowTenths,cast.Skill,cast.Stats,cast.Weapon);
+                var fieldResult=map.CastMagic(route.Identity,id,nowTenths,cast.Skill,cast.Stats,cast.Weapon,center);
                 if(fieldResult.Outcome!=Outcome.Ok||fieldResult.Hit is not {} hit)
                     throw new InvalidOperationException("Validated field target failed impact");
                 hits.Add(new(id,hit));

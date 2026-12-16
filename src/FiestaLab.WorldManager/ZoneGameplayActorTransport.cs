@@ -169,7 +169,7 @@ public static partial class ZoneGameplayTransport
         {
             if(session.CurrentRoute is not {} route)return;
             var shared=replies.Where(p=>p.Opcode is 0x2447 or 0x2448 or 0x244A or 0x243D or
-                0x2450 or 0x2457 or 0x2452 or 0x2451 or 0x2438 or 0x2025)
+                0x2450 or 0x2457 or 0x2452 or 0x2451 or 0x2438 or 0x2025 or 0x2456 or 0x2069)
                 .Select(p=>p.Opcode==0x2450?ConnectionDiagnostics.CopyTag(p,ZoneMagicSkillCodec.ProjectPeerFieldStart(p,route.Identity.Handle)):p).ToArray();
             if(shared.Length!=0)actors.PublishCombat(route,shared);
         }
@@ -255,7 +255,10 @@ public static partial class ZoneGameplayTransport
             {
                 if(session.CurrentMapId!=source.MapId||source.Identity.Handle==session.Handle)return;
                 bool visible=session.CanObservePeer(source,sightRadius);
-                var projected=visible?session.ProjectPeerCombat(source,replies):Array.Empty<FiestaPacket>();
+                // Forced motion belongs to the target, not the caster's
+                // visibility. A viewer who sees that target must receive it.
+                var projected=session.ProjectPeerCombat(source,visible?replies:
+                    replies.Where(p=>p.Opcode is 0x2456 or 0x2069).ToArray());
                 if(collector is not null)
                 {
                     var tagged=replies.Where(p=>p.Opcode is 0x2451 or 0x2457 or 0x2452 or 0x244E)
@@ -289,7 +292,7 @@ public static partial class ZoneGameplayTransport
                         projected=outputPackets;
                     }
                 }
-                if(visible)Queue(projected);
+                if(projected.Count!=0)Queue(projected);
             }
             catch(Exception e) when(e is not OutOfMemoryException)
             {packetDiagnostic?.Invoke("MapGameplay: peer projection failure="+e.GetType().Name);lifetime.Cancel();}

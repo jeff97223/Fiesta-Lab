@@ -201,6 +201,29 @@ try
         "assembled host loads original base archer BoneArrow nonlethal periodic effect");
     var genericSkills=rt.Data.CombatSkills??throw new InvalidDataException("Missing combat catalog");
     Console.WriteLine($"ActiveSkill coverage: {genericSkills.Count}/{genericSkills.SourceCount}");
+    var forcedCatalog=rt.Data.AbnormalStates!;
+    var nativePush=AbnormalEffectProfile.Resolve(forcedCatalog,"StaKnockBack",1,1000)!;
+    var nativePull=AbnormalEffectProfile.Resolve(forcedCatalog,"StaFatalKnockBack",1,1000)!;
+    var nativeSpotPull=AbnormalEffectProfile.Resolve(forcedCatalog,"StaAwayBackSpot",1,1000)!;
+    Check(nativePush.ForcedAction==new AbnormalStateAction(49,100)&&
+        nativePull.ForcedAction==new AbnormalStateAction(79,500)&&
+        nativeSpotPull.ForcedAction==new AbnormalStateAction(109,70)&&
+        genericSkills.Definitions.Any(s=>s.Effects.Any(e=>e.ForcedAction.HasValue)),
+        "original reinforced actor actions open matching executable skill profiles");
+    var forcedStates=new AbnormalStateEngine();
+    Check(forcedStates.TryApply(nativePush,default,0)&&forcedStates.MovementRestrictedAt(0)&&
+        forcedStates.AttackRestrictedAt(0)&&!forcedStates.EntangleRestrictedAt(0)&&
+        !forcedStates.MovementRestrictedAt(10)&&!forcedStates.AttackRestrictedAt(10),
+        "knockback state lifetime controls ordinary motion separately from actual reinforced travel");
+    var forcePacket=ZoneMobMotionCodec.Reinforced(77,new(100,100),new ReinforcedMovement(new(100,100),new(200,100),100,true,0,1000));
+    Check(forcePacket.Opcode==0x2069&&forcePacket.Payload.Length==22&&
+        BinaryPrimitives.ReadUInt16LittleEndian(forcePacket.Payload.Span)==77&&
+        BinaryPrimitives.ReadUInt32LittleEndian(forcePacket.Payload.Span[2..])==100&&
+        BinaryPrimitives.ReadUInt32LittleEndian(forcePacket.Payload.Span[10..])==200&&
+        BinaryPrimitives.ReadUInt16LittleEndian(forcePacket.Payload.Span[18..])==100&&
+        BinaryPrimitives.ReadUInt16LittleEndian(forcePacket.Payload.Span[20..])==1&&
+        ZoneMobMotionCodec.CancelSkill(77).Opcode==0x2456,
+        "reinforced native wire layout carries speed and backward attribute, not duration");
     Check(genericSkills.Definitions.Any(s=>s.IsSupport&&s.HealAmount>0)&&
         genericSkills.Definitions.Where(s=>s.IsSupport).All(s=>s.HealAmount>0||s.Effects.Count>0)&&
         genericSkills.Definitions.Where(s=>s.IsSupport).SelectMany(s=>s.Effects).All(e=>e.IsBeneficial),
@@ -1753,7 +1776,7 @@ try
     Check(ZoneAbnormalStateCodec.PeriodicDamage(1,55,1,0,1).Payload.Length==13,
         "native periodic damage packet can represent a lethal zero HP pulse");
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 378) throw new InvalidOperationException("Unexpected check count");
+    if (count != 381) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 

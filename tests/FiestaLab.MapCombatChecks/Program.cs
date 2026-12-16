@@ -166,8 +166,33 @@ Check(stunned.SetMobAttackRestricted(1,false)&&
     stunned.Tick(6).Mobs.Single().Result.Event==MobStrikeEvent.Started&&
     stunned.Tick(8).Mobs.Single().Result.AppliedDamage==25&&stunned.Roster.Hp(a)==950,
     "stun expiration allows future attacks without replaying missed swings");
+// Native reinforced movement: speed derived from source distance and
+// KeepTime, actual duration shortened by body radius and terrain.
+var force=ReinforcedMovement.Plan(8,new(100,100),new(50,100),100,1000,false,20,nav,0)!.Value;
+Check(force.Destination==new PursuitPoint(200,100)&&force.Speed==100&&force.Backward&&
+    force.DurationMilliseconds==1000&&force.PositionAt(500)==new PursuitPoint(150,100),
+    "native knockback uses timed projection, not teleport or normal run speed");
+var pull=ReinforcedMovement.Plan(8,new(100,100),new(50,100),500,1000,true,20,nav,0)!.Value;
+Check(pull.Destination==new PursuitPoint(70,100)&&pull.Speed==500&&!pull.Backward&&
+    pull.DurationMilliseconds==60&&ReinforcedMovement.Plan(8,new(60,100),new(50,100),500,1000,true,20,nav,0)==null,
+    "attraction clips at target body size and cannot cross its source");
+var clipped=ReinforcedMovement.Plan(8,new(100,100),new(50,100),100,1000,false,20,new ForceWall(),0)!.Value;
+Check(clipped.Destination.X is >=140 and <150&&clipped.DurationMilliseconds<1000&&
+    clipped.PositionAt(clipped.EndMilliseconds)==clipped.Destination,
+    "reinforced path stops before wall and reduces travel time without changing speed");
+var forcedMap=Map(8);
+forcedMap.Roster.Add(a,100,100,1000);
+var forcedActor=new MobActor(8,new(100,100),new(0,100,500,20000),new(1500,30,0,1),new(3,10,5),10,1);
+forcedMap.AddMob(1,forcedActor,new(0,5),new ConstantDamage(25));
+forcedMap.ObserveDamage(1,a,10,1000,0);
+Check(forcedActor.BeginReinforcedMovement(force)&&
+    forcedMap.Tick(0).Mobs.Single().Result.Event==MobStrikeEvent.None&&
+    forcedMap.Tick(5).Mobs.Single().Result.Motion.Position==new PursuitPoint(150,100)&&
+    forcedMap.Tick(10).Mobs.Single().Result.Motion.Position==force.Destination&&
+    forcedActor.ReinforcedAt(1000)==null&&forcedMap.Roster.Hp(a)==1000,
+    "reinforced actor owns one trajectory and suppresses AI swings until arrival");
 Console.WriteLine($"{count} map combat checks passed");
-if (count != 38) throw new Exception("Unexpected check count");
+if (count != 42) throw new Exception("Unexpected check count");
 
 sealed class ConstantDamage(int damage) : IMobStrikeDamage
 {
@@ -176,4 +201,9 @@ sealed class ConstantDamage(int damage) : IMobStrikeDamage
 sealed class OpenNavigation : IMobNavigation
 {
     public bool CanTraverse(int mapId, PursuitPoint from, PursuitPoint to) => true;
+}
+
+sealed class ForceWall : IMobNavigation
+{
+    public bool CanTraverse(int mapId,PursuitPoint from,PursuitPoint to)=>from.X<150&&to.X<150;
 }

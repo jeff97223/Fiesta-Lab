@@ -494,3 +494,5 @@ Movement | full | native WeaponAttrib MovingShot and normal attack cancellation
 Movement | full | native table consumable state effects and atomic persistence
 
 Movement | full | verify committed consumable snapshot while connected and atomic living resources
+
+Movement | full | native reinforced PvE movement and target-owned wire projection

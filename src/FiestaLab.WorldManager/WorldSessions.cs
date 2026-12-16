@@ -77,7 +77,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 0x2452=>ZoneMagicSkillCodec.ProjectPeerDamageNa2016(packet,source.Identity.Handle,Known) is not null,
                 0x2451=>body.Length==14&&BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
                 0x2457=>body.Length>=4&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..])),
-                0x243D or 0x2438=>body.Length>=2&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
+                0x243D or 0x2438 or 0x2456=>body.Length>=2&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
+                0x2069=>body.Length==22&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
                 0x2025=>body.Length==2&&BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
                 _=>false
             };
@@ -101,7 +102,11 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                             BinaryPrimitives.ReadUInt16LittleEndian(body[17..])));
                     continue;
                 }
-                if(CanObserveCombatPacket(source,packet))result.Add(packet);
+                if(CanObserveCombatPacket(source,packet))
+                {
+                    if(packet.Opcode==0x2069)MarkForcedNotice(BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span));
+                    result.Add(packet);
+                }
             }
             return result.AsReadOnly();
         }
@@ -115,6 +120,18 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         internal void CancelItemDrop()=>pendingItemDrop=null;
         private readonly Dictionary<int, VisibleMob> advertisedMobs = new();
         private readonly HashSet<int> movingMobs = new();
+        private readonly HashSet<int> forcedMobs=new();
+        private void MarkForcedNotice(ushort handle)
+        {
+            if(selected is {} route&&owner.HandlesFor(route.MapId).ResolveMob(handle) is int id&&advertisedMobs.ContainsKey(id))
+            {forcedMobs.Add(id);movingMobs.Remove(id);}
+        }
+        private void AppendForcedNotice(List<FiestaPacket> packets,ushort handle,ReinforcedMovement plan)
+        {
+            MarkForcedNotice(handle);
+            packets.Add(ZoneMobMotionCodec.CancelSkill(handle));
+            packets.Add(ZoneMobMotionCodec.Reinforced(handle,plan.Origin,plan));
+        }
         private readonly Dictionary<int, byte> mobSwingIndices = new();
         private ushort playerHpOrder;
         private AbnormalResourceBonus projectedResourceBonus;
@@ -587,12 +604,22 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             advertisedMobs.Clear();
             foreach (var mob in mobs) advertisedMobs.Add(mob.RuntimeId,mob);
             movingMobs.Clear();
+            forcedMobs.Clear();
             mobSwingIndices.Clear();
             lastMobFrame = -1;
             if (diagnostic is not null && ZonePosition() is PursuitPoint origin &&
                 resolveMap(route.MapId) is string mapName)
                 ZoneSightDiagnostics.Report(mapName, origin, radius, catalog, packets, handles.ResolveNpc, diagnostic);
-            return packets;
+            var activeForced=mobs.Where(m=>m.ForcedMotion.HasValue).ToArray();
+            if(activeForced.Length==0)return packets;
+            var withMotion=packets.ToList();
+            foreach(var mob in activeForced)
+                if(handles.Mob(mob.RuntimeId) is ushort handle&&mob.ForcedMotion is {} plan)
+                {
+                    withMotion.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,plan));
+                    forcedMobs.Add(mob.RuntimeId);
+                }
+            return withMotion.AsReadOnly();
         }
 
         // Differential view. Initial sight was already sent by ZoneInitialTransport.
@@ -632,12 +659,19 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     {
                         packets.Add(ZoneLootCodec.Remove(handle));
                         movingMobs.Remove(old.RuntimeId);
+                        forcedMobs.Remove(old.RuntimeId);
                         mobSwingIndices.Remove(old.RuntimeId);
                     }
                 }
             var additions = current.Where(m=>!advertisedMobs.ContainsKey(m.RuntimeId) ||
                 respawned.Contains(m.RuntimeId)).ToArray();
             packets.AddRange(ZoneSightCodec.EncodeMobs(additions,route.Identity.Handle,handles.Mob));
+            foreach(var mob in additions)
+                if(mob.ForcedMotion is {} forced&&handles.Mob(mob.RuntimeId) is ushort handle)
+                {
+                    packets.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,forced));
+                    forcedMobs.Add(mob.RuntimeId);
+                }
             var motion = frame?.Mobs.ToDictionary(m=>m.MobId);
             foreach (var mob in current)
             {
@@ -655,6 +689,20 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                         packets.Add(ZoneAbnormalStateCodec.Brief(handle,state.StateIndex,
                             ZoneAbnormalStateCodec.RemainingMilliseconds(state.ExpiresAt-mob.StateClock),state.Strength));
                     }
+                // A forced trajectory already announced at impact is not
+                // overwritten by ordinary 2018/201A incremental movement.
+                if(mob.ForcedMotion is {} forced)
+                {
+                    if(forcedMobs.Add(mob.RuntimeId))
+                        packets.Add(ZoneMobMotionCodec.Reinforced(handle,mob.Position,forced));
+                    movingMobs.Remove(mob.RuntimeId);
+                    continue;
+                }
+                if(forcedMobs.Remove(mob.RuntimeId))
+                {
+                    packets.Add(ZoneMobMotionCodec.Stop(handle,mob.Position));
+                    continue;
+                }
                 if (old.Position != mob.Position)
                 {
                     bool running = motion is not null && motion.TryGetValue(mob.RuntimeId,out var entry) &&
@@ -761,6 +809,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 {
                     packets.Add(ZoneLootCodec.Remove(handle));
                     movingMobs.Remove(id);
+                    forcedMobs.Remove(id);
                     mobSwingIndices.Remove(id);
                 }
             advertisedMobs.Clear();
@@ -2046,6 +2095,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                     ??throw new InvalidOperationException("Missing field mob handle");
                 var hit=item.Hit;
                 records.Add(new(handle,hit.HpOrder,hit));
+                if(hit.ForcedMotion is {} forced)AppendForcedNotice(packets,handle,forced);
                 if(hit.Killed&&selectedTarget==handle)selectedTarget=null;
                 if(hit.ExperienceAwarded>0)
                 {
@@ -2124,7 +2174,10 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 if(ownHp is {} confirmation)packets.Add(confirmation);
             }
             else
+            {
+                if(hit.ForcedMotion is {} forced)AppendForcedNotice(packets,request.TargetHandle,forced);
                 packets.Add(ZoneMagicSkillCodec.EncodeDamageNa2016(Handle, request,skillSequence, hit.HpOrder, hit));
+            }
             // Zone.c really-dead mob broadcast (0x244A) applies to skill kills too.
             if(hit.Killed) packets.Add(ZoneNormalAttackCodec.EncodeDeath(Handle,request.TargetHandle));
             return packets.AsReadOnly();
@@ -2143,6 +2196,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             playerSightProjection=new();
             MovementIntent=null;
             movingMobs.Clear();
+            forcedMobs.Clear();
             mobSwingIndices.Clear();
             playerHpOrder=0;
             projectedResourceBonus=default;

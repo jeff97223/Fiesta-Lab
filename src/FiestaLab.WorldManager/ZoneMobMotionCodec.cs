@@ -35,6 +35,22 @@ public static class ZoneMobMotionCodec
         return new FiestaPacket(running?(ushort)0x201A:(ushort)0x2018,body);
     }
 
+    // Zone.c 71180–71274 and Fiesta2.bin.c 145169–145211.
+    // The WORD is movement speed, NOT duration. Bit zero is backward.
+    public static FiestaPacket Reinforced(ushort handle,PursuitPoint from,ReinforcedMovement plan)
+    {
+        var move=Move(handle,from,plan.Destination,true,plan.Speed);
+        var body=move.Payload.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(20),plan.Backward?(ushort)1:(ushort)0);
+        return new FiestaPacket(0x2069,body);
+    }
+    public static FiestaPacket CancelSkill(ushort handle)
+    {
+        var body=new byte[2];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,handle);
+        return new FiestaPacket(0x2456,body);
+    }
+
     public static FiestaPacket Stop(ushort handle, PursuitPoint at)
     {
         var body=new byte[10];

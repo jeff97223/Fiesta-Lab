@@ -218,7 +218,8 @@ public sealed class CombatSkillCatalog
                 int strength=N(a,"StaStrength"+slot);
                 var effect=abnormalStates is null||strength<1?null:
                     AbnormalEffectProfile.Resolve(abnormalStates,stateName,(uint)strength,N(a,"StaSucRate"+slot),support);
-                if(effect is null||support&&!effect.IsBeneficial){unsupported=true;break;}
+                if(effect is null||support&&!effect.IsBeneficial||
+                    effect.ForcedAction is {Index:109}&&!fieldArea){unsupported=true;break;}
                 effects.Add(effect);
             }
             if(unsupported)continue;

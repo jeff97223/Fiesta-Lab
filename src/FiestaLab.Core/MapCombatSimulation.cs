@@ -44,6 +44,7 @@ public readonly record struct PlayerHitResult(int AppliedDamage, MapMobHealth He
     public long? DropId { get; init; }
     public bool Missed { get; init; }
     public SkillStatusOutcome SkillStatus { get; init; }
+    public ReinforcedMovement? ForcedMotion { get; init; }
     public ushort HpOrder { get; init; }
 }
 public readonly record struct MapMobTick(int MobId, MobStrikeTick Result);

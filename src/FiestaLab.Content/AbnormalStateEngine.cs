@@ -14,6 +14,8 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
     public uint KeepTimeMs=>SubState.KeepTimeMs;
     public int DurationTenths=>Duration(KeepTimeMs);
     public int Argument(int action)=>(int)SubState.Actions.Where(a=>a.Index==action).Sum(a=>(long)a.Argument);
+    public AbnormalStateAction? ForcedAction=>SubState.Actions.Where(a=>a.Index is 49 or 79 or 109)
+        .Select(a=>(AbnormalStateAction?)a).FirstOrDefault();
     public int IntervalTenths=>Argument(26)/100;
     public int DamagePerTick=>Argument(27);
     public int LethalDamagePerTick=>Argument(67);
@@ -58,6 +60,11 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
         // its separate hit/release lifecycle needs its own implementation.
         bool stun=(p.SubState.Type is 21 or 96)&&p.State.SubDispelIndex!=9&&actions.Length==2&&
             actions.Any(a=>a.Index==19&&a.Argument==0)&&actions.Any(a=>a.Index==25&&a.Argument==0);
+        // ReinforcedMove actor families. Only mob-target execution has the
+        // live source/field center pipeline at present. Do not admit saved
+        // player states whose actual displacement cannot yet be applied.
+        bool reinforced=!playerTarget&&(p.SubState.Type is 67 or 68)&&
+            actions.Length==1&&actions[0].Index is 49 or 79 or 109;
         foreach(var a in actions)
         {
             // Validate native argument representation, not the originating skill.
@@ -68,6 +75,8 @@ public sealed record AbnormalEffectProfile(AbnormalStateDefinition Definition,
                 // cannotattack. Ordinary entangle (23) is movement-only.
                 19=>stun||p.SubState.Type==23&&a.Argument==0&&actions.Length==1,
                 25=>stun,
+                49 or 79 or 109=>reinforced&&a.Argument is >0 and <=ushort.MaxValue&&
+                    (long)a.Argument*1000/p.SubState.KeepTimeMs is >=1 and <=ushort.MaxValue,
                 20=>(p.SubState.Type is 19 or 38)&&a.Argument is >0 and <=int.MaxValue,
                 21=>a.Argument<=9000,
                 26=>a.Argument is >=100 and <=int.MaxValue,
@@ -151,10 +160,15 @@ public sealed class AbnormalStateEngine
     // The native parameter rate starts at 1000, with additive contributions.
     // NOMOVE is a presence flag: its original argument is normally zero.
     public int MovementRateAt(long now)=>(int)Math.Clamp(1000L+Sum(20,now)-Sum(88,now),0L,int.MaxValue);
+    // Client AbStateInfectee::Affect (Fiesta2.bin.c 451477–451484):
+    // both reinforced types block ordinary movement; type 67 also blocks
+    // attack for its state lifetime. Entangle remains a separate flag.
+    public bool EntangleRestrictedAt(long now)=>active.Values.Any(e=>now<e.State.ExpiresAt&&
+        e.State.Profile.SubState.Type==23&&e.State.Profile.SubState.Actions.Any(a=>a.Index==19));
     public bool MovementRestrictedAt(long now)=>active.Values.Any(e=>now<e.State.ExpiresAt&&
-        e.State.Profile.SubState.Actions.Any(a=>a.Index==19));
+        (e.State.Profile.SubState.Actions.Any(a=>a.Index==19)||e.State.Profile.ForcedAction.HasValue));
     public bool AttackRestrictedAt(long now)=>active.Values.Any(e=>now<e.State.ExpiresAt&&
-        e.State.Profile.SubState.Actions.Any(a=>a.Index==25));
+        (e.State.Profile.SubState.Actions.Any(a=>a.Index==25)||e.State.Profile.SubState.Type==67&&e.State.Profile.ForcedAction.HasValue));
     public int Sum(int action,long now)=>(int)Math.Min(int.MaxValue,
         active.Values.Where(e=>now<e.State.ExpiresAt).Sum(e=>(long)e.State.Argument(action)));
     public bool TryApply(AbnormalEffectProfile profile,TargetIdentity caster,long now,uint extraKeepTimeMs=0,long? durationOverrideTenths=null,bool nativeDefaultDuration=false)

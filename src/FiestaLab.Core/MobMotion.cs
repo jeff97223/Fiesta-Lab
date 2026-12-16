@@ -47,6 +47,8 @@ public sealed class MobMotion
             budget.Return is < 1 or > Limit) throw new ArgumentException("Invalid step budget");
         this.budget = budget;
     }
+    // Do not resume a cached detour or fractional travel after forced motion.
+    public void ResetPath(){route=null;routeNavigation=null;waypoint=retry=speedRemainder=0;previousSpeedRate=1000;}
     private static void Validate(PursuitPoint p)
     {
         if (p.X is < -Limit or > Limit || p.Y is < -Limit or > Limit)
@@ -164,6 +166,16 @@ public sealed class MobActor
     private int lastTick = -1;
     private ActiveMobSlow? slow;
     private int abnormalMoveRate=1000;
+    private ReinforcedMovement? reinforced;
+    public ReinforcedMovement? ReinforcedAt(long nowMilliseconds)=>reinforced is {} plan&&
+        nowMilliseconds<plan.EndMilliseconds?plan:null;
+    public bool BeginReinforcedMovement(ReinforcedMovement plan)
+    {
+        if(plan.Origin!=Position||plan.Origin==plan.Destination||plan.Speed==0||
+            plan.DurationMilliseconds<=0||plan.StartedAtMilliseconds<(long)lastTick*100)return false;
+        reinforced=plan;motion.ResetPath();return true;
+    }
+    public void CancelReinforcedMovement(){reinforced=null;motion.ResetPath();}
     public void SetAbnormalMoveRate(int rate)
     {
         if(rate<0)throw new ArgumentOutOfRangeException(nameof(rate));
@@ -178,7 +190,7 @@ public sealed class MobActor
     public PursuitPoint Position { get; private set; }
     public TargetIdentity? CurrentTarget => aggro.CurrentTarget;
     public bool LastSightQueried => aggro.LastSightQueried;
-    internal bool IsQuiescent => aggro.Count == 0 && aggro.CurrentTarget is null && !pursuit.Returning;
+    internal bool IsQuiescent => reinforced is null && aggro.Count == 0 && aggro.CurrentTarget is null && !pursuit.Returning;
     public IReadOnlyList<AggroEntry> Hate => aggro.Snapshot();
 
     public MobActor(int mapId, PursuitPoint spawn, MobTargetingProfile targeting,
@@ -219,6 +231,19 @@ public sealed class MobActor
         ArgumentNullException.ThrowIfNull(navigation);
         if (nowTenths <= lastTick) throw new ArgumentException("Only one movement step per increasing tick");
         if (index.MapId != mapId) throw new ArgumentException("Wrong map");
+        if(!alive)reinforced=null;
+        if(reinforced is {} plan)
+        {
+            long nowMilliseconds=(long)nowTenths*100;
+            var next=plan.PositionAt(nowMilliseconds);
+            bool blocked=!navigation.CanTraverse(mapId,Position,next);
+            if(!blocked)Position=next;
+            if(blocked||nowMilliseconds>=plan.EndMilliseconds)CancelReinforcedMovement();
+            lastTick=nowTenths;
+            // Do not combine a forced trajectory and an AI step in one tick,
+            // or launch a new swing while the actor is being displaced.
+            return new(new(PursuitAction.Idle,null,null),Position,blocked);
+        }
         var target = aggro.Think(index, selector, Position.X, Position.Y, facing, alive, targeting, nowTenths);
         var candidate = target.Target is TargetIdentity id ? index.Find(id) : null;
         var decision = pursuit.Decide(Position, candidate, attackRange, alive);
