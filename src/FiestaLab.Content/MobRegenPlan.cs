@@ -10,6 +10,7 @@ public sealed record MobRegenSlot(int Id, MobRegenGroup Group, string MobName,
 {
     public NativeMobRoute? Route {get;init;}
     public int? FamilyLeaderId {get;init;}
+    public MobRegenTiming? Timing {get;init;}
     internal static PursuitPoint Sample(MobRegenGroup group, CrtRandom rng)
     {
         var (x, y) = MobRegenLoc.Sample(group, rng);
@@ -161,7 +162,7 @@ public sealed class MobRegenPlan
             else if(family.GroupBy(e=>e.MobIndex,StringComparer.OrdinalIgnoreCase).Any(species=>
                 species.First().KillNum>0&&species.First().KillNum<=species.Sum(e=>e.MobNum)))
                 familyReasons.Add(family.Key,"Family KillNum survivor termination unresolved");
-            else if(family.Any(e=>e.RegStandard<e.RegMin||e.RegStandard>e.RegMax))
+            else if(family.Any(e=>e.Schedule.Count!=5&&(e.RegStandard<e.RegMin||e.RegStandard>e.RegMax)))
                 familyReasons.Add(family.Key,"Family invalid regen timing");
         }
         foreach(var e in data.Entries)
@@ -178,9 +179,11 @@ public sealed class MobRegenPlan
                 excluded.Add(new(g.GroupIndex,e.MobIndex,e.MobNum,reason));
                 continue;
             }
-            // Do not relax the validated combat respawn contract or guess
-            // how the native adaptive scheduler interprets these bounds.
-            if(e.RegStandard<e.RegMin || e.RegStandard>e.RegMax)
+            // mb_Set copies the original standard even outside its min/max;
+            // mb_Routine clamps the first adjusted result. Partial legacy
+            // fixtures retain their previously validated fixed-delay contract.
+            var timing=MobRegenTiming.FromSchedule(e.RegStandard,e.RegMin,e.RegMax,e.Schedule);
+            if(timing is null&&(e.RegStandard<e.RegMin||e.RegStandard>e.RegMax))
                 throw new InvalidDataException("Unsupported combat regen timing: "+e.RegenIndex+"/"+e.MobIndex);
             for (int i = 0; i < e.MobNum; i++)
             {
@@ -188,7 +191,7 @@ public sealed class MobRegenPlan
                 var route=routes[g.GroupIndex];
                 int id=checked(firstId+slots.Count);
                 var slot=new MobRegenSlot(id,g,e.MobIndex,checked(e.RegStandard*10),slotSeed,
-                    route?.Spawn??MobRegenSlot.Sample(g,new CrtRandom(slotSeed))) {Route=route};
+                    route?.Spawn??MobRegenSlot.Sample(g,new CrtRandom(slotSeed))) {Route=route,Timing=timing};
                 if(g.IsFamily)
                 {
                     if(!familySpawns.TryGetValue(g.GroupIndex,out var leader))
@@ -196,7 +199,7 @@ public sealed class MobRegenPlan
                         leader=slot with {FamilyLeaderId=id};
                         familySpawns.Add(g.GroupIndex,leader);
                     }
-                    slot=slot with {FamilyLeaderId=leader.Id,Position=leader.Position,DelayTenths=leader.DelayTenths};
+                    slot=slot with {FamilyLeaderId=leader.Id,Position=leader.Position,DelayTenths=leader.DelayTenths,Timing=leader.Timing};
                 }
                 slots.Add(slot);
             }

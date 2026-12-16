@@ -56,6 +56,26 @@ public sealed class CatalogCombatMap
     private sealed record Slot(MobDefinition Definition, MobAttackDefinition Weapon, MobActor Actor,
         PursuitPoint SpawnPoint, int Facing, MobRuntimeRules Rules, string? GroupIndex, Func<PursuitPoint>? Resample,NativeMobRoute? Route);
     private readonly Dictionary<int, Slot> instances = new();
+    private sealed record BreederClock(MobRegenTiming Profile,int CurrentSeconds,int BornAt,int? DiedAt=null);
+    private readonly Dictionary<int,BreederClock> breederClocks=new();
+    private int populationClock;
+    // A lazy map is instantiated at the world's current tick, not at epoch 0.
+    // Called before it accepts a player or participates in simulation.
+    internal void InitializePopulationClock(int nowTenths)
+    {
+        populationClock=nowTenths;
+        foreach(int id in breederClocks.Keys.ToArray())
+            breederClocks[id]=breederClocks[id] with {BornAt=nowTenths};
+    }
+    private long AdaptiveDue(int leader,int nowTenths)
+    {
+        var clock=breederClocks[leader];
+        int death=clock.DiedAt??nowTenths;
+        int seconds=clock.Profile.NextSeconds(clock.CurrentSeconds,(long)death-clock.BornAt);
+        breederClocks[leader]=clock with {CurrentSeconds=seconds};
+        // Native leftregen < current tick, not <=.
+        return (long)nowTenths+seconds*10L+1;
+    }
     private readonly Dictionary<int,int[]> familyByMob=new();
     private void RegisterFamilies(IEnumerable<MobRegenSlot> slots)
     {
@@ -173,7 +193,7 @@ public sealed class CatalogCombatMap
         SpawnCore(id, name, position, facing, null, null, null);
 
     private void SpawnCore(int id, string name, PursuitPoint position, int facing,
-        int? delay, string? groupIndex, Func<PursuitPoint>? resample,NativeMobRoute? route=null)
+        int? delay, string? groupIndex, Func<PursuitPoint>? resample,NativeMobRoute? route=null,MobRegenTiming? regenTiming=null)
     {
         if (id <= 0 || instances.ContainsKey(id)) throw new ArgumentException("Invalid or duplicate mob handle");
         var mob = mobs.Get(name);
@@ -202,6 +222,7 @@ public sealed class CatalogCombatMap
             new MapMobReward(mob.Experience, rules.DropSyntheticToken) { Item = rules.ItemDrop,
                 RollItems = rollDrops is null ? null : attacker => rollDrops(mob,groupIndex,attacker) }, impactPolicy);
         instances.Add(id, new(mob, weapon, actor, position, facing, rules, groupIndex, resample,route));
+        if(regenTiming is {} profile)breederClocks.Add(id,new(profile,profile.Standard,populationClock));
     }
 
     private static int NativeSwing(MobAttackDefinition weapon,int rate)=>
@@ -268,7 +289,7 @@ public sealed class CatalogCombatMap
             foreach (var slot in plan.Slots)
             {
                 SpawnCore(slot.Id, slot.MobName, slot.Position, 0, slot.DelayTenths,
-                    slot.Group.GroupIndex, slot.RespawnSampler(),slot.Route);
+                    slot.Group.GroupIndex, slot.RespawnSampler(),slot.Route,slot.Timing);
                 added.Add(slot.Id);
             }
             RegisterFamilies(plan.Slots);
@@ -315,7 +336,7 @@ public sealed class CatalogCombatMap
                 foreach(var slot in batch)
                 {
                     SpawnCore(slot.Id,slot.MobName,point,0,slot.DelayTenths,slot.Group.GroupIndex,
-                        slot.Id==leader.Id?sample:null,slot.Route);
+                        slot.Id==leader.Id?sample:null,slot.Route,slot.Timing);
                     added.Add(slot.Id);
                 }
             }
@@ -497,6 +518,7 @@ public sealed class CatalogCombatMap
         foreach(int id in activeStates.Keys.Order().ToArray())
             if(map.Health(id).Alive)UpdateRates(id,nowTenths);
         var result = map.Tick(nowTenths,fineMobMovement);
+        populationClock=nowTenths;
         RemoveDeadForcedPlayers();
         List<MobPeriodicHit>? pulses=null;
         foreach(var (id,registry) in activeStates.OrderBy(p=>p.Key).ToArray())
@@ -546,6 +568,8 @@ public sealed class CatalogCombatMap
             {
                 map.ReplaceDeadMob(next.Id,next.Actor,next.Member.Rules.Timing,next.Damage,next.Member.Facing,impactPolicy);
                 instances[next.Id]=next.Member with {Actor=next.Actor};
+                if(breederClocks.TryGetValue(next.Id,out var birth))
+                    breederClocks[next.Id]=birth with {BornAt=nowTenths,DiedAt=null};
                 spawned.Add(next.Id);
             }
             respawns.Remove(key);
@@ -719,19 +743,21 @@ public sealed class CatalogCombatMap
     private void RegisterDeath(int id,int nowTenths)
     {
         ClearPeriodicStates(id);
+        if(breederClocks.TryGetValue(id,out var clock))breederClocks[id]=clock with {DiedAt=nowTenths};
         if(familyByMob.TryGetValue(id,out var family))
         {
             // mb_Routine: only the leader schedules the next family life, after
-            // all members are gone. Current P1 uses the leader's standard delay.
+            // all members are gone. Its own birth/death stamps select the band.
             if(family.Any(member=>map.Health(member).Alive))return;
             int leader=family[0];
-            long familyDue=(long)nowTenths+instances[leader].Rules.RespawnDelayTenths+1;
+            long familyDue=breederClocks.ContainsKey(leader)?AdaptiveDue(leader,nowTenths):
+                (long)nowTenths+instances[leader].Rules.RespawnDelayTenths+1;
             if(dueById.TryAdd(leader,familyDue))respawns.Add((familyDue,leader));
             return;
         }
-        if (instances[id].Rules.RespawnDelayTenths > 0)
+        if (breederClocks.ContainsKey(id)||instances[id].Rules.RespawnDelayTenths > 0)
         {
-            long due = (long)nowTenths + instances[id].Rules.RespawnDelayTenths;
+            long due = breederClocks.ContainsKey(id)?AdaptiveDue(id,nowTenths):(long)nowTenths+instances[id].Rules.RespawnDelayTenths;
             dueById.Add(id, due);
             respawns.Add((due, id));
         }
@@ -760,6 +786,7 @@ public sealed class CatalogCombatMap
     {
         if (!map.RemoveMob(id)) return false;
         if (!instances.Remove(id)) throw new InvalidOperationException("Catalogue map invariant broken");
+        breederClocks.Remove(id);
         ClearPeriodicStates(id);
         if (dueById.Remove(id, out long due)) respawns.Remove((due, id));
         return true;

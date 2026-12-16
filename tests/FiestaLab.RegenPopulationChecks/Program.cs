@@ -142,6 +142,57 @@ try
     Check(unknownFamily.Slots.Count==5&&unknownFamily.Exclusions.Any(e=>e.Group=="Family"&&e.Reason.Contains("incomplete")),
         "unsupported species prevents partial family admission");
     File.WriteAllText(path,txt);
+    // Complete original schema; change only file values and instantiate the
+    // same compiled loader, population and combat engine.
+    string full=txt.Replace("RegDelta0\tRegSec0","RegDelta0\tRegSec0\tRegDelta1\tRegSec1\tRegDelta2\tRegSec2\tRegDelta3\tRegSec3\tRegDelta4");
+    full=full.Replace("\t-2\t8\n","\t-1\t2\t0\t4\t0\t6\t1\t8\t2\n")
+        .Replace("\t0\t60","\t-1\t2\t0\t4\t0\t6\t1\t8\t2");
+    File.WriteAllText(path,full);
+    var adaptive=MobRegenPlan.Load(path,mobs,weapons,42,10);
+    var schedule=adaptive.Slots[0].Timing??throw new Exception("Missing full native timing");
+    Check(schedule.Standard==2&&schedule.Minimum==1&&schedule.Maximum==3&&schedule.Delta0==-1,
+        "full native schedule reaches breeder profile from TXT");
+    Check(schedule.NextSeconds(2,19)==1&&schedule.NextSeconds(2,20)==2&&schedule.NextSeconds(2,40)==2,
+        "short survival bands and strict lower thresholds");
+    Check(schedule.NextSeconds(2,60)==2&&schedule.NextSeconds(2,70)==3&&schedule.NextSeconds(1,80)==2&&
+        schedule.NextSeconds(1,90)==3,"long survival bands and strict upper thresholds");
+    Check(schedule.NextSeconds(1,0)==1&&schedule.NextSeconds(3,90)==3,"bounds applied after each adjustment");
+    Check((schedule with {Delta0=-3}).NextSeconds(1,0)==3,"native unsigned underflow clamps to maximum");
+    var adaptiveMap=Map(11);adaptiveMap.Populate(adaptive);
+    var adaptivePoint=adaptiveMap.Position(10);
+    adaptiveMap.Roster.Add(p,adaptivePoint.X,adaptivePoint.Y,1000);
+    adaptiveMap.Attack(p,10,0);adaptiveMap.Attack(p,10,5);
+    adaptiveMap.Roster.Remove(p);
+    Check(adaptiveMap.Tick(15).RespawnedMobIds.Count==0&&adaptiveMap.Tick(16).RespawnedMobIds.SequenceEqual(new[]{10}),
+        "fast kill shortens real timer using imported delta and strict deadline");
+    adaptivePoint=adaptiveMap.Position(10);
+    adaptiveMap.Roster.Add(p,adaptivePoint.X,adaptivePoint.Y,1000);
+    adaptiveMap.Attack(p,10,101);adaptiveMap.Attack(p,10,106);
+    adaptiveMap.Roster.Remove(p);
+    Check(adaptiveMap.Tick(136).RespawnedMobIds.Count==0&&adaptiveMap.Tick(137).RespawnedMobIds.SequenceEqual(new[]{10}),
+        "next life adjusts previous delay from actual birth time");
+    // Same executable, modified RegDelta0 only; a distinct map must follow
+    // the changed file, not the first map's immutable profile.
+    File.WriteAllText(path,full.Replace("\t-1\t2\t0\t4","\t0\t2\t0\t4"));
+    var revised=MobRegenPlan.Load(path,mobs,weapons,42,10);
+    var revisedMap=Map(12);revisedMap.Populate(revised);
+    var revisedPoint=revisedMap.Position(10);
+    revisedMap.Roster.Add(p,revisedPoint.X,revisedPoint.Y,1000);
+    revisedMap.Attack(p,10,0);revisedMap.Attack(p,10,5);
+    revisedMap.Roster.Remove(p);
+    Check(revisedMap.Tick(16).RespawnedMobIds.Count==0&&revisedMap.Tick(25).RespawnedMobIds.Count==0&&
+        revisedMap.Tick(26).RespawnedMobIds.SequenceEqual(new[]{10}),
+        "data-only update changes actual respawn without recompiling");
+    var familyAdaptive=Map(13);familyAdaptive.Populate(adaptive);
+    var familyPoint=familyAdaptive.Position(15);
+    familyAdaptive.Roster.Add(p,familyPoint.X,familyPoint.Y,1000);
+    familyAdaptive.Attack(p,15,0);familyAdaptive.Attack(p,15,5);
+    familyAdaptive.Attack(p,16,100);familyAdaptive.Attack(p,16,105);
+    familyAdaptive.Roster.Remove(p);
+    Check(familyAdaptive.Tick(115).RespawnedMobIds.Count==0&&
+        familyAdaptive.Tick(116).RespawnedMobIds.SequenceEqual(new[]{15,16}),
+        "family uses leader survival, schedules only after last death");
+    File.WriteAllText(path,txt);
     var blocked=Map(3); nav.BlockRect=true;
     Check(Reject<ArgumentException>(()=>blocked.Populate(plan)) && blocked.MobCount==0, "blocked late spawn rolls back added slots");
     nav.BlockRect=false;
@@ -154,7 +205,7 @@ try
 }
 finally { File.Delete(path); }
 Console.WriteLine($"{count} regen population checks passed");
-if(count!=32) throw new Exception("Unexpected check count");
+if(count!=41) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

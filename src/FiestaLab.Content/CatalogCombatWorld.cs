@@ -505,6 +505,7 @@ public sealed partial class CatalogCombatWorld
         var fresh = factory(mapId) ?? throw new InvalidOperationException("Null map factory result");
         if (fresh.MapId != mapId || fresh.Roster.Count != 0)
             throw new InvalidOperationException("Factory must supply a fresh requested map");
+        fresh.InitializePopulationClock(NowTenths);
         return fresh;
     }
     public void Register(int mapId)

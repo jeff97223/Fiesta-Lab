@@ -1371,7 +1371,11 @@ try
         "actual original mob dies and grants original XP");
     int killingTick=now-1;
     var regenSlot=originalPopulation.Slots.Single(s=>s.Id==candidate.RuntimeId);
-    int respawnDue=checked(killingTick+regenSlot.DelayTenths);
+    // The initial forest population was prepared at tick zero. Compute the
+    // first actual deadline from the imported native schedule, not a hardcoded
+    // number of seconds or the old fixed-delay contract.
+    int respawnDue=checked(killingTick+(regenSlot.Timing is {} timing
+        ?timing.NextSeconds(timing.Standard,killingTick)*10+1:regenSlot.DelayTenths));
     var xpPackets=killPackets.Where(p=>p.Opcode==0x240B).ToArray();
     Check(xpPackets.Length==1 && xpPackets[0].Payload.Length==6 &&
         BinaryPrimitives.ReadUInt32LittleEndian(xpPackets[0].Payload.Span)==(uint)definition.Experience &&
