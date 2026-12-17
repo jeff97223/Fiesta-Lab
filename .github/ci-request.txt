@@ -560,3 +560,5 @@ P1-26f: original NA2016 0x7037 shortcut framing on active World
 P1-26f: align test totals with the added native shortcut assertions
 
 P1-26g: native ingress inventory and live session continuity
+
+P1-26g: revalidate exact Windows fixture-count correction
