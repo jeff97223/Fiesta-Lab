@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using FiestaLab.Diagnostics;
 using FiestaLibReloaded.Networking;
@@ -53,7 +54,8 @@ public static class ConnectionDiagnostics
                     Guid? trace=received?Guid.NewGuid():context?.TraceId;
                     var eventId=captured.Collector.RecordPacket(captured.Component,captured.Id,binding?.Id,captured.Port,
                         ++captured.Index,received,packet.Opcode,packet.Payload.Length,trace,context?.ParentEventId,
-                        context?.MapId,context?.MapEpoch,tag?.Data);
+                        context?.MapId,context?.MapEpoch,tag?.Data,
+                        mobMotion:!received&&captured.Component==DiagnosticComponent.Zone&&IsMobMotion(packet));
                     if(received)Tag(packet,new(new(captured.Id,binding?.Id,captured.Port,trace,eventId,
                         current?.MapId,current?.MapEpoch,current?.MapTick),null));
                 }
@@ -61,6 +63,13 @@ public static class ConnectionDiagnostics
         }
         if(sessionId is Guid id)BindSession(connection,id);
     }
+    private static bool IsMobMotion(FiestaPacket packet) =>
+        // The owned map allocator reserves 1–7999 for mobs; the same ACT
+        // opcodes are also emitted for players, so opcode alone is insufficient.
+        ((packet.Opcode is 0x2018 or 0x201A)&&packet.Payload.Length==22||
+         packet.Opcode==0x2013&&packet.Payload.Length==10)&&
+        BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload.Span) is >=1 and <=7999;
+
     public static Guid? SessionId(FiestaConnection connection)=>
         Connections.TryGetValue(connection,out var state)?Volatile.Read(ref state.Binding)?.Id:null;
     public static DiagnosticCollector? Collector(FiestaConnection connection)=>

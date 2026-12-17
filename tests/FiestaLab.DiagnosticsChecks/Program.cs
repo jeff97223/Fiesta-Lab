@@ -176,6 +176,11 @@ try
         DiagnosticReason.NoHandler,0xFFFF);
     observe.RecordDecision(DiagnosticDecision.ProtocolGap,DiagnosticComponent.Zone,context,DiagnosticGap.UNKNOWN_OPCODE,
         DiagnosticReason.NoHandler,0xFFFF);
+    observe.RecordPacket(DiagnosticComponent.Zone,connectionId,sessionId,9011,2,false,0x2018,22,mobMotion:true);
+    observe.RecordPacket(DiagnosticComponent.Zone,connectionId,sessionId,9011,3,false,0x2018,22);
+    observe.ReportLegacy("ZoneInitialLoad: phase=Read; event=PacketReceived; opcode=0x2026; length=0");
+    observe.ReportLegacy("ZoneInitialLoad: phase=Read; end=DeadlineExpired");
+    observe.ReportLegacy("ZoneInitialLoad: phase=Read; event=Waiting; count=34");
     observe.TryMarkConsole("&mark lag combat "+password+"\r\n"+ticket);
     await observe.DisposeAsync();
     var obs=Read(observe.RunDirectory);
@@ -192,6 +197,15 @@ try
     Check(obs.Single(r=>r.GetProperty("message").GetString()=="incident.marker").GetProperty("level").GetString()=="Warning"&&
         File.ReadAllText(Path.Combine(observe.RunDirectory,"errors_0001.log")).Contains("incident.marker",StringComparison.Ordinal),
         "incident marker is a warning in the error view");
+    string humanLog=File.ReadAllText(Path.Combine(observe.RunDirectory,"server_0001.log"));
+    Check(obs.Count(r=>r.GetProperty("message").GetString()=="packet.write_completed")==2&&
+        humanLog.Split('\n').Count(l=>l.Contains("opcode=0x2018",StringComparison.Ordinal))==1&&
+        humanLog.Contains("packet_index=3",StringComparison.Ordinal),
+        "mob motion write stays structured but unclassified player write stays in the server log");
+    Check(obs.Any(r=>r.GetProperty("message").GetString()=="ZoneInitialLoad.PacketReceived"&&r.GetProperty("opcode").GetInt32()==0x2026)&&
+        obs.Any(r=>r.GetProperty("message").GetString()=="ZoneInitialLoad.ended"&&r.GetProperty("outcome").GetString()=="DeadlineExpired")&&
+        obs.Count(r=>r.GetProperty("message").GetString()=="legacy.redacted")==1,
+        "native initial load progress and failure stay visible; nonnative fields remain redacted");
     Console.WriteLine($"{count} OBS diagnostics checks passed");
 }
 finally {root.Delete(recursive:true);}

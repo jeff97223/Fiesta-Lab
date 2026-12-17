@@ -112,7 +112,7 @@ public sealed class ServerRuntime
 
         var settings = new GameSessionSettings(loginWorld, worldPort, Profile, data.Characters,
             data.CreationPolicy, roster.AllocateCharacterId, MapId, ZonePort, integrity, MapName,
-            data.Skills, resolveItemAttributes, data.Npcs, data.Mobs, sightRadius);
+            data.Skills, resolveItemAttributes, data.Npcs, data.Mobs, sightRadius) { ActionViews=data.ActionViews };
         return new ServerRuntime(data, world, roster, settings, autosave,
             ()=>new CombatAutosave(world,store,autosaveIntervalTenths,maxCharactersPerAdvance:1));
     }

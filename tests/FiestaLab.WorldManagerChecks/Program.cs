@@ -37,6 +37,12 @@ Check(WorldCharacterOptions.IsImprovedWrite(new(0x7039,keyBoundary))&&
     !WorldCharacterOptions.IsImprovedWrite(new(0x703B,new byte[]{1,0,2,0}))&&
     !WorldCharacterOptions.IsImprovedWrite(new(0x7038,new byte[2])),
     "improved UI validates keymap native limit and game option rows, not server acknowledgments");
+Check(WorldCharacterOptions.IsDeferredRead(new(0x107C,new byte[]{0xA5}))&&
+    WorldCharacterOptions.IsDeferredRead(new(0x3854,new byte[]{0,0,20}))&&
+    !WorldCharacterOptions.IsDeferredRead(new(0x3854,new byte[]{0,0,0}))&&
+    !WorldCharacterOptions.IsDeferredRead(new(0x3854,new byte[2]))&&
+    !WorldCharacterOptions.IsDeferredRead(new(0x3855,new byte[]{0,0,20})),
+    "only reviewed optional World reads with native bodies are nonfatal");
 var worldUi=new WorldCharacterOptions.SessionPreferences();
 var shortcut1=new byte[]{1,4,2,0,9,0,0,0};
 var shortcut2=new byte[]{1,7,3,0,5,0,0,0,0xF1,0xAB,0xCD};
@@ -3620,10 +3626,14 @@ try
         wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,0,out var timedStart) &&
         timedStart.Count==1 && timedStart[0].Opcode==0x244E && wireTimed.TickObjectSkill(9).Count==0,
         "timed wire sends start only and refuses an incantation while already moving");
-    Check(wireTimed.TryHandleSkillAbort(new FiestaLibReloaded.Networking.FiestaPacket(0x2437,Array.Empty<byte>()),out var timedAbort) &&
-        timedAbort.Count==1 && timedAbort[0].Opcode==0x2438 && wireTimed.TickObjectSkill(10).Count==0 &&
-        wireTimedWorld.Health(1,1).Hp==200,
-        "explicit wire abort sends cast-cut without damage");
+    var nativeAbort=new FiestaPacket(0x2444,Array.Empty<byte>());
+    Check(!wireTimed.TryHandleSkillAbort(new FiestaPacket(0x2444,new byte[1]),out _) &&
+        wireTimed.TryHandleSkillAbort(nativeAbort,out var timedAbort) &&
+        timedAbort.Select(p=>p.Opcode).SequenceEqual(new ushort[]{0x2438,0x2445}) &&
+        timedAbort[1].Payload.Span.SequenceEqual(new byte[]{0xE8,0x20}) &&
+        wireTimed.TickObjectSkill(10).Count==0 && wireTimedWorld.Health(1,1).Hp==200 &&
+        wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp,
+        "native empty 2444 cancels preparation before impact, acknowledges only owner and consumes no SP");
     Check(wireTimed.TryHandleObjectSkillCommand(wireMageRequest,1000,10,out var timedSecond) &&
         timedSecond.Count==1 && timedSecond[0].Opcode==0x244E,"wire incantation can restart after abort");
     var wireTimedMotion=new ZoneMovementTransport(wireTimed);
@@ -3649,6 +3659,7 @@ try
         timedThird.Count==1 && wireTimed.TickObjectSkill(20).Count==0 &&
         wireTimed.TickObjectSkill(21).Count==0 && wireTimed.TickObjectSkill(24).Single().Opcode==0x2457 &&
         wireTimedWorld.Health(1,1).Hp==200 &&
+        wireTimed.TryHandleSkillAbort(nativeAbort,out var lateAbort) && lateAbort.Single().Opcode==0x2445 &&
         wireTimed.TickObjectSkill(25).Select(p=>(int)p.Opcode).SequenceEqual(new[]{0x2435,0x240F,0x240E,0x2452}) &&
         wireTimedWorld.Health(1,1).Hp<200 && wireTimed.TickObjectSkill(25).Count==0 &&
         wireTimedRoster.CaptureOwned(932,1,wireTimedRoute.Value)!.Value.Spirit!.Value.Current==wireTimedSp-3-wireTimedInitial.Spirit.Value.Maximum*125/1000 &&
@@ -4821,7 +4832,7 @@ try
 }
 finally { Directory.Delete(root,true); }
 Console.WriteLine($"{count} world-session integration checks passed");
-if (count != 621) throw new Exception("Unexpected check count");
+if (count != 622) throw new Exception("Unexpected check count");
 
 sealed class ToggleNavigation : IMobNavigation
 {

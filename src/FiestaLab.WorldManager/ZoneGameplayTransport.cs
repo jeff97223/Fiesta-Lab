@@ -170,6 +170,10 @@ public static partial class ZoneGameplayTransport
                 if (inventorySettings is null) return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                 accepted = session.TryHandleInventoryCommand(packet, inventorySettings, out reply);
                 break;
+            case 0x2020:
+            case 0x2022:
+                accepted=session.TryHandleEmoteCommand(packet,out reply);
+                break;
             case 0x2024:
                 accepted=session.TryHandleJumpCommand(packet,out reply);
                 break;
@@ -191,6 +195,7 @@ public static partial class ZoneGameplayTransport
                     :session.TryHandleObjectSkillCommand(packet,sightRadius,castNow,out reply,movement.IsMoving);
                 break;
             case 0x2437:
+            case 0x2444:
                 accepted=session.TryHandleSkillAbort(packet,out reply);
                 break;
             case 0x242B:
@@ -203,16 +208,14 @@ public static partial class ZoneGameplayTransport
                     if(!packet.Payload.IsEmpty)
                         return ZoneStep.Failed(GameplayTransportEnd.InvalidZoneCommand,packet.Opcode);
                     packetDiagnostic?.Invoke($"ZoneGameplay: event=KnownGameplayRequestDeferred; opcode=0x{packet.Opcode:X4}; length=0");
-                    return new(null,Array.Empty<FiestaPacket>(),null,Deferred:true);
+                    return new(null,ZoneSecondaryRequests.DeferredResponse(packet.Opcode),null,Deferred:true);
                 }
                 if (!ZoneSecondaryRequests.IsIgnorable(packet))
                     return ZoneStep.Failed(GameplayTransportEnd.UnsupportedZonePacket,packet.Opcode);
                 // Explicitly unsupported secondary UI: no domain call,
                 // no fabricated reply, no interruption of gameplay.
                 packetDiagnostic?.Invoke($"ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
-                accepted = true;
-                reply = Array.Empty<FiestaPacket>();
-                break;
+                return new(null,Array.Empty<FiestaPacket>(),null,Deferred:true);
         }
         if (!accepted) return ZoneStep.Failed(GameplayTransportEnd.InvalidZoneCommand,packet.Opcode);
         return new(null,reply,transition);

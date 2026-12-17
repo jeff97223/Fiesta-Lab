@@ -129,6 +129,15 @@ public static class WorldCharacterOptions
         }
     }
 
+    // Strict native client requests on the authenticated World connection.
+    // These optional reads do not touch membership, equipment or account state.
+    internal static bool IsDeferredRead(FiestaPacket packet) => packet.Opcode switch
+    {
+        0x107C => packet.Payload.Length==1, // Fiesta.c:400739–400750 sends a placeholder byte.
+        0x3854 => packet.Payload.Length==3 && packet.Payload.Span[2]!=0, // Fiesta.c:131825–131832.
+        _ => false
+    };
+
     internal static FiestaPacket GameTime(TimeProvider? clock=null)
     {
         var now=(clock??TimeProvider.System).GetLocalNow();
@@ -141,7 +150,7 @@ public static class WorldCharacterOptions
         if (TryHeartbeat(request, out response) || IsLegacyWrite(request) || session.Preferences.TryStore(character.CharacterId,request) || session.KqRefresh.TryHandle(request, out response))
             return true;
         response = Reply(character, request);
-        return response is not null;
+        return response is not null || IsDeferredRead(request);
     }
 
     // Only structurally verified secondary preferences may be consumed without
@@ -155,6 +164,8 @@ public static class WorldCharacterOptions
         }
         else if(IsImprovedWrite(packet))
             diagnostic?.Invoke($"WorldGameplay: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
+        else if(IsDeferredRead(packet))
+            diagnostic?.Invoke($"WorldGameplay: event=KnownGameplayRequestDeferred; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
         else if(packet.Opcode==0x541D)
             diagnostic?.Invoke("WorldGameplay: event=FriendPointAck; count=0");
     }
@@ -231,6 +242,8 @@ internal static class WorldLoadingTransport
                     throw new InvalidDataException("Unexpected World loading request");
                 if (WorldCharacterOptions.IsLegacyWrite(packet)||WorldCharacterOptions.IsImprovedWrite(packet))
                     diagnostic($"WorldLoading: event=OptionWriteConsumed; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}; persisted=false");
+                if (WorldCharacterOptions.IsDeferredRead(packet))
+                    diagnostic($"WorldLoading: event=KnownGameplayRequestDeferred; opcode=0x{packet.Opcode:X4}; length={packet.Payload.Length}");
                 if (response is null) continue;
                 // Finish any response already started before relinquishing the socket.
                 using var writeDeadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime);

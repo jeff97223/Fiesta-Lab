@@ -291,3 +291,12 @@ Correctif de démarrage et de session implémenté. L'échec du build 26d est re
 ### P1-26f : format client NA2016 des raccourcis
 
 L'essai NA2016 sur 26e a confirmé la préparation des cartes et les diagnostics, mais un glisser-déposer de compétence a fermé la session en jeu sur World 9110 (0x7037, 11 octets). [La correction 26f](P1-26f-raccourci-na2016.md) distingue les trois octets terminaux envoyés par le client des données de raccourcis, dans le parseur partagé entre chargement, jeu et lobby. Aucun relâchement des contrôles de session ni persistance disque ajoutée. Validation avec Fiesta.bin sur le nouveau build encore à faire.
+
+### P1-26g : continuité Zone/World et inventaire des opcodes entrants
+
+| Service | Inscriptions natives | Traitement en place* | Action différée, forme vérifiée | Hors couverture |
+|---|---:|---:|---:|---:|
+| Zone | 245 | 48 | 8 | 189 |
+| WorldManager | 167 | 27 | 2 | 138 |
+
+\* Y compris admission, phase de chargement et options existantes ; ce ne sont ni des mécaniques toutes complètes, ni des validations par le vrai client. Voir [le registre exhaustif](P1-26g-na2016-client-ingress.csv) et [les modifications et leurs limites](P1-26g-continuite-native.md). Le tri reste refusé proprement, pas simulé.

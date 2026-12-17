@@ -1,0 +1,413 @@
+channel,direction,opcode,native_label,native_reg_line,preferred_image_address,native_parser_phase,fiestalab_ingress_evidence
+Zone,client_to_server,0x0804,NC_MISC_HEARTBEAT_REQ,173188,0x4C2450,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x0805,NC_MISC_HEARTBEAT_ACK,173190,0x4C2450,during-initial-load and admitted-parser,gameplay-dispatch
+Zone,client_to_server,0x0806,NC_MISC_SEED_REQ,173186,0x451A30,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x0812,NC_MISC_PINGTEST_CLIENT_ZONE_DB,173192,0x5509A0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x0813,NC_MISC_PINGTEST_TOOL_WM_CLIENT_ZONE_DB,173194,0x550B90,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x0817,NC_MISC_HIDE_EXCEPT_ME_ON_CMD,173196,0x43E880,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x0818,NC_MISC_HIDE_EXCEPT_ME_OFF_CMD,173198,0x441940,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x082F,NC_MISC_CONNECTFROMWHERE_DB_REQ;NC_MISC_SERVERPARAMETER_REQ,173200,0x5517C0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x0C18,NC_USER_NORMALLOGOUT_CMD,173202,0x558690,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x0C23,NC_USER_REGISENUMBER_REQ,173204,0x56E8B0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x0C32,NC_USER_USE_BEAUTY_SHOP_CMD,173206,0x5520D0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x104E,NC_CHAR_REVIVE_REQ,173208,0x452980,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x105C,NC_CHAR_STAT_INCPOINT_REQ,173210,0x58AD10,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x1062,NC_CHAR_STAT_DECPOINT_REQ,173212,0x58B3F0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x1071,NC_CHAR_LOGOUTREADY_CMD,173214,0x558450,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x1072,NC_CHAR_LOGOUTCANCEL_CMD,173216,0x551470,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x1093,NC_CHAR_WEDDING_PARTNER_INFO_REQ,173304,0x5A0570,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x10B0,NC_CHAR_DEPOLYMORPH_CMD,173218,0x4A59D0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x10B9,NC_CHAR_SAVE_LINK_REQ,173220,0x5622D0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x10BC,NC_CHAR_CLIENT_AUTO_PICK_REQ,173222,0x566090,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1102,NC_CHAR_REBIRTH_CMD,173622,0x4174C0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1103,NC_CHAR_REBIRTH_REJECT_CMD,173624,0x418C60,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1117,NC_CHAR_TUTORIAL_STEP_ACK,173638,0x576480,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1124,NC_CHAR_USEITEM_MINIMON_NORMAL_ITEM_ON_REQ,173650,0x5642E0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1126,NC_CHAR_USEITEM_MINIMON_NORMAL_ITEM_OFF_REQ,173652,0x564390,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1128,NC_CHAR_USEITEM_MINIMON_CHARGED_ITEM_ON_REQ,173654,0x564460,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x112A,NC_CHAR_USEITEM_MINIMON_CHARGED_ITEM_OFF_REQ,173656,0x564510,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x112E,NC_CHAR_CHARGEDBUFF_ERASE_REQ,173658,0x5645E0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1801,NC_MAP_LOGIN_REQ,173228,0x452590,first-zone-entry,admission
+Zone,client_to_server,0x1803,NC_MAP_LOGINCOMPLETE_CMD,173230,0x443390,load-complete transition,load-confirm
+Zone,client_to_server,0x1814,NC_MAP_WING_SAVE_REQ,173232,0x589C80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1816,NC_MAP_WING_FLY_REQ,173234,0x589F00,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x181A,NC_MAP_TOWNPORTAL_REQ,173236,0x49FE70,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x181C,NC_MAP_TONORMALCOORD_CMD,173238,0x5522A0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x181F,NC_MAP_MULTY_LINK_CMD;NC_MAP_MULTY_LINK_SELECT_REQ,173240,0x55B430,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x1C01,NC_BRIEFINFO_INFORM_CMD,173226,0x43E460,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2001,NC_ACT_CHAT_REQ,173242,0x45A400,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2003,NC_ACT_WALK_REQ,173246,0x4571A0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2005,NC_ACT_RUN_REQ,173248,0x457380,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2008,NC_ACT_CHANGEMODE_REQ,173250,0x457560,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x200A,NC_ACT_NPCCLICK_CMD,173252,0x4C4B70,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x200B,NC_ACT_ENDOFTRADE_CMD,173254,0x4C4A60,during-initial-load and admitted-parser,gameplay-dispatch
+Zone,client_to_server,0x2012,NC_ACT_STOP_REQ,173256,0x456FF0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2017,NC_ACT_MOVEWALK_CMD,173258,0x457C60,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2019,NC_ACT_MOVERUN_CMD,173260,0x457FD0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x201D,NC_ACT_NPCMENUOPEN_ACK,173262,0x4C4910,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x201E,NC_ACT_SHOUT_CMD,173244,0x458E80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2020,NC_ACT_EMOTICON_CMD,173264,0x458740,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2022,NC_ACT_EMOTICONSTOP_CMD,173266,0x458A70,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2024,NC_ACT_JUMP_CMD,173268,0x45A250,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2027,NC_ACT_PITCHTENT_REQ,173270,0x457760,admitted-parser; loading exclusions/handler preconditions not inferred,deferred-state-change
+Zone,client_to_server,0x202A,NC_ACT_FOLDTENT_REQ,173272,0x457A90,admitted-parser; loading exclusions/handler preconditions not inferred,deferred-state-change
+Zone,client_to_server,0x202D,NC_ACT_GATHERSTART_REQ,173274,0x46CCB0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2030,NC_ACT_GATHERCANCEL_CMD,173276,0x46B120,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2032,NC_ACT_GATHERCOMPLETE_REQ,173278,0x46CBF0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2035,NC_ACT_PRODUCE_CAST_REQ,173280,0x46CF90,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2039,NC_ACT_PRODUCE_CASTABORT_CMD,173282,0x46B620,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2044,NC_ACT_RIDE_FEEDING_REQ,173284,0x45F9E0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x204B,NC_ACT_ROAR_REQ,173286,0x5404D0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x204F,NC_ACT_WEDDING_PROPOSEREQ_REQ,173288,0x59F760,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2051,NC_ACT_WEDDING_PROPOSEACK_ACK,173290,0x59F900,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2053,NC_ACT_WEDDING_HALL_RESERV_REQ,173292,0x5A2330,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2056,NC_ACT_WEDDING_HALL_GUEST_ENTER_READY_REQ,173294,0x59FB60,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2058,NC_ACT_WEDDING_HALL_GUEST_ENTER_REQ,173296,0x59FCB0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x205B,NC_ACT_WEDDING_AGREEMENT_DIVORCE_REQ,173298,0x59FEE0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x205C,NC_ACT_WEDDING_COMPULSORY_DIVORCE_REQ,173300,0x5A0120,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x205E,NC_ACT_WEDDING_DIVORCE_REFUSE_CMD,173302,0x5A0440,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2067,NC_ACT_ACTIONBYITEM_REQ,173306,0x458440,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2070,NC_ACT_AUTO_WAY_FINDING_USE_GATE_REQ,173308,0x562340,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2073,NC_ACT_NPC_MENU_CMD,173310,0x4C2460,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2401,NC_BAT_TARGETTING_REQ,173314,0x42FFE0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2408,NC_BAT_UNTARGET_REQ,173316,0x42B6A0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x242B,NC_BAT_BASHSTART_CMD,173318,0x430FA0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2432,NC_BAT_BASHSTOP_CMD,173320,0x42E700,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x243E,NC_BAT_ASSIST_REQ,173328,0x42B7A0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x2440,NC_BAT_SKILLBASH_OBJ_CAST_REQ,173322,0x57FA50,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2441,NC_BAT_SKILLBASH_FLD_CAST_REQ,173324,0x57F400,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2444,NC_BAT_SKILLBASH_CASTABORT_REQ,173326,0x57C480,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x2454,NC_BAT_ABSTATE_ERASE_REQ,173330,0x42B900,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3003,NC_ITEM_BUY_REQ,173332,0x524A60,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x3006,NC_ITEM_SELL_REQ,173334,0x539020,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x3007,NC_ITEM_DROP_REQ,173348,0x529F50,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x3009,NC_ITEM_PICK_REQ,173350,0x530A50,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x300B,NC_ITEM_RELOC_REQ,173336,0x537170,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x300D,NC_ITEM_SPLIT_REQ,173338,0x539A40,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x300F,NC_ITEM_EQUIP_REQ,173340,0x52B8D0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x3010,NC_ITEM_RINGEQUIP_REQ,173342,0x52C5B0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x3012,NC_ITEM_UNEQUIP_REQ,173346,0x53A990,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x3015,NC_ITEM_USE_REQ,173352,0x5416B0,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x3017,NC_ITEM_UPGRADE_REQ,173354,0x53D220,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3019,NC_ITEM_USEABORT_CMD,173356,0x53F960,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x301C,NC_ITEM_DEPOSIT_REQ,173358,0x533DC0,admitted-parser; loading exclusions/handler preconditions not inferred,inert-exact-body
+Zone,client_to_server,0x301E,NC_ITEM_WITHDRAW_REQ,173360,0x5342B0,admitted-parser; loading exclusions/handler preconditions not inferred,inert-exact-body
+Zone,client_to_server,0x3020,NC_ITEM_CHARGEDINVENOPEN_REQ,173364,0x4923C0,admitted-parser; loading exclusions/handler preconditions not inferred,inert-exact-body
+Zone,client_to_server,0x3022,NC_ITEM_CHARGED_WITHDRAW_REQ,173362,0x492660,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3026,NC_ITEM_GUILD_STORAGE_WITHDRAW_REQ,173366,0x537330,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3028,NC_ITEM_OPENSTORAGEPAGE_REQ,173368,0x536650,admitted-parser; loading exclusions/handler preconditions not inferred,inert-exact-body
+Zone,client_to_server,0x302A,NC_ITEM_DISMANTLE_REQ,173370,0x5293C0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x302C,NC_ITEM_REWARDINVENOPEN_REQ,173372,0x4FC060,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x302F,NC_ITEM_GUILD_ACADEMY_REWARD_STORAGE_WITHDRAW_REQ,173374,0x470110,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3031,NC_ITEM_GUILD_ACADEMY_REWARD_STORAGE_DEPOSIT_REQ,173376,0x470490,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3033,NC_ITEM_MH_FURNITURE_ENDURE_KIT_USE_REQ,173378,0x571340,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3035,NC_ITEM_WEAPONENDURE_CHARGE_REQ,173380,0x519470,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3039,NC_ITEM_REVIVEITEMUSE_CMD,173610,0x417580,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x303C,NC_ITEM_DICE_GAME_START_REQ,173386,0x517D70,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3040,NC_ITEM_ENCHANT_ADD_GEM_REQ,173388,0x522560,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3042,NC_ITEM_ENCHANT_REMOVE_GEM_REQ,173390,0x522990,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3044,NC_ITEM_ENCHANT_ADD_NEW_SOCKET_REQ,173392,0x522CC0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3048,NC_ITEM_EQUIP_BELONGED_CANCEL_USE_REQ,173384,0x51B9A0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x304A,NC_ITEM_AUTO_ARRANGE_INVEN_REQ,173398,0x51C360,admitted-parser; loading exclusions/handler preconditions not inferred,deferred-state-change
+Zone,client_to_server,0x304C,NC_ITEM_ACCOUNT_STORAGE_OPEN_CMD,173394,0x51C190,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x304D,NC_ITEM_ACCOUNT_STORAGE_CLOSE_CMD,173396,0x51C2B0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x304E,NC_ITEM_USE_ACTIVESKILL_REQ,173630,0x540B90,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3050,NC_ITEM_MINIMON_EQUIP_REQ,173344,0x52D020,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3051,NC_ITEM_MOVER_UPGRADE_REQ,173400,0x51C850,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3053,NC_ITEM_RANDOMOPTION_CHANGE_REQ,173402,0x520E40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3055,NC_ITEM_CHAT_COLOR_CHANGE_REQ,173640,0x51E580,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3057,NC_ITEM_TERMEXTEND_REQ,173648,0x51EB40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3059,NC_ITEM_REPURCHASE_REQ,173660,0x538580,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x305E,NC_ITEM_CLASS_CHANGE_REQ,173662,0x51F5C0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3061,NC_ITEM_RANDOMOPTION_CHANGE_ACCEPT_REQ,173404,0x51DA80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3064,NC_ITEM_SHIELDENDURE_CHARGE_REQ,173382,0x519A10,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3067,NC_ITEM_MAPLINK_SCROLL_REQ,173666,0x520130,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3069,NC_ITEM_MIX_ITEM_REQ,173668,0x521540,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x306B,NC_ITEM_RANDOMOPTION_RECOVER_COUNT_LIMIT_REQ,173406,0x51DD40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x306D,NC_ITEM_NEW_UPGRADE_REQ,173670,0x53E360,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x306F,NC_ITEM_BRACELET_UPGRADE_REQ,173674,0x53EC40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3848,NC_PARTY_MEMBERINFOREQ_CMD,173408,0x4CD820,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x3C02,NC_MENU_SERVERMENU_ACK,173312,0x50FE60,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x4025,NC_CHARSAVE_UI_STATE_SAVE_REQ,173224,0x562F40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4402,NC_QUEST_SCRIPT_CMD_ACK,173462,0x578340,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4407,NC_QUEST_GIVE_UP_REQ,173464,0x578910,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x440B,NC_QUEST_CLIENT_SCENARIO_DONE_REQ,173466,0x5789F0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x440F,NC_QUEST_SELECT_START_REQ,173468,0x578AB0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4411,NC_QUEST_REWARD_SELECT_ITEM_INDEX_CMD,173470,0x578B70,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4414,NC_QUEST_START_REQ,173472,0x578E90,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4416,NC_QUEST_READ_REQ,173474,0x578F90,admitted-parser; loading exclusions/handler preconditions not inferred,inert-exact-body
+Zone,client_to_server,0x4811,NC_SKILL_EMPOWALLOC_REQ,173438,0x44F150,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x4822,NC_SKILL_PRODUCTFIELD_REQ,173440,0x46C820,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4824,NC_SKILL_UNLEARN_REQ,173442,0x57AD80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x482A,NC_SKILL_REPLYREVIVE_CMD,173608,0x418A30,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C01,NC_TRADE_PROPOSE_REQ,173418,0x5925A0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C03,NC_TRADE_PROPOSE_ASKNO_ACK,173422,0x592B80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C06,NC_TRADE_PROPOSEYES_ACK,173424,0x592CD0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C07,NC_TRADE_PROPOSE_CANCEL_CMD,173420,0x592A30,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C0A,NC_TRADE_CANCEL_REQ,173426,0x592FB0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C0D,NC_TRADE_UPBOARD_REQ,173428,0x595280,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C11,NC_TRADE_DOWNBOARD_REQ,173430,0x594ED0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C15,NC_TRADE_CENBOARDING_REQ,173432,0x5936B0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C19,NC_TRADE_BOARDLOCK_REQ,173434,0x593940,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x4C1F,NC_TRADE_DECIDE_REQ,173436,0x594870,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x5001,NC_SOULSTONE_HP_BUY_REQ,173410,0x588D20,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x5002,NC_SOULSTONE_SP_BUY_REQ,173412,0x588E90,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x5007,NC_SOULSTONE_HP_USE_REQ,173414,0x589510,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x5009,NC_SOULSTONE_SP_USE_REQ,173416,0x589000,admitted-parser; loading exclusions/handler preconditions not inferred,gameplay-dispatch
+Zone,client_to_server,0x5421,NC_FRIEND_UES_FRIEND_POINT_REQ,173664,0x45A730,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x581A,NC_KQ_ENTRYRESPONCE_ACK,173448,0x496990,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x5C01,NC_WT_LICENSE_REQ,173444,0x59E410,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6001,NC_CT_SET_CURRENT_REQ,173446,0x5CB100,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6801,NC_BOOTH_OPEN_REQ,173450,0x58E900,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6804,NC_BOOTH_CLOSE_REQ,173452,0x58D320,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6807,NC_BOOTH_ENTRY_REQ,173454,0x58D600,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x680A,NC_BOOTH_REFRESH_REQ,173458,0x58D480,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x680D,NC_BOOTH_ITEMTRADE_REQ,173456,0x58DA30,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6810,NC_BOOTH_INTERIORSTART_REQ,173460,0x58E680,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6813,NC_BOOTH_SEARCH_ITEM_LIST_CATEGORIZED_REQ,173634,0x439C70,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6815,NC_BOOTH_SEARCH_BOOTH_POSITION_REQ,173636,0x43A140,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6C06,NC_SCENARIO_AREAENTRY_ACK,173476,0x50CD90,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x6C08,NC_SCENARIO_AREALEAVE_ACK,173478,0x50CF00,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x7491,NC_GUILD_STORAGEOPEN_REQ,173580,0x4762D0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x749C,NC_GUILD_TOURNAMENT_RECALL_ENTER_REQ,173582,0x4783C0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74A0,,173584,0x476220,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74AC,NC_GUILD_RENAME_REQ,173590,0x473550,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74B4,NC_GUILD_RETYPE_REQ,173592,0x473860,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74CA,NC_GUILD_TOURNAMENT_FLAGCAPTURE_REQ,173594,0x475B80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74CF,NC_GUILD_TOURNAMENT_USESKILL_REQ,173596,0x477B20,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74D3,NC_GUILD_TOURNAMENT_DICEGAME_THROW_REQ,173598,0x477BA0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74D7,NC_GUILD_TOURNAMENT_OBSERVER_ENTER_REQ,173600,0x476C50,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x74DB,NC_GUILD_TOURNAMENT_OBSERVER_OUT_REQ,173602,0x476CC0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C01,NC_MINIHOUSE_ACTIV_REQ,173480,0x536310,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C03,NC_MINIHOUSE_BUILDING_REQ,173484,0x5769D0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C0A,NC_MINIHOUSE_LOGINCOMPLETE_REQ,173482,0x571F20,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C0E,NC_MINIHOUSE_VISITREADY_REQ,173496,0x5719F0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C10,NC_MINIHOUSE_VISIT_REQ,173498,0x571C50,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C12,NC_MINIHOUSE_KICKOUT_REQ,173506,0x575500,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C18,NC_MINIHOUSE_EXIT_REQ,173486,0x5728A0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C1D,NC_MINIHOUSE_FUNITUREINFOCOMPLETE_REQ,173494,0x572670,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C1F,NC_MINIHOUSE_REARRANGE_REQ,173492,0x572D50,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C22,NC_MINIHOUSE_CREATE_FURNITURE_REQ,173488,0x572BF0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C25,NC_MINIHOUSE_DELETE_FURNITURE_REQ,173490,0x572EB0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C2B,NC_MINIHOUSE_MODIFY_PASSWORD_REQ,173500,0x573200,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C2E,NC_MINIHOUSE_MODIFY_TITLE_REQ,173502,0x573010,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C32,NC_MINIHOUSE_MODIFY_MAXENTERNUM_REQ,173504,0x5733C0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C3D,NC_MINIHOUSE_CHAR_ACTION_REQ,173508,0x574750,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C40,NC_MINIHOUSE_FURNITURE_EFFECT_REQ,173510,0x574A30,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C43,NC_MINIHOUSE_MODIFY_ITEM_INFO_OPEN_REQ,173512,0x573590,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C48,NC_MINIHOUSE_MODIFY_NOTIFY_REQ,173514,0x573750,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C50,NC_MINIHOUSE_PORTAL_OPEN_REQ,173516,0x573930,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C53,NC_MINIHOUSE_PORTAL_CLOSE_REQ,173518,0x573B20,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C56,NC_MINIHOUSE_PORTAL_EFFECT_REQ,173520,0x573CF0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C62,NC_MINIHOUSE_FURNITURE_EMOTION_REQ,173522,0x575850,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x8C65,NC_MINIHOUSE_FURNITURE_EMOTION_CANCEL_REQ,173524,0x575AE0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x943C,NC_HOLY_PROMISE_GET_CEN_REWARD_REQ,173604,0x483C10,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x9440,NC_HOLY_PROMISE_WITHDRAW_CEN_REWARD_REQ,173606,0x483ED0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x986D,NC_GUILD_ACADEMY_REWARD_STORAGE_OPEN_REQ,173586,0x46F550,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0x986F,NC_GUILD_ACADEMY_REWARD_STORAGE_CLOSE_CMD,173588,0x46F460,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xA40D,NC_INSTANCE_DUNGEON_LEVEL_SELECT_MENU_ACK,173632,0x485810,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xA417,NC_INSTANCE_DUNGEON_RANK_LIST_REQ,173672,0x564DB0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC01,NC_DICE_TAISAI_GAME_JOIN_REQ,173526,0x514F40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC05,NC_DICE_TAISAI_GAME_LEAVE_REQ,173528,0x5151B0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC0B,NC_DICE_TAISAI_EXPECT_INCOME_MONEY_REQ,173530,0x515400,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC0F,NC_DICE_TAISAI_RECEIPT_INCOME_MONEY_REQ,173532,0x515600,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC13,NC_DICE_TAISAI_GAME_MODE_CHANGE_REQ,173534,0x515890,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC16,NC_DICE_TAISAI_RANK_REQ,173536,0x515AA0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC1A,NC_DICE_TAISAI_BETTING_REQ,173538,0x515C40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC1D,NC_DICE_TAISAI_BETTING_CANCEL_REQ,173540,0x515EE0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xAC28,NC_DICE_TAISAI_LARGE_AMOUNT_REQ,173542,0x516180,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xB410,NC_USER_CONNECTION_CHANGE_CHAR_ID_ITEM_USE_REQ,173612,0x51B090,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC02,NC_GAMBLE_GAMBLEHOUSE_EXIT_REQ,173544,0x616000,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC0D,NC_GAMBLE_COIN_VIPCARD_UI_OPEN_REQ,173550,0x616AD0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC0F,NC_GAMBLE_COIN_BUY_REQ,173546,0x616330,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC13,NC_GAMBLE_COIN_SELL_REQ,173548,0x616770,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC17,NC_GAMBLE_TYPE_AND_WHERE_STAND_REQ,173552,0x616DD0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC64,NC_GAMBLE_DICE_TAISAI_GAME_JOIN_REQ,173554,0x61CCC0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC68,NC_GAMBLE_DICE_TAISAI_GAME_LEAVE_REQ,173556,0x61CF40,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC6B,NC_GAMBLE_DICE_TAISAI_ALL_RANK_REQ,173558,0x61D170,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC6F,NC_GAMBLE_DICE_TAISAI_CURR_RANK_REQ,173560,0x61D2F0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC71,NC_GAMBLE_DICE_TAISAI_BETTING_REQ,173562,0x61D470,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBC74,NC_GAMBLE_DICE_TAISAI_BETTING_CANCEL_REQ,173564,0x61D6D0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBCC8,NC_GAMBLE_SLOTMACHINE_GAME_JOIN_REQ,173566,0x61E400,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBCCA,NC_GAMBLE_SLOTMACHINE_GAME_LEAVE_REQ,173568,0x61E660,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBCCC,NC_GAMBLE_SLOTMACHINE_START_REQ,173570,0x61E870,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBCCE,NC_GAMBLE_SLOTMACHINE_STOPBUTTON_REQ,173572,0x61E980,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBCD0,NC_GAMBLE_SLOTMACHINE_WHEELSTOP_REQ,173574,0x61EAF0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBCD9,NC_GAMBLE_SLOTMACHINE_JACKPOTRANKING_REQ,173576,0x61EC60,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xBCDB,NC_GAMBLE_SLOTMACHINE_WINRANKING_REQ,173578,0x61ED90,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xC401,NC_COLLECT_PEEPING_REQ,173614,0x6272C0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xC408,NC_COLLECT_CARDREGIST_REQ,173616,0x628560,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xC40C,NC_COLLECT_BOOKMARK_REGIST_REQ,173618,0x628B80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xC410,NC_COLLECT_REWARD_REQ,173620,0x628EF0,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xCC01,NC_MOVER_RIDE_ON_REQ,173626,0x563270,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xCC05,NC_MOVER_RIDE_OFF_REQ,173628,0x563420,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xD406,NC_PET_ASK_NEW_NAME_ACK,173642,0x4D0D20,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xD407,NC_PET_SET_NAME_REQ,173644,0x4D1C80,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+Zone,client_to_server,0xD409,NC_PET_SET_NAME_CANCEL_REQ,173646,0x4D0E10,admitted-parser; loading exclusions/handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0804,NC_MISC_HEARTBEAT_REQ,27286,0x412CE0,admitted-parser; handler preconditions not inferred,world-lobby-dispatch; world-load/gameplay-dispatch
+World,client_to_server,0x0805,NC_MISC_HEARTBEAT_ACK,27288,0x414E40,admitted-parser; handler preconditions not inferred,world-lobby-dispatch; world-load/gameplay-dispatch
+World,client_to_server,0x080D,NC_MISC_GAMETIME_REQ,27306,0x413050,admitted-parser; handler preconditions not inferred,world-lobby-dispatch; world-load/gameplay-dispatch
+World,client_to_server,0x080F,NC_MISC_CLIENT_DEBUG_MSG_CMD,27330,0x413820,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0813,NC_MISC_PINGTEST_TOOL_WM_CLIENT_ZONE_DB,27504,0x415670,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0819,NC_MISC_APEX_SERVER_DATA_CMD,27506,0x414E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x081A,NC_MISC_APEX_CLIENT_DATA_CMD,27508,0x415750,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x081B,NC_MISC_WEB_KEY_REQ,27512,0x4157D0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0827,NC_MISC_XTRAP2_CLIENT_DATA_CMD,27518,0x415A10,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0832,NC_MISC_CS_ACK,27526,0x415A10,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0834,NC_MISC_HACK_SCAN_STORE_CMD,27528,0x415BC0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0836,NC_MISC_APEX_CLIENT_CHCSTART_CMD,27510,0x415790,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0840,NC_MISC_CLIENT_LOADING_BUG_DETECT_CMD,27544,0x417140,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0846,NC_MISC_SET_CHAT_BLOCK_SPAM_FILTER_CMD,27572,0x417B90,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x085F,NC_MISC_SPAMMER_REPORT_REQ,27576,0x417EF0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0861,NC_MISC_SPAMMER_CHAT_BAN_REQ,27578,0x4180F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x086E,NC_MISC_ITEMSHOP_URL_REQ,27584,0x418450,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x0C0F,NC_USER_LOGINWORLD_REQ,27290,0x419860,first-world-entry,admission
+World,client_to_server,0x0C18,NC_USER_NORMALLOGOUT_CMD,27292,0x412DF0,admitted-parser; handler preconditions not inferred,world-lobby-dispatch; world-load/gameplay-dispatch
+World,client_to_server,0x0C1F,NC_USER_AVATAR_LIST_REQ,27294,0x412EE0,admitted-parser; handler preconditions not inferred,world-lobby-dispatch
+World,client_to_server,0x0C33,NC_USER_WILL_WORLD_SELECT_REQ,27296,0x417330,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x1001,NC_CHAR_LOGIN_REQ,27304,0x422BE0,admitted-parser; handler preconditions not inferred,world-lobby-dispatch
+World,client_to_server,0x1078,NC_CHAR_SET_STYLE_REQ,27514,0x4158A0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x107C,NC_CHAR_SET_STYLE_GET_INFO_REQ,27516,0x415960,admitted-parser; handler preconditions not inferred,deferred-exact-body
+World,client_to_server,0x10DA,NC_CHAR_NEWBIE_GUIDE_VIEW_SET_CMD,27580,0x4182F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x10F1,NC_CHAR_EVENT_ATTENDANCE_REWARD_REQ,27582,0x418410,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x1111,NC_CHAR_TUTORIAL_POPUP_ACK,27600,0x418CB0,admitted-parser; handler preconditions not inferred,world-lobby-dispatch
+World,client_to_server,0x1401,NC_AVATAR_CREATE_REQ,27298,0x4229F0,admitted-parser; handler preconditions not inferred,world-lobby-dispatch
+World,client_to_server,0x1407,NC_AVATAR_ERASE_REQ,27300,0x412FA0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x140F,NC_AVATAR_RENAME_REQ,27302,0x41A640,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x200C,NC_ACT_WHISPER_REQ,27324,0x41C610,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x2010,NC_ACT_NOTICE_REQ,27326,0x413450,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x2014,NC_ACT_PARTYCHAT_REQ,27328,0x413510,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3802,NC_PARTY_JOIN_REQ,27308,0x41A940,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3804,NC_PARTY_JOINPROPOSE_ALLOW_ACK,27310,0x4211E0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3805,NC_PARTY_JOINPROPOSE_REJECT_ACK,27312,0x419BB0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x380A,NC_PARTY_LEAVE_REQ,27314,0x41B990,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3814,NC_PARTY_KICKOFF_REQ,27316,0x41BB40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3828,NC_PARTY_CHANGEMASTER_REQ,27318,0x41BF10,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x384B,NC_PARTY_ITEM_LOOTING_SET,27320,0x4130F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3850,NC_PARTY_FINDER_ADD_REQ,27520,0x415A30,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3852,NC_PARTY_FINDER_DELETE_REQ,27522,0x415AD0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x3854,NC_PARTY_FINDER_LIST_REQ,27524,0x41A080,admitted-parser; handler preconditions not inferred,deferred-exact-body
+World,client_to_server,0x385A,NC_PARTY_SET_LOOTER_REQ,27322,0x41C0B0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5401,NC_FRIEND_SET_REQ,27332,0x41CA90,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5404,NC_FRIEND_SET_CONFIRM_ACK,27334,0x41CD70,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5405,NC_FRIEND_DEL_REQ,27336,0x41D230,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x541D,NC_FRIEND_POINT_REQ,27604,0x418E60,admitted-parser; handler preconditions not inferred,world-load/gameplay-dispatch
+World,client_to_server,0x541F,NC_FRIEND_FIND_FRIENDS_REQ,27606,0x423110,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5801,NC_KQ_LIST_REQ,27338,0x413980,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5803,NC_KQ_STATUS_REQ,27340,0x413B20,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5805,NC_KQ_JOIN_REQ,27342,0x413CC0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5807,NC_KQ_JOIN_CANCEL_REQ,27344,0x413D70,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5809,NC_KQ_SCHEDULE_REQ,27346,0x413E00,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x581B,NC_KQ_LIST_REFRESH_REQ,27348,0x413F80,admitted-parser; handler preconditions not inferred,world-load/gameplay-dispatch
+World,client_to_server,0x5827,NC_KQ_VOTE_START_REQ,27586,0x4185E0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x582A,NC_KQ_VOTE_VOTING_REQ,27588,0x418630,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5831,NC_KQ_JOIN_LIST_REQ,27590,0x418680,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5834,NC_KQ_VOTE_START_CHECK_REQ,27592,0x4186D0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x5837,NC_KQ_TEAM_SELECT_REQ,27602,0x418E10,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7001,NC_CHAR_OPTION_GET_ALL_REQ,27350,0x413FD0,admitted-parser; handler preconditions not inferred,world-load/gameplay-dispatch
+World,client_to_server,0x7002,NC_CHAR_OPTION_GET_SHORTCUTDATA_REQ,27352,0x413FE0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7004,NC_CHAR_OPTION_GET_SHORTCUTSIZE_REQ,27354,0x414000,admitted-parser; handler preconditions not inferred,world-load/gameplay-dispatch
+World,client_to_server,0x7006,NC_CHAR_OPTION_GET_VIDEO_REQ,27356,0x414080,admitted-parser; handler preconditions not inferred,world-lobby-dispatch; world-load/gameplay-dispatch
+World,client_to_server,0x7008,NC_CHAR_OPTION_GET_SOUND_REQ,27358,0x414100,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x700A,NC_CHAR_OPTION_GET_GAME_REQ,27360,0x414180,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x700C,NC_CHAR_OPTION_GET_WINDOWPOS_REQ,27362,0x414200,admitted-parser; handler preconditions not inferred,world-load/gameplay-dispatch
+World,client_to_server,0x700E,NC_CHAR_OPTION_GET_KEYMAPPING_REQ,27364,0x414280,admitted-parser; handler preconditions not inferred,world-lobby-dispatch; world-load/gameplay-dispatch
+World,client_to_server,0x7010,NC_CHAR_OPTION_SET_SHORTCUTDATA_CMD,27366,0x414300,admitted-parser; handler preconditions not inferred,legacy-option-consumed
+World,client_to_server,0x7011,NC_CHAR_OPTION_SET_SHORTCUTSIZE_CMD,27368,0x4143A0,admitted-parser; handler preconditions not inferred,legacy-option-consumed
+World,client_to_server,0x7012,NC_CHAR_OPTION_SET_VIDEO_CMD,27370,0x414440,admitted-parser; handler preconditions not inferred,legacy-option-consumed
+World,client_to_server,0x7013,NC_CHAR_OPTION_SET_SOUND_CMD,27372,0x4144D0,admitted-parser; handler preconditions not inferred,legacy-option-consumed
+World,client_to_server,0x7014,NC_CHAR_OPTION_SET_GAME_CMD,27374,0x414550,admitted-parser; handler preconditions not inferred,legacy-option-consumed
+World,client_to_server,0x7015,NC_CHAR_OPTION_SET_WINDOWPOS_CMD,27376,0x4145E0,admitted-parser; handler preconditions not inferred,legacy-option-consumed
+World,client_to_server,0x7016,NC_CHAR_OPTION_SET_KEYMAPPING_CMD,27378,0x414680,admitted-parser; handler preconditions not inferred,legacy-option-consumed
+World,client_to_server,0x7037,NC_CHAR_OPTION_IMPROVE_SET_SHORTCUTDATA_REQ,27380,0x414720,admitted-parser; handler preconditions not inferred,preferences-session-only
+World,client_to_server,0x7039,NC_CHAR_OPTION_IMPROVE_SET_KEYMAP_REQ,27384,0x4148F0,admitted-parser; handler preconditions not inferred,preferences-session-only
+World,client_to_server,0x703B,NC_CHAR_OPTION_IMPROVE_SET_GAMEOPTION_REQ,27388,0x414AF0,admitted-parser; handler preconditions not inferred,preferences-session-only
+World,client_to_server,0x7043,NC_CHAR_OPTION_IMPROVE_INIT_KEYMAP_REQ,27382,0x414820,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7045,NC_CHAR_OPTION_IMPROVE_INIT_GAMEOPTION_REQ,27386,0x414A20,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x705F,NC_CHAR_OPTION_LOGIN_BLOCKDATA_ERR,27390,0x414BF0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7401,NC_GUILD_INFO_REQ,27392,0x414E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7403,NC_GUILD_LIST_REQ,27394,0x414CC0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7405,NC_GUILD_MAKE_REQ,27396,0x41D380,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7407,NC_GUILD_DISMISS_REQ,27398,0x414D40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7409,NC_GUILD_MEMBER_INVITE_REQ,27400,0x41D450,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x740C,NC_GUILD_MEMBER_JOIN_ACK,27402,0x419DB0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x740E,NC_GUILD_MEMBER_VANISH_REQ,27404,0x41D6F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7410,NC_GUILD_NOTIFY_REQ,27406,0x414DC0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7412,NC_GUILD_MONEY_SUB_REQ,27408,0x414E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7414,NC_GUILD_GRADE_REQ,27410,0x414E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7416,NC_GUILD_MEMBER_GRADE_REQ,27412,0x41D8E0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7418,NC_GUILD_MY_GUILD_INFO_REQ,27416,0x4217B0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x741A,NC_GUILD_MEMBER_LIST_REQ,27422,0x4218C0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x741C,NC_GUILD_MEMBER_LEAVE_REQ,27424,0x415070,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x741E,NC_GUILD_MONEY_ADD_REQ,27426,0x414E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7420,NC_GUILD_MEMBER_INTRO_REQ,27428,0x414E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7422,NC_GUILD_WAR_REQ,27414,0x414E50,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7424,NC_GUILD_WAR_ABLE_LIST_REQ,27430,0x4151B0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7426,NC_GUILD_WAR_LIST_REQ,27432,0x4151F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7473,NC_GUILD_CHAT_REQ,27434,0x415230,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7476,NC_GUILD_NAME_REQ,27436,0x4152F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x747A,NC_GUILD_TOURNAMENT_JOIN_REQ,27438,0x415340,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x747C,NC_GUILD_TOURNAMENT_LEAVE_REQ,27440,0x414E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x747E,NC_GUILD_TOURNAMENT_LIST_REQ,27442,0x415380,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x74BE,NC_GUILD_MY_GUILD_TOKEN_INFO_REQ,27418,0x414EC0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x74C3,NC_GUILD_MY_GUILD_TOURNAMENT_MATCH_TIME_REQ,27420,0x414FA0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x74E9,NC_GUILD_TOURNAMENT_JOIN_LIST_REQ,27444,0x4153B0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x74FD,NC_GUILD_HISTORY_LIST_REQ,27596,0x4189C0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7501,NC_GUILD_EMBLEM_CHECK_AVAILABILITY_REQ,27608,0x418F30,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7505,NC_GUILD_EMBLEM_SAVE_REQ,27610,0x418F70,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7C01,NC_PRISON_ADD_GM_REQ,27496,0x41DE70,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7C04,NC_PRISON_END_REQ,27500,0x4155F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x7C06,NC_PRISON_GET_REQ,27498,0x415530,admitted-parser; handler preconditions not inferred,world-lobby-dispatch; world-load/gameplay-dispatch
+World,client_to_server,0x7C09,NC_PRISON_ALTER_GM_REQ,27502,0x41E290,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x8001,NC_REPORT_ADD_REQ,27490,0x41DB50,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x8003,NC_REPORT_CANCEL_REQ,27492,0x4153E0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x8005,NC_REPORT_GET_REQ,27494,0x4154C0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9401,NC_HOLY_PROMISE_SET_UP_REQ,27530,0x421990,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9405,NC_HOLY_PROMISE_SET_UP_CONFIRM_ACK,27532,0x421D10,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9406,NC_HOLY_PROMISE_DEL_UP_REQ,27534,0x415C00,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x940A,NC_HOLY_PROMISE_DEL_DOWN_REQ,27536,0x41E570,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9807,NC_GUILD_ACADEMY_MY_GUILD_ACADEMY_INFO_REQ,27446,0x421F40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9809,NC_GUILD_ACADEMY_MY_ACADEMY_RANK_INFO_REQ,27448,0x415CE0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x980B,NC_GUILD_ACADEMY_LIST_REQ,27450,0x422060,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x980D,NC_GUILD_ACADEMY_MEMBER_LIST_REQ,27456,0x422120,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9811,NC_GUILD_ACADEMY_MEMBER_JOIN_REQ,27452,0x415DC0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9816,NC_GUILD_ACADEMY_MEMBER_VANISH_REQ,27454,0x41E700,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x981B,NC_GUILD_ACADEMY_MEMBER_LEAVE_REQ,27458,0x415F30,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x981F,NC_GUILD_ACADEMY_MASTER_TELEPORT_REQ,27460,0x416010,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9821,NC_GUILD_ACADEMY_MEMBER_CHAT_BAN_REQ,27462,0x4161B0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9824,NC_GUILD_ACADEMY_NOTIFY_REQ,27464,0x4163A0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9829,NC_GUILD_ACADEMY_MEMBER_GUILD_INVITE_REQ,27466,0x41E930,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x982C,NC_GUILD_ACADEMY_MEMBER_GUILD_JOIN_ACK,27468,0x416420,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9831,NC_GUILD_ACADEMY_GET_REWARD_MONEY_REQ,27474,0x4167A0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9835,NC_GUILD_ACADEMY_GET_REWARD_ITEM_REQ,27476,0x416880,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9839,NC_GUILD_ACADEMY_SET_REWARD_MONEY_REQ,27478,0x416960,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x983D,NC_GUILD_ACADEMY_SET_REWARD_ITEM_REQ,27480,0x416AA0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9841,NC_GUILD_ACADEMY_CLEAR_REWARD_MONEY_REQ,27482,0x416BE0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9845,NC_GUILD_ACADEMY_CLEAR_REWARD_ITEM_REQ,27484,0x416D10,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9849,NC_GUILD_ACADEMY_GET_GRADUATE_REQ,27486,0x416E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x984D,NC_GUILD_ACADEMY_GET_RANKING_LIST_REQ,27488,0x416EE0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9859,NC_GUILD_ACADEMY_SET_MASTER_REQ,27470,0x4165A0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x9868,NC_GUILD_ACADEMY_CHAT_REQ,27472,0x416F70,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x988A,NC_GUILD_ACADEMY_MEMBER_CHAT_BAN_CANCEL_REQ,27594,0x418720,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0x988F,NC_GUILD_ACADEMY_HISTORY_LIST_REQ,27598,0x418B20,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xA41B,NC_INSTANCE_DUNGEON_RANK_TAB_DAMAGEDEALT_REQ,27612,0x41A420,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xA41C,NC_INSTANCE_DUNGEON_RANK_TAB_DAMAGETAKEN_REQ,27614,0x418FB0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xA41D,NC_INSTANCE_DUNGEON_RANK_TAB_HEALINGDONE_REQ,27616,0x4191D0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xA41E,NC_INSTANCE_DUNGEON_RANK_TAB_MYRANK_REQ,27618,0x4193F0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xA803,NC_CHAT_RESTRICT_ADD_REQ,27538,0x422240,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xA807,NC_CHAT_RESTRICT_DEL_REQ,27540,0x41EC00,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xA80B,NC_CHAT_RESTRICT_DEL_ALL_REQ,27542,0x4170A0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB001,NC_RAID_MAKE_REQ,27546,0x41ED50,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB008,NC_RAID_LOOTING_TYPE_REQ,27548,0x417420,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB00C,NC_RAID_INVITATION_REQ,27550,0x41F1C0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB00F,NC_RAID_INVITATION_ANSWER_REQ,27552,0x422400,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB014,NC_RAID_LEAVE_REQ,27554,0x41F4D0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB018,NC_RAID_VANISH_REQ,27556,0x41F7B0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB027,NC_RAID_SLOT_MOVE_REQ,27558,0x41FC70,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB02B,NC_RAID_SET_LEADER_REQ,27560,0x4202C0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB030,NC_RAID_SET_SUB_LEADER_REQ,27562,0x420660,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB035,NC_RAID_DEL_SUB_LEADER_REQ,27564,0x420A00,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB03A,NC_RAID_SET_LOOTER_REQ,27566,0x420E40,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB03F,NC_RAID_CHAT_REQ,27568,0x417630,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB042,NC_RAID_WARNING_REQ,27570,0x4178A0,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress
+World,client_to_server,0xB409,NC_USER_CONNECTION_CHANGE_CHAR_ID_REQ,27574,0x417C90,admitted-parser; handler preconditions not inferred,not routed by reviewed ingress

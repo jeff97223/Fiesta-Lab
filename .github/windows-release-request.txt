@@ -8,3 +8,5 @@ P1-26e: exact Windows package after startup and World UI fix
 P1-26f: Windows package with original 11-byte 0x7037 regression
 
 P1-26f: validate updated assertion totals on the same release revision
+
+P1-26g: Windows host and login validations at the same revision

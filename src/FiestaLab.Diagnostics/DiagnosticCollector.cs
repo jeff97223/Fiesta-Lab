@@ -133,7 +133,7 @@ public sealed class DiagnosticCollector:IAsyncDisposable
     // Metadata-only boundary: no packet body, account name or ticket argument.
     public Guid? RecordPacket(DiagnosticComponent component,Guid connectionId,Guid? sessionId,
         int localPort,long packetIndex,bool received,ushort opcode,int payloadLength,Guid? traceId=null,Guid? parentEventId=null,
-        int? mapId=null,long? mapEpoch=null,IReadOnlyDictionary<string,object?>? data=null)
+        int? mapId=null,long? mapEpoch=null,IReadOnlyDictionary<string,object?>? data=null,bool mobMotion=false)
     {
         if(component is not (DiagnosticComponent.Login or DiagnosticComponent.WorldManager or DiagnosticComponent.Zone)||
             localPort is <1 or >65535||packetIndex<=0||payloadLength is <0 or >65533)return null;
@@ -141,7 +141,9 @@ public sealed class DiagnosticCollector:IAsyncDisposable
             received?"packet.received":"packet.write_completed",opcode:opcode,length:payloadLength,mapId:mapId,
             data:DiagnosticPrivacy.Filter(data)) with {ConnectionId=connectionId,SessionId=sessionId,LocalPort=localPort,
                 PacketIndex=packetIndex,TraceId=traceId,ParentEventId=parentEventId,MapEpoch=mapEpoch,
-                OpcodeName=NativeOpcodeNames.Find(opcode)};
+                OpcodeName=NativeOpcodeNames.Find(opcode),
+                QuietHumanLog=mobMotion&&!received&&component==DiagnosticComponent.Zone&&
+                    ((opcode is 0x2018 or 0x201A)&&payloadLength==22||opcode==0x2013&&payloadLength==10)};
         return Enqueue(item,DiagnosticCategory.Transport)?item.EventId:null;
     }
 
@@ -281,7 +283,7 @@ public sealed class DiagnosticCollector:IAsyncDisposable
                     if(e.MapId is int map)line+=" map_id="+map.ToString(CultureInfo.InvariantCulture);
                     if(e.MapName is {} mapName)line+=" map_name="+mapName;
                     if(e.Data is {} data)line+=" "+string.Join(" ",data.Select(kv=>kv.Key+"="+Convert.ToString(kv.Value,CultureInfo.InvariantCulture)));
-                    await server.WriteLineAsync(line,ct);
+                    if(!e.QuietHumanLog)await server.WriteLineAsync(line,ct);
                     if(e.Level is DiagnosticLevel.Warning or DiagnosticLevel.Error)await errors.WriteLineAsync(line,ct);
                     Interlocked.Increment(ref written);inFlight=null;
                     summary.Observe(e);

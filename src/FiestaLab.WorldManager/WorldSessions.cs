@@ -11,7 +11,7 @@ namespace FiestaLab.WorldManager;
 public sealed record ZoneReservation(int CharacterId, string CharacterName, int MapId, ushort WorldHandle, byte Slot);
 
 public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacterRoster roster, byte worldNumber,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null, ActionViewCatalog? actionViews = null)
 {
     private readonly ConcurrentDictionary<long, Session> active = new();
     private readonly object sessionIndexGate=new();
@@ -19,6 +19,7 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
     private readonly ConcurrentDictionary<int, ZoneEntityHandles> mapHandles = new();
     private ZoneEntityHandles HandlesFor(int mapId)=>mapHandles.GetOrAdd(mapId,_=>new ZoneEntityHandles());
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private readonly ActionViewCatalog? actionViewCatalog=actionViews;
     private static readonly TimeSpan ZoneReservationLifetime = TimeSpan.FromSeconds(30);
 
     public Session? Open(ReadOnlySpan<byte> ticket, string accountName)
@@ -80,7 +81,8 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
                 0x2457=>body.Length>=4&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body[2..])),
                 0x243D or 0x2438 or 0x2456=>body.Length>=2&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
                 0x2069=>body.Length==22&&Known(BinaryPrimitives.ReadUInt16LittleEndian(body)),
-                0x2025=>body.Length==2&&BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
+                0x2021 or 0x2023 or 0x2025=>body.Length==(packet.Opcode==0x2021?3:packet.Opcode==0x2023?5:2)&&
+                    BinaryPrimitives.ReadUInt16LittleEndian(body)==source.Identity.Handle,
                 _=>false
             };
         }
@@ -2106,6 +2108,26 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
             return true;
         }
 
+        // Original Zone.c uses ActionViewInfo; 2020 is one byte and 2022
+        // is the action byte plus a two-byte frame. Server owns the handle.
+        public bool TryHandleEmoteCommand(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
+        {
+            reply=Array.Empty<FiestaPacket>();
+            if(!IsZoneLoaded||selected is not CombatRoute route||
+                packet.Opcode is not (0x2020 or 0x2022)||
+                packet.Payload.Length!=(packet.Opcode==0x2020?1:3))return false;
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            var view=owner.actionViewCatalog;
+            byte action=packet.Payload.Span[0];
+            if(stance is not (1 or 2)||state is null||state.Value.State.Hp<=0||!state.Value.State.Eligible||
+                view is null||!(packet.Opcode==0x2020?view.CanStart(action):view.Contains(action)))return true;
+            var body=new byte[2+packet.Payload.Length];
+            BinaryPrimitives.WriteUInt16LittleEndian(body,Handle);
+            packet.Payload.Span.CopyTo(body.AsSpan(2));
+            reply=new[]{new FiestaPacket((ushort)(packet.Opcode+1),body)};
+            return true;
+        }
+
         public bool TryHandleStanceCommand(FiestaPacket packet, out IReadOnlyList<FiestaPacket> reply)
         {
             reply = Array.Empty<FiestaPacket>();
@@ -2269,9 +2291,22 @@ public sealed class WorldSessions(WorldTransferStore transfers, AccountCharacter
         public bool TryHandleSkillAbort(FiestaPacket packet,out IReadOnlyList<FiestaPacket> reply)
         {
             reply=Array.Empty<FiestaPacket>();
-            if(!IsZoneLoaded || selected is not CombatRoute route || packet.Opcode!=0x2437 || !packet.Payload.IsEmpty)
+            if(!IsZoneLoaded || selected is not CombatRoute route ||
+                packet.Opcode is not (0x2437 or 0x2444) || !packet.Payload.IsEmpty)
                 return false;
-            reply=InterruptUnlaunchedSkill();
+            if(packet.Opcode==0x2437)
+            {
+                reply=InterruptUnlaunchedSkill();
+                return true;
+            }
+            // Zone.c 305352–305405, ordinary loaded states only. An
+            // already-launched impact is never revoked or charged twice.
+            var state=owner.Roster.CaptureOwned(AccountId,WorldNumber,route);
+            bool active=state is {} current && current.State.Hp>0 && current.State.Eligible && stance is (1 or 2);
+            var result=new List<FiestaPacket>();
+            if(active)result.AddRange(InterruptUnlaunchedSkill());
+            result.Add(new FiestaPacket(0x2445,new byte[]{active?(byte)0xE8:(byte)0xEA,0x20}));
+            reply=result;
             return true;
         }
 

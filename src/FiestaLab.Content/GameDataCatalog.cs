@@ -20,6 +20,7 @@ public sealed class GameDataCatalog
     public MobWeaponCatalog Weapons { get; }
     public NpcPortalCatalog Npcs { get; }
     public FieldCatalog Fields { get; }
+    public ActionViewCatalog? ActionViews { get; private init; }
     public IReadOnlyList<StarterDataStatus> Starters { get; }
 
     private GameDataCatalog(CharacterStarterCatalog characters, CharacterCreationPolicy policy,
@@ -105,7 +106,7 @@ public sealed class GameDataCatalog
         return new GameDataCatalog(characters, policy, skills, mobs, weapons, npcs, fields, experience, classStats, combatSkills, inventoryItems,
             File.Exists(xpPath)?CharacterFreeStatCatalog.Load(xpPath):null,abnormalStates,abnormalStatePolicies,
             File.Exists(xpPath)?CharacterMovementSpeed.Parse(await File.ReadAllTextAsync(xpPath)):null,
-            mounts);
+            mounts) { ActionViews = await ActionViewCatalog.LoadIfPresentAsync(root) };
     }
 }
 

@@ -13,7 +13,10 @@ public sealed record GameSessionSettings(
     Func<int, ushort?> ResolveZonePort, ZoneDataIntegrity Integrity,
     Func<int, string?> ResolveMapName, StarterSkillCatalog Skills,
     Func<InitialItemCell, byte[]?> Attributes, NpcPortalCatalog Npcs,
-    MobCatalog Mobs, int SightRadius);
+    MobCatalog Mobs, int SightRadius)
+{
+    public ActionViewCatalog? ActionViews { get; init; }
+}
 
 public enum GameSessionResult
 {
@@ -36,7 +39,7 @@ public sealed class GameSessionHost
     public GameSessionHost(AccountCharacterRoster roster,GameSessionSettings settings)
     {
         configuration=settings;
-        manager=new WorldSessions(transfers,roster,settings.World.Number);
+        manager=new WorldSessions(transfers,roster,settings.World.Number,actionViews:settings.ActionViews);
     }
 
     public ValueTask<bool> RunRegisteredLoginAsync(FiestaConnection connection,LoginSession login,ushort seed,

@@ -27,6 +27,7 @@ public sealed record DiagnosticEvent(
     ushort? Opcode, string? OpcodeName, int? PayloadLength, string? Outcome,
     string? ReasonCode, long? DurationUs, string Message, IReadOnlyDictionary<string, object?>? Data)
 {
+    internal bool QuietHumanLog {get;init;}
     public long? PacketIndex {get;init;}
     public int? LocalPort {get;init;}
     public Guid? TraceId {get;init;}

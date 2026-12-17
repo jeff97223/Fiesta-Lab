@@ -29,7 +29,18 @@ internal static class ZoneSecondaryRequests
     // Zone.c 230472–230571: inventory sort has no request fields, 304B result.
     // Fiesta.c 128490–128501: client 2027 length 2 including opcode.
     // Zone.c 69627–69775: enter tent is a real state change. No fake success.
-    internal static bool IsDeferredGameplayOpcode(ushort opcode) => opcode is 0x304A or 0x2027;
+    internal static bool IsDeferredGameplayOpcode(ushort opcode) => opcode is 0x304A or 0x2027 or 0x202A;
+
+    internal static IReadOnlyList<FiestaPacket> DeferredResponse(ushort opcode) => opcode switch
+    {
+        // The sort engine was not started. Do not send 30A8 (native start).
+        0x304A => new[]{new FiestaPacket(0x304B,new byte[]{0xAA,0x30})},
+        // No tent state in P1. Native unavailable-mode refusal (Zone.c
+        // 69670–69675, 69827–69829), not a successful create/fold.
+        0x2027 => new[]{new FiestaPacket(0x2028,new byte[]{0x82,0x0A})},
+        0x202A => new[]{new FiestaPacket(0x202B,new byte[]{0x82,0x0A})},
+        _ => Array.Empty<FiestaPacket>()
+    };
 
     // Only explicitly identified client UI requests with exact native shapes.
     // These are dropped, not acknowledged as completed; no fake data or actions.

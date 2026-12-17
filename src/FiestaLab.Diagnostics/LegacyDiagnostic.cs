@@ -81,6 +81,7 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
         if(prefix is not ("LoginSelection" or "LoginHost" or "LoginPeer" or "WorldEntry" or "WorldLobby" or
             "WorldGameplay" or "WorldPeer" or "GameSession" or "WorldLoading" or "ZoneEntry" or "ZoneInitialLoad" or "ZoneGameplay" or "ZonePeer"))
             return redacted;
+        if(prefix=="ZoneInitialLoad"&&!IsNativeInitialLoad(input[(colon+2)..]))return redacted;
         var category=prefix is "LoginSelection" or "LoginHost" or "LoginPeer" or "ZoneEntry" or "ZonePeer"
             ?DiagnosticCategory.Admission:prefix is "WorldGameplay" or "ZoneGameplay"?DiagnosticCategory.Gameplay:DiagnosticCategory.Transport;
         string phase="Unspecified",message="legacy.event";
@@ -127,6 +128,23 @@ internal sealed record LegacyDiagnostic(DiagnosticComponent Component,Diagnostic
                 message.EndsWith("Unavailable",StringComparison.Ordinal)||message.EndsWith("Rejected",StringComparison.Ordinal)?
                 DiagnosticLevel.Warning:DiagnosticLevel.Diagnostic;
         return new(component,category,level,phase,message,opcode,length,outcome,reason,DiagnosticPrivacy.Filter(data));
+    }
+
+    private static bool IsNativeInitialLoad(string fields)
+    {
+        string[] segments=fields.Split("; ",StringSplitOptions.None);
+        if(segments.Length<2||segments[0] is not ("phase=Preparation" or "phase=InitialWrite" or
+            "phase=Read" or "phase=Finalization" or "phase=FinalWrite"))return false;
+        return segments[1] switch
+        {
+            "event=Started"=>segments.Length==2&&segments[0]!="phase=Read",
+            "event=Waiting"=>segments.Length==2&&segments[0]=="phase=Read",
+            "event=PacketReceived"=>segments.Length==4&&segments[0]=="phase=Read"&&
+                segments[2].StartsWith("opcode=",StringComparison.Ordinal)&&segments[3].StartsWith("length=",StringComparison.Ordinal),
+            "end=LoadFailed" or "end=Cancelled" or "end=DeadlineExpired" or "end=OperationCancelled" or
+            "end=PeerClosed" or "end=TransportError" or "end=Error" or "end=CleanupError"=>segments.Length==2,
+            _=>false
+        };
     }
 
     private static LegacyDiagnostic ParseInitialSight(string input,LegacyDiagnostic redacted)

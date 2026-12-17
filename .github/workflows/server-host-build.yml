@@ -67,7 +67,7 @@ jobs:
           import hashlib, pathlib, urllib.request
           root = pathlib.Path(".upstream/na2016-fixture")
           base = "https://raw.githubusercontent.com/FiestaHeroes/NA2016/e796e73a3821905f8a3a76889c1c1cc134631441/Server/9Data/Shine/"
-          wanted = {"ItemInfo.shn", "ActiveSkill.shn", "PassiveSkill.shn", "MapInfo.shn", "MobInfo.shn"}
+          wanted = {"ItemInfo.shn", "ActiveSkill.shn", "PassiveSkill.shn", "MapInfo.shn", "MobInfo.shn", "ActionViewInfo.shn"}
           rows = [r for r in pathlib.Path("tests/FiestaLab.WorldManagerChecks/na2016-zone-files.txt").read_text().splitlines() if r.split()[2] in wanted]
           rows += [
               "3c673c3367ab34807e48ab0bb2b7850038b20d62 44814 BadNameFilter.shn",

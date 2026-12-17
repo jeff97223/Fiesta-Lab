@@ -2468,7 +2468,7 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 464) throw new InvalidOperationException("Unexpected check count");
+    if (count != 466) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
@@ -3078,12 +3078,15 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         var video=await Expect(wa,0x7007);
         await Send(wa,0x700E,Array.Empty<byte>());
         var keymap=await Expect(wa,0x700F);
+        await Send(wa,0x3854,new byte[]{0,0,20});
+        await Send(wa,0x107C,new byte[]{0});
         await Send(wa,0x080D,Array.Empty<byte>());
         var activeTime=await Expect(wa,0x080E);
         Check(video.Payload.Length==61&&keymap.Payload.Length==309&&activeTime.Payload is {Length:3}&&
             activeTime.Payload.Span[0]<24&&activeTime.Payload.Span[1]<60&&activeTime.Payload.Span[2]<60&&
-            runtime.World.PlayerCount==2&&failures.IsEmpty,
-            "active World accepts native improved options and verified UI reads without closing either session");
+            runtime.World.PlayerCount==2&&failures.IsEmpty&&
+            new[]{0x3854,0x107C}.All(op=>actorDiagnostics.Any(d=>d.Contains($"KnownGameplayRequestDeferred; opcode=0x{op:X4};",StringComparison.Ordinal))),
+            "active World accepts improved options and defers two exact optional reads without closing either session");
         await Send(wa,0x541D,Array.Empty<byte>());
         var friendPoints=await Expect(wa,0x541E);
         Check(friendPoints.Payload.Span.SequenceEqual(new byte[2]),"native World friend point query returns zero local balance without disconnect");
@@ -3093,6 +3096,17 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         Check(ownJump.Payload.Length==2&&peerJump.Payload.Span.SequenceEqual(ownJump.Payload.Span)&&
             BinaryPrimitives.ReadUInt16LittleEndian(peerJump.Payload.Span)==handleA&&runtime.World.PlayerCount==2,
             "native jump reaches current owner and visible TCP peer without ending gameplay");
+        byte emotion=runtime.Data.ActionViews!.EmoteIds.First();
+        await Send(za,0x2020,new[]{emotion});
+        var emote=await Task.WhenAll(Until(za,p=>p.Opcode==0x2021),Until(zb,p=>p.Opcode==0x2021));
+        await Send(za,0x2022,new byte[]{emotion,7,0});
+        var emoteStop=await Task.WhenAll(Until(za,p=>p.Opcode==0x2023),Until(zb,p=>p.Opcode==0x2023));
+        Check(emote.All(v=>v.Payload.Length==3&&
+                BinaryPrimitives.ReadUInt16LittleEndian(v.Payload.Span)==handleA&&v.Payload.Span[2]==emotion)&&
+            emoteStop.All(v=>v.Payload.Length==5&&
+                BinaryPrimitives.ReadUInt16LittleEndian(v.Payload.Span)==handleA&&
+                v.Payload.Span[2..].SequenceEqual(new byte[]{emotion,7,0})),
+            "native emote and stop project source handle and action frame to both visible TCP peers");
         Check(await actors.InvokeAsync(map,()=>runtime.Roster.CaptureOwnedInventory(ownerA,1,
             runtime.World.RouteOf(idA)!.Value)!.Cells.Count(c=>c.Box==8)==2,ct),
             "actor TCP Mage enters forest wearing original staff and class-eligible armour");
@@ -3193,6 +3207,13 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         Check(impacts[0].Payload.Span.SequenceEqual(impacts[1].Payload.Span)&&
             await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current==beforeSp-skill.Sp,ct),
             "dressed Mage's real skill impact and SP mutation occur once; the other TCP client observes the same public combat packet");
+        await Send(za,0x2444,Array.Empty<byte>());
+        var lateCastAbort=await Until(za,p=>p.Opcode==0x2445);
+        await Send(za,0x0804,Array.Empty<byte>());
+        var lateBarrier=await Until(za,p=>p.Opcode is 0x2438 or 0x0805);
+        Check(lateCastAbort.Payload.Span.SequenceEqual(new byte[]{0xE8,0x20})&&lateBarrier.Opcode==0x0805&&
+            runtime.World.PlayerCount==2,
+            "native post-impact 2444 acknowledges without a cut or socket closure");
         // Real actor TCP regression: grant by native InxName, drop a partial
         // lot, merge the pickup into a fitting stack, then drop again and
         // independently exercise a whole-cell drop before bag relocation.
@@ -3407,7 +3428,11 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         var invalidRing=await Until(za,p=>p.Opcode==0x3011);
         await Send(za,0x3020,new byte[2]);
         await Send(za,0x304A,Array.Empty<byte>());
+        var sortUnavailable=await Until(za,p=>p.Opcode==0x304B);
         await Send(za,0x2027,Array.Empty<byte>());
+        var tentUnavailable=await Until(za,p=>p.Opcode==0x2028);
+        await Send(za,0x202A,Array.Empty<byte>());
+        var foldUnavailable=await Until(za,p=>p.Opcode==0x202B);
         await Send(za,0x0804,Array.Empty<byte>());await Until(za,p=>p.Opcode==0x0805);
         Check(BinaryPrimitives.ReadUInt16LittleEndian(invalidRing.Payload.Span)==0x285&&
             !actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x3010; length=2")&&
@@ -3415,7 +3440,10 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
             !actorDiagnostics.Any(d=>d=="ZoneGameplay: event=UnsupportedPacketIgnored; opcode=0x300D; length=8")&&
             (await Bag(ownerA,idA)).Cells.SequenceEqual(swappedBag.Cells)&&failures.IsEmpty,
             "invalid ring request receives refusal; split and ring handling preserve actor gameplay and heartbeat");
-        Check(new[]{0x304A,0x2027}.All(op=>actorDiagnostics.Any(d=>
+        Check(sortUnavailable.Payload.Span.SequenceEqual(new byte[]{0xAA,0x30})&&
+            tentUnavailable.Payload.Span.SequenceEqual(new byte[]{0x82,0x0A})&&
+            foldUnavailable.Payload.Span.SequenceEqual(new byte[]{0x82,0x0A})&&
+            new[]{0x304A,0x2027,0x202A}.All(op=>actorDiagnostics.Any(d=>
             d==$"ZoneGameplay: event=KnownGameplayRequestDeferred; opcode=0x{op:X4}; length=0"))&&
             failures.IsEmpty&&(await Bag(ownerA,idA)).Cells.SequenceEqual(swappedBag.Cells),
             "native sort and pitch-tent gaps are nonfatal on the authenticated actor socket and do not mutate inventory");
