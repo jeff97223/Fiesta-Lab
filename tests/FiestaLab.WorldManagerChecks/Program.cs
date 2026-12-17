@@ -21,6 +21,12 @@ Check(WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{1,2,3,0,4,0,0,
     !WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{1,2}))&&
     !WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{0,0})),
     "improved shortcut accepts the native count and seven-byte rows only");
+Check(WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{1,2,3,0,4,0,0,0,0,0,0}))&&
+    WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{0,0,0,0}))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[11]))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{1,2,3,0,4,0,0,0,0,0}))&&
+    !WorldCharacterOptions.IsImprovedWrite(new(0x7037,new byte[]{1,2,3,0,4,0,0,0,0,0,0,0})),
+    "shortcut accepts the NA2016 trailer only at the exact count-derived length");
 var keyBoundary=new byte[2+95*4];
 keyBoundary[0]=95;
 var badKeyBoundary=new byte[2+96*4];
@@ -33,7 +39,7 @@ Check(WorldCharacterOptions.IsImprovedWrite(new(0x7039,keyBoundary))&&
     "improved UI validates keymap native limit and game option rows, not server acknowledgments");
 var worldUi=new WorldCharacterOptions.SessionPreferences();
 var shortcut1=new byte[]{1,4,2,0,9,0,0,0};
-var shortcut2=new byte[]{1,7,3,0,5,0,0,0};
+var shortcut2=new byte[]{1,7,3,0,5,0,0,0,0xF1,0xAB,0xCD};
 var shortcutUpdate=new byte[]{1,4,2,0,10,0,0,0};
 Check(worldUi.TryStore(10,new(0x7037,shortcut1))&&worldUi.TryStore(10,new(0x7037,shortcut2))&&
     worldUi.TryStore(10,new(0x7037,shortcutUpdate))&&!worldUi.TryStore(10,new(0x7037,new byte[]{1,7}))&&

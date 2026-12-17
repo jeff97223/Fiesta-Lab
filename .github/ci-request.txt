@@ -554,3 +554,5 @@ CI-full P1-26c typed skills, native multi-hit and percentage costs
 CI-full P1-26d native weapon mastery and passive support consumers
 
 P1-26e: full Shine startup isolation and active World preferences
+
+P1-26f: original NA2016 0x7037 shortcut framing on active World

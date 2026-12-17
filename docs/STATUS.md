@@ -287,3 +287,7 @@ Player snapshots retain native public state ID, strength, elapsed/remaining tick
 ### P1-26e : démarrage sur Shine complet et continuité des raccourcis
 
 Correctif de démarrage et de session implémenté. L'échec du build 26d est reproduit sur les données natives complètes : une ligne de réapparition invalide dans FireDn01 faisait remonter une exception après l'annonce de préparation. Le démarrage automatique a désormais été vérifié avec 68 cartes prêtes sur 77 candidates, les 9 autres et leurs portails écartés avec diagnostic. Les écritures d'options sensibles au lot restent isolées dans la session World par personnage ; la persistance disque et l'ACK CharDB ne sont pas revendiqués. Voir [cause, preuves et limites](P1-26e-demarrage-raccourcis.md). La confirmation par l'archive Windows du commit et la validation par le vrai client restent distinctes.
+
+### P1-26f : format client NA2016 des raccourcis
+
+L'essai NA2016 sur 26e a confirmé la préparation des cartes et les diagnostics, mais un glisser-déposer de compétence a fermé la session en jeu sur World 9110 (0x7037, 11 octets). [La correction 26f](P1-26f-raccourci-na2016.md) distingue les trois octets terminaux envoyés par le client des données de raccourcis, dans le parseur partagé entre chargement, jeu et lobby. Aucun relâchement des contrôles de session ni persistance disque ajoutée. Validation avec Fiesta.bin sur le nouveau build encore à faire.

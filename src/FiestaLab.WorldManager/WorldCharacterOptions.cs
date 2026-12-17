@@ -72,7 +72,16 @@ public static class WorldCharacterOptions
     {
         var body=packet.Payload.Span;
         if(packet.Opcode==0x7037)
-            return body.Length>=1&&body.Length==1+body[0]*7 ? (body[0],1,7) : default;
+        {
+            if(body.IsEmpty)return default;
+            int shortcutCount=body[0];
+            int compactLength=1+shortcutCount*7;
+            // Fiesta.c FUN_00614eb0 transmits 4+7*n from the count byte,
+            // although WorldManager.c reads the first row at +1 and copies 7*n.
+            // Keep the 3 trailing bytes out of the stored preference rows.
+            return body.Length==compactLength+3||body.Length==compactLength
+                ? (shortcutCount,1,7) : default;
+        }
         if(packet.Opcode is not (0x7039 or 0x703B)||body.Length<2||body.Length>NativeOptionBodyLimit)return default;
         int count=BinaryPrimitives.ReadUInt16LittleEndian(body);
         int width=packet.Opcode==0x7039 ? 4 : 3;

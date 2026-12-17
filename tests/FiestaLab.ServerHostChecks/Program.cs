@@ -3169,6 +3169,22 @@ async Task MultiPlayerScenario(VisibleMob originalTarget,PursuitPoint startPoint
         byte[] cast=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(cast,skill.Id);
         BinaryPrimitives.WriteUInt16LittleEndian(cast.AsSpan(2),target);
         int beforeSp=await actors.InvokeAsync(map,()=>runtime.World.Capture(runtime.World.RouteOf(idA)!.Value).Spirit!.Value.Current,ct);
+        // Original client sends the count and packed row plus 3 trailing bytes.
+        // Confirm the live World socket processes it before trying the bound spell.
+        byte[] hotbar=new byte[11] {1,2,3,0,0,0,0,0,0,0,0};
+        BinaryPrimitives.WriteUInt32LittleEndian(hotbar.AsSpan(4,4),skill.Id);
+        try
+        {
+            await Send(wa,0x7037,hotbar);
+            await Send(wa,0x0804,Array.Empty<byte>());
+            var worldStillOpen=await Expect(wa,0x0805);
+            Check(worldStillOpen.Payload.IsEmpty&&runtime.World.PlayerCount==2,
+                "original 11-byte 0x7037 after Zone load leaves both World and Zone open without an invented ACK");
+        }
+        catch(EndOfStreamException e)
+        {
+            throw new InvalidDataException("World socket closed after original 11-byte 0x7037",e);
+        }
         await Send(za,0x2440,cast);
         bool IsImpact(FiestaPacket p)=>p.Opcode==0x2452&&p.Payload.Length==19&&
             BinaryPrimitives.ReadUInt16LittleEndian(p.Payload.Span[2..])==handleA&&
@@ -3815,10 +3831,10 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             expectedWorldLoading.Add($"WorldLoading: event=PacketReceived; opcode=0x{write.Opcode:X4}; length={write.Length}");
             expectedWorldLoading.Add($"WorldLoading: event=OptionWriteConsumed; opcode=0x{write.Opcode:X4}; length={write.Length}; persisted=false");
         }
-        var loadingShortcut=new byte[]{1,3,2,0,4,0,0,0};
+        var loadingShortcut=new byte[]{1,3,2,0,4,0,0,0,0,0,0};
         await Send(wp,0x7037,loadingShortcut);
-        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7037; length=8");
-        expectedWorldLoading.Add("WorldLoading: event=OptionWriteConsumed; opcode=0x7037; length=8; persisted=false");
+        expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7037; length=11");
+        expectedWorldLoading.Add("WorldLoading: event=OptionWriteConsumed; opcode=0x7037; length=11; persisted=false");
         await Send(wp, 0x7004, Array.Empty<byte>());
         var writeBarrier = await Expect(wp, 0x7005);
         expectedWorldLoading.Add("WorldLoading: event=PacketReceived; opcode=0x7004; length=0");
@@ -4115,7 +4131,7 @@ async Task<int> Scenario(RouNPreparation preparation, LocalGameListeners listene
             await Send(wp, 0x7011, new byte[24]);
             foreach (var write in legacyWrites.Where(w=>w.Opcode!=0x7011))
                 await Send(wp, write.Opcode, new byte[write.Length]);
-            await Send(wp,0x7037,new byte[]{1,3,2,0,40,0,0,0});
+            await Send(wp,0x7037,new byte[]{1,3,2,0,40,0,0,0,0,0,0});
             await Send(wp, 0x0C1F, new byte[] {0});
             var afterWrites = await Expect(wp, 0x0C14);
             Check(afterWrites.Payload.Span.SequenceEqual(returned.Payload.Span) && !host.IsCompleted,
