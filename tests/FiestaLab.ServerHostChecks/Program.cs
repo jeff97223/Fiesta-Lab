@@ -2468,7 +2468,7 @@ try
         return true;
     });
     Console.WriteLine($"{count} unified host checks passed");
-    if (count != 463) throw new InvalidOperationException("Unexpected check count");
+    if (count != 464) throw new InvalidOperationException("Unexpected check count");
 }
 finally { temporary.Delete(recursive: true); }
 
